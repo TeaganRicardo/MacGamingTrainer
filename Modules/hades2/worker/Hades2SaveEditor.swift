@@ -3,7 +3,24 @@ import Foundation
 /// Hades II's existing Host consumes entity pages and typed action/change receipts.
 /// Core remains the sole owner of workspace identity, staged edits and installation.
 extension WorkerSave where Codec == Hades2SaveCodec {
+    /// A workspace keeps the shapes it was opened with until it closes.
     func hades2(_ command: String, params: SaveObject) throws -> SaveObject {
+        let baseline = editor.contractBaseline(params)
+        let core = command == "save_editor_open" ? params["contract"] != nil : baseline != nil
+        return try core ? contractReply(command, params: params, baseline: baseline) : moduleReply(command, params: params)
+    }
+
+    /// Which file a request may select. Both reply shapes apply this first.
+    func admitSelection(_ command: String, _ params: SaveObject) throws {
+        // An explicit null selection must not open the default live profile, and
+        // choosing a target never changes what the workspace was read from.
+        if ["source", "target", "snapshotId"].contains(where: { params[$0] is NSNull })
+            || command == "save_editor_target" && (params["source"] != nil || params["snapshotId"] != nil) {
+            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
+        }
+    }
+
+    func moduleReply(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         var input = params
         if input["language"] == nil { input["language"] = "zh-CN" }
@@ -19,18 +36,12 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
         default: break
         }
-        // An explicit null selection must not open the default live profile.
-        if ["source", "target", "snapshotId"].contains(where: { input[$0] is NSNull }) {
-            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
-        }
+        try admitSelection(command, input)
         switch command {
         case "save_editor_inventory", "save_editor_close",
              "save_editor_preview_recovery", "save_editor_confirm_recovery":
             return try dispatch(command, params: input)
         case "save_editor_open", "save_editor_target":
-            if command == "save_editor_target", input["source"] != nil || input["snapshotId"] != nil {
-                throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
-            }
             // Only a default open binds the same live slot. In particular an
             // explicitly chosen backup has no target until the player picks one.
             if command == "save_editor_open", input["source"] == nil, input["target"] == nil {

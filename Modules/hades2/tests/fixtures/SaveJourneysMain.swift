@@ -17,6 +17,8 @@ struct SaveJourneysMain {
             try SaveRecordPlayerJourney.run()
         case "container":
             try SaveContainerPlayerJourney.run()
+        case "core":
+            try SaveCoreEditorJourney.run()
         default:
             fputs("Unknown MGT_SAVE_JOURNEY_KIND: \(kind)\n", stderr)
             exit(2)

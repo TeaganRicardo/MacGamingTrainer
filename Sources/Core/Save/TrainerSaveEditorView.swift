@@ -479,7 +479,7 @@ private struct TrainerSaveEditorFieldRow: View {
             }
             .disabled(!editable)
 
-            if case .some(.string(let content)) = effectiveValue,
+            if !row.typedText, case .some(.string(let content)) = effectiveValue,
                content.count > 80 || content.contains("\n") {
                 Text(content)
                     .font(.caption)
@@ -583,7 +583,7 @@ private struct TrainerSaveEditorFieldRow: View {
                 .frame(maxWidth: 220, alignment: .trailing)
                 .help(warningHelp ?? "")
             TrainerSecondaryActionButton(
-                title: text("host.saveEditor.editJson"),
+                title: text(row.typedText ? "host.saveEditor.editTypedText" : "host.saveEditor.editJson"),
                 enabled: editable,
                 widthRole: .sheet,
                 helpText: warningHelp
@@ -745,7 +745,6 @@ private struct TrainerSaveJSONSheet: View {
     @Environment(\.trainerTheme) private var theme
     @State private var json = ""
     @State private var initial = ""
-    @State private var valid = true
     @State private var staging = false
     @State private var closeAfterStage = false
     @State private var discarding = false
@@ -762,7 +761,7 @@ private struct TrainerSaveJSONSheet: View {
                     .foregroundStyle(.secondary)
             }
         } content: {
-            let editorHelp = text("host.saveEditor.jsonHelp")
+            let editorHelp = text(row.typedText ? "host.saveEditor.typedTextHelp" : "host.saveEditor.jsonHelp")
             VStack(alignment: .leading, spacing: theme.sectionSpacing) {
                 if let warning = row.warning, !warning.isEmpty {
                     Text(warning)
@@ -785,14 +784,8 @@ private struct TrainerSaveJSONSheet: View {
                     if old && !current && !discarding && !model.confirmingClose { commit() }
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
                 }
-                if !valid {
-                    TrainerInlineNotice(color: theme.warning) {
-                        Text(text("host.saveEditor.invalidValue"))
-                            .font(.caption)
-                            .foregroundStyle(theme.warning)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                } else if let failure = model.failures[row.id] {
+                // The Worker's own reason, or Core's if the text is not JSON.
+                if let failure = model.failures[row.id] {
                     TrainerInlineNotice(color: theme.warning) {
                         Text(localization.string(failure))
                             .font(.caption)
@@ -848,7 +841,7 @@ private struct TrainerSaveJSONSheet: View {
             model.editingChanged(row.id, baseline: row.baselineGeneration, active: false)
         }
         .onAppear {
-            let start = (action?.value ?? row.value ?? .null).jsonText
+            let start = row.sheetText(action?.value)
             json = start
             initial = start
         }
@@ -876,9 +869,8 @@ private struct TrainerSaveJSONSheet: View {
         }
         let submittedJSON = json
         staging = true
-        let enqueued = model.commitJSON(row, text: submittedJSON, workspace: workspace) { accepted in
+        let enqueued = model.commitSheet(row, text: submittedJSON, workspace: workspace) { accepted in
             staging = false
-            valid = accepted
             guard accepted else {
                 closeAfterStage = false
                 return
@@ -894,7 +886,6 @@ private struct TrainerSaveJSONSheet: View {
         }
         if !enqueued {
             staging = false
-            valid = false
             closeAfterStage = false
         }
     }

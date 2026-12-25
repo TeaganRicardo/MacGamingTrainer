@@ -10,6 +10,35 @@ Create **one** `WorkerSave(dataDirectory:codec:provider:)` per worker. Pass the 
 - `SaveEditorCodec` supplies eligible sources/destinations, the preferred source, byte round trips, semantic rows, warnings and edits. Use a value document so reviewing a draft cannot mutate its baseline. Preserve unknown data and keep round-trippable values editable. Validate the complete draft before Apply.
 - Core owns physical destination checks, generations, retention, protected backups, restore claims and recovery. A changed destination **content** is captured at Apply; the selected destination **path** must still match. The verified disk receipt carries `runtimeReloaded: false`.
 
+## Save Editor contract
+
+Core renders one bounded, native Save Editor. The shapes it reads are a versioned contract (`TrainerSaveEditorContract`, version 1) between Core and every Worker, because a game pack brings no Swift UI of its own ([#2077](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2077) stage 1).
+
+- Core sends `"contract": 1` with `save_editor_open`. The workspace answers in Core's shapes until it closes. An unsupported number is refused before any file is read. A module frontend that sends no number keeps its own shapes; Hades II answers both, Hades I refuses the contract for now.
+- `save_editor_inventory` lists sources, targets and recovery targets. `save_editor_open` and `save_editor_target` answer with the workspace, its baseline, `domains` (`id`, `title`) and the current review. `save_editor_query` returns pages of rows, `save_editor_detail` one complete row. `save_editor_stage`, `save_editor_unstage`, `save_editor_cancel` and `save_editor_review` answer with the review: each action's name, before and after as text, its value and its linked effects. `save_editor_apply` answers with the verified receipt.
+- The Worker owns parsing, legal edits, validation, linked effects, display text and the reason for a refusal. Core shows that reason as it is.
+- A value only its game understands has the type `typedText`. Core shows and edits the text and returns it unread, so signed zero, non-finite numbers, large integers and binary strings stay exact. A query leaves the text out; detail and review carry it.
+- Core's reads name no baseline. Every reply names the one it read, and every change must name the current one.
+- When the target changes, the Worker prepares the review first. A reply that fails must not leave the Worker on a target the player never saw.
+
+The [Hades II contract test](../../Modules/hades2/tests/hades2_save_core_contract.py) and the [native journey](../../Modules/hades2/tests/fixtures/SaveCoreEditorJourney.swift) drive Core's own model and window through a separate source and target, a typed edit, review, apply, a refused value, a moved target, a lost Worker, an unconfirmed apply and slot recovery.
+
+### What Core's editor still lacks for Hades II
+
+The shipped Hades II editor stays until these have a generic mechanism in Core (#2077 stage 5):
+
+| Hades II has | Mechanism to add |
+| --- | --- |
+| Save header, extra payloads and tree browsing | Open a row as a container by its row ID |
+| Adding and removing table members | One generic member operation |
+| Dialogue evidence and spoken lines | Read-only detail blocks supplied by the Worker |
+| Discovery filters | Filters declared by the Worker |
+| "Evidence unavailable" notice | A notice for the whole page |
+| Copying drafts that a lost Worker or an apply retired | A list of retired drafts |
+| Drafts that survive an apply | Send `draftEntryIds` with `save_editor_apply` |
+| Descriptions of choices | Optional help text on a choice |
+| Editing short raw values in the list | Typed text in the row for short values |
+
 ## Restarting a worker and checking recovery
 
 Use disposable trees. Run `swift test --filter SaveProbeTests` for multi-file hot writes, staged claims, rollback and process loss. `python3 tests/test_reference_swift_worker.py` also exercises reopening and restoring a checkpoint across separate Swift worker lifetimes.

@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from hades2_save_advanced_contract import exercise as advanced
+from hades2_save_core_contract import exercise as core_contract
 from hades2_save_edit_transactions import exercise as transactions
 from hades2_save_fixture_build import compile_journey_worker
 from hades2_save_history_scaling import exercise as history_scaling
@@ -18,7 +19,7 @@ from hades2_save_workspace import exercise as workspace
 
 
 CASES = (
-    ("advanced_contract", advanced), ("edit_transactions", transactions),
+    ("advanced_contract", advanced), ("core_contract", core_contract), ("edit_transactions", transactions),
     ("history_scaling", history_scaling), ("investigation", investigation),
     ("staged_actions", staged), ("workspace", workspace),
 )

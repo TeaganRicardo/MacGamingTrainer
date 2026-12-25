@@ -25,12 +25,61 @@ enum SaveEditorRefusal {
     }
 }
 
+/// One admitted search and page. A module that projects its own contract rows
+/// uses the same bounds and the same owner-complete pages as a flat codec.
+struct SaveEditorQuery {
+    let domain: String?
+    let text: String
+    private let domains: [SaveObject]
+    private let offset, limit: Int
+
+    init(_ params: SaveObject, domains: [SaveObject]) throws {
+        let domain = params["domain"] as? String
+        let allowed = ["workspaceId", "baselineGeneration", "domain", "language", "query", "offset", "limit"]
+        guard Set(params.keys).isSubset(of: allowed),
+              params["domain"] == nil || params["domain"] is NSNull || domains.contains(where: { $0["id"] as? String == domain }),
+              let text = (params["query"] ?? "") as? String, text.unicodeScalars.count <= 256,
+              let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
+              let limit = BackendFiles.integer(params["limit"] ?? 40), (1...200).contains(limit) else {
+            throw SaveFailure.editor("Invalid search or page.")
+        }
+        self.domain = domain
+        self.text = text
+        self.domains = domains
+        self.offset = offset
+        self.limit = limit
+    }
+
+    /// Rows of one owner always share a page, so a page can hold more than `limit` rows.
+    func page(_ rows: [SaveObject], project: (SaveObject) -> SaveObject = { $0 }) -> SaveObject {
+        var owners = [String](), groups = [String: [SaveObject]]()
+        for row in rows {
+            let owner = row["ownerId"] as? String ?? ""
+            if groups[owner] == nil { owners.append(owner) }
+            groups[owner, default: []].append(row)
+        }
+        var start = offset, count = 0, selected = [SaveObject]()
+        for owner in owners {
+            let group = groups[owner]!
+            if count + group.count > offset, selected.count < limit {
+                if selected.isEmpty { start = count }
+                selected += group
+            }
+            count += group.count
+        }
+        return ["domain": domain as Any? ?? NSNull(), "domains": domains, "rows": selected.map(project), "total": count,
+                "offset": start, "limit": selected.count, "nextOffset": start + selected.count]
+    }
+}
+
 /// The module owns eligibility, the byte codec, row meanings and their warnings.
 /// Core owns document lifetimes, target selection, draft review and durable writes.
 protocol SaveEditorCodec {
     associatedtype Document
     var batchPlanner: SaveBatchPlanner<Document>? { get }
     var defaultTarget: Bool { get }
+    /// False while a module's replies are still shaped for its own frontend.
+    var answersContract: Bool { get }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self
     func acceptsTarget(_ key: SaveKey) -> Bool
@@ -56,6 +105,7 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
+    var answersContract: Bool { true }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure { refusal.failure }
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
@@ -161,6 +211,7 @@ struct SaveBatchPlanner<Document> {
 
 private final class SaveDocument<Codec: SaveEditorCodec> {
     let codec: Codec
+    let contract: Int?
     let id = saveNonce()
     var generation = saveNonce()
     let source: [String: String]
@@ -172,8 +223,9 @@ private final class SaveDocument<Codec: SaveEditorCodec> {
     var edits = [SaveEdit]()
     var protected: Bool { !edits.isEmpty || !recovery.isEmpty }
 
-    init(codec: Codec, source: SaveKey, snapshotID: String?, raw: Data) throws {
+    init(codec: Codec, contract: Int?, source: SaveKey, snapshotID: String?, raw: Data) throws {
         self.codec = codec
+        self.contract = contract
         var metadata = source.identity
         metadata["kind"] = snapshotID == nil ? "currentFile" : "managedBackup"
         metadata["snapshotId"] = snapshotID
@@ -205,6 +257,25 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     func close() {
         documents.removeAll()
         pendingRecovery = nil
+    }
+
+    /// A request without a number comes from the module's own frontend. Any
+    /// other number is refused before a file is read, never answered in shapes
+    /// the caller did not ask for.
+    private func contract(requested: Any?) throws -> Int? {
+        guard let requested else { return nil }
+        guard codec.answersContract, BackendFiles.integer(requested) == TrainerSaveEditorContract.version else {
+            throw SaveFailure("save_editor_contract_unsupported", "host.saveEditor.unsupportedContract",
+                              "This Worker does not answer the requested Save Editor contract.")
+        }
+        return TrainerSaveEditorContract.version
+    }
+
+    /// The current baseline of an open workspace that asked for Core's shapes.
+    func contractBaseline(_ params: SaveObject) -> String? {
+        guard let id = params["workspaceId"] as? String,
+              let doc = documents.first(where: { $0.id == id }), doc.contract != nil else { return nil }
+        return doc.generation
     }
 
     private func targetFile(_ key: SaveKey, codec: Codec) throws -> SaveFile {
@@ -292,6 +363,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     }
 
     private func open(_ params: SaveObject, snapshotID: String?, language: String) throws -> SaveObject {
+        let contract = try contract(requested: params["contract"])
         let evict = documents.firstIndex { !$0.protected }
         guard documents.count < 8 || evict != nil else {
             throw SaveFailure("workspace_limit", "host.save.error.workspaceLimit", "All eight workspaces are pinned.")
@@ -306,7 +378,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         // Bind only after validating membership. One editor still owns every
         // workspace even if different members use different native formats.
         let selected = try codec.selected(for: key, snapshotID: snapshotID)
-        let doc = try Document(codec: selected, source: key, snapshotID: snapshotID, raw: raw)
+        let doc = try Document(codec: selected, contract: contract, source: key, snapshotID: snapshotID, raw: raw)
         // The generic picker may carry a previous format's target on source
         // change. Explicit retargeting always goes through target(_:codec:).
         let carried = try params["target"].flatMap { $0 is NSNull ? nil : try SaveKey(selection: $0) }
@@ -340,39 +412,17 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     }
 
     private func query(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
-        let domains = try doc.codec.domains(doc.original, language: language)
-        let domain = params["domain"] as? String
-        let allowed = ["workspaceId", "baselineGeneration", "domain", "language", "query", "offset", "limit"]
-        guard Set(params.keys).isSubset(of: allowed),
-              params["domain"] == nil || params["domain"] is NSNull || domains.contains(where: { $0["id"] as? String == domain }),
-              let query = (params["query"] ?? "") as? String, query.unicodeScalars.count <= 256,
-              let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
-              let limit = BackendFiles.integer(params["limit"] ?? 40), (1...200).contains(limit) else {
-            throw SaveFailure.editor("Invalid search or page.")
-        }
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
-        var owners = [String](), groups = [String: [SaveObject]]()
-        for row in try rows(doc, language) {
-            if let domain, row["domain"] as? String != domain { continue }
+        let query = try SaveEditorQuery(params, domains: doc.codec.domains(doc.original, language: language))
+        let words = query.text.lowercased().split(whereSeparator: \.isWhitespace)
+        var page = query.page(try rows(doc, language).filter { row in
+            if let domain = query.domain, row["domain"] as? String != domain { return false }
             let text = ["id", "name", "englishName", "group", "owner", "displayValue"]
                 .compactMap { row[$0] as? String }.joined(separator: " ").lowercased()
-            guard words.allSatisfy({ text.contains($0) }) else { continue }
-            let owner = row["ownerId"] as? String ?? ""
-            if groups[owner] == nil { owners.append(owner) }
-            groups[owner, default: []].append(row)
-        }
-        var start = offset, count = 0, selected = [SaveObject]()
-        for owner in owners {
-            let group = groups[owner]!
-            if count + group.count > offset, selected.count < limit {
-                if selected.isEmpty { start = count }
-                selected += group
-            }
-            count += group.count
-        }
-        return ["workspaceId": doc.id, "baselineGeneration": doc.generation,
-                "domain": domain as Any? ?? NSNull(), "domains": domains, "rows": selected, "total": count,
-                "offset": start, "limit": selected.count, "nextOffset": start + selected.count]
+            return words.allSatisfy { text.contains($0) }
+        })
+        page["workspaceId"] = doc.id
+        page["baselineGeneration"] = doc.generation
+        return page
     }
 
     private func candidate(_ doc: Document) throws -> (Codec.Document, Data) {

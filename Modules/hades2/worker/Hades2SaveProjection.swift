@@ -19,7 +19,7 @@ extension Hades2SaveCodec {
                                            "ambiguous", "unsupported", "unknown"]
 
     func project(_ document: Hades2SaveDocument, params: SaveObject,
-                 pendingCount: Int, language: String) throws -> SaveObject {
+                 pendingCount: Int, language: String, unpaged: Bool = false) throws -> SaveObject {
         guard let domain = params["domain"] as? String,
               Self.projectedDomains.contains(domain),
               let scope = (params["scope"] ?? "all") as? String,
@@ -30,7 +30,7 @@ extension Hades2SaveCodec {
                     || (domain == "investigate" && ["recorded", "notRecorded", "ambiguous", "unknown"].contains(filter)),
               let search = (params["search"] ?? "") as? String, search.unicodeScalars.count <= 256,
               let offset = BackendFiles.integer(params["offset"] ?? 0), offset >= 0,
-              let limit = BackendFiles.integer(params["limit"] ?? 100), (1...200).contains(limit) else {
+              let limit = unpaged ? .max : BackendFiles.integer(params["limit"] ?? 100), (1...200).contains(limit) || unpaged else {
             throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
         }
         var page: SaveObject = ["domain": domain, "offset": offset, "limit": limit]

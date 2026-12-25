@@ -1,3 +1,13 @@
+/// The Save Editor shapes Core renders, one number for the Host and every
+/// Worker. docs/development/swift-save-worker.md describes them. Raise it only
+/// when one side built for the old shapes would misread the new ones.
+enum TrainerSaveEditorContract {
+    static let version = 1
+    /// The value type of text only its Worker can read. Core shows and edits
+    /// that text and returns it unparsed.
+    static let typedText = "typedText"
+}
+
 /// The Save manager and worker service switch over the same set of operations.
 /// The payload is encoded as the existing flat `params` object, not Swift's
 /// synthesized associated-value enum representation.

@@ -43,6 +43,8 @@ struct HadesSaveResources: SaveEditorCodec {
     private static let owner: [HadesCatalogKey] = ["GameState", "Resources"]
 
     typealias Document = HadesSaveDocument
+    // `hostReply` still renames Core's fields for the Hades frontend.
+    let answersContract = false
     private static let maximum = 9_007_199_254_740_991
 
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure {
