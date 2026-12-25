@@ -7,6 +7,7 @@
   "Modules/hades2/tests/test_hades2_worker_reads.py": 90,
   "Modules/hades2/tests/test_hades2_save_journeys_macos.py": 72,
   "Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py": 76,
+  "tests/test_development_worker_macos.py": 63,
   "tests/test_mailbox_rendezvous_macos.py": 28,
   "Modules/hades2/tests/test_hades2_worker_save_selection.py": 25,
   "tests/test_core_host_lifecycle_macos.py": 25,
