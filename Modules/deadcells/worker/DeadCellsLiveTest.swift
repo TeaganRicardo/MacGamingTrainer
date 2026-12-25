@@ -3,10 +3,11 @@ import Darwin
 import Foundation
 
 /// A hand-run test of the Direct route against the installed game, for the
-/// owner's first real attach (evidence/direct-live-test.md). The product never
-/// runs it: its worker has no live route. Each step writes one JSON object to
-/// standard output. Nothing is retried: an unknown outcome stays recorded in
-/// the worker's own journal and fences the game process until it restarts.
+/// owner's first real attach (evidence/direct-live-test.md). The product Worker
+/// uses its normal live route; this diagnostic runs only with the explicit
+/// test argument. Each step writes one JSON object to standard output. Nothing
+/// is retried: an unknown outcome stays recorded in the worker's own journal
+/// and fences the game process until it restarts.
 enum DeadCellsLiveTest {
     static let prefix = "--direct-live-test="
     static let mainQueue = "com.apple.main-thread"

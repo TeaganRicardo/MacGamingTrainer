@@ -1,5 +1,13 @@
 # Hades I boon editing and native save corruption
 
+This document preserves the 2026-11-14 LLDB-era incident, its correction,
+and the verification recorded for that candidate. The shipped Swift Worker
+uses Direct, not the retired LLDB expression engine or its sidecar recovery
+policy. See [current Direct runtime evidence](direct-runtime.md) and
+[Hades I module tracking](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2078).
+The historical tests below do not establish current real-game save/load
+acceptance.
+
 ## Incident and causal evidence
 
 The 2026-11-14 report concerns Athena's Sure Footing / 沉稳步伐
@@ -82,8 +90,10 @@ effect missing during reacquisition.
 The resident compatibility revision changes through its Lua declaration. An
 already-running older resident must be replaced by restarting the game.
 
-LLDB expression-engine failure is tracked separately from ordinary protected
-Lua errors. A volatile scratch-memory phase marks entry before the Lua calls
+### Historical LLDB recovery policy (retired)
+
+At the time, LLDB expression-engine failure was tracked separately from
+ordinary protected Lua errors. A volatile scratch-memory phase marks entry before the Lua calls
 and completion after protected return and stack cleanup. A failed expression
 whose phase proves it never entered Lua or finished cleanup keeps the ordinary
 unknown-result interlock without Force Quit. An unreadable or in-progress phase
@@ -108,7 +118,7 @@ Other sidecars keep their existing parent-owned termination policy. This
 prevents upper-layer client shutdown from discarding the unsafe attachment.
 This does not repair an interrupted VM or restore an already damaged disk save.
 
-## Verification boundaries
+## Verification boundaries for the historical candidate
 
 `Modules/hades/tests/test_hades_boon_edit_lifecycle.py` executes the real worker-generated Lua
 under Lua 5.2 with native-shaped removal, acquisition, menu yielding and scheduler
@@ -154,4 +164,8 @@ exit/load to check subsequent persistence.
 Cover ordinary Olympian, Hermes, legal Hammer, duo/legendary and independent
 Chaos categories separately. Exact intermediate-save scheduling and forced
 debugger interruption require a dedicated disposable fixture; ordinary manual
-timing cannot certify those windows. All native rows currently remain pending.
+timing cannot certify those windows. All native rows remained pending for the
+historical candidate. The forced LLDB expression-interruption row is specific
+to the retired transport, not a current Direct acceptance requirement. The
+current tracker retains the real-game native save, exit and reload persistence
+checks; it does not claim that these historical rows ran.
