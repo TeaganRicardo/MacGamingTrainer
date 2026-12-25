@@ -178,7 +178,7 @@ struct Router {
         if active.count > 1, active.reduce(0, { $0 + seconds[$1]! }) > 600 {
             var totals = [0, 0]
             groups = [[], []]
-            for scope in active.sorted(by: { (-seconds[$0]!, $0) < (-seconds[$1]!, $1) }) {
+            for scope in active.sorted(by: { seconds[$0]! == seconds[$1]! ? $0 < $1 : seconds[$0]! > seconds[$1]! }) {
                 let lighter = totals[0] <= totals[1] ? 0 : 1
                 groups[lighter].append(scope)
                 totals[lighter] += seconds[scope]!
