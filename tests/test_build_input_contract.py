@@ -10,6 +10,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from build_support_fixture import compile_build_tool
 import mounted_core_save_build as mounted_save
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
@@ -634,8 +635,7 @@ def test_native_direct_inputs_and_worker_routes():
     """
     with TemporaryDirectory(prefix="mgt-native-direct-") as temporary:
         work = Path(temporary).resolve()
-        native = work / "native-direct"
-        subprocess.run(["bash", ROOT / "Tools/BuildSupport/compile.sh", native], check=True, timeout=180)
+        native = compile_build_tool(work / "native-direct", timeout=180)
         # Catch interpreter routing through PATH on Linux. The opt-in macOS
         # acceptance script additionally denies absolute interpreter execution.
         deny = work / "deny-python"

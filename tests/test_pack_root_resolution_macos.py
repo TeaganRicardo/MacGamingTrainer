@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 
+from build_support_fixture import compile_build_tool
 from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
@@ -245,14 +246,7 @@ class PackRootResolutionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="mgt-f7-standalone-") as td:
             tmp = Path(td)
-            build_tool = tmp / "mgt-build-tool"
-            subprocess.run(
-                ["bash", str(ROOT / "Tools/BuildSupport/compile.sh"), str(build_tool)],
-                cwd=ROOT,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
+            build_tool = compile_build_tool(tmp / "mgt-build-tool")
 
             pack_dir = tmp / "packs/reference_fixture.pack"
             built = subprocess.run(

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "Tools"))
 
 import build_swift_worker
 import swift_test_toolchain
+from build_support_fixture import compile_build_tool
 from fixture_worker_build import WORKER_SCRATCH_ENV, build_fixture_worker
 
 
@@ -46,12 +47,19 @@ class BuildSupportBootstrapTests(unittest.TestCase):
             def tool_path():
                 return Path(subprocess.check_output([*invocation, "--tool-path"], text=True).strip())
 
+            def disposable_tool(name):
+                with mock.patch("build_support_fixture.ROOT", root):
+                    return compile_build_tool(root / name)
+
             first = tool_path()
             first_stat = first.stat()
             self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "first")
             self.assertEqual(tool_path(), first)
             self.assertEqual(first.stat().st_ino, first_stat.st_ino)
             self.assertEqual(first.stat().st_mtime_ns, first_stat.st_mtime_ns)
+            first_copy = disposable_tool("first-copy")
+            self.assertNotEqual(first_copy.stat().st_ino, first_stat.st_ino)
+            self.assertEqual(first_copy.read_bytes(), first.read_bytes())
 
             shared_stat = shared.stat()
             shared.write_text('let value = "other"\n')
@@ -59,6 +67,11 @@ class BuildSupportBootstrapTests(unittest.TestCase):
             other = tool_path()
             self.assertNotEqual(other, first)
             self.assertEqual(subprocess.check_output(invocation, text=True).strip(), "other")
+            other_copy = disposable_tool("other-copy")
+            self.assertNotEqual(other_copy.stat().st_ino, other.stat().st_ino)
+            self.assertEqual(other_copy.read_bytes(), other.read_bytes())
+            self.assertEqual(subprocess.check_output([first_copy], text=True).strip(), "first")
+            self.assertEqual(subprocess.check_output([other_copy], text=True).strip(), "other")
 
             shared.write_text("#error(\"bootstrap compile failed\")\n")
             failed = subprocess.run(invocation, text=True, capture_output=True)
