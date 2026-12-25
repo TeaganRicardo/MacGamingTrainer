@@ -287,6 +287,9 @@
 "host.saveEditor.unset" = "Unset";
 "host.saveEditor.editJson" = "Edit JSON";
 "host.saveEditor.jsonHelp" = "Enter a valid JSON value that matches the field schema.";
+"host.saveEditor.editTypedText" = "Edit Value";
+"host.saveEditor.typedTextHelp" = "Edit the value in this game's own typed format. It is checked before it joins the staged changes.";
+"host.saveEditor.unsupportedContract" = "This game's Save Editor and the app use different formats. Update the app or the game module. No save was opened.";
 "host.saveEditor.applied" = "Save changes applied and verified";
 "host.saveEditor.recoverableBackup" = "Recoverable backup";
 "host.saveEditor.loadInGame" = "Load the save in game to see the updated values.";

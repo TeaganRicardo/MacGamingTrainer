@@ -6,4 +6,5 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "native.hades2_advanced_save_frontend": 60.0,
     "native.hades2_save_record_frontend": 60.0,
     "native.hades2_save_container_frontend": 60.0,
+    "native.hades2_core_save_editor": 60.0,
 }
