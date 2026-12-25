@@ -59,8 +59,11 @@ final class ReferenceTests: XCTestCase {
             let encoded = "{\"schemaVersion\":\(version),\"entries\":{\"key\":\"value\"}}"
             XCTAssertThrowsError(try BackendFiles.localizedEntries(Data(encoded.utf8)), encoded)
         }
-        let duplicate = Data(#"{"schemaVersion":1,"schemaVersion":1,"entries":{"key":"value"}}"#.utf8)
-        XCTAssertThrowsError(try BackendFiles.localizedEntries(duplicate))
+        for duplicate in [#"{"schemaVersion":1,"schemaVersion":1,"entries":{"key":"value"}}"#,
+                          #"{"entries":{"key":"a","k\u0065y":"b"}}"#,
+                          #"{"schemaVersion":1,"entries":{},"entr\u0069es":{}}"#] {
+            XCTAssertThrowsError(try BackendFiles.localizedEntries(Data(duplicate.utf8)), duplicate)
+        }
     }
 
     func testHistoricalHostProtocolFixture() throws {

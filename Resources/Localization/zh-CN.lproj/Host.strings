@@ -317,6 +317,7 @@
 "host.section.values" = "数值调整";
 "host.workbench.busy" = "请等待当前操作完成。";
 "host.workbench.notReported" = "游戏模块尚未报告此项。";
+"host.workbench.precision" = "当前数值无法在不损失精度的情况下编辑。";
 "host.workbench.unreadable" = "本应用无法读取游戏模块报告的状态。请更新模块或应用。";
 "host.disclosure.expand" = "展开";
 "host.disclosure.collapse" = "收起";

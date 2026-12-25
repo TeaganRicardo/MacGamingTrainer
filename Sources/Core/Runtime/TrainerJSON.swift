@@ -337,6 +337,31 @@ package enum TrainerJSON {
         return (try JSONDecoder().decode(NumberIndex.self, from: indexed), ranges)
     }
 
+    /// Shared localization document reader for the Host, Worker and pack tools.
+    /// A missing header denotes the original v1 table; an explicit header is
+    /// exactly the integer token 1. Duplicate members cannot name two labels.
+    package static func moduleStringEntries(_ data: Data) throws -> [String: String] {
+        guard !data.contains(0), String(data: data, encoding: .utf8) != nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let (index, ranges) = try indexEncodedNumbers(data, uniqueKeys: true)
+        guard case .object(let fields) = index.nodes[0] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if let version = fields["schemaVersion"] {
+            guard case .number(let ordinal) = index.nodes[version],
+                  data.dropFirst(ranges[ordinal].lowerBound).prefix(ranges[ordinal].count) == Data([49]) else {
+                throw ModuleStringTableError.unsupportedVersion
+            }
+        }
+        struct Table: Decodable { let entries: [String: String] }
+        return try JSONDecoder().decode(Table.self, from: data).entries
+    }
+
+    package enum ModuleStringTableError: Error {
+        case unsupportedVersion
+    }
+
     package enum RequestNumber {
         case integer(Int64), unsigned(UInt64), real(Double)
         /// The digits of an integer beyond 64 bits. They still fit a finite Double.

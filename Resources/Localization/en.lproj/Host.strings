@@ -317,6 +317,7 @@
 "host.section.values" = "Values";
 "host.workbench.busy" = "Wait for the current action to finish.";
 "host.workbench.notReported" = "The game module has not reported this control.";
+"host.workbench.precision" = "The value cannot be edited without losing precision.";
 "host.workbench.unreadable" = "This App cannot read the state that the game module reported. Update the module or the App.";
 "host.disclosure.expand" = "Expand";
 "host.disclosure.collapse" = "Collapse";

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -248,7 +249,40 @@ class PackRootResolutionTests(unittest.TestCase):
                 subprocess.run([str(build_tool), "build-pack", "--module-dir", str(module), "--output", str(output)],
                                cwd=ROOT, check=True, capture_output=True, text=True)
 
-            source = ROOT / "ContractFixtures/reference_pack"
+            # One deliberately defective reply comes from the real fixture
+            # Worker, not a fabricated callback into the model.
+            source = tmp / "reference_pack"
+            shutil.copytree(ROOT / "ContractFixtures/reference_pack", source)
+            worker = source / "worker/ReferencePackWorker.swift"
+            original_worker = worker.read_text(encoding="utf-8")
+            assignment = '            gold = try amount(request.params["value"])'
+            self.assertEqual(original_worker.count(assignment), 1)
+            instrumented = original_worker.replace(
+                assignment, assignment + '\n            if gold == 9998 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }'
+            )
+            # The ordinary pack remains minimal. This copy exercises the
+            # declaration's supported editable-real path via a real receipt.
+            instrumented = instrumented.replace("private var gifts: Int64 = 0", "private var gifts: Double = 0")
+            instrumented = instrumented.replace('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts))')
+            instrumented = instrumented.replace("        case .disableAll: enabled = false", """        case .setGifts:
+            switch request.params["value"] {
+            case .integer(let value): gifts = Double(value)
+            case .real(let value): gifts = value
+            default: throw WorkerFailure.invalid("value must be numeric")
+            }
+        case .disableAll: enabled = false""")
+            worker.write_text(instrumented, encoding="utf-8")
+            declared_workbench = source / "workbench.json"
+            plan = json.loads(declared_workbench.read_bytes())
+            gifts = plan["sections"][0]["groups"][0]["metrics"][1]
+            self.assertEqual(gifts["id"], "gifts")
+            gifts["edit"] = {"count": {"minimum": 0, "maximum": 9999, "whole": False},
+                             "action": {"command": "set_gifts", "valueParam": "value"}}
+            declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
+            commands = source / "commands.json"
+            rows = json.loads(commands.read_bytes())
+            rows.append({**next(row for row in rows if row["name"] == "set_gold"), "name": "set_gifts"})
+            commands.write_text(json.dumps(rows), encoding="utf-8")
             build(source, pack)
             other = tmp / "other_pack"
             shutil.copytree(source, other)
@@ -260,6 +294,23 @@ class PackRootResolutionTests(unittest.TestCase):
             shutil.copytree(pack, modules / "damaged")
             with (modules / "damaged/workbench.json").open("a") as declaration:
                 declaration.write("\n")
+            for folder, name, original, replacement in [
+                ("invalid-workbench-version", "workbench.json", '"workbenchVersion": 1', '"workbenchVersion": 1e0'),
+                ("invalid-locale-version", "reference_pack.en.json", '"schemaVersion": 1', '"schemaVersion": null'),
+                ("duplicate-locale-key", "reference_pack.en.json", '"referencePack.gold": "Gold"',
+                 r'"referencePack.gold": "Gold", "referencePack.\u0067old": "Wrong"'),
+            ]:
+                damaged = modules / folder
+                shutil.copytree(pack, damaged)
+                path = damaged / name
+                payload = path.read_text(encoding="utf-8").replace(original, replacement, 1).encode("utf-8")
+                self.assertNotEqual(payload, path.read_bytes())
+                path.write_bytes(payload)
+                manifest = damaged / "pack.json"
+                plan = json.loads(manifest.read_bytes())
+                record = next(file for file in plan["files"] if file["path"] == name)
+                record.update(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+                manifest.write_text(json.dumps(plan), encoding="utf-8")
             harness = tmp / "DeclaredPackJourney"
             build_offline_fixture(
                 "declared_pack_core_only",

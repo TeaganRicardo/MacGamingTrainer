@@ -11,6 +11,26 @@ package enum TrainerJSONNumericInput {
         return String(value)
     }
 
+    /// Count fields deliberately accept plain decimals, not exponent input.
+    /// Expand the canonical round-trip spelling without changing any digits.
+    package static func plainNumberText(_ value: Double) -> String {
+        let text = numberText(value)
+        let parts = text.split(separator: "e")
+        guard parts.count == 2, let exponent = Int(parts[1]) else { return text }
+        let sign = parts[0].hasPrefix("-") ? "-" : ""
+        let mantissa = parts[0].dropFirst(sign.count)
+        let wholeDigits = mantissa.prefix { $0 != "." }.count
+        let digits = mantissa.filter { $0 != "." }
+        let point = wholeDigits + exponent
+        if point <= 0 {
+            return sign + "0." + String(repeating: "0", count: -point) + digits
+        }
+        if point >= digits.count {
+            return sign + digits + String(repeating: "0", count: point - digits.count)
+        }
+        return sign + String(digits.prefix(point)) + "." + String(digits.dropFirst(point))
+    }
+
     /// Writes the finite JSON values produced by typed Save owners without
     /// decimal reparsing or rounding the numbers in editable prefills.
     package static func jsonText(from object: Any) -> String {
