@@ -65,12 +65,18 @@ typedef struct {
 } hl_obj_proto;
 
 typedef struct {
+    const hl_uchar *name;
+    hl_type *t;
+    int hashed_name;
+} hl_obj_field;
+
+typedef struct {
     int nfields;
     int nproto;
     int nbindings;
     const hl_uchar *name;
     hl_type *super;
-    void *fields;
+    hl_obj_field *fields;
     hl_obj_proto *proto;
     int *bindings;
     void **global_value;
@@ -274,6 +280,7 @@ _Static_assert(sizeof(hl_type) == 0x20, "HashLink hl_type layout");
 _Static_assert(offsetof(hl_type, obj) == 0x08, "HashLink hl_type.obj offset");
 _Static_assert(sizeof(hl_field_lookup) == 0x10, "HashLink hl_field_lookup layout");
 _Static_assert(sizeof(hl_obj_proto) == 0x18, "HashLink hl_obj_proto layout");
+_Static_assert(sizeof(hl_obj_field) == 0x18, "HashLink hl_obj_field layout");
 _Static_assert(offsetof(hl_obj_proto, findex) == 0x08, "HashLink hl_obj_proto.findex offset");
 _Static_assert(sizeof(hl_type_obj) == 0x50, "HashLink hl_type_obj layout");
 _Static_assert(offsetof(hl_type_obj, name) == 0x10, "HashLink hl_type_obj.name offset");

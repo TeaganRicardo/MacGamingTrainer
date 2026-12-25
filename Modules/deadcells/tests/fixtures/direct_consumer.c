@@ -22,6 +22,7 @@ static int fixture_main_thread = 1;
 static int fixtureMainThread(void) { return fixture_main_thread; }
 #define pthread_main_np fixtureMainThread
 #define MGT_MAILBOX_RUNTIME_TEST 1
+#define MGT_MAILBOX_TEST_WAKE_SOCKET 1
 /* Stand-in identities for the fixture's SDL images. */
 #define DC_SDL_HDLL_UUID_BYTES 0x5d, 0x11, 0xfa, 0xce, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x01
 #define DC_LIBSDL2_UUID_BYTES 0x5d, 0x12, 0xfa, 0xce, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 0x02
@@ -1018,3 +1019,42 @@ EXPORTED int fixtureReceiptIsDefinite(uint32_t outcome, int32_t status,
                                       const unsigned char *bytes, size_t length) {
     return mgtMailboxReceiptIsDefinite(outcome, status, bytes, length);
 }
+
+/* Readiness probes use the production HashLink field resolver and cooldown.
+ * Only pr.$Game / ME / hero objects and the monotonic timestamps are synthetic. */
+EXPORTED void fixtureRunReadyState(int state) {
+    static const hl_uchar class_name[] = { 'p', 'r', '.', '$', 'G', 'a', 'm', 'e', 0 };
+    static const hl_uchar me_name[] = { 'M', 'E', 0 };
+    static const hl_uchar hero_name[] = { 'h', 'e', 'r', 'o', 0 };
+    static hl_type class_type, game_type;
+    static hl_type_obj class_obj, game_obj;
+    static hl_runtime_obj class_rt, game_rt;
+    static hl_obj_field me_field, hero_field;
+    static int field_offset[] = { sizeof(void *) };
+    static struct { hl_type *type; void *value; } class_value, game_value;
+    class_type = (hl_type){ .kind = HL_HOBJ, .obj = &class_obj };
+    game_type = (hl_type){ .kind = HL_HOBJ, .obj = &game_obj };
+    me_field = (hl_obj_field){ .name = me_name, .t = &game_type };
+    hero_field = (hl_obj_field){ .name = hero_name, .t = &game_type };
+    class_rt = (hl_runtime_obj){ .nfields = 1, .fields_indexes = field_offset };
+    game_rt = (hl_runtime_obj){ .nfields = 1, .fields_indexes = field_offset };
+    class_obj = (hl_type_obj){ .name = class_name, .nfields = 1, .fields = &me_field, .rt = &class_rt };
+    game_obj = (hl_type_obj){ .nfields = 1, .fields = &hero_field, .rt = &game_rt };
+    class_value.type = &class_type;
+    class_value.value = state >= 2 ? &game_value : NULL;
+    game_value.type = &game_type;
+    game_value.value = state >= 3 ? &game_value : NULL;
+    void *value = state >= 1 ? &class_value : NULL;
+    c1_globals[0] = &class_type;
+    memcpy(c1_globals_data, &value, sizeof(value));
+    // The fixture adds metadata after bootstrap; the installed game already has it.
+    run_ready_probe.game_cls_resolved = 0;
+    run_ready_probe.game_cls_global = -1;
+    run_ready_probe.me_offset = run_ready_probe.hero_offset = -1;
+}
+
+EXPORTED void fixtureRunReadyClockReset(void) { run_ready_probe.last_probe_ns = 0; }
+EXPORTED void fixtureRunReadyPoll(uint64_t now) { dcPollRunReady(now); }
+EXPORTED int fixtureRunReadyArmed(void) { return run_ready_probe.waiting_for_run; }
+
+EXPORTED void fixtureSetWakeSocket(int fd) { active_wake_fd = fd; }

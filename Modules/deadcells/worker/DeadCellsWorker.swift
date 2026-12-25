@@ -11,7 +11,7 @@ final class DeadCellsWorker: WorkerAdapter {
     private let archive: () -> URL
     private var preferences = DeadCellsPreferences()
     private var hasPolledLiveState = false
-    private let live: (any DeadCellsLiveRoute)?
+    let live: (any DeadCellsLiveRoute)?
     private let controller: DeadCellsLiveController?
 
     convenience init(dataDirectory: URL) throws {
@@ -269,6 +269,10 @@ final class DeadCellsWorker: WorkerAdapter {
 
     func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
         diagnosticReport.configure(identity: identity)
+    }
+
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        live?.makeLifecycleObserver(emit: emit)
     }
 
     func close() {

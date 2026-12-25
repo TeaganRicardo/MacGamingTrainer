@@ -792,6 +792,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
         WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
         WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
+        WORKER / "DeadCellsWorkerLifecycle.swift",
         WORKSHOP / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
@@ -799,6 +800,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     build_offline_fixture("deadcells_scripted_commands", modules=[], flags=(),
                           harness_sources=[main, *sources], output=binary)
 
+    lifecycle = subprocess.run([binary, "--runtime-ready-lifecycle"], check=True, capture_output=True,
+                               text=True, timeout=20)
+    assert "deadcells_ready_lifecycle_scoping_ok" in lifecycle.stdout, lifecycle
     check_read_only_observations(binary, work)
     check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)

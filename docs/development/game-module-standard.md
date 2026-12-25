@@ -201,7 +201,6 @@ Rules are tagged by how they are enforced:
 8. **Idle Refresh & State Ownership (`#1186`, `#1187`, `#1189`)** `[Hard review rule]`
    - A connected, idle module sends no periodic status requests. User-requested refreshes and relevant game lifecycle changes update visible state without redundant requests or older observations replacing newer ones.
    - Check availability against the state each control actually needs. Save-owned resources remain usable where available without a live combat actor. Active-run and scene controls follow the current owner and discard stale observations on transitions.
-   - **Documented exception — DAVE THE DIVER scene observation:** DAVE THE DIVER runs a read-only `observe_scene` cadence (1.5 s while idle, temporarily 400 ms for 5 s after a transition; see [workbench-numeric-readback.md](workbench-numeric-readback.md)) because the module currently lacks an asynchronous scene-change hook or event push from the game. Keep this exception bounded and read-only, and replace it with an in-game hook/event push in a future change.
 
 9. **Disconnect Turns Cheats Off; Settings Come Back at the Next Connect (owner decision, `#2119`)** `[Hard review rule]`
    - **Disconnect button (the game keeps running):** before closing the session, turn off every active cheat in the game: toggles, locks, multipliers and game speed. Keep the player's desired settings. The same rule applies to every module.

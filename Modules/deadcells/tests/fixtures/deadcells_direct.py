@@ -9,12 +9,13 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import select
 import shutil
 import struct
 import subprocess
 import sys
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 import zlib
 
 MODULE = Path(__file__).resolve().parents[2]
@@ -22,7 +23,7 @@ ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(FIXTURES)]
 from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
-from direct_peer_session import OwnedDirectSession, send_direct_request, read_direct_reply  # noqa: E402
+from direct_peer_session import OwnedDirectSession, send_direct_request, read_direct_reply, read_direct_frame  # noqa: E402
 from offline_contract import translations_mo  # noqa: E402
 
 RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
@@ -274,6 +275,36 @@ def journey(session, worker, report):
     lost receipt."""
     line = session.line
     with session.start(worker) as first:
+        # Activate the real Worker lifecycle sideband on the existing Direct
+        # journey; observe command completion and byte-2 hints on one socket.
+        target_file = session.root / "lifecycle-v1.json"
+        module_version = json.loads((session.root / "module.json").read_bytes())["protocolVersion"]
+
+        def target(pid):
+            token = str(uuid4()).upper()
+            staged = target_file.with_suffix(".tmp")
+            staged.write_text(json.dumps(dict(subscription=token, running=True, pid=pid)))
+            staged.chmod(0o600)
+            staged.replace(target_file)
+            return token
+
+        def event(token, sequence, signal):
+            received = json.loads(read_direct_frame(first, timeout=5, description=f"Dead Cells lifecycle {signal}"))
+            assert received == dict(type="lifecycle", gameID="deadcells", protocolVersion=6,
+                                    moduleProtocolVersion=module_version, subscription=token,
+                                    sequence=sequence, signal=signal), received
+
+        def quiet():
+            assert not select.select([first.stdout], [], [], 0.4)[0], "Unexpected lifecycle hint"
+
+        def wake():
+            session.touch("runtime-ready-wake")
+            assert line() == "runtime ready wake"
+
+        active = target(None)  # owned launch may connect before PID discovery
+        greeting = session.request(first, "hello")
+        assert greeting["ok"] and greeting["result"]["lifecycleEventsVersion"] == 1, greeting
+        event(active, 1, "observationAvailable")
         stamp = time.monotonic()
         session.read(first, money=606)
         report["cold_ms"] = round((time.monotonic() - stamp) * 1000, 3)
@@ -282,6 +313,7 @@ def journey(session, worker, report):
         assert state == "connected" and line() == "delivered 1"
         report["paused_ms"] = round(int(nanoseconds) / 1e6, 3)
         session.assert_running()
+        quiet()  # byte 1 finishes a command; it is never a lifecycle event.
         stamp = time.monotonic()
         session.read(first, money=606)
         report["read_ms"] = round((time.monotonic() - stamp) * 1000, 3)
@@ -377,6 +409,27 @@ def journey(session, worker, report):
             session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
             session.failure(first, "live_set", "runtime_not_ready", field="stopGameTime", value=False)
             session.remove(marker)
+            if marker == "menu":
+                # Simulate the one-shot native wake before the lifecycle
+                # watcher sees Core's exact PID update. The installed lease
+                # must latch it without emitting any event on the nil token.
+                wake()
+                quiet()
+                active = target(session.peer.pid)
+                event(active, 1, "observationAvailable")
+                event(active, 2, "runtimeReady")
+                # A different (or unidentified) subscription can't borrow
+                # the old lease's event. A subsequent explicit PID can bind
+                # fresh hints from that same, still-current lease.
+                replaced = target(None)
+                event(replaced, 1, "observationAvailable")
+                wake()
+                quiet()
+                active = target(session.peer.pid)
+                event(active, 1, "observationAvailable")
+                quiet()  # never carry a hint from a retired known subscription
+                wake()
+                event(active, 2, "runtimeReady")
             session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
                          **values)
             assert line() == f"delivered {delivered}"
@@ -388,6 +441,9 @@ def journey(session, worker, report):
         session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
                      **values)
         assert line() == "delivered 20"
+        # Normal byte-1 receptions after byte-2 still completed exact receipts.
+        quiet()
+        target_file.unlink()
         # A second bootstrap would fail: the next worker must not attach again.
         session.touch("refuse")
     with session.start(worker) as warm:

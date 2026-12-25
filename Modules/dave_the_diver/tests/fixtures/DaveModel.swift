@@ -337,7 +337,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
             waitFor("read while loading") { !model.backendStatus.busy && model.canRefreshFromHost }
             precondition(model.connected && model.values[.oxygenLevel] == 20)
             // The item read that follows is withdrawn too. Nobody asked for it, so it
-            // stays silent, and the scene reads ask again without a manual refresh.
+            // stays silent and marks the items stale for the next explicit observation.
             let withdrawn = Date().addingTimeInterval(3)
             waitFor("item read while loading") {
                 precondition(model.connected && context.feedback.notice == nil)
@@ -345,7 +345,12 @@ func verifyCheatCatalog(searchIDs: [String]) {
             }
             precondition(model.itemCount(ore) == 0)
             _ = step(32)
-            waitFor("items after loading") { model.itemCount(ore) == 9 && model.hostActionsEnabled }
+            // Loading is not a new Host observation. The model retains its last
+            // accepted count; an idle poll must not discover the changed value.
+            RunLoop.current.run(until: Date().addingTimeInterval(1.8))
+            precondition(model.itemCount(ore) == 0 && model.connected && context.feedback.notice == nil)
+            model.hostDidBecomeActive()
+            waitFor("items after activation") { model.itemCount(ore) == 9 && model.hostActionsEnabled }
             _ = step(31)
             model.toggle(oxygen)
             precondition(model.switches["oxygen"]!.enabled)

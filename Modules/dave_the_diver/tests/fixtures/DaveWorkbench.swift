@@ -355,16 +355,21 @@ struct DaveWorkbenchFixture {
                              _ strings: TrainerLocalizationStore) throws {
         let file = home.appendingPathComponent("scene")
         let hold = home.appendingPathComponent("hold")
-        func count() -> Int {
+        func pollCount() -> Int {
             (try? String(contentsOf: home.appendingPathComponent("observations"), encoding: .utf8)
+                .split(separator: "\n").count) ?? 0
+        }
+        func statusCount() -> Int {
+            (try? String(contentsOf: home.appendingPathComponent("status_reads"), encoding: .utf8)
                 .split(separator: "\n").count) ?? 0
         }
         func edits() -> Int {
             (try? String(contentsOf: home.appendingPathComponent("edits"), encoding: .utf8)
                 .split(separator: "\n").count) ?? 0
         }
-        func show(_ scene: [String: Any]) throws {
+        func show(_ scene: [String: Any], refresh: Bool = true) throws {
             try JSONSerialization.data(withJSONObject: scene).write(to: file, options: .atomic)
+            if refresh { model.refreshFromHost() }
         }
         let oxygen = DaveTheDiverCheats.catalog.definition(id: "oxygen")!
         let theme = TrainerTheme.standard
@@ -380,20 +385,25 @@ struct DaveWorkbenchFixture {
         dive["values"] = ["swimSpeed": 1.1, "gold": 98, "oxygenLevel": 64, "oxygenCapacity": 100]
         dive["locks"] = ["gold"]
         dive["baseRounds"] = 6
-        try Data().write(to: hold)
-        let before = count()
         model.applyBackendPayload(dive)
         let generation = model.editGeneration
+        // Connected and idle: no background observe_scene or status polls fire.
+        let idleStatusBefore = statusCount()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        precondition(pollCount() == 0 && statusCount() == idleStatusBefore, "connected idle model must not poll")
+        try Data().write(to: hold)
         try mountedValues(model, strings) { window, field in
             wait("Swim speed did not mount") { field("swimSpeed").stringValue == "110" }
             let editor = type("225%", in: field("swimSpeed"), window: window)
-            wait("Missing passive read") { count() > before }
+            let before = statusCount()
+            model.hostDidBecomeActive()
+            wait("Missing activation refresh") { statusCount() > before }
             precondition(session.currentStatus.busy && model.hostActionsEnabled && model.featureReason("oxygen") == nil)
             precondition(model.hostActionPause?.preservesStatusColor == true)
             dive["values"] = ["swimSpeed": 1.2, "gold": 99, "oxygenLevel": 63, "oxygenCapacity": 100]
-            try show(dive)
+            try show(dive, refresh: false)
             try FileManager.default.removeItem(at: hold)
-            wait("Passive read was lost") { model.values[.gold] == 99 }
+            wait("Activation refresh was lost") { model.values[.gold] == 99 }
             precondition(model.editGeneration == generation && editor.string == "225%")
             precondition(model.locked == [.gold] && model.active.contains("freezeFish"))
             // An unavailable frame invalidates drafts even with a reused
@@ -426,7 +436,7 @@ struct DaveWorkbenchFixture {
         dive["active"] = ["oxygen", "freezeFish"]
         try show(dive)
         wait("Oxygen was not confirmed") { model.featurePresentation(oxygen).tint(using: theme) == theme.accent }
-        try sameSceneReadback(dive, model, strings, show: show, edits: edits)
+        try sameSceneReadback(dive, model, strings, show: { try show($0) }, edits: edits)
         var service = base
         service["generation"] = 10
         service["region"] = 2
@@ -443,16 +453,91 @@ struct DaveWorkbenchFixture {
         wait("Missing second dive") { model.active.contains("freezeFish") }
         precondition(model.maxWasabi == 0 && model.values[.stamina] == nil && model.locked.isEmpty)
         precondition(model.sources.count == 2 && model.desiredSpeed == 1.5)
+        try featureShortcutReceipts(home, dive, model, session)
+        model.applyBackendPayload(dive)
         model.disconnectFromHost()
         wait("Disconnect did not settle") { !model.connected && !session.currentStatus.busy }
-        let settled = count()
+        let settled = statusCount()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        precondition(count() == settled && model.values.isEmpty && !model.connected)
+        precondition(pollCount() == 0 && statusCount() == settled && model.values.isEmpty && !model.connected)
         model.applyBackendPayload(dive)
         model.beginTerminationFromHost()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        precondition(count() == settled)
+        precondition(pollCount() == 0 && statusCount() == settled)
         print("dave_scene_journey_ok")
+    }
+
+    static func featureShortcutReceipts(_ home: URL, _ dive: [String: Any], _ model: DaveTheDiverModel,
+                                        _ session: TrainerBackendSession) throws {
+        let response = home.appendingPathComponent("feature-reply")
+        let hold = home.appendingPathComponent("hold-feature-reply")
+        let held = home.appendingPathComponent("feature-held")
+        defer {
+            for file in [response, hold, held] { try? FileManager.default.removeItem(at: file) }
+        }
+        var baseline = dive
+        baseline["active"] = []
+        var sounds: [TrainerHotkeyFeedback] = []
+        func trigger(desired: [String], receipt: [String: Any]) throws {
+            wait("previous feature settled") { !session.currentStatus.busy }
+            baseline["desired"] = desired
+            model.applyBackendPayload(baseline)
+            sounds.removeAll()
+            try JSONSerialization.data(withJSONObject: receipt).write(to: response)
+            model.performShortcut("oxygen", playFeatureFeedback: { sounds.append($0) })
+            precondition(sounds.isEmpty, "A queued shortcut is not a reply")
+        }
+        func settle() {
+            wait("feature receipt and sound") { !session.currentStatus.busy && sounds.count == 1 }
+            precondition(sounds.count == 1)
+        }
+        // Cached connected/eligible oxygen is inactive. An offline setting
+        // response to release must nevertheless be deferred, not completed.
+        try trigger(desired: ["oxygen"], receipt: [:])
+        settle()
+        if case .deferred = sounds[0] {} else { preconditionFailure("Desired-only receipt was not deferred") }
+
+        var receipt = baseline
+        receipt.removeValue(forKey: "desired")
+        receipt["active"] = ["oxygen"]
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .completed = sounds[0] {} else { preconditionFailure("Confirmed activation was not completed") }
+
+        receipt["active"] = []
+        try trigger(desired: ["oxygen"], receipt: receipt)
+        settle()
+        if case .completed = sounds[0] {} else { preconditionFailure("Explicit empty active list did not confirm release") }
+
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .unconfirmed = sounds[0] {} else { preconditionFailure("Eligibility was treated as confirmed activation") }
+
+        receipt.removeValue(forKey: "available")
+        receipt.removeValue(forKey: "active")
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .unconfirmed = sounds[0] {} else { preconditionFailure("Missing readback was treated as confirmed") }
+
+        receipt["available"] = []
+        receipt["active"] = []
+        try trigger(desired: [], receipt: receipt)
+        settle()
+        if case .deferred = sounds[0] {} else { preconditionFailure("Scene-ineligible receipt was not deferred") }
+
+        // Keep the process PID and the model's owner unchanged, but retire the
+        // Core admission epoch before the held response arrives. It must be silent.
+        receipt["available"] = ["oxygen"]
+        receipt["active"] = ["oxygen"]
+        try Data().write(to: hold)
+        try trigger(desired: [], receipt: receipt)
+        wait("feature receipt held") { FileManager.default.fileExists(atPath: held.path) }
+        precondition(sounds.isEmpty)
+        session.invalidateTargetObservation()
+        try FileManager.default.removeItem(at: hold)
+        wait("retired feature settled") { !session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        precondition(sounds.isEmpty, "Retired same-PID receipt played a sound")
     }
 
     // Later reports from the same scene update readouts without a write. The

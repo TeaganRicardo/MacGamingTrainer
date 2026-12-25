@@ -56,6 +56,14 @@ package struct BackendReply {
     let save: BackendSaveReply?
     let managementPayload: Data?
     package var isForCurrentTarget: Bool { targetAccepted }
+    package var processTargetIdentifier: Int? {
+        if case .process(let pid) = targetScope { return pid }
+        return nil
+    }
+    package var isIndependentTargetReply: Bool {
+        if case .independent = targetScope { return true }
+        return false
+    }
 
     /// Read the module's management body from the original, validated reply,
     /// not from a Foundation dictionary round trip.

@@ -249,10 +249,11 @@ class BackendHostLifecycle(unittest.TestCase):
             self.run_case(["lifecycle-events", self.python, worker], "backend_lifecycle_event_admission_ok")
             # A recovered Worker with a subscription gets a greeting of its own
             # and nothing sent before; one without a subscription gets nothing.
-            # The process that replaced a running one never has its PID sent.
+            # The log-history source withholds replacement PIDs. A process-
+            # bound source preserves exact discovered/replacement PIDs.
             self.assertEqual((Path(root) / "commands.log").read_text().splitlines(), [
                 "hello pid=42", "held pid=42", "gap pid=None", "hello pid=None",
-                "hello pid=None", "ping pid=None",
+                "hello pid=None", "ping pid=None", "ping pid=43", "ping pid=44",
                 "hello", "crash"])
 
     def test_target_ownership_across_hosts(self):

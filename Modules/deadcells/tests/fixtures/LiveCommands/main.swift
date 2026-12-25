@@ -94,6 +94,133 @@ func emit(_ object: [String: Any]) {
     fflush(stdout)
 }
 
+// Exercise the production gate in the existing portable commands fixture.
+// Controlling its delivery queue makes the old-subscription race deterministic.
+func checkReadyLifecycleScoping() {
+    let delivery = DispatchQueue(label: "fixture.ready-delivery")
+    let lifecycle = DeadCellsMailboxLifecycle(delivery: delivery)
+    var events: [String] = []
+    var current = true
+    lifecycle.setEmitter { token, sequence, signal in
+        events.append("\(token):\(sequence):\(signal.rawValue)")
+    }
+    func request(_ pid: Int32?, running: Bool = true) -> BackendLifecycleRequest {
+        .init(subscription: UUID(), running: running, pid: pid)
+    }
+    func row(_ request: BackendLifecycleRequest, _ sequence: UInt64, _ signal: BackendLifecycleSignal) -> String {
+        "\(request.subscription):\(sequence):\(signal.rawValue)"
+    }
+    func drain() { delivery.sync {} }
+    func wake(_ lease: DeadCellsMailboxLifecycle.Lease) { lifecycle.runtimeReady(from: lease); drain() }
+    let first = request(100)
+    precondition(lifecycle.observe(first))
+    let a = lifecycle.beginLease(pid: 100, current: { current })
+    wake(a)
+    precondition(events == [row(first, 1, .observationAvailable), row(first, 2, .runtimeReady)])
+    precondition(lifecycle.observe(first))
+    precondition(events.count == 2)
+
+    // Hold the queued old-subscription event across a target update with the
+    // same PID. The new subscription must not inherit it or skip a sequence.
+    delivery.suspend()
+    lifecycle.runtimeReady(from: a)
+    let renewed = request(100)
+    precondition(lifecycle.observe(renewed))
+    delivery.resume()
+    drain()
+    precondition(Array(events.suffix(1)) == [row(renewed, 1, .observationAvailable)])
+    precondition(events.count == 3)
+    wake(a)
+    precondition(events.last == row(renewed, 2, .runtimeReady))
+    current = false
+    wake(a)
+    precondition(events.count == 4, "invalid process lifetime emitted readiness")
+    current = true
+
+    // An unidentified replacement cannot inherit any old lease's event.
+    // Even a new lease must wait for the Host to identify its exact PID.
+    let replacement = request(nil)
+    precondition(lifecycle.observe(replacement))
+    wake(a)
+    precondition(events.count == 5)
+    let b = lifecycle.beginLease(pid: 200, current: { current })
+    lifecycle.retireLease(a) // delayed cleanup cannot retire the new lease
+    wake(a)
+    precondition(events.count == 5)
+    wake(b)
+    precondition(events.count == 5, "an unidentified subscription received readiness")
+    // The one-shot hint was already observed, before the Worker saw the
+    // matching sideband update. Never publish it under the obsolete nil token.
+    let replacementIdentified = request(200)
+    precondition(lifecycle.observe(replacementIdentified))
+    drain()
+    precondition(Array(events.suffix(2)) == [row(replacementIdentified, 1, .observationAvailable),
+                                            row(replacementIdentified, 2, .runtimeReady)])
+
+    // A pending hint can't survive retirement while its delivery is queued.
+    delivery.suspend()
+    lifecycle.runtimeReady(from: b)
+    lifecycle.retireLease(b)
+    let c = lifecycle.beginLease(pid: 200, current: { current })
+    delivery.resume()
+    drain()
+    precondition(events.count == 7)
+    wake(c)
+    precondition(events.last == row(replacementIdentified, 3, .runtimeReady))
+
+    // An installed mailbox may report readiness before Host discovery. Keep
+    // only that candidate's hint and release it once an exact PID is known.
+    let stopped = request(nil, running: false)
+    precondition(lifecycle.observe(stopped))
+    lifecycle.retireLease(c)
+    let early = lifecycle.beginLease(pid: 300, current: { current })
+    wake(early)
+    precondition(events.last == row(stopped, 1, .observationAvailable))
+    let wrong = request(999)
+    precondition(lifecycle.observe(wrong))
+    drain()
+    precondition(events.last == row(wrong, 1, .observationAvailable))
+    let identified = request(300)
+    precondition(lifecycle.observe(identified))
+    drain()
+    precondition(Array(events.suffix(2)) == [row(identified, 1, .observationAvailable), row(identified, 2, .runtimeReady)])
+    lifecycle.retireLease(early)
+    let discovering = request(nil)
+    precondition(lifecycle.observe(discovering))
+    let d = lifecycle.beginLease(pid: 400, current: { current })
+    let discovered = request(400)
+    precondition(lifecycle.observe(discovered))
+    drain()
+    precondition(events.last == row(discovered, 1, .observationAvailable))
+    wake(d)
+    precondition(events.last == row(discovered, 2, .runtimeReady))
+    lifecycle.retireLease(d)
+    // Deterministically queue a one-shot wake before the watcher acknowledges
+    // the new exact PID. The valid pending hint must use only that new token.
+    let lateDiscovery = request(nil)
+    precondition(lifecycle.observe(lateDiscovery))
+    let e = lifecycle.beginLease(pid: 500, current: { current })
+    delivery.suspend()
+    lifecycle.runtimeReady(from: e)
+    let lateIdentified = request(500)
+    precondition(lifecycle.observe(lateIdentified))
+    delivery.resume()
+    drain()
+    precondition(Array(events.suffix(3)) == [row(lateDiscovery, 1, .observationAvailable),
+                                            row(lateIdentified, 1, .observationAvailable),
+                                            row(lateIdentified, 2, .runtimeReady)])
+    let total = events.count
+    lifecycle.stop()
+    wake(e)
+    precondition(events.count == total)
+    print("deadcells_ready_lifecycle_scoping_ok")
+}
+
+if CommandLine.arguments[1] == "--runtime-ready-lifecycle" {
+    checkReadyLifecycleScoping()
+    exit(0)
+}
+
 let raw = try JSONSerialization.jsonObject(
     with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String: Any]
 let catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Rows,

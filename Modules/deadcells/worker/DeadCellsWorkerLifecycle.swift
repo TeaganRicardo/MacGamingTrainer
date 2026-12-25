@@ -1,0 +1,150 @@
+import Foundation
+
+/// The native byte is only a hint from an installed mailbox lease. Keep its
+/// process and subscription authority together; never enqueue an unscoped
+/// event which could acquire a replacement subscription when delivered.
+final class DeadCellsMailboxLifecycle: WorkerLifecycleObserver, @unchecked Sendable {
+    typealias Emitter = (UUID, UInt64, BackendLifecycleSignal) -> Void
+
+    struct Lease: Equatable, Sendable {
+        fileprivate let generation = UUID()
+        let pid: Int32
+    }
+
+    private struct Source {
+        let lease: Lease
+        let current: () -> Bool
+        var subscription: UUID?
+        // A newly acquired route can precede the Host's process observation.
+        // Only an exact later PID may settle this previously unscoped hint.
+        var awaitingIdentity: Bool
+        var pendingReady = false
+    }
+
+    private struct Hint: Sendable {
+        let lease: Lease
+        let subscription: UUID
+    }
+
+    private let lock = NSLock()
+    private let delivery: DispatchQueue
+    private var emit: Emitter?
+    private var subscription: BackendLifecycleRequest?
+    private var sequence: UInt64 = 0
+    private var source: Source?
+
+    init(delivery: DispatchQueue = DispatchQueue(label: "MacGamingTrainer.DeadCellsLifecycle")) {
+        self.delivery = delivery
+    }
+
+    func setEmitter(_ emitter: @escaping Emitter) {
+        lock.lock(); defer { lock.unlock() }
+        emit = emitter
+    }
+
+    func observe(_ request: BackendLifecycleRequest) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if subscription == request { return true }
+        let previouslyRunning = subscription?.running == true
+        subscription = request
+        sequence = 0
+        var pending: Hint?
+        if var active = source {
+            if request.running, request.pid == active.lease.pid {
+                // This is an exact process discovery, not replay of a hint
+                // delivered under a previous subscription. A live lease may
+                // subsequently send fresh hints under this matching request.
+                if active.awaitingIdentity && active.pendingReady {
+                    pending = Hint(lease: active.lease, subscription: request.subscription)
+                }
+                active.subscription = request.subscription
+                active.awaitingIdentity = false
+                active.pendingReady = false
+            } else {
+                // An unidentified replacement may not inherit a previous
+                // subscription's events. A newly acquired, still-unidentified
+                // lease may keep one hint until its exact PID is observed.
+                if active.subscription != nil || (!request.running && previouslyRunning) {
+                    active.awaitingIdentity = false
+                    active.pendingReady = false
+                }
+                active.subscription = nil
+            }
+            source = active
+        }
+        publish(.observationAvailable)
+        if let pending { enqueue(pending) }
+        return true
+    }
+
+    /// Exactly one token per installed socket generation, also when the game
+    /// itself is unchanged. A failed install retires its candidate token.
+    func beginLease(pid: Int32, current: @escaping () -> Bool) -> Lease {
+        lock.lock(); defer { lock.unlock() }
+        let lease = Lease(pid: pid)
+        let request = subscription
+        // A running nil-PID record is not a process identity. Its token can
+        // already be obsolete on the Host by the time this socket wakes;
+        // hold an unscoped hint for this lease until a matching PID arrives.
+        let matches = request?.running == true && request?.pid == pid
+        source = Source(lease: lease, current: current,
+                        subscription: matches ? request?.subscription : nil,
+                        awaitingIdentity: !matches)
+        return lease
+    }
+
+    func retireLease(_ lease: Lease) {
+        lock.lock(); defer { lock.unlock() }
+        if source?.lease == lease { source = nil }
+    }
+
+    /// Capture the subscription synchronously on the socket callback. The
+    /// subsequent process check and pipe write must not block the command
+    /// semaphore's wake queue or adopt a later subscription token.
+    func runtimeReady(from lease: Lease) {
+        lock.lock(); defer { lock.unlock() }
+        guard var active = source, active.lease == lease else { return }
+        if let request = subscription, request.running, active.subscription == request.subscription,
+           request.pid == lease.pid {
+            enqueue(Hint(lease: lease, subscription: request.subscription))
+        } else if active.awaitingIdentity {
+            active.pendingReady = true
+            source = active
+        }
+    }
+
+    private func enqueue(_ hint: Hint) {
+        delivery.async { [weak self] in self?.deliver(hint) }
+    }
+
+    private func owns(_ hint: Hint) -> Bool {
+        source?.lease == hint.lease && source?.subscription == hint.subscription &&
+            subscription?.subscription == hint.subscription && subscription?.running == true &&
+            subscription?.pid == hint.lease.pid
+    }
+
+    private func deliver(_ hint: Hint) {
+        // The endpoint's process/executable proof is needed only for a hint,
+        // not on a timer. Recheck both generations after that external read.
+        lock.lock()
+        let current = owns(hint) ? source?.current : nil
+        lock.unlock()
+        guard current?() == true else { return }
+        lock.lock(); defer { lock.unlock() }
+        guard owns(hint) else { return }
+        publish(.runtimeReady)
+    }
+
+    func stop() {
+        lock.lock(); defer { lock.unlock() }
+        source = nil
+        subscription = nil
+        emit = nil
+    }
+
+    private func publish(_ signal: BackendLifecycleSignal) {
+        guard let subscription, let emit else { return }
+        sequence &+= 1
+        emit(subscription.subscription, sequence, signal)
+    }
+}
