@@ -374,14 +374,15 @@ struct Runner {
             _ module: Module.Type,
             model: Module.Model,
             localization: TrainerLocalizationStore? = nil,
-            backendScriptURL: URL? = nil
+            backendScriptURL: URL? = nil,
+            targetMonitor: TrainerTargetProcessMonitor? = nil
         ) -> TrainerGameContext<Module> {
             let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
                 executableURL: pythonURL, argumentsPrefix: ["-u"], forceKillDelay: 0.05
             )))
             let log = TrainerLogSink(url: workerURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
             return TrainerGameContext<Module>(session: session, backendScriptURL: backendScriptURL ?? workerURL,
-                logSink: log, localization: localization) { _ in model }
+                logSink: log, targetMonitor: targetMonitor, localization: localization) { _ in model }
         }
 
         if raw[1] == "startup-crash" {
@@ -1698,6 +1699,95 @@ struct Runner {
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: started.processIdentifier)
             waitUntil(message: "reply lost across the late launch report", settled)
             check(context.backendStatus.requiresTargetRestart, "a late launch report hid a lost reply of the running process")
+        }
+        // Two running copies of a game must keep an existing restart lock for as long as the locked process lives.
+        recordPhase("9b.multi-copy-restart-lock")
+        do {
+            var observed = TrainerTargetObservation(
+                isRunning: true, launchGeneration: 0, processIdentifier: 100, runningProcessIdentifiers: [100]
+            )
+            let monitor = TrainerTargetProcessMonitor { observed }
+            let context = makeContext(LifecycleStubModule.self, model: LifecycleStubModel(), targetMonitor: monitor)
+            defer { context.session.stop() }
+            func lock(_ tag: String) {
+                var done: Bool?
+                context.session.send("unknown-reply", operation: tag, announceSuccess: false, completion: { done = $0 })
+                waitUntil(message: "\(tag) settles") { done != nil }
+                check(done == false && context.backendStatus.requiresTargetRestart, "\(tag) did not hold restart lock")
+            }
+            lock("lock-pid-100")
+
+            // (a) Second copy launches while PID 100 still lives -> lock stays held.
+            observed = TrainerTargetObservation(
+                isRunning: true, launchGeneration: 1, processIdentifier: 200, runningProcessIdentifiers: [100, 200]
+            )
+            monitor.refresh()
+            check(context.backendStatus.requiresTargetRestart,
+                  "launching a second game copy released PID 100's restart lock")
+
+            // (b) Second copy exits while PID 100 remains -> lock stays held.
+            observed = TrainerTargetObservation(
+                isRunning: true, launchGeneration: 1, processIdentifier: 100, runningProcessIdentifiers: [100]
+            )
+            monitor.refresh()
+            check(context.backendStatus.requiresTargetRestart,
+                  "exiting the second copy released PID 100's restart lock")
+
+            // (c) Second copy runs again, then locked PID 100 exits leaving [200] -> lock releases.
+            observed = TrainerTargetObservation(
+                isRunning: true, launchGeneration: 2, processIdentifier: 200, runningProcessIdentifiers: [100, 200]
+            )
+            monitor.refresh()
+            check(context.backendStatus.requiresTargetRestart,
+                  "second copy launch released still-running PID 100 lock")
+            observed = TrainerTargetObservation(
+                isRunning: true, launchGeneration: 2, processIdentifier: 200, runningProcessIdentifiers: [200]
+            )
+            monitor.refresh()
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+                  "closing locked PID 100 while PID 200 remained failed to release restart lock")
+
+            // (d) Lock PID 200, exit all ([]), then launch PID 300 ([300]) -> lock releases only on PID 300.
+            lock("lock-pid-200")
+            observed = TrainerTargetObservation(isRunning: false, launchGeneration: 2, processIdentifier: nil,
+                                                runningProcessIdentifiers: [])
+            monitor.refresh()
+            check(context.backendStatus.requiresTargetRestart, "empty process list released PID 200 lock before relaunch")
+            observed = TrainerTargetObservation(
+                isRunning: true, launchGeneration: 3, processIdentifier: 300, runningProcessIdentifiers: [300]
+            )
+            monitor.refresh()
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+                  "launching PID 300 after PID 200 exited did not release lock")
+        }
+        do {
+            // Real kernel discovery with two spawned processes.
+            let first = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(first) }
+            let context = makeContext(LifecycleStubModule.self, model: LifecycleStubModel())
+            defer { context.session.stop() }
+            waitUntil(message: "real monitor discovers first copy") {
+                context.targetMonitor.targetObservation.runningProcessIdentifiers.contains(first.processIdentifier)
+            }
+            var locked: Bool?
+            context.session.send("unknown-reply", operation: "lock-real-first", announceSuccess: false,
+                                 completion: { locked = $0 })
+            waitUntil(message: "real lock settles") { locked != nil }
+            check(locked == false && context.backendStatus.requiresTargetRestart, "real first copy did not lock")
+
+            let second = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(second) }
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: second.processIdentifier)
+            check(context.targetMonitor.targetObservation.runningProcessIdentifiers
+                      .isSuperset(of: [first.processIdentifier, second.processIdentifier]),
+                  "real monitor lost first copy when second launched")
+            check(context.backendStatus.requiresTargetRestart,
+                  "real monitor released lock while first copy was still alive")
+
+            terminateTarget(first)
+            context.targetMonitor.refresh()
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+                  "real monitor kept lock after locked first copy exited")
         }
 
         recordPhase("complete")

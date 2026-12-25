@@ -392,6 +392,12 @@
     "deadcells.feature.infiniteAmmo.help": "Beginner’s Bow, Quick Bow, Nerves of Steel, Marksman’s Bow, Infantry Bow, Ice Bow, Gilded Yumi, Hokuto’s Bow, Multiple-nocks Bow, Magic Bow, Blowgun, Sonic Carbine, Throwing Knife, Shrapnel Axes and both attacks of the Ice Crossbow keep their current ammo. Empty weapons stay empty. Free shots aren’t recoverable or counted as lodged ammo. Bow and Endless Quiver and Alchemic Carbine already have unlimited ammo; other finite-ammo weapons are unchanged.",
     "deadcells.live.staleProfile": "The loaded Dead Cells profile changed. Refresh and choose again.",
     "deadcells.feature.unlockRune.alreadyOwned": "This profile already owns the Vine Rune.",
-    "deadcells.status.selectMutation": "Select a mutation first."
+    "deadcells.status.selectMutation": "Select a mutation first.",
+    "deadcells.worker.saveProvider.slot": "Save Slot {0}",
+    "deadcells.worker.saveProvider.options": "Game Settings",
+    "deadcells.worker.saveProvider.customOne": "1 Custom Preset",
+    "deadcells.worker.saveProvider.customMany": "{0} Custom Presets",
+    "deadcells.worker.saveProvider.fileOne": "1 Save File",
+    "deadcells.worker.saveProvider.fileMany": "{0} Save Files"
   }
 }

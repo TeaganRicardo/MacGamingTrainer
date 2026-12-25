@@ -120,7 +120,9 @@ final class HadesWorker: WorkerAdapter {
         var shortcuts: Any?
         var desired: HadesPreferences.Fields?
         if action == .loadProfile {
-            let profile = try readProfile(params["name"])
+            let profile = try ProfileCommands.translate(action: .load, params: params, errors: Self.profileErrors) {
+                try profiles.load(params["name"])
+            }
             guard let features = profile["features"] as? HadesPreferences.Fields else {
                 throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed")
             }
@@ -152,13 +154,26 @@ final class HadesWorker: WorkerAdapter {
         return WorkerReply(state, target: reply.target)
     }
 
-    private func readProfile(_ name: Any?) throws -> [String: Any] {
-        do { return try profiles.load(name) }
-        catch ProfileFailure.invalidName { throw WorkerFailure("profile_invalid", "hades.error.profileInvalid") }
-        catch where HadesPreferences.newerSchema(error) {
-            throw WorkerFailure("profile_unsupported_schema", "hades.error.profileNewerFormat")
-        } catch { throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed") }
-    }
+    private static let profileErrors = ProfileCommandErrorMap(
+        invalidName: { _, _ in WorkerFailure("profile_invalid", "hades.error.profileInvalid") },
+        invalidShortcuts: WorkerFailure("invalid_value", "hades.error.invalidValue"),
+        notFound: { action, _ in
+            action == .delete
+                ? WorkerFailure("profile_write_failed", "hades.error.profileWriteFailed")
+                : WorkerFailure("profile_read_failed", "hades.error.profileReadFailed")
+        },
+        unsupportedSchema: { version, oversized in
+            guard oversized || version.map({ $0 > HadesPreferences.versions.upperBound }) == true else { return nil }
+            return WorkerFailure("profile_unsupported_schema", "hades.error.profileNewerFormat")
+        },
+        malformed: WorkerFailure("profile_read_failed", "hades.error.profileReadFailed"),
+        invalidPayload: WorkerFailure("profile_read_failed", "hades.error.profileReadFailed"),
+        fallback: { error, writing in
+            WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
+                          writing ? "hades.error.profileWriteFailed" : "hades.error.profileReadFailed",
+                          diagnostic: String(describing: error))
+        }
+    )
 
     private func disconnect(disableEffects: Bool = false) throws {
         let lease = session
@@ -275,44 +290,37 @@ final class HadesWorker: WorkerAdapter {
     }
 
     private func profileCommand(_ action: SelectedWorkerCommand, _ params: [String: Any]) throws -> WorkerReply {
-        let name = params["name"]
-        do {
-            switch action {
-            case .listProfiles: return WorkerReply(["profiles": try profiles.list()])
-            case .saveProfile:
+        let mapped: ProfileCommandAction
+        switch action {
+        case .listProfiles: mapped = .list
+        case .saveProfile: mapped = .save
+        case .loadProfile: mapped = .load
+        case .deleteProfile: mapped = .delete
+        case .manageNewerProfile: mapped = .manageNewer
+        default: preconditionFailure("Not a profile request")
+        }
+        var loaded: [String: Any]?
+        let payload = try ProfileCommands.run(
+            action: mapped,
+            params: params,
+            store: profiles,
+            errors: Self.profileErrors,
+            savePayload: {
                 // Snapshot the durable settings, not the last observation or its neutral fallback.
                 let features = try HadesPreferences.load(from: preferenceStore)
                 try HadesPreferences.preserveLegacySettings(in: preferenceStore.path.deletingLastPathComponent(),
                                                             code: "profile_write_failed")
-                return WorkerReply(["profiles": try profiles.save(name, payload: features, shortcuts: params["shortcuts"])])
-            case .loadProfile:
-                let record = try readProfile(name)
-                return try commitDetached(record["features"] as! HadesPreferences.Fields, shortcuts: record["shortcuts"])
-            case .deleteProfile: return WorkerReply(["profiles": try profiles.delete(name)])
-            case .manageNewerProfile:
-                return WorkerReply(try profiles.manageNewer(action: params["action"] as? String ?? "",
-                                                           identifier: params["profileId"] as? String ?? "", name: name))
-            default: preconditionFailure("Not a profile request")
+                return features
+            },
+            loadResult: { record in
+                loaded = record
+                return [:]
             }
-        } catch let failure as WorkerFailure {
-            throw failure
-        } catch ProfileFailure.invalidName {
-            throw WorkerFailure("profile_invalid", "hades.error.profileInvalid")
-        } catch ProfileFailure.invalidShortcuts {
-            throw WorkerFailure("invalid_value", "hades.error.invalidValue")
-        } catch where HadesPreferences.newerSchema(error) {
-            throw WorkerFailure("profile_unsupported_schema", "hades.error.profileNewerFormat")
-        } catch ProfileFailure.notFound where action != .deleteProfile {
-            throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed")
-        } catch BackendStorageError.malformed {
-            throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed")
-        } catch {
-            let writing = action == .saveProfile || action == .deleteProfile ||
-                (action == .manageNewerProfile && params["action"] as? String != "export")
-            throw WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
-                                writing ? "hades.error.profileWriteFailed" : "hades.error.profileReadFailed",
-                                diagnostic: String(describing: error))
+        )
+        if let record = loaded {
+            return try commitDetached(record["features"] as! HadesPreferences.Fields, shortcuts: record["shortcuts"])
         }
+        return WorkerReply(payload)
     }
 
     private func describeRecovery(observing lifetime: ProcessLifetime? = nil) -> [String: Any]? {

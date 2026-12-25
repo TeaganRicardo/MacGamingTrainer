@@ -130,17 +130,21 @@ private func retained(_ mode: String, peer: MailboxEndpoint, journal: URL) throw
 private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journal path: URL) throws {
     let owner = ProcessLifetime(pid: pid, identity: "birth-A")
     let journal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.ownedMailboxRequest(version: 1))
-    if mode == "recover_loss" {
+    if mode == "recover_loss" || mode == "recover_wrong_id_loss" {
         let box = try CommandMailbox(peer)
         _ = try journal.begin(owner, method: "retain",
                               receiptKey: OwnedMailboxReceiptKey(box.nextReceiptKey, requestID: "lost", lifetime: owner))
-        _ = try execute(box, "retain:proof")
+        let command = mode == "recover_wrong_id_loss" ? "retain:requestId=other-id" : "retain:proof"
+        _ = try execute(box, command)
         _exit(0)
     }
     func recover(_ requestID: String, _ record: [String: Any]?) throws -> Bool {
         try journal.recoverOutcome(owner, requestID: requestID, acquire: { _ in try peer.recoveryLease() }) {
             method, receipt in
-            method == "retain" && receipt.bytes == Data("echo:retain:proof".utf8) ? record : nil
+            let expected = mode == "recover_wrong_id"
+                ? Data("echo:retain:requestId=\(requestID)".utf8)
+                : Data("echo:retain:proof".utf8)
+            return method == "retain" && receipt.bytes == expected ? record : nil
         }
     }
     try require(try !recover("another", ["requestId": "another"]))
@@ -148,7 +152,8 @@ private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journa
     try require(try peer.ping()?.tainted == false)
     try require(journal.ownedMailboxRow(owner, requestID: "lost") != nil)
     let proven = mode == "recover_settle"
-    try require(try recover("lost", proven ? ["requestId": "lost"] : nil) == proven)
+    let acceptedRecord = mode == "recover_unproven" ? nil : ["requestId": "lost"]
+    try require(try recover("lost", acceptedRecord) == proven)
     let after = try peer.ping()
     try require(after?.receiptPending == false && after?.tainted == !proven)
     if proven {

@@ -6,6 +6,7 @@ diagnostics-envelope protocol migration vary. The byte-preserving exports, error
 sparse replies and committed documents remain independently comparable.
 """
 
+import base64
 import errno
 import json
 from pathlib import Path
@@ -34,23 +35,79 @@ def check_profiles(root, run):
         (root / "requests.json").write_text(json.dumps(batch))
         return run(root, "swift", journey="hades2.worker.profiles")
 
+    def profile(name):
+        return profile_path(folder, name, digest_prefix_length=24)
+
+    nested_id = profile("Nested").stem
+    copy_id = profile("Copy").stem
+    saved_profile_docs = {
+        f"profiles/{profile(name).name}" for name in ("预设", "Opaque", "MalformedLayout", "Locks", "Old")
+    }
+    nested_profile_doc = f"profiles/{profile('Nested').name}"
+
     def migrate_diagnostics_envelope(wanted):
-        # This capture predates the canonical diagnostics envelope. Only
-        # its outer module protocol identity changed for these profile
-        # operations; keep the frozen capture and every other field exact.
+        # This capture predates the canonical diagnostics envelope and the v15
+        # strict-validation schema bump. Keep the frozen capture exact aside
+        # from moduleProtocolVersion 25->26 and desired schema 14->15 / 15->16.
         assert wanted["moduleProtocolVersion"] == 25
-        return {**wanted, "moduleProtocolVersion": 26}
+        updated = {**wanted, "moduleProtocolVersion": 26}
+        error = updated.get("error")
+        if isinstance(error, dict) and error.get("code") == "unsupported_schema":
+            args = error.get("arguments")
+            if isinstance(args, list) and len(args) == 3 and args[2] == "14":
+                actual = "16" if args[1] == "15" else args[1]
+                updated["error"] = {**error, "arguments": [args[0], actual, "15"]}
+        result = updated.get("result")
+        if isinstance(result, dict):
+            changed_result = None
+            profiles_list = result.get("profiles")
+            if isinstance(profiles_list, list):
+                new_profiles = []
+                changed_list = False
+                for entry in profiles_list:
+                    if (
+                        isinstance(entry, dict)
+                        and entry.get("id") in (nested_id, copy_id)
+                        and entry.get("newerPayloadVersion") == "15"
+                    ):
+                        new_profiles.append({**entry, "newerPayloadVersion": "16"})
+                        changed_list = True
+                    else:
+                        new_profiles.append(entry)
+                if changed_list:
+                    changed_result = {**result, "profiles": new_profiles}
+            profile_bytes = result.get("profileBytes")
+            if isinstance(profile_bytes, str):
+                raw = base64.b64decode(profile_bytes)
+                if b'"desiredSchemaVersion": 15' in raw:
+                    raw = raw.replace(b'"desiredSchemaVersion": 15', b'"desiredSchemaVersion": 16', 1)
+                    changed_result = dict(changed_result or result, profileBytes=base64.b64encode(raw).decode("ascii"))
+            if changed_result is not None:
+                updated["result"] = changed_result
+        return updated
+
+    def migrate_documents(documents):
+        updated = {}
+        for relative_path, doc in documents.items():
+            if relative_path == "desired-state.json":
+                version = doc.get("schemaVersion")
+                if version in (14, 15):
+                    doc = {**doc, "schemaVersion": version + 1}
+            elif relative_path == nested_profile_doc and doc.get("desiredSchemaVersion") == 15:
+                doc = {**doc, "desiredSchemaVersion": 16}
+            elif relative_path in saved_profile_docs and doc.get("desiredSchemaVersion") == 14:
+                doc = {**doc, "desiredSchemaVersion": 15}
+            updated[relative_path] = doc
+        return updated
 
     comparator = ProfileArchiveComparator(
         archive, directory, exchange,
         saved_name=lambda item, reply: reply["result"]["name"],
         game_version=game_version,
         transform_reply=migrate_diagnostics_envelope,
+        transform_documents=migrate_documents,
     )
     compare = comparator.compare
-
-    def profile(name):
-        return profile_path(folder, name, digest_prefix_length=24)
 
     def seed(name, **fields):
         document = dict(fields, name=name, updatedAt="2026-12-13")
@@ -84,7 +141,7 @@ def check_profiles(root, run):
     seed("Opaque", **current, shortcuts={"_layoutVersion": 42, "other": {"n": 2**70}})
     seed("MalformedLayout", **current, shortcuts={"_layoutVersion": True, "invincibility": chord})
     wide = 10**32 - 1
-    for name, outer, inner in (("Future", 8, 14), ("Nested", 7, 15), ("Wide", 7, wide), ("Both", wide, wide),
+    for name, outer, inner in (("Future", 8, 14), ("Nested", 7, 16), ("Wide", 7, wide), ("Both", wide, wide),
                                ("Outer", 8, False), ("Obsolete", 2, wide)):
         seed(name, **dict(current, schemaVersion=outer, desiredSchemaVersion=inner), opaque={"n": 2**70})
 
@@ -199,10 +256,10 @@ def check_desired(directory, request, compare, desired, wide):
                "requests": [{"id": "a", "method": "set_feature", "requestId": "pending",
                              "outcome": "unknown", "receipt": None}]}
     (directory / "runtime-recovery.json").write_text(json.dumps(pending))
-    for version in (2, 14, 15, wide, True):
+    for version in (2, 14, 16, wide, True):
         (directory / "desired-state.json").write_text(json.dumps(dict(desired, schemaVersion=version)))
         rows = compare(request("reload_preferences"), request("load_profile", "V4"), setting("gameSpeed", 3),
                        gathering("flora", None), chaos(None), rarity(), request("reset_desired"), request("reload_preferences"))
         assert rows[-1]["result"]["status"] == "restart_required"
-        assert all(row["ok"] == (version not in (15, wide)) for row in rows[1:-1])
+        assert all(row["ok"] == (version not in (16, wide)) for row in rows[1:-1])
     assert json.loads((directory / "runtime-recovery.json").read_text()) == pending

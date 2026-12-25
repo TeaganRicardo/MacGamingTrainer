@@ -39,14 +39,14 @@ def check_schema(root, worker, manifest):
         edited, = send(home, write)
         assert edited["ok"], edited
         upgraded = json.loads(prefs.read_bytes())
-        assert upgraded["schemaVersion"] == 14 and upgraded["invincibility"] and upgraded["boonRarity"] == rarity
+        assert upgraded["schemaVersion"] == 15 and upgraded["invincibility"] and upgraded["boonRarity"] == rarity
         assert not {"godMode", "gardenQoL", "nextRoomReward", "nextRoomRewardToken", "boonChoiceCount"} & upgraded.keys()
 
     home = root / "future"
     directory = data(home)
     directory.mkdir(parents=True)
     prefs = directory / "desired-state.json"
-    original = b'{"schemaVersion":15, "godMode":true,"unowned":123456789012345678901}\r\n'
+    original = b'{"schemaVersion":16, "godMode":true,"unowned":123456789012345678901}\r\n'
     prefs.write_bytes(original)
     read, set_result, reset = send(home, reload, write, ("reset_desired", {}))
     assert read["ok"] and not read["result"]["invincibility"], read
@@ -112,9 +112,45 @@ def check_schema(root, worker, manifest):
     assert saved["ok"] and deleted["ok"] and not file("future").exists()
     assert {row["name"] for row in deleted["result"]["profiles"]} == {"normalized", "old"}
     current = json.loads(file("old").read_bytes())
-    assert current["schemaVersion"] == 7 and current["desiredSchemaVersion"] == 14
+    assert current["schemaVersion"] == 7 and current["desiredSchemaVersion"] == 15
     assert current["shortcuts"] == {"infiniteHealth": chord}
     assert "gardenQoL" not in current["desired"] and "mature_garden" not in current["desired"]
+
+    # Current-schema validation fails closed without overwriting or quarantining.
+    for label, payload in (
+        ("unknown-key", {"schemaVersion": 15, "godMode": True}),
+        ("vital-current-gt-max", {"schemaVersion": 15, "vitalLocks": {"health": {"current": 40, "max": 20}}}),
+        ("out-of-range-damage", {"schemaVersion": 15, "damageMultiplier": 0}),
+    ):
+        strict_home = root / ("strict-desired-" + label)
+        strict_dir = data(strict_home)
+        strict_dir.mkdir(parents=True)
+        strict_prefs = strict_dir / "desired-state.json"
+        original_strict = (json.dumps(payload) + "\r\n").encode()
+        strict_prefs.write_bytes(original_strict)
+        read, set_result, reset = send(strict_home, reload, write, ("reset_desired", {}))
+        assert read["ok"] and not read["result"]["invincibility"], (label, read)
+        for row in (set_result, reset):
+            assert not row["ok"] and row["error"]["code"] == "persistence_failed", (label, row)
+            assert row["error"]["presentation"] == "hades2.error.preferenceWriteBlocked", (label, row)
+        assert strict_prefs.read_bytes() == original_strict and not list(strict_dir.glob("desired-state.json.corrupt-*"))
+
+    strict_profile = {
+        "name": "strict-invalid",
+        "schemaVersion": 7,
+        "desiredSchemaVersion": 15,
+        "updatedAt": "2026-12-13",
+        "desired": {"gardenQoL": True},
+        "shortcuts": {"infiniteHealth": chord},
+    }
+    strict_profile_path = file("strict-invalid")
+    strict_profile_bytes = (json.dumps(strict_profile) + "\r\n").encode()
+    strict_profile_path.write_bytes(strict_profile_bytes)
+    bad_load, = send(home, ("load_profile", {"name": "strict-invalid"}))
+    assert not bad_load["ok"] and bad_load["error"]["code"] == "invalid_request", bad_load
+    assert bad_load["error"]["presentation"] == "hades2.error.profileCorrupt", bad_load
+    assert strict_profile_path.read_bytes() == strict_profile_bytes
+    assert not list(profiles.glob(strict_profile_path.name + ".corrupt-*"))
 
 
 def check_historical_profiles(root, worker, manifest):
@@ -168,7 +204,7 @@ def check_historical_profiles(root, worker, manifest):
         desired = json.loads((directory / "desired-state.json").read_bytes())
         for values in (result, desired):
             assert {key: values[key] for key in expected} == expected, (filename, values)
-        assert desired["schemaVersion"] == 14
+        assert desired["schemaVersion"] == 15
         assert not {"godMode", "gardenQoL", "damageEnabled", "nextRoomReward", "nextRoomRewardToken",
                     "nextOccurrenceTarget", "nextOccurrenceToken"} & desired.keys(), (filename, desired)
         assert all(path.read_bytes() == data for path, data in originals.items()), filename

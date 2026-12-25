@@ -177,8 +177,8 @@ extension Hades2Model {
         "dashInterval": StatRule(min: 0.05, max: 5, integer: false),
         "manaRegen": StatRule(min: 0, max: 1000, integer: false),
     ].merging(Hades2WorkbenchPercent.stats.mapValues { field in
-        StatRule(min: NSDecimalNumber(decimal: field.bounds.lowerBound).doubleValue,
-                 max: NSDecimalNumber(decimal: field.bounds.upperBound).doubleValue, integer: false)
+        let bounds = field.encodedBounds
+        return StatRule(min: bounds.lowerBound, max: bounds.upperBound, integer: false)
     }) { _, percent in percent }
     func canSetVital(_ vital: String) -> Bool {
         let key: String

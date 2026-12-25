@@ -71,6 +71,7 @@ struct ReferenceFixtureProfileManagerView: View {
                 save: { name, completion in model.saveProfile(name, completion: completion) },
                 load: model.loadProfile,
                 delete: model.deleteProfile,
+                manageNewer: model.manageNewerProfile,
                 dismiss: { model.management.profilesPresented = false }
             )
         )

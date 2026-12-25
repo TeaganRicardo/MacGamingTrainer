@@ -565,7 +565,12 @@ def check_retained_receipt(dylib, host, worker, arch):
 
 def check_recovered_outcome(dylib, host, worker, arch):
     """The shared recovery over the same real consumer, then its rules over a scripted lease."""
-    for modes in (("recover_loss", "recover_settle"), ("recover_loss", "recover_unproven"), ("recovery_rules",)):
+    for modes in (
+        ("recover_loss", "recover_settle"),
+        ("recover_loss", "recover_unproven"),
+        ("recover_wrong_id_loss", "recover_wrong_id"),
+        ("recovery_rules",),
+    ):
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-recover-") as tmp_dir:
             directory = Path(tmp_dir)
             with owned_host(dylib, host, arch, directory, "recover") as target:

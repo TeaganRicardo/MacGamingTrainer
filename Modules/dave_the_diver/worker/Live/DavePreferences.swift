@@ -58,19 +58,16 @@ struct DavePreferences: Equatable {
     private static let gains: ClosedRange<Double> = 1...100
 
     private static func number(_ raw: Any?, in range: ClosedRange<Double>) -> Float? {
-        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let value = number.floatValue
-        guard range.contains(number.doubleValue), (Float(range.lowerBound)...Float(range.upperBound)).contains(value)
-        else { return nil }
+        guard let number = BackendFiles.number(raw, in: range) else { return nil }
+        let value = Float(number)
+        guard (Float(range.lowerBound)...Float(range.upperBound)).contains(value) else { return nil }
         return value
     }
 
     private static func lockValue(_ raw: Any?, field: String) -> Float? {
-        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let doubleValue = number.doubleValue
-        let value = number.floatValue
-        guard doubleValue.isFinite,
-              !DaveLive.integerFields.contains(field) ||
+        guard let doubleValue = BackendFiles.number(raw) else { return nil }
+        let value = Float(doubleValue)
+        guard !DaveLive.integerFields.contains(field) ||
               (doubleValue.rounded() == doubleValue && Double(value) == doubleValue),
               DaveLive.validLockValue(field, value) else { return nil }
         return value

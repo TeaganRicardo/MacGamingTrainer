@@ -5,7 +5,7 @@ import Foundation
 /// migration. Only fields with durable semantics cross this boundary.
 enum Hades2Preferences {
     typealias Fields = [String: Any]
-    static let versions = 0...14
+    static let versions = 0...15
     static let toggles = [
         "invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls",
         "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
@@ -24,6 +24,12 @@ enum Hades2Preferences {
         "dashInterval": 0.05...5, "manaCost": 0...1000, "enemyProjectileSpeed": 10...1000,
     ]
 
+    private static let allowedKeys: Set<String> = Set(toggles)
+        .union(multipliers.keys)
+        .union(["boonRarity", "statLocks", "vitalLocks", "resourceLocks", "elementLocks",
+                "biomeTimerFrozen", "rerollsLock", "gatheringProbabilities", "chaosGateProbability"])
+    private static let elements: Set<String> = ["Fire", "Water", "Earth", "Air", "Aether"]
+
     private static func boolean(_ raw: Any?) -> Bool? {
         guard let value = raw as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
         return value.boolValue
@@ -34,10 +40,7 @@ enum Hades2Preferences {
     }
 
     private static func number(_ raw: Any?, _ bounds: ClosedRange<Double>? = nil) -> Double? {
-        guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-              value.doubleValue.isFinite else { return nil }
-        if let bounds, !bounds.contains(value.doubleValue) { return nil }
-        return value.doubleValue
+        BackendFiles.number(raw, in: bounds)
     }
 
     private static func amount(_ raw: Any?) -> Int? {
@@ -55,7 +58,146 @@ enum Hades2Preferences {
         return locks
     }
 
-    static func normalize(_ raw: Fields, _ version: Int) -> Fields {
+    private static func strictVitals(_ raw: Any?) throws -> Fields {
+        guard let input = raw as? Fields else { throw BackendStorageError.invalidPayload }
+        var locks = Fields()
+        for (key, value) in input {
+            let bounds = (key == "health" ? 1.0 : 0.0)...999999
+            guard let row = value as? Fields else { throw BackendStorageError.invalidPayload }
+            if key == "armor" {
+                guard Set(row.keys) == ["current"], let current = number(row["current"], bounds) else {
+                    throw BackendStorageError.invalidPayload
+                }
+                locks[key] = ["current": current]
+            } else if key == "health" || key == "mana" {
+                guard Set(row.keys) == ["current", "max"],
+                      let current = number(row["current"], bounds),
+                      let max = number(row["max"], bounds),
+                      current <= max else { throw BackendStorageError.invalidPayload }
+                locks[key] = ["current": current, "max": max]
+            } else {
+                throw BackendStorageError.invalidPayload
+            }
+        }
+        return locks
+    }
+
+    private static func strictNormalize(_ raw: Fields) throws -> Fields {
+        guard allowedKeys.isSuperset(of: raw.keys) else { throw BackendStorageError.invalidPayload }
+        var result = Fields()
+        for key in toggles {
+            if let value = raw[key] {
+                guard let flag = boolean(value) else { throw BackendStorageError.invalidPayload }
+                result[key] = flag
+            } else {
+                result[key] = false
+            }
+        }
+        for (key, neutral) in multipliers {
+            if let value = raw[key] {
+                guard let parsed = number(value, multiplierBounds(key)) else { throw BackendStorageError.invalidPayload }
+                result[key] = parsed
+            } else {
+                result[key] = neutral
+            }
+        }
+        if let rawBoon = raw["boonRarity"] {
+            guard let boon = rawBoon as? Fields,
+                  Set(["target", "multiplier", "forceLegendary", "forceDuo"]).isSuperset(of: boon.keys),
+                  let target = boon["target"] as? String, rarities.contains(target),
+                  let legendary = boolean(boon["forceLegendary"]),
+                  let duo = boolean(boon["forceDuo"]) else {
+                throw BackendStorageError.invalidPayload
+            }
+            if let mult = boon["multiplier"], number(mult) == nil { throw BackendStorageError.invalidPayload }
+            result["boonRarity"] = [
+                "target": target, "multiplier": 100.0, "forceLegendary": legendary, "forceDuo": duo,
+            ] as Fields
+        } else {
+            result["boonRarity"] = [
+                "target": "Heroic", "multiplier": 100.0, "forceLegendary": false, "forceDuo": false,
+            ] as Fields
+        }
+        var statLocksResult = Fields()
+        if let rawStats = raw["statLocks"] {
+            guard let entries = rawStats as? Fields else { throw BackendStorageError.invalidPayload }
+            for (key, value) in entries {
+                guard let range = self.stats[key] ?? self.addedStats[key],
+                      let parsed = number(value, range) else { throw BackendStorageError.invalidPayload }
+                if key == "grasp" {
+                    guard let exact = BackendFiles.integer(value) ?? Int(exactly: parsed) else {
+                        throw BackendStorageError.invalidPayload
+                    }
+                    statLocksResult[key] = exact
+                } else {
+                    statLocksResult[key] = parsed
+                }
+            }
+        }
+        result["statLocks"] = statLocksResult
+        result["vitalLocks"] = try raw["vitalLocks"].map(strictVitals) ?? Fields()
+        var resourceLocksResult = [String: Int]()
+        if let rawResources = raw["resourceLocks"] {
+            guard let entries = rawResources as? Fields else { throw BackendStorageError.invalidPayload }
+            for (key, value) in entries {
+                guard !key.isEmpty, let count = amount(value) else { throw BackendStorageError.invalidPayload }
+                resourceLocksResult[key] = count
+            }
+        }
+        if result["infiniteMoney"] as? Bool == true { resourceLocksResult["Money"] = nil }
+        result["resourceLocks"] = resourceLocksResult
+        var elementLocksResult = [String: Int]()
+        if let rawElements = raw["elementLocks"] {
+            guard let entries = rawElements as? Fields else { throw BackendStorageError.invalidPayload }
+            for (key, value) in entries {
+                guard elements.contains(key), let count = amount(value) else { throw BackendStorageError.invalidPayload }
+                elementLocksResult[key] = count
+            }
+        }
+        result["elementLocks"] = elementLocksResult
+        if let rawTimer = raw["biomeTimerFrozen"] {
+            guard let flag = boolean(rawTimer) else { throw BackendStorageError.invalidPayload }
+            result["biomeTimerFrozen"] = flag
+        } else {
+            result["biomeTimerFrozen"] = false
+        }
+        if let rawRerolls = raw["rerollsLock"], !(rawRerolls is NSNull) {
+            guard let count = amount(rawRerolls) else { throw BackendStorageError.invalidPayload }
+            result["rerollsLock"] = result["infiniteRerolls"] as? Bool == true ? NSNull() : count
+        } else {
+            result["rerollsLock"] = NSNull()
+        }
+        var gatheringResult = [String: Double]()
+        if let rawGathering = raw["gatheringProbabilities"] {
+            guard let entries = rawGathering as? Fields else { throw BackendStorageError.invalidPayload }
+            for (key, value) in entries {
+                guard gatheringFamilies.contains(key),
+                      let pct = number(value, 0...100) else { throw BackendStorageError.invalidPayload }
+                gatheringResult[key] = pct
+            }
+        }
+        result["gatheringProbabilities"] = gatheringResult
+        if let rawChaos = raw["chaosGateProbability"], !(rawChaos is NSNull) {
+            guard let pct = number(rawChaos, 0...100) else { throw BackendStorageError.invalidPayload }
+            result["chaosGateProbability"] = pct
+        } else {
+            result["chaosGateProbability"] = NSNull()
+        }
+        return result
+    }
+
+    static func normalize(_ raw: Fields, _ version: Int) throws -> Fields {
+        if version >= versions.upperBound {
+            return try strictNormalize(raw)
+        }
+        return lenientNormalize(raw, version)
+    }
+
+    static func sanitize(_ raw: Fields, _ version: Int = versions.upperBound - 1) -> Fields {
+        lenientNormalize(raw, version)
+    }
+
+    private static func lenientNormalize(_ raw: Fields, _ version: Int) -> Fields {
         var result = Fields()
         for key in toggles { result[key] = boolean(raw[key]) ?? false }
         if version < 5, let god = boolean(raw["godMode"]) { result["invincibility"] = god }
@@ -115,6 +257,13 @@ enum Hades2Preferences {
             guard let key = params["feature"] as? String else { throw invalid("unknownFeature") }
             if toggles.contains(key) {
                 guard let value = boolean(params["value"]) else { throw invalid("featureToggleBoolean") }
+                if key == "infiniteMoney", value == true, var resources = next["resourceLocks"] as? Fields {
+                    resources.removeValue(forKey: "Money")
+                    next["resourceLocks"] = resources
+                }
+                if key == "infiniteRerolls", value == true {
+                    next["rerollsLock"] = NSNull()
+                }
                 next[key] = value
             } else if multipliers[key] != nil {
                 guard let value = number(params["value"]) else { throw invalid("multiplierFinite") }
@@ -148,7 +297,7 @@ enum Hades2Preferences {
             guard raw is NSNull || number(raw, 0...100) != nil else { throw invalid("percentRange") }
         default: preconditionFailure("Not a desired-state command")
         }
-        return normalize(next, versions.upperBound)
+        return try normalize(next, versions.upperBound)
     }
 
     static let inactiveFeatures = Dictionary(uniqueKeysWithValues:

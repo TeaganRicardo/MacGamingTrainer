@@ -105,6 +105,18 @@ struct WorkerReply {
         self.target = target
     }
 
+    init(_ payload: [String: Any], scope: BackendTargetScope) {
+        self.payload = payload
+        switch scope {
+        case .independent:
+            target = ["kind": "independent"]
+        case .observation:
+            target = ["kind": "observation"]
+        case .process(let pid):
+            target = pid.map { ["kind": "process", "pid": $0] } ?? ["kind": "observation"]
+        }
+    }
+
     private struct FieldsResponse: WorkerResponse {
         let target: BackendTargetScope
         let body: () throws -> BackendFields

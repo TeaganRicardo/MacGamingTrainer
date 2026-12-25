@@ -37,7 +37,7 @@ def check_namespace(root, worker, manifest):
         return target.name
 
     data = b'{"schemaVersion": 14, "invincibility": true}\r\n'
-    marker = dict(schemaVersion=15, relocatedTo="hades2/desired-state.json")
+    marker = dict(schemaVersion=16, relocatedTo="hades2/desired-state.json")
     folder, target, old, new = home("fresh")
     assert start(folder) == (False, []) and not new.exists()
     original = old.read_bytes()

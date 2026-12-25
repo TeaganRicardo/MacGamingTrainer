@@ -97,6 +97,13 @@ extension DeadCellsModel {
         send(.deleteProfile(name: name), operation: "host.delete")
     }
 
+    func manageNewerProfile(_ action: TrainerNewerProfileAction, _ id: String, _ name: String?,
+                            _ completion: @escaping (String?, Bool) -> Void) {
+        let command = DeadCellsCommand.manageNewerProfile
+        backendSession.manageNewerProfile(action, id: id, name: name, command: command.rawValue,
+                                          timeout: command.timeout, completion: completion)
+    }
+
     func runDiagnostics() {
         send(.diagnostics, operation: "host.diagnostics.title", announceSuccess: false)
     }

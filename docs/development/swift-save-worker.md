@@ -1,6 +1,6 @@
 # Swift Save worker boundary
 
-The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I, Hades II, Dead Cells and DAVE THE DIVER use Swift Save workers. The [historical Python footprint](../reference/core/shipped-python-footprint.md) records the pre-switch builds. Restarting a worker ends its workspace session; it does not convert the snapshot store.
+The Reference fixture uses `WorkerSave` over the existing Host commands. Hades I, Hades II and Dead Cells use Swift Save workers built on `WorkerSave`, and DAVE THE DIVER uses `CoreSaveService` directly inside its Swift worker. The [historical Python footprint](../reference/core/shipped-python-footprint.md) records the pre-switch builds. Restarting a worker ends its workspace session; it does not convert the snapshot store.
 
 ## Porting a provider
 

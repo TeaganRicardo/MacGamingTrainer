@@ -59,11 +59,7 @@ enum DaveWorkbenchPercent {
     }
 
     static func encodedBounds(_ key: DaveValue, active: Set<String>) -> ClosedRange<Double> {
-        let field = field(key, active: active)!
-        let scale: Double = field.unit == .factor ? 100 : 1
-        let lower = NSDecimalNumber(decimal: field.bounds.lowerBound).doubleValue / scale
-        let upper = NSDecimalNumber(decimal: field.bounds.upperBound).doubleValue / scale
-        return lower...upper
+        field(key, active: active)!.encodedBounds
     }
 
     // Both settings and readings are Float on the wire. Use the shortest

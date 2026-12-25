@@ -30,6 +30,8 @@ if __name__ == "__main__":
         package_app_resources(module / "module.json", module, root / "resources")
         isolated = root / "isolated"
         shutil.copytree(root / "resources/data", isolated / "data")
+        for locale in ("deadcells.en.json", "deadcells.zh-CN.json"):
+            shutil.copy2(root / "resources" / locale, isolated / locale)
         shutil.copyfile(module / "module.json", isolated / "module.json")
         build_offline_fixture(root)
         for name in ("host", "worker"):

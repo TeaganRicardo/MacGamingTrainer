@@ -37,7 +37,7 @@ final class DeadCellsWorker: WorkerAdapter {
         let editor = try DeadCellsEditor(directory: module.appendingPathComponent("data/editor"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: editor, provider: DeadCellsSaveProvider())
         workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("data/workshop/rules.json"))
-        profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
+        profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...2,
                                 payloadKey: "features", gameID: "deadcells",
                                 futureError: { _, _ in
                                     WorkerFailure("profile_unsupported_schema", "deadcells.error.profileNewerFormat")
@@ -52,7 +52,8 @@ final class DeadCellsWorker: WorkerAdapter {
 
     private struct OfflineProfileReceipt: WorkerResponse {
         struct Body: Codable {
-            let profiles: [BackendProfileEntry]
+            let profiles: [BackendProfileEntry]?
+            let profileBytes: String?
             let shortcuts: BackendFields?
             let desired: BackendFields?
             let profileRecoveryPath: String?
@@ -62,6 +63,10 @@ final class DeadCellsWorker: WorkerAdapter {
 
         func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
             let payload = reply.payload
+            if let bytes = payload["profileBytes"] as? String {
+                let body = Body(profiles: nil, profileBytes: bytes, shortcuts: nil, desired: nil, profileRecoveryPath: nil)
+                return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
+            }
             guard let rows = payload["profiles"] as? [[String: Any]] else { throw BackendStorageError.malformed }
             let profiles = try rows.map { row -> BackendProfileEntry in
                 guard let id = row["id"] as? String, let name = row["name"] as? String,
@@ -71,7 +76,8 @@ final class DeadCellsWorker: WorkerAdapter {
                     newerPayloadVersion: row["newerPayloadVersion"] as? String,
                     shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
             }
-            let body = Body(profiles: profiles, shortcuts: try (payload["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
+            let body = Body(profiles: profiles, profileBytes: nil,
+                            shortcuts: try (payload["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
                             desired: try (payload["desired"] as? [String: Any])?.mapValues(BackendValue.init),
                             profileRecoveryPath: payload["profileRecoveryPath"] as? String)
             return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
@@ -89,7 +95,7 @@ final class DeadCellsWorker: WorkerAdapter {
         let params = request.moduleParameters()
         if let action = SelectedWorkerCommand(rawValue: request.command) {
             switch action {
-            case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+            case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
                 // Conversion occurs after dispatch so an encoding error cannot
                 // turn a committed profile write into an ordinary refusal.
                 return OfflineProfileReceipt(reply: try profileCommand(action, params))
@@ -141,7 +147,7 @@ final class DeadCellsWorker: WorkerAdapter {
             guard !hasPolledLiveState else { throw DeadCellsPreferences.invalid }
             return try preferences.restore(params)
         case .disableAll: return preferences.commit(DeadCellsPreferences.defaults)
-        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .diagnostics:
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile, .diagnostics:
             return try profileCommand(action, params)
         case .itemDescriptionCatalog:
             guard params.isEmpty else { throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand") }
@@ -154,43 +160,57 @@ final class DeadCellsWorker: WorkerAdapter {
         }
     }
 
+    private static let profileErrors = ProfileCommandErrorMap(
+        invalidName: { _, _ in WorkerFailure("profile_invalid", "deadcells.error.profileInvalid") },
+        invalidShortcuts: DeadCellsPreferences.invalid,
+        notFound: { _, _ in WorkerFailure("profile_not_found", "deadcells.error.profileNotFound") },
+        unsupportedSchema: { _, _ in
+            // Valid future envelopes already throw `futureError` as a WorkerFailure;
+            // raw unsupportedVersion errors here come from decode() (e.g. corrupt repair checks).
+            WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed")
+        },
+        malformed: WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed"),
+        invalidPayload: WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed",
+                                      diagnostic: "Profile feature value is invalid"),
+        fallback: { error, writing in
+            WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
+                          writing ? "deadcells.error.profileWriteFailed" : "deadcells.error.profileReadFailed",
+                          diagnostic: String(describing: error))
+        }
+    )
+
     private func profileCommand(_ action: SelectedWorkerCommand, _ params: [String: Any]) throws -> WorkerReply {
-        let name = params["name"]
-        do {
-            switch action {
-            case .listProfiles: return WorkerReply(["profiles": try profiles.list()])
-            case .saveProfile:
-                let saved = try profiles.save(name, payload: preferences.desired, shortcuts: params["shortcuts"],
-                                              repairingCorruptJSON: true)
-                var fields: [String: Any] = ["profiles": saved.profiles]
-                fields["profileRecoveryPath"] = saved.recovery?.path
-                return WorkerReply(fields)
-            case .loadProfile:
-                let record = try profiles.load(name)
+        if action == .diagnostics {
+            return try ProfileCommands.translate(action: .list, params: params, errors: Self.profileErrors) {
+                diagnostics(profileCount: try profiles.list().count)
+            }
+        }
+        let mapped: ProfileCommandAction
+        switch action {
+        case .listProfiles: mapped = .list
+        case .saveProfile: mapped = .save
+        case .loadProfile: mapped = .load
+        case .deleteProfile: mapped = .delete
+        case .manageNewerProfile: mapped = .manageNewer
+        default: preconditionFailure("Not a profile request")
+        }
+        var committedReply: WorkerReply?
+        let payload = try ProfileCommands.run(
+            action: mapped,
+            params: params,
+            store: profiles,
+            errors: Self.profileErrors,
+            repairingCorruptJSON: true,
+            savePayload: { preferences.desired },
+            loadResult: { record in
                 // An inventory error must leave the committed intent intact.
                 let rows = try profiles.list()
-                return preferences.commit(record["features"] as! [String: Any],
-                    metadata: ["shortcuts": record["shortcuts"]!, "profiles": rows])
-            case .deleteProfile: return WorkerReply(["profiles": try profiles.delete(name)])
-            case .diagnostics: return diagnostics(profileCount: try profiles.list().count)
-            default: preconditionFailure("Not a profile request")
+                committedReply = preferences.commit(record["features"] as! [String: Any],
+                                                      metadata: ["shortcuts": record["shortcuts"]!, "profiles": rows])
+                return [:]
             }
-        } catch let failure as WorkerFailure {
-            throw failure
-        } catch ProfileFailure.invalidName {
-            throw WorkerFailure("profile_invalid", "deadcells.error.profileInvalid")
-        } catch ProfileFailure.invalidShortcuts {
-            throw DeadCellsPreferences.invalid
-        } catch ProfileFailure.notFound {
-            throw WorkerFailure("profile_not_found", "deadcells.error.profileNotFound")
-        } catch is BackendStorageError {
-            throw WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed")
-        } catch {
-            let writing = action == .saveProfile || action == .deleteProfile
-            throw WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
-                                writing ? "deadcells.error.profileWriteFailed" : "deadcells.error.profileReadFailed",
-                                diagnostic: String(describing: error))
-        }
+        )
+        return committedReply ?? WorkerReply(payload)
     }
 
     func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }

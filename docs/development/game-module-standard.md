@@ -201,6 +201,7 @@ Rules are tagged by how they are enforced:
 8. **Idle Refresh & State Ownership (`#1186`, `#1187`, `#1189`)** `[Hard review rule]`
    - A connected, idle module sends no periodic status requests. User-requested refreshes and relevant game lifecycle changes update visible state without redundant requests or older observations replacing newer ones.
    - Check availability against the state each control actually needs. Save-owned resources remain usable where available without a live combat actor. Active-run and scene controls follow the current owner and discard stale observations on transitions.
+   - **Documented exception — DAVE THE DIVER scene observation:** DAVE THE DIVER runs a read-only `observe_scene` cadence (1.5 s while idle, temporarily 400 ms for 5 s after a transition; see [workbench-numeric-readback.md](workbench-numeric-readback.md)) because the module currently lacks an asynchronous scene-change hook or event push from the game. Keep this exception bounded and read-only, and replace it with an in-game hook/event push in a future change.
 
 9. **Disconnect Turns Cheats Off; Settings Come Back at the Next Connect (owner decision, `#2119`)** `[Hard review rule]`
    - **Disconnect button (the game keeps running):** before closing the session, turn off every active cheat in the game: toggles, locks, multipliers and game speed. Keep the player's desired settings. The same rule applies to every module.
@@ -277,6 +278,7 @@ Rules are tagged by how they are enforced:
    - Every profile (`TrainerProfileSelection.swift`), preference file, shortcut map, data directory, and save snapshot carries an explicit schema version (`Sources/Backend/State/`).
    - Ship explicit migrations from the previous schema version with automated migration tests.
    - **Fail closed on newer OR unreadable schemas (`#998`, `#1019`)**: If version metadata is newer than supported or cannot be parsed cleanly, refuse writes/loads immediately (`Entry.isNewer` / error feedback) — NEVER overwrite, truncate, or treat unreadable version metadata as version `0`/`1`. Always write new data cleanly before removing old files.
+   - **Fail closed on invalid current-schema payloads:** Lenient field recovery and bounds clamping apply strictly to historical migrations (`< current` `schemaVersion`). At the current supported `schemaVersion`, invalid fields, types, shapes, or out-of-range values fail closed without overwriting or quarantining the file.
 
 2. **Unicode-Exact UTF-8 Identity (`#952`)** `[Regression-tested]`
    - Compare and key persisted profile/slot identities by exact UTF-8 byte sequences (`utf8.elementsEqual`) paired with backend canonical `id` rather than NFD/NFC-folding filesystem heuristics.

@@ -28,10 +28,7 @@ enum Hades2DesiredReconciler {
     ]
 
     static func number(_ value: Any?) -> Double? {
-        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else {
-            return nil
-        }
-        return n.doubleValue
+        BackendFiles.number(value)
     }
 
     static func bool(_ value: Any?) -> Bool? {

@@ -98,16 +98,16 @@ extension Hades2Profiles {
             if let n = Hades2DesiredReconciler.number(decoded[key]) { adopted[key] = n }
         }
         if let rarity = decoded["boonRarity"] as? Fields {
-            adopted["boonRarity"] = Hades2Preferences.normalize(["boonRarity": rarity], Hades2Preferences.versions.upperBound)["boonRarity"]
+            adopted["boonRarity"] = Hades2Preferences.sanitize(["boonRarity": rarity])["boonRarity"]
         }
         if let gathering = decoded["gatheringProbabilities"] as? Fields {
-            adopted["gatheringProbabilities"] = Hades2Preferences.normalize(
-                ["gatheringProbabilities": gathering], Hades2Preferences.versions.upperBound
+            adopted["gatheringProbabilities"] = Hades2Preferences.sanitize(
+                ["gatheringProbabilities": gathering]
             )["gatheringProbabilities"]
         }
         if let chaos = decoded["chaosGateProbability"] {
-            adopted["chaosGateProbability"] = Hades2Preferences.normalize(
-                ["chaosGateProbability": chaos], Hades2Preferences.versions.upperBound
+            adopted["chaosGateProbability"] = Hades2Preferences.sanitize(
+                ["chaosGateProbability": chaos]
             )["chaosGateProbability"]
         }
 
@@ -173,7 +173,7 @@ extension Hades2Profiles {
         }
         adopted["elementLocks"] = elementLocks
 
-        values = Hades2Preferences.normalize(adopted, Hades2Preferences.versions.upperBound)
+        values = Hades2Preferences.sanitize(adopted)
         initialized = true
         runtimeDirty = false
         try saveCurrent()

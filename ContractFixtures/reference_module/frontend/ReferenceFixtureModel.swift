@@ -281,6 +281,23 @@ final class ReferenceFixtureModel: TrainerHostModel {
         send(.deleteProfile(name: name), operation: "host.delete")
     }
 
+    func manageNewerProfile(
+        _ action: TrainerNewerProfileAction,
+        _ id: String,
+        _ name: String?,
+        _ completion: @escaping (String?, Bool) -> Void
+    ) {
+        let command = ReferenceFixtureCommand.manageNewerProfile
+        backendSession.manageNewerProfile(
+            action,
+            id: id,
+            name: name,
+            command: command.rawValue,
+            timeout: command.timeout,
+            completion: completion
+        )
+    }
+
     func clearProfileShortcutWarning() {
         management.profileShortcutWarning = nil
     }
@@ -399,8 +416,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         guard let command = BackendManagementCommand(rawValue: reply.command), let payload = reply.result else { return false }
         switch command {
-        case .manageNewerProfile: return false
-        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             guard let profile = reply.decodeManagementResult(BackendProfileInventory.self) else { return false }
             // Inventory/shortcuts survive a stale target observation.
             management.setProfiles(profile.profiles.map {

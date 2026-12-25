@@ -392,6 +392,12 @@
     "deadcells.feature.infiniteAmmo.help": "初学者弓箭、迅捷之弓、钢铁意志、猎人长弓、步兵短弓、冰之弓、镀金弓、北斗之弓、多头弓、魔法弓、吹箭、音速卡宾枪、飞刀、碎裂手斧和寒冰弩的两种攻击均不扣现有弹药。弹药用尽后不会自动补充，免费弹体不可拾回，也不计入嵌入弹药。无限箭制弓和炼金卡宾枪原本不限弹药；其他有限弹药的武器不受影响。",
     "deadcells.live.staleProfile": "当前加载的《死亡细胞》档位已更换，请刷新后重新选择。",
     "deadcells.feature.unlockRune.alreadyOwned": "当前档位已拥有藤蔓符文。",
-    "deadcells.status.selectMutation": "请先选择变异。"
+    "deadcells.status.selectMutation": "请先选择变异。",
+    "deadcells.worker.saveProvider.slot": "存档槽 {0}",
+    "deadcells.worker.saveProvider.options": "游戏设置",
+    "deadcells.worker.saveProvider.customOne": "1 个自定义预设",
+    "deadcells.worker.saveProvider.customMany": "{0} 个自定义预设",
+    "deadcells.worker.saveProvider.fileOne": "1 个存档文件",
+    "deadcells.worker.saveProvider.fileMany": "{0} 个存档文件"
   }
 }
