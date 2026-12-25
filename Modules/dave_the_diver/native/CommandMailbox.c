@@ -96,7 +96,7 @@ static int verifyGame(char *diagnostic, size_t size) {
 }
 
 EXPORT int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, size_t size) {
-    if (!pthread_main_np() || runtime.read || !api.read || !api.protect || !api.edit)
+    if (!pthread_main_np() || runtime.read || !api.read || !api.readSave || !api.protect || !api.edit)
         return failure(diagnostic, size, INSTALL_FAILURE, "Invalid or duplicate Dave runtime");
     if (verifyGame(diagnostic, size)) return INSTALL_FAILURE;
     runtime = api;

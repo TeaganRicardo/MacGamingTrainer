@@ -234,10 +234,13 @@ func verifyCheatCatalog(searchIDs: [String]) {
             model.performShortcut("moneyMultiplier")
             waitFor("both gains") { model.active == ["itemMultiplier", "moneyMultiplier"] && model.hostActionsEnabled }
             precondition(model.rate(.itemMultiplier) == 3.5 && step(26) == 40350)
+            model.toggleLock(.gold)
+            waitFor("locked before save switch") { model.locked == [.gold] && model.hostActionsEnabled }
             _ = step(19)
+            precondition(step(20) == 200) // Native upkeep already ran, without a Host refresh.
             model.setValue(.gold, 42)
             waitFor("replacement profile rejected") { model.values[.gold] == 200 && model.hostActionsEnabled }
-            precondition(step(20) == 200)
+            precondition(step(20) == 200 && model.locked.isEmpty)
             precondition(model.active == ["itemMultiplier", "moneyMultiplier"] && step(26) == 40350)
             model.disableAll()
             waitFor("release gains") { model.active.isEmpty && model.hostActionsEnabled }
@@ -333,6 +336,14 @@ func verifyCheatCatalog(searchIDs: [String]) {
             waitFor("manual reconnect") { model.connected && model.hostActionsEnabled }
             precondition(model.active == ["gameSpeed"] && model.values[.gameSpeed] == 0.5)
             precondition(model.locked == [.gold] && model.values[.gold] == 333)
+            context.performConnectionAction()
+            waitFor("disconnect before replacement") { !model.connected && model.hostActionsEnabled }
+            _ = step(35) // Native tick observes a confirmed unload while disconnected.
+            _ = step(36) // The replacement uses the original hash and object identity.
+            context.performConnectionAction()
+            waitFor("reconnect to replacement save") { model.connected && model.hostActionsEnabled }
+            precondition(model.locked.isEmpty && model.values[.gold] == 200 && step(20) == 200)
+            precondition(model.active == ["gameSpeed"] && model.values[.gameSpeed] == 0.5)
             model.disableAll()
             waitFor("release restored speed and lock") { model.active.isEmpty && model.locked.isEmpty && model.hostActionsEnabled }
             // A game that is loading starts nothing before the worker's deadline.

@@ -21,6 +21,22 @@ connect and respects a manual disconnect during the same game lifetime.
 
 **全部关闭** (Disable All) releases the armed switches, numeric locks and
 game speed changes owned by this session. Disconnect also releases these effects.
+Numeric lock targets restore only for the same loaded save instance, including
+after a worker reconnect. A different instance clears the targets before they
+can be written; ordinary switches and rates keep their reconnect behavior.
+The instance receipt is local to a running game, not a persistent slot identity.
+It requires the game's loaded-state readback and distinguishes both the save
+object and its identity hash. When a reset leaves a recoverable numeric-lock
+plan, the existing native tick observes only that save identity until the
+plan is resolved or discarded; an idle trainer without such a receipt
+needs no extra reads. A connected Disable All also revokes that recovery
+receipt, while Disconnect preserves it only for the confirmed instance.
+Disable All while disconnected clears the worker's saved plan without a
+game command; the identity-only observation may continue until a new owner
+or plan is observed, but no cleared settings will be restored. A confirmed unload retires the receipt; a
+temporarily unavailable read cannot authorize a numeric write. No persistent
+in-game slot identifier is established by the current evidence. An unobserved
+reload that rewrites the same object in place remains outside that proof.
 One-time edits and promoted catches stay in the current game state. A later
 game autosave can retain them. See the [scene checks and limits](v1.0.6.790.mac-27054572/acceptance.md#single-session-manual-checks). **还原游戏文件** (Restore Game Files) is separate, runs with the game
 stopped, restores the backed-up original executable signature, and also removes
@@ -35,7 +51,7 @@ present. Save backup and restore are separate Core Save operations.
 | Worker | BackendTargetProbe, SteamBundleInstall, DebugSignaturePreparation, WorkerSteamLaunch, Arm64MachBootstrap | Verify running ARM64 architecture, Mach-O `LC_UUID`, and Unity dependency hashes (`installed_source_hashes.json`). Detect cold-bootstrappable processes via `csops` (`CS_GET_TASK_ALLOW` set, `CS_ENFORCEMENT` clear). Launch uses Steam's normal run URL. |
 | Startup | Shared `Arm64MachBootstrap` Mach-thread `dlopen`/`dlsym` loader + `RuntimeTargetSession.bootstrapMailbox` | `DaveDirectBootstrap` invokes `MGTCommandMailboxDirectEntry`, which verifies the loaded mailbox UUID and main image `LC_UUID` and dispatches `MGTDaveUnityStart` onto `dispatch_get_main_queue()` with a deadline. Warm reconnects reuse the existing mailbox socket without re-bootstrapping. |
 | Transport | MailboxEndpoint, CommandMailbox, MailboxConsumer and MailboxRendezvous | Check the [packet contract](../worker/Live/DavePacket.swift), request echo and observed values before acknowledging a change. |
-| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | After an unresolved bootstrap, or a lost write result that a new worker cannot settle from the game's kept receipt, require a new game lifetime. Restarting the worker alone is not enough. Never replay a request or carry a lock into a new dive, service or profile. |
+| Recovery | RuntimeTargetSession and RuntimeRecoveryJournal | After an unresolved bootstrap, or a lost write result that a new worker cannot settle from the game's kept receipt, require a new game lifetime. Restarting the worker alone is not enough. Never replay a request. Reacquire scene-specific controls only when eligible; never carry a numeric target into a different save instance. |
 
 [Preparation](../worker/Live/DavePreparation.swift) uses the same
 [backup, signing and restore code](../../../Sources/Backend/State/DebugSignaturePreparation.swift)

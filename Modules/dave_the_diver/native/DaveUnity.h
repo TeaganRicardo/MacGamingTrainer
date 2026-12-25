@@ -222,6 +222,7 @@ static DaveFrame sampleDive(Scene *scene) {
 static DaveFrame sampleRoom(Scene *scene, DaveRegion room) {
     DaveFrame frame = {0};
     if (room == NONE) {
+        readSaveIdentity(scene, &frame);
         readGameTime(&frame);
         return frame;
     }
@@ -265,6 +266,13 @@ static DaveFrame sample(Scene *scene) {
 }
 
 static DaveFrame readScene(DaveFlags locks) { return sample(&(Scene){.locks = locks}); }
+
+static DaveFrame readSaveOnly(void) {
+    DaveFrame f = {0};
+    if (pthread_main_np() && engine.thread_current() && engine.domain_get())
+        readSaveIdentity(&(Scene){0}, &f);
+    return f;
+}
 
 static bool editDive(DaveFrame expected, DaveMetric key, float value) {
     Scene scene = {0};
@@ -312,6 +320,7 @@ static bool MGTDaveUnityRuntime(DaveRuntime *api, char *error, size_t size) {
     if (size) error[0] = 0;
     *api = (DaveRuntime){.read = readScene, .protect = protectDive, .edit = editDive,
                          .scale = scaleDive, .effects = updateEffects, .share = shareRules,
-                         .run = runFarm, .stock = setStock, .counts = readCounts};
+                         .run = runFarm, .stock = setStock, .counts = readCounts,
+                         .readSave = readSaveOnly};
     return true;
 }
