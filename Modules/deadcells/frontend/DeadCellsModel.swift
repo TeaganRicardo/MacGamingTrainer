@@ -110,8 +110,7 @@ final class DeadCellsModel: TrainerHostModel {
             return .unavailable(title: .init(key: "host.connectGame"), reason: connectionDetailText)
         }
         if liveReady {
-            return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil,
-                           perform: disconnectFromHost)
+            return .action(title: .init(key: "host.disconnectGame"), enabled: unavailableReason(.liveDisable) == nil)
         }
         if recheckingPID != nil {
             return .action(title: .init(key: "host.refreshStatus"), enabled: unavailableReason(.liveState) == nil,

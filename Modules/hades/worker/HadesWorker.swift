@@ -77,7 +77,7 @@ final class HadesWorker: WorkerAdapter {
         case .disconnect, .reloadPreferences:
             // Host ownership reacquisition reloads detached intent. Never
             // carry a previous owner's lease or ready Hero across this boundary.
-            try disconnect()
+            try disconnect(disableEffects: action == .disconnect)
             if action == .reloadPreferences { reload() }
             return try observe(.status)
         case .connect, .status, .diagnostics, .observeStatus:
@@ -160,10 +160,11 @@ final class HadesWorker: WorkerAdapter {
         } catch { throw WorkerFailure("profile_read_failed", "hades.error.profileReadFailed") }
     }
 
-    private func disconnect() throws {
+    private func disconnect(disableEffects: Bool = false) throws {
         let lease = session
         session = nil
-        try lease?.close()
+        if disableEffects { try lease?.disconnect() }
+        else { try lease?.close() }
     }
 
     private func observe(_ action: SelectedWorkerCommand, diagnostics: Bool = false) throws -> WorkerReply {

@@ -271,7 +271,7 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
-    private func retire() throws {
+    private func retire(disableEffects: Bool = false) throws {
         previous = nil
         invalidateTimeWarpObservation(markDirty: false)
         let owner: ProcessLifetime
@@ -282,12 +282,14 @@ final class Hades2Worker: WorkerAdapter {
                 try candidate.discard()
             case .observed(let reader):
                 owner = reader.latest.owner
-                try reader.close()
+                if disableEffects { try reader.disconnect() }
+                else { try reader.close() }
             case .restartRequired, nil: return
             }
             session = nil
         } catch {
             session = .restartRequired(owner)
+            if disableEffects, let failure = error as? WorkerFailure { throw failure }
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired", diagnostic: String(describing: error))
         }
     }
@@ -437,16 +439,26 @@ final class Hades2Worker: WorkerAdapter {
                                 diagnostic: "Connect provider is unavailable in this diagnostic fixture.")
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
-            try retire()
             profiles?.runtimeDirty = true
+            func detached(restart: Bool) -> WorkerReply {
+                var state = last.projected(disconnected: true) ?? [:]
+                state["pid"] = last.owner.pid
+                state["connected"] = false
+                state["hasCurrentRuntimeObservations"] = false
+                state["status"] = restart ? "restart_required" : "disconnected"
+                state["recovery"] = presence.recovery(observing: last.owner) ?? NSNull()
+                let reply = WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid])
+                return projectConnected(reply, owner: last.owner, includeApplyError: false)
+            }
+            do { try retire(disableEffects: true) }
+            catch {
+                // The lease is already released. A failed reset must not leave
+                // the Host displaying the last connected/effective snapshot.
+                errorState = detached(restart: true)
+                throw error
+            }
             if last.connectionLost || last.tainted { session = .restartRequired(last.owner) }
-            var state = last.projected(disconnected: true) ?? [:]
-            state["pid"] = last.owner.pid
-            state["connected"] = false
-            state["hasCurrentRuntimeObservations"] = false
-            state["status"] = last.connectionLost || last.tainted ? "restart_required" : "disconnected"
-            let reply = WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid])
-            return publish(projectConnected(reply, owner: last.owner, includeApplyError: false), full: true)
+            return publish(detached(restart: last.connectionLost || last.tainted), full: true)
         case .disconnect:
             return try publish(configuration(action, params), full: true)
         case .runtimeReset where session == nil:

@@ -87,6 +87,20 @@ private final class RecordedReads: Hades2ResidentSource {
             return data
         }
     }
+    func mutate(command: String, params: [String: Any], generation: String, requestID: String?,
+                acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+        return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
+            let data = read("mutate:\(command):\(generation):\(acknowledgedRevision ?? 0)")
+            if data == Data("refusal".utf8) { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
+            if data == Data("lost".utf8) {
+                tainted = true
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            }
+            return data
+        }
+    }
+
     func acknowledge(_ receipt: [String: Any]?) throws {
         func release() throws {
             let detail = read("ack")

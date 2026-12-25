@@ -10,6 +10,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     private(set) var connected = false
     /// What the backend last reported.
     private(set) var enabled = false
+    private(set) var active = false
     private(set) var percentObservations: [ReferencePercent: Double] = [:]
     private(set) var gold: Int?
 
@@ -236,7 +237,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
             pending: pendingFeature,
             supported: supported,
             connected: connected,
-            observedActive: enabled,
+            observedActive: active,
             canActivate: connected,
             unavailableReason: featureUnavailableReason
         )
@@ -467,6 +468,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
             if let value = payload[field.definition.id] as? Double { percentObservations[field] = value }
         }
         if connected, let gold = payload["gold"] as? Int { self.gold = gold }
+        if let active = payload["active"] as? Bool { self.active = connected && active }
+        if !connected { active = false }
         if let enabled = payload["enabled"] as? Bool {
             self.enabled = enabled
         }
@@ -486,6 +489,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         diagnostics = []
         connected = false
         enabled = false
+        active = false
         // The requests the stopped backend held are gone.
         pendingFeature = nil
     }
