@@ -367,6 +367,10 @@ final class HadesWorker: WorkerAdapter {
 
     static func helper(_ mode: String) -> Int32 { mode == HadesDirect.mode ? HadesDirect.serve() : 64 }
 
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+        diagnosticReport.configure(identity: identity)
+    }
+
     func close() {
         try? disconnect()
         saves.editor.close()

@@ -4,19 +4,32 @@ import Foundation
 /// receipt, not adapter-owned state or the path to an already consumed file.
 final class WorkerRouter {
     private let adapter: any WorkerAdapter
-    private let identity = WorkerConfiguration.identity
+    private let identity: BackendProtocolExpectation
     let lifecycle: (any WorkerLifecycleObserver)?
     private let hello: TypedWorkerReply<BackendHello>
     private var receipts: [Data: (fingerprint: Data, reply: Data)] = [:]
     private var order: [Data] = []
 
-    init(adapter: any WorkerAdapter, emitLifecycle: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void = { _, _, _ in }) throws {
+    init(
+        adapter: any WorkerAdapter,
+        identity: BackendProtocolExpectation = WorkerConfiguration.identity,
+        emitLifecycle: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void = { _, _, _ in }
+    ) throws {
         self.adapter = adapter
+        self.identity = identity
+        adapter.configureSessionIdentity(identity)
         self.lifecycle = adapter.makeLifecycleObserver(emit: emitLifecycle)
         let game = try JSONDecoder().decode(BackendFields.self, from: Data(WorkerConfiguration.gameJSON.utf8))
-        hello = TypedWorkerReply(body: BackendHello(backendVersion: WorkerConfiguration.backendVersion,
-            hostProtocolVersion: identity.hostProtocolVersion, game: game,
-            lifecycleEventsVersion: lifecycle == nil ? nil : 1), target: .independent)
+        var capabilities = [BackendProtocolCapability.fileChannelV1]
+        if lifecycle != nil { capabilities.append(BackendProtocolCapability.lifecycleEventsV1) }
+        hello = TypedWorkerReply(body: BackendHello(
+            backendVersion: WorkerConfiguration.backendVersion,
+            hostProtocolVersion: identity.hostProtocolVersion,
+            game: game,
+            lifecycleEventsVersion: lifecycle == nil ? nil : 1,
+            hostProtocolRange: identity.hostProtocolRange,
+            capabilities: capabilities
+        ), target: .independent)
     }
 
     func stopLifecycle() { lifecycle?.stop() }

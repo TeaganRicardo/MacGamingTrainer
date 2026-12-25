@@ -6,10 +6,21 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
     package let targetProcessName: String
     package let targetBundleIdentifier: String
     let targetExecutablePathSuffix: String
-    package let expectedHostProtocolVersion: Int
-    package let expectedModuleProtocolVersion: Int
+    package let expectedHostProtocolRange: BackendHostProtocolRange
+    package let requiredModuleProtocolVersion: Int?
     let swiftWorker: Bool
     let supportsSaveManagement: Bool
+
+    package var expectedHostProtocolVersion: Int { expectedHostProtocolRange.maximum }
+    package var expectedModuleProtocolVersion: Int { requiredModuleProtocolVersion ?? 0 }
+
+    package var protocolRequirement: BackendProtocolRequirement {
+        BackendProtocolRequirement(
+            gameID: id,
+            hostProtocolRange: expectedHostProtocolRange,
+            moduleProtocolVersion: requiredModuleProtocolVersion
+        )
+    }
 
     package init(
         id: String,
@@ -17,8 +28,8 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         targetProcessName: String = "",
         targetBundleIdentifier: String = "",
         targetExecutablePathSuffix: String = "",
-        expectedHostProtocolVersion: Int,
-        expectedModuleProtocolVersion: Int,
+        expectedHostProtocolRange: BackendHostProtocolRange,
+        expectedModuleProtocolVersion: Int? = nil,
         swiftWorker: Bool = false,
         supportsSaveManagement: Bool = false
     ) {
@@ -27,9 +38,33 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         self.targetProcessName = targetProcessName
         self.targetBundleIdentifier = targetBundleIdentifier
         self.targetExecutablePathSuffix = targetExecutablePathSuffix
-        self.expectedHostProtocolVersion = expectedHostProtocolVersion
-        self.expectedModuleProtocolVersion = expectedModuleProtocolVersion
+        self.expectedHostProtocolRange = expectedHostProtocolRange
+        self.requiredModuleProtocolVersion = expectedModuleProtocolVersion
         self.swiftWorker = swiftWorker
         self.supportsSaveManagement = supportsSaveManagement
+    }
+
+    package init(
+        id: String,
+        displayName: String = "",
+        targetProcessName: String = "",
+        targetBundleIdentifier: String = "",
+        targetExecutablePathSuffix: String = "",
+        expectedHostProtocolVersion: Int,
+        expectedModuleProtocolVersion: Int? = nil,
+        swiftWorker: Bool = false,
+        supportsSaveManagement: Bool = false
+    ) {
+        self.init(
+            id: id,
+            displayName: displayName,
+            targetProcessName: targetProcessName,
+            targetBundleIdentifier: targetBundleIdentifier,
+            targetExecutablePathSuffix: targetExecutablePathSuffix,
+            expectedHostProtocolRange: BackendHostProtocolRange(exact: expectedHostProtocolVersion),
+            expectedModuleProtocolVersion: expectedModuleProtocolVersion,
+            swiftWorker: swiftWorker,
+            supportsSaveManagement: supportsSaveManagement
+        )
     }
 }

@@ -196,7 +196,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         module = declarations[id_].parent
         raw = json.loads(declarations[id_].read_bytes())
         for label, target, needle in (
-            ("frontend", module / raw["frontend"]["sourceDirectory"], f"expectedHostProtocolVersion: {new_version}"),
+            ("frontend", module / raw["frontend"]["sourceDirectory"],
+             f"expectedHostProtocolRange: BackendHostProtocolRange(minimum: {new_version}, maximum: {new_version})"),
             ("worker", module / "worker", f"hostProtocolVersion: {new_version}"),
         ):
             # This passive export intentionally omits shared backend sources,

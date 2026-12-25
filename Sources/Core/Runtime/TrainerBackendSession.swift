@@ -277,6 +277,7 @@ package final class TrainerBackendSession {
 
     package var isRunning: Bool { client.isRunning }
     package var isStarted: Bool { client.isStarted }
+    package var negotiatedCapabilities: Set<String> { client.capabilities }
     package var currentStatus: TrainerBackendStatus { status }
 
     /// Observers receive the previous and current snapshot after publication.
@@ -830,11 +831,7 @@ package final class TrainerBackendSession {
         #endif
         try client.start(
             scriptURL: entry,
-            expectation: BackendProtocolExpectation(
-                gameID: configuration.descriptor.id,
-                hostProtocolVersion: configuration.descriptor.expectedHostProtocolVersion,
-                moduleProtocolVersion: configuration.descriptor.expectedModuleProtocolVersion
-            ),
+            requirement: configuration.descriptor.protocolRequirement,
             onRequestStarted: { [weak self] title, announceSuccess in
                 guard let self else { return }
                 let interaction = startingInteraction
@@ -1230,8 +1227,8 @@ extension TrainerBackendSession {
         replacingWorker = false
         updateStatus {
             $0.backendAvailable = true
-            $0.backendProtocolVersion = configuration.descriptor.expectedHostProtocolVersion
-            $0.backendModuleProtocolVersion = configuration.descriptor.expectedModuleProtocolVersion
+            $0.backendProtocolVersion = client.negotiatedHostProtocolVersion ?? configuration.descriptor.expectedHostProtocolVersion
+            $0.backendModuleProtocolVersion = client.negotiatedModuleProtocolVersion ?? configuration.descriptor.requiredModuleProtocolVersion
             $0.protocolCompatible = true
             $0.busy = false
             $0.operation = TrainerTextToken(key: "")

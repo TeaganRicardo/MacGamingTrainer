@@ -91,6 +91,8 @@ final class BackendProcess {
     func start(
         scriptURL: URL,
         gameID: String,
+        hostProtocolRange: BackendHostProtocolRange? = nil,
+        capabilities: [String]? = nil,
         onReceipt: @escaping @MainActor @Sendable (Received) -> Void,
         onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
         onStderr: @escaping @MainActor @Sendable (String) -> Void,
@@ -100,7 +102,11 @@ final class BackendProcess {
     ) throws {
         guard worker == nil else { return }
         let task = Process()
-        let session = try BackendFileSession(inlineBytes: min(65_536, maxStdoutBufferBytes))
+        let session = try BackendFileSession(
+            inlineBytes: min(65_536, maxStdoutBufferBytes),
+            hostProtocolRange: hostProtocolRange,
+            capabilities: capabilities
+        )
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         task.executableURL = executableURL
         task.arguments = argumentsPrefix + [scriptURL.path, "--game", gameID]
@@ -659,13 +665,18 @@ private final class BackendFileSession: Sendable {
     let channel: BackendFileChannel
     private let cancelled = Mutex(false)
 
-    init(inlineBytes: Int) throws {
+    init(inlineBytes: Int, hostProtocolRange: BackendHostProtocolRange? = nil, capabilities: [String]? = nil) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-ipc-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                attributes: [.posixPermissions: 0o700])
         do {
             channel = try BackendFileChannel(directory: directory, inlineBytes: inlineBytes)
-            let configuration = BackendSessionConfiguration(inlineBytes: inlineBytes, hostPID: getpid())
+            let configuration = BackendSessionConfiguration(
+                inlineBytes: inlineBytes,
+                hostPID: getpid(),
+                hostProtocolRange: hostProtocolRange,
+                capabilities: capabilities
+            )
             try JSONEncoder().encode(configuration).write(to: directory.appendingPathComponent("session.json"), options: .atomic)
         } catch {
             try? FileManager.default.removeItem(at: directory)

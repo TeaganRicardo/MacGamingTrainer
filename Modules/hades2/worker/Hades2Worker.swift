@@ -1084,6 +1084,10 @@ final class Hades2Worker: WorkerAdapter {
         return WorkerReply(state, target: reply.target)
     }
 
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+        diagnosticReport.configure(identity: identity)
+    }
+
     func close() {
         saves?.worker.editor.close()
         // WorkerMain calls this on the serial request thread at EOF. Never retry

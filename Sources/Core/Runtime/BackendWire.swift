@@ -33,10 +33,89 @@ enum BackendDataLayout {
     }
 }
 
-struct BackendProtocolExpectation {
+/// Inclusive range of Host JSONL protocol versions supported by an endpoint.
+/// Two endpoints are compatible when their ranges overlap; they negotiate the
+/// highest version in the intersection.
+package struct BackendHostProtocolRange: Codable, Hashable, Sendable {
+    package let minimum: Int
+    package let maximum: Int
+
+    package init(minimum: Int, maximum: Int) {
+        self.minimum = minimum
+        self.maximum = maximum
+    }
+
+    package init(exact version: Int) {
+        minimum = version
+        maximum = version
+    }
+
+    package var isValid: Bool { minimum >= 1 && minimum <= maximum }
+
+    package func contains(_ version: Int) -> Bool {
+        isValid && version >= minimum && version <= maximum
+    }
+
+    /// Highest version supported by both ranges, or nil when disjoint or invalid.
+    package func negotiated(with other: BackendHostProtocolRange) -> Int? {
+        guard isValid, other.isValid else { return nil }
+        let low = max(minimum, other.minimum)
+        let high = min(maximum, other.maximum)
+        return low <= high ? high : nil
+    }
+}
+
+package enum BackendProtocolCapability {
+    package static let fileChannelV1 = "file_channel_v1"
+    package static let lifecycleEventsV1 = "lifecycle_events_v1"
+    package static let outcomeRecoveryV1 = "outcome_recovery_v1"
+
+    package static let hostSupported: [String] = [
+        fileChannelV1,
+        lifecycleEventsV1,
+        outcomeRecoveryV1,
+    ]
+}
+
+struct BackendProtocolExpectation: Hashable, Sendable {
     let gameID: String
     let hostProtocolVersion: Int
     let moduleProtocolVersion: Int
+    let hostProtocolRange: BackendHostProtocolRange
+
+    init(
+        gameID: String,
+        hostProtocolVersion: Int,
+        moduleProtocolVersion: Int,
+        hostProtocolRange: BackendHostProtocolRange? = nil
+    ) {
+        self.gameID = gameID
+        self.hostProtocolVersion = hostProtocolVersion
+        self.moduleProtocolVersion = moduleProtocolVersion
+        self.hostProtocolRange = hostProtocolRange ?? BackendHostProtocolRange(exact: hostProtocolVersion)
+    }
+}
+
+package struct BackendProtocolRequirement: Hashable, Sendable {
+    package let gameID: String
+    package let hostProtocolRange: BackendHostProtocolRange
+    /// When nil, Core accepts any positive integer moduleProtocolVersion from
+    /// the Worker's validated `hello` and locks all subsequent replies in this
+    /// session to that negotiated version.
+    package let moduleProtocolVersion: Int?
+    package let requiredCapabilities: Set<String>
+
+    package init(
+        gameID: String,
+        hostProtocolRange: BackendHostProtocolRange,
+        moduleProtocolVersion: Int? = nil,
+        requiredCapabilities: Set<String> = []
+    ) {
+        self.gameID = gameID
+        self.hostProtocolRange = hostProtocolRange
+        self.moduleProtocolVersion = moduleProtocolVersion
+        self.requiredCapabilities = requiredCapabilities
+    }
 }
 
 /// The Host and worker must agree with Python str.strip() before hashing a profile
@@ -192,15 +271,46 @@ struct BackendSessionConfiguration: Codable {
     let version: Int
     let inlineBytes: Int
     let hostPID: Int32
+    var hostProtocolRange: BackendHostProtocolRange?
+    var capabilities: [String]?
 
-    init(inlineBytes: Int, hostPID: Int32) {
+    private enum CodingKeys: String, CodingKey {
+        case version, inlineBytes, hostPID, hostProtocolRange, capabilities
+    }
+
+    init(
+        inlineBytes: Int,
+        hostPID: Int32,
+        hostProtocolRange: BackendHostProtocolRange? = nil,
+        capabilities: [String]? = nil
+    ) {
         version = Self.currentVersion
         self.inlineBytes = inlineBytes
         self.hostPID = hostPID
+        self.hostProtocolRange = hostProtocolRange
+        self.capabilities = capabilities
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        version = try fields.decode(Int.self, forKey: .version)
+        inlineBytes = try fields.decode(Int.self, forKey: .inlineBytes)
+        hostPID = try fields.decode(Int32.self, forKey: .hostPID)
+        hostProtocolRange = try fields.optional(BackendHostProtocolRange.self, .hostProtocolRange)
+        capabilities = try fields.optional([String].self, .capabilities)
     }
 
     func matches(parentPID: Int32) -> Bool {
-        version == Self.currentVersion && Self.supportedInlineBytes.contains(inlineBytes) && hostPID == parentPID
+        version == Self.currentVersion
+            && Self.supportedInlineBytes.contains(inlineBytes)
+            && hostPID == parentPID
+            && (hostProtocolRange.map(\.isValid) ?? true)
+    }
+
+    func negotiatedHostProtocolVersion(workerRange: BackendHostProtocolRange) -> Int? {
+        guard workerRange.isValid else { return nil }
+        guard let hostProtocolRange else { return workerRange.maximum }
+        return hostProtocolRange.negotiated(with: workerRange)
     }
 }
 
@@ -210,10 +320,58 @@ struct BackendHello: Codable {
     let backendVersion: String
     let hostProtocolVersion: Int
     let game: BackendFields
-    var lifecycleEventsVersion: Int? = nil
+    var lifecycleEventsVersion: Int?
+    var hostProtocolRange: BackendHostProtocolRange?
+    var capabilities: [String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case backendVersion, hostProtocolVersion, game
+        case lifecycleEventsVersion, hostProtocolRange, capabilities
+    }
+
+    init(
+        backendVersion: String,
+        hostProtocolVersion: Int,
+        game: BackendFields,
+        lifecycleEventsVersion: Int? = nil,
+        hostProtocolRange: BackendHostProtocolRange? = nil,
+        capabilities: [String]? = nil
+    ) {
+        self.backendVersion = backendVersion
+        self.hostProtocolVersion = hostProtocolVersion
+        self.game = game
+        self.lifecycleEventsVersion = lifecycleEventsVersion
+        self.hostProtocolRange = hostProtocolRange
+        self.capabilities = capabilities
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        backendVersion = try fields.decode(String.self, forKey: .backendVersion)
+        hostProtocolVersion = try fields.decode(Int.self, forKey: .hostProtocolVersion)
+        game = try fields.decode(BackendFields.self, forKey: .game)
+        lifecycleEventsVersion = try fields.optional(Int.self, .lifecycleEventsVersion)
+        hostProtocolRange = try fields.optional(BackendHostProtocolRange.self, .hostProtocolRange)
+        capabilities = try fields.optional([String].self, .capabilities)
+    }
+
+    var effectiveHostProtocolRange: BackendHostProtocolRange {
+        hostProtocolRange ?? BackendHostProtocolRange(exact: hostProtocolVersion)
+    }
+
+    var effectiveCapabilities: Set<String> {
+        var result = Set(capabilities ?? [])
+        if lifecycleEventsVersion == 1 {
+            result.insert(BackendProtocolCapability.lifecycleEventsV1)
+        }
+        return result
+    }
 
     func matches(gameID: String, protocolVersion: Int) -> Bool {
-        !backendVersion.isEmpty && hostProtocolVersion == protocolVersion && game["id"] == .string(gameID)
+        !backendVersion.isEmpty
+            && hostProtocolVersion == protocolVersion
+            && game["id"] == .string(gameID)
+            && (hostProtocolRange?.contains(protocolVersion) ?? true)
     }
 
     struct Read: Decodable {

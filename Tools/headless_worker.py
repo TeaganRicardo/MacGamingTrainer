@@ -16,9 +16,9 @@ import time
 from uuid import uuid4
 
 if __package__:
-    from .manifest_contract import HOST_PROTOCOL_VERSION
+    from .manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION
 else:
-    from manifest_contract import HOST_PROTOCOL_VERSION
+    from manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION
 
 SESSION_ENVIRONMENT = "MGT_JSONL_SESSION_V1"
 INLINE_BYTES = 4096
@@ -176,7 +176,20 @@ class WorkerSession:
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         with ExitStack() as stack:
             directory = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.home, prefix="mgt-ipc-")))
-            config = {"version": 1, "inlineBytes": INLINE_BYTES, "hostPID": os.getpid()}
+            config = {
+                "version": 1,
+                "inlineBytes": INLINE_BYTES,
+                "hostPID": os.getpid(),
+                "hostProtocolRange": {
+                    "minimum": MINIMUM_HOST_PROTOCOL_VERSION,
+                    "maximum": HOST_PROTOCOL_VERSION,
+                },
+                "capabilities": [
+                    "file_channel_v1",
+                    "lifecycle_events_v1",
+                    "outcome_recovery_v1",
+                ],
+            }
             (directory / "session.json").write_text(json.dumps(config))
             self.channel = _WorkerFiles(directory)
             stack.callback(self.channel.close)

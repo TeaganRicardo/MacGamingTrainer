@@ -18,11 +18,23 @@ _SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
 # Keep this test/maintenance tooling portable: read the literal declaration
 # from Core's shared Swift contract without compiling a tool or defining a
 # second version. The BuildSupport path is a symlink to the Core source.
+_contract_text = (Path(__file__).resolve().parent / "BuildSupport/ModuleManifestContract.swift").read_text(
+    encoding="utf-8"
+)
 (_host_protocol_version,) = re.findall(
     r"(?m)^    static let hostProtocolVersion = ([1-9][0-9]*)$",
-    (Path(__file__).resolve().parent / "BuildSupport/ModuleManifestContract.swift").read_text(encoding="utf-8"),
+    _contract_text,
 )
 HOST_PROTOCOL_VERSION = int(_host_protocol_version)
+(_minimum_host_protocol_version,) = re.findall(
+    r"(?m)^    static let minimumHostProtocolVersion = ([1-9][0-9]*|hostProtocolVersion)$",
+    _contract_text,
+)
+MINIMUM_HOST_PROTOCOL_VERSION = (
+    HOST_PROTOCOL_VERSION
+    if _minimum_host_protocol_version == "hostProtocolVersion"
+    else int(_minimum_host_protocol_version)
+)
 
 
 class ManifestError(ValueError):

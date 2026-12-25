@@ -425,4 +425,62 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             }
         }
     }
+
+    func testWorkerRouterPropagatesNegotiatedIdentityToDiagnostics() throws {
+        final class DiagnosticsPeerAdapter: WorkerAdapter {
+            let report: WorkerDiagnosticsReport
+
+            init(dataDirectory: URL) throws {
+                let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                    .deletingLastPathComponent().deletingLastPathComponent()
+                report = WorkerDiagnosticsReport(
+                    manifestURL: root.appendingPathComponent("ContractFixtures/reference_module/module.json")
+                )
+            }
+
+            func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+                report.configure(identity: identity)
+            }
+
+            func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+                XCTAssertEqual(request.command, "diagnostics")
+                let check: [String: Any] = ["id": "protocol", "name": "protocol", "ok": true, "detail": "ok",
+                                            "detailArguments": [String(report.identity.hostProtocolVersion)]]
+                let reply = WorkerReply(["diagnostics": report.make(checks: [check], state: [:])])
+                return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
+            }
+
+            func close() {}
+        }
+
+        try withHome { home in
+            let negotiated = BackendProtocolExpectation(
+                gameID: "reference_fixture",
+                hostProtocolVersion: 5,
+                moduleProtocolVersion: 1,
+                hostProtocolRange: BackendHostProtocolRange(minimum: 5, maximum: 6)
+            )
+            XCTAssertNotEqual(negotiated.hostProtocolVersion, WorkerConfiguration.identity.hostProtocolVersion)
+            let router = try WorkerRouter(adapter: try DiagnosticsPeerAdapter(dataDirectory: home), identity: negotiated)
+
+            let helloRequest = try XCTUnwrap(BackendInboundRequest.parse(Data(#"{"id":"h1","command":"hello","params":{}}"#.utf8)))
+            let helloJSON = try BackendFiles.json(try router.route(helloRequest))
+            XCTAssertEqual(BackendFiles.integer(helloJSON["protocolVersion"]), 5)
+            let helloResult = try XCTUnwrap(helloJSON["result"] as? [String: Any])
+            XCTAssertEqual(BackendFiles.integer(helloResult["hostProtocolVersion"]), 5)
+            let range = try XCTUnwrap(helloResult["hostProtocolRange"] as? [String: Any])
+            XCTAssertEqual(BackendFiles.integer(range["minimum"]), 5)
+            XCTAssertEqual(BackendFiles.integer(range["maximum"]), 6)
+
+            let diagRequest = try XCTUnwrap(BackendInboundRequest.parse(Data(#"{"id":"d1","command":"diagnostics","params":{}}"#.utf8)))
+            let diagJSON = try BackendFiles.json(try router.route(diagRequest))
+            XCTAssertEqual(BackendFiles.integer(diagJSON["protocolVersion"]), 5)
+            let diagResult = try XCTUnwrap(diagJSON["result"] as? [String: Any])
+            let report = try XCTUnwrap(diagResult["diagnostics"] as? [String: Any])
+            XCTAssertEqual(BackendFiles.integer(report["protocolVersion"]), 5)
+            XCTAssertEqual(BackendFiles.integer(report["moduleProtocolVersion"]), 1)
+            let checks = try XCTUnwrap(report["checks"] as? [[String: Any]])
+            XCTAssertEqual(checks.first?["detailArguments"] as? [String], ["5"])
+        }
+    }
 }

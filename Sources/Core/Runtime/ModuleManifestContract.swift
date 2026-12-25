@@ -11,6 +11,7 @@ enum MGTModuleManifestContract {
     typealias Object = [String: Any]
     // Host JSONL envelope version; module protocols are independent.
     static let hostProtocolVersion = 6
+    static let minimumHostProtocolVersion = hostProtocolVersion
     static let idPattern = "[a-z][a-z0-9_]{0,63}"
     /// The game's own release number, independent of the App's product version.
     static let packVersionPattern = "(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}"

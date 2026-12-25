@@ -97,14 +97,15 @@ final class BackendClient {
 
     private let process: BackendProcess
     private let maxQueueDepth: Int
-    private var expectation: BackendProtocolExpectation?
+    private var requirement: BackendProtocolRequirement?
+    private var negotiated: BackendProtocolExpectation?
     private var current: Request?
     private var queue: [Request] = []
     private var timeoutTask: Task<Void, Never>?
     private var deliveringReply = false
     private var terminalFailureReported = false
     private var greetingVerified = false
-    private var lifecycleEventsVersion: Int?
+    private var negotiatedCapabilities: Set<String> = []
     private var greetingActivityPending = false
     private var stderrTail = ""
     private var scopedStderrLine = ""
@@ -133,7 +134,13 @@ final class BackendClient {
     var canHandOff: Bool { !hasInFlightRequest && queue.isEmpty && !deliveringReply }
     #endif
     var hasInFlightRequest: Bool { current != nil }
-    var supportsLifecycleEvents: Bool? { greetingVerified ? lifecycleEventsVersion == 1 : nil }
+    var negotiatedProtocol: BackendProtocolExpectation? { negotiated }
+    var negotiatedHostProtocolVersion: Int? { negotiated?.hostProtocolVersion }
+    var negotiatedModuleProtocolVersion: Int? { negotiated?.moduleProtocolVersion }
+    var capabilities: Set<String> { negotiatedCapabilities }
+    var supportsLifecycleEvents: Bool? {
+        greetingVerified ? negotiatedCapabilities.contains(BackendProtocolCapability.lifecycleEventsV1) : nil
+    }
     var queuedRequestCount: Int { queue.count }
 
     func start(
@@ -151,8 +158,49 @@ final class BackendClient {
         onLifecycleEvent: ((BackendLifecycleEvent) -> Void)? = nil,
         onLifecycleCapability: ((Bool) -> Void)? = nil
     ) throws {
+        try start(
+            scriptURL: scriptURL,
+            requirement: BackendProtocolRequirement(
+                gameID: expectation.gameID,
+                hostProtocolRange: expectation.hostProtocolRange,
+                moduleProtocolVersion: expectation.moduleProtocolVersion
+            ),
+            onRequestStarted: onRequestStarted,
+            onReply: onReply,
+            onProtocolMismatch: onProtocolMismatch,
+            onStderr: onStderr,
+            onLog: onLog,
+            onTermination: onTermination,
+            onClientError: onClientError,
+            onScopedStderr: onScopedStderr,
+            onGreetingDrained: onGreetingDrained,
+            onLifecycleEvent: onLifecycleEvent,
+            onLifecycleCapability: onLifecycleCapability
+        )
+    }
+
+    func start(
+        scriptURL: URL,
+        requirement: BackendProtocolRequirement,
+        onRequestStarted: @escaping (TrainerTextToken, Bool) -> Void,
+        onReply: @escaping (inout BackendReply) -> Void,
+        onProtocolMismatch: @escaping (BackendFailure) -> Void,
+        onStderr: @escaping (String) -> Void,
+        onLog: @escaping (String) -> Void,
+        onTermination: @escaping (Int32, String) -> Void,
+        onClientError: @escaping (BackendFailure, Bool) -> Void,
+        onScopedStderr: ((String, String?) -> Void)? = nil,
+        onGreetingDrained: (() -> Void)? = nil,
+        onLifecycleEvent: ((BackendLifecycleEvent) -> Void)? = nil,
+        onLifecycleCapability: ((Bool) -> Void)? = nil
+    ) throws {
         guard !process.isStarted else { return }
-        self.expectation = expectation
+        guard requirement.hostProtocolRange.isValid else {
+            throw BackendFileChannel.failure("Invalid Host protocol range.")
+        }
+        self.requirement = requirement
+        negotiated = nil
+        negotiatedCapabilities = []
         self.onRequestStarted = onRequestStarted
         self.onReply = onReply
         self.onProtocolMismatch = onProtocolMismatch
@@ -170,7 +218,6 @@ final class BackendClient {
         deliveringReply = false
         terminalFailureReported = false
         greetingVerified = false
-        lifecycleEventsVersion = nil
         greetingActivityPending = false
         cancelCurrentTimeout()
         current = nil
@@ -178,7 +225,9 @@ final class BackendClient {
 
         try process.start(
             scriptURL: scriptURL,
-            gameID: expectation.gameID,
+            gameID: requirement.gameID,
+            hostProtocolRange: requirement.hostProtocolRange,
+            capabilities: BackendProtocolCapability.hostSupported,
             onReceipt: { [weak self] message in self?.receive(message) },
             onProtocolError: { [weak self] message in self?.protocolViolation(message) },
             onStderr: { [weak self] message in self?.receiveStderr(message) },
@@ -414,9 +463,14 @@ final class BackendClient {
 
     /// Foundation's Int decoding accepts rounded decimal/exponent tokens. A
     /// protocol greeting is an identity contract, not an approximate number.
-    /// Inspect the validated receipt's original numeric spellings at all three
-    /// version paths instead of changing ordinary business-value decoding.
-    private func greetingHasExactVersions(_ payload: Data, _ expectation: BackendProtocolExpectation) -> Bool {
+    /// Inspect the validated receipt's original numeric spellings at all
+    /// negotiated version paths instead of changing ordinary business decoding.
+    private func greetingHasExactVersions(
+        _ payload: Data,
+        hostVersion: Int,
+        moduleVersion: Int,
+        hello: BackendHello
+    ) -> Bool {
         guard let index = try? TrainerJSON.indexEncodedNumbers(payload),
               case .object(let root) = index.root.nodes[0],
               let bodySlot = root["result"], case .object(let body) = index.root.nodes[bodySlot] else { return false }
@@ -426,9 +480,41 @@ final class BackendClient {
                   index.ranges.indices.contains(ordinal) else { return false }
             return String(decoding: bytes[index.ranges[ordinal]], as: UTF8.self) == String(expected)
         }
-        return matches(root, "protocolVersion", expectation.hostProtocolVersion)
-            && matches(root, "moduleProtocolVersion", expectation.moduleProtocolVersion)
-            && matches(body, "hostProtocolVersion", expectation.hostProtocolVersion)
+        guard matches(root, "protocolVersion", hostVersion),
+              matches(root, "moduleProtocolVersion", moduleVersion),
+              matches(body, "hostProtocolVersion", hostVersion) else { return false }
+        if let rangeSlot = body["hostProtocolRange"] {
+            guard let range = hello.hostProtocolRange,
+                  case .object(let rangeFields) = index.root.nodes[rangeSlot],
+                  matches(rangeFields, "minimum", range.minimum),
+                  matches(rangeFields, "maximum", range.maximum) else { return false }
+        }
+        if body["lifecycleEventsVersion"] != nil {
+            guard let version = hello.lifecycleEventsVersion,
+                  matches(body, "lifecycleEventsVersion", version) else { return false }
+        }
+        return true
+    }
+
+    private func failProtocolMismatch(request: Request, diagnostic: String, outcomeUnknown: Bool) {
+        terminalFailureReported = true
+        greetingActivityPending = false
+        cancelCurrentTimeout()
+        current = nil
+        let queued = takeQueuedRequests()
+        process.stop()
+        let failure = BackendFailure(
+            code: "protocol_mismatch",
+            presentation: "host.backend.error.protocolMismatch",
+            diagnostic: diagnostic,
+            recoveryPath: nil,
+            presentationArguments: [],
+            outcomeUnknown: outcomeUnknown
+        )
+        onProtocolMismatch?(failure)
+        request.failed?(failure)
+        request.completion?(false)
+        complete(queued, success: false)
     }
 
     func rejectLifecycleSequence() {
@@ -437,8 +523,9 @@ final class BackendClient {
 
     private func receive(_ received: BackendProcess.Received) {
         if received.isLifecycle {
-            guard !terminalFailureReported, greetingVerified, lifecycleEventsVersion == 1,
-                  let expectation, let event = received.lifecycle, event.matches(expectation) else {
+            guard !terminalFailureReported, greetingVerified,
+                  negotiatedCapabilities.contains(BackendProtocolCapability.lifecycleEventsV1),
+                  let negotiated, let event = received.lifecycle, event.matches(negotiated) else {
                 protocolViolation("Invalid Worker lifecycle event.")
                 return
             }
@@ -457,7 +544,7 @@ final class BackendClient {
             protocolViolation("Request \(id) received a non-result message.")
             return
         }
-        guard let expectation else {
+        guard let requirement else {
             protocolViolation("BackendClient is missing protocol expectations.")
             return
         }
@@ -465,29 +552,41 @@ final class BackendClient {
         let hostVersion = envelope.protocolVersion
         let moduleVersion = envelope.moduleProtocolVersion
         let gameID = envelope.gameID
-        guard hostVersion == expectation.hostProtocolVersion,
-              moduleVersion == expectation.moduleProtocolVersion,
-              gameID == expectation.gameID else {
-            terminalFailureReported = true
-            greetingActivityPending = false
-            cancelCurrentTimeout()
-            current = nil
-            let queued = takeQueuedRequests()
-            process.stop()
-            let actualHost = hostVersion.map(String.init) ?? "unknown"
-            let actualModule = moduleVersion.map(String.init) ?? "unknown"
-            let actualGame = gameID ?? "unknown"
-            let failure = BackendFailure(
-                code: "protocol_mismatch",
-                presentation: "host.backend.error.protocolMismatch",
-                diagnostic: "host expected v\(expectation.hostProtocolVersion), actual \(actualHost); module expected v\(expectation.moduleProtocolVersion), actual \(actualModule); game=\(actualGame)",
-                recoveryPath: nil,
-                presentationArguments: [], outcomeUnknown: request.command != "hello"
+        let envelopeMatches: Bool
+        let mismatchDiagnostic: () -> String
+        if let negotiated {
+            envelopeMatches = hostVersion == negotiated.hostProtocolVersion
+                && moduleVersion == negotiated.moduleProtocolVersion
+                && gameID == negotiated.gameID
+            mismatchDiagnostic = {
+                let actualHost = hostVersion.map(String.init) ?? "unknown"
+                let actualModule = moduleVersion.map(String.init) ?? "unknown"
+                let actualGame = gameID ?? "unknown"
+                return "host expected v\(negotiated.hostProtocolVersion), actual \(actualHost); module expected v\(negotiated.moduleProtocolVersion), actual \(actualModule); game=\(actualGame)"
+            }
+        } else {
+            let hostOK = hostVersion.map(requirement.hostProtocolRange.contains) ?? false
+            let moduleOK = moduleVersion.map { actualModule in
+                actualModule >= 1 && (requirement.moduleProtocolVersion.map { $0 == actualModule } ?? true)
+            } ?? false
+            envelopeMatches = hostOK && moduleOK && gameID == requirement.gameID
+            mismatchDiagnostic = {
+                let range = requirement.hostProtocolRange
+                let expectedHost = range.minimum == range.maximum
+                    ? "v\(range.minimum)" : "v\(range.minimum)...v\(range.maximum)"
+                let expectedModule = requirement.moduleProtocolVersion.map { "v\($0)" } ?? "v1..."
+                let actualHost = hostVersion.map(String.init) ?? "unknown"
+                let actualModule = moduleVersion.map(String.init) ?? "unknown"
+                let actualGame = gameID ?? "unknown"
+                return "host expected \(expectedHost), actual \(actualHost); module expected \(expectedModule), actual \(actualModule); game=\(actualGame)"
+            }
+        }
+        guard envelopeMatches else {
+            failProtocolMismatch(
+                request: request,
+                diagnostic: mismatchDiagnostic(),
+                outcomeUnknown: request.command != "hello"
             )
-            onProtocolMismatch?(failure)
-            request.failed?(failure)
-            request.completion?(false)
-            complete(queued, success: false)
             return
         }
 
@@ -525,27 +624,33 @@ final class BackendClient {
         )
 
         if request.command == "hello" {
-            guard reply.success, greetingHasExactVersions(received.payload, expectation),
-                  reply.hello?.matches(gameID: expectation.gameID, protocolVersion: expectation.hostProtocolVersion) == true else {
-                terminalFailureReported = true
-                greetingActivityPending = false
-                cancelCurrentTimeout()
-                current = nil
-                let queued = takeQueuedRequests()
-                process.stop()
-                let mismatch = BackendFailure(code: "protocol_mismatch",
-                    presentation: "host.backend.error.protocolMismatch",
+            let workerRange = reply.hello?.effectiveHostProtocolRange
+            let workerCapabilities = reply.hello?.effectiveCapabilities ?? []
+            let negotiatedHost = workerRange.flatMap { requirement.hostProtocolRange.negotiated(with: $0) }
+            guard reply.success,
+                  let hostVersion, let moduleVersion,
+                  let hello = reply.hello,
+                  greetingHasExactVersions(received.payload, hostVersion: hostVersion, moduleVersion: moduleVersion, hello: hello),
+                  hello.matches(gameID: requirement.gameID, protocolVersion: hostVersion),
+                  negotiatedHost == hostVersion,
+                  requirement.requiredCapabilities.isSubset(of: workerCapabilities)
+            else {
+                failProtocolMismatch(
+                    request: request,
                     diagnostic: "Worker did not return a compatible typed hello.",
-                    recoveryPath: nil, presentationArguments: [], outcomeUnknown: false)
-                onProtocolMismatch?(mismatch)
-                request.failed?(mismatch)
-                request.completion?(false)
-                complete(queued, success: false)
+                    outcomeUnknown: false
+                )
                 return
             }
+            negotiated = BackendProtocolExpectation(
+                gameID: requirement.gameID,
+                hostProtocolVersion: hostVersion,
+                moduleProtocolVersion: moduleVersion,
+                hostProtocolRange: workerRange!
+            )
+            negotiatedCapabilities = workerCapabilities
             greetingVerified = true
-            lifecycleEventsVersion = reply.hello?.lifecycleEventsVersion
-            onLifecycleCapability?(lifecycleEventsVersion == 1)
+            onLifecycleCapability?(workerCapabilities.contains(BackendProtocolCapability.lifecycleEventsV1))
         }
         cancelCurrentTimeout()
         current = nil

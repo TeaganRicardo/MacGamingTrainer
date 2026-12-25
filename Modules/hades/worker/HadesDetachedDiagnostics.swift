@@ -6,7 +6,7 @@ extension HadesPresence.Observation {
     func diagnostics(_ reply: WorkerReply, desiredSpeed: Double, diagnosticReport: WorkerDiagnosticsReport, saves: CoreSaveService,
                      preferences: VersionedDocumentStore, profiles: ProfileStore,
                      observation: HadesColdConnect.Observation? = nil) -> WorkerReply {
-        let identity = WorkerConfiguration.identity
+        let identity = diagnosticReport.identity
         let unavailable = "host.diagnostics.detail.unavailable"
         let display = [WorkerConfiguration.displayName]
         var checks = [[String: Any]]()

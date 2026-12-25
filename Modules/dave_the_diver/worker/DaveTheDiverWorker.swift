@@ -67,6 +67,10 @@ final class DaveTheDiverWorker: WorkerAdapter {
         try live.recoverOutcome(requestID: requestID)
     }
 
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+        diagnosticReport.configure(identity: identity)
+    }
+
     func close() { live.close() }
 
     static func helper(_ mode: String) -> Int32 {
