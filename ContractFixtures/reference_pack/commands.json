@@ -1,0 +1,7 @@
+[
+  {"name": "status", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "set_enabled", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "set_gold", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "add_gold", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "disable_all", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true}
+]

@@ -191,6 +191,7 @@ class HostCapabilitiesSpec:
     quit_reset_settings_paths: Tuple[str, ...]
     presentation_key_prefix: str
     sidebar_icon_resource: Optional[str] = None
+    workbench: Optional[str] = None
 
     def to_dict(self) -> dict:
         result = {
@@ -200,6 +201,8 @@ class HostCapabilitiesSpec:
         }
         if self.sidebar_icon_resource is not None:
             result['sidebarIconResource'] = self.sidebar_icon_resource
+        if self.workbench is not None:
+            result['workbench'] = self.workbench
         return result
 
 
@@ -210,7 +213,7 @@ def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
     if not isinstance(raw, dict):
         raise ManifestError('hostCapabilities must be an object.')
     required = {'recoversLostOutcomes', 'quitResetSettingsPaths', 'presentationKeyPrefix'}
-    allowed = required | {'sidebarIconResource'}
+    allowed = required | {'sidebarIconResource', 'workbench'}
     if not required <= raw.keys() or raw.keys() - allowed:
         raise ManifestError('hostCapabilities has missing or unknown fields.')
     recovers = raw.get('recoversLostOutcomes')
@@ -240,11 +243,15 @@ def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
     sidebar_icon: Optional[str] = None
     if 'sidebarIconResource' in raw:
         sidebar_icon = _app_resource_relative_path(raw['sidebarIconResource'], 'hostCapabilities.sidebarIconResource')
+    workbench: Optional[str] = None
+    if 'workbench' in raw:
+        workbench = _app_resource_relative_path(raw['workbench'], 'hostCapabilities.workbench')
     return HostCapabilitiesSpec(
         recovers_lost_outcomes=recovers,
         quit_reset_settings_paths=tuple(reset_paths),
         presentation_key_prefix=prefix,
         sidebar_icon_resource=sidebar_icon,
+        workbench=workbench,
     )
 
 

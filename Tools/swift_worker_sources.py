@@ -13,7 +13,8 @@ from module_support import ROOT, swift_string
 def shared_worker_sources(source_files=runtime_source_files) -> list[Path]:
     """Runtime and backend inputs shared by direct and SwiftPM workers."""
     runtime = ROOT / "Sources/Core/Runtime"
-    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "TrainerTargetExecutable.swift"]
+    sources = [runtime / "TrainerJSON.swift", runtime / "BackendWire.swift", runtime / "WorkbenchState.swift",
+               runtime / "TrainerTargetExecutable.swift"]
     sources.append(ROOT / "Sources/Core/Save/TrainerSaveRequest.swift")
     sources.extend(path for path in source_files(ROOT, ROOT / "Sources/Backend") if path.suffix == ".swift")
     return sources

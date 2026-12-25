@@ -17,6 +17,7 @@ let package = Package(
     .target(name: "TrainerCore", dependencies: probeDependencies, path: "Sources/Core", sources:
         ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift", "Runtime/ModuleManifestContract.swift",
                     "Runtime/TrainerCommandAdmission.swift", "Runtime/GamePackManifest.swift",
+                    "Runtime/GamePackWorkbench.swift", "Runtime/WorkbenchState.swift", "UI/TrainerMetricTint.swift",
                     "Runtime/GamePackProjection.swift", "Runtime/GamePackLocation.swift",
                     "Runtime/GameModuleDescriptor.swift", "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",

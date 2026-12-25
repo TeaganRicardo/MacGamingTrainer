@@ -206,7 +206,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             name = raw["frontend"]["swiftModule"] + ("Worker" if label == "worker" else "")
             if label == "worker":
                 for relative in (
-                    "Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+                    "Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift",
+                    "Sources/Core/Runtime/TrainerTargetExecutable.swift",
                     "Sources/Core/Save/TrainerSaveRequest.swift",
                 ):
                     target_source = checkout / relative

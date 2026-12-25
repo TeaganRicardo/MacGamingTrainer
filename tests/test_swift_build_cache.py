@@ -180,7 +180,7 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         # The cache contract needs a real manifest/command binding, not a full
         # backend. Keep this small on both runners; Reference journeys build the full one.
         for file in ("Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift",
-                     "Runtime/TrainerTargetExecutable.swift", "Save/TrainerSaveRequest.swift"):
+                     "Runtime/WorkbenchState.swift", "Runtime/TrainerTargetExecutable.swift", "Save/TrainerSaveRequest.swift"):
             path = self.project / "Sources/Core" / file
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()

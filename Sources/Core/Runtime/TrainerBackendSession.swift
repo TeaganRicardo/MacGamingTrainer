@@ -250,12 +250,18 @@ package final class TrainerBackendSession {
         guard let manifest = packLocation.manifest else {
             throw GamePackValidationError.unreadableManifest("Standalone session requires a pack.json manifest.")
         }
-        let descriptor = try packLocation.makeDescriptor()
-        let admission = try packLocation.makeCommandAdmissionTable()
+        self.init(packLocation: packLocation, descriptor: try packLocation.makeDescriptor(),
+                  admission: try packLocation.makeCommandAdmissionTable(),
+                  recoversLostOutcomes: manifest.capabilities.recoversLostOutcomes)
+    }
+
+    /// The same contract, already read from the pack's manifest.
+    convenience init(packLocation: GamePackLocation, descriptor: GameModuleDescriptor,
+                     admission: TrainerCommandAdmissionTable, recoversLostOutcomes: Bool) {
         self.init(
             client: BackendClient(process: BackendProcess(executableURL: packLocation.workerExecutableURL)),
             packagedWorker: (packLocation.moduleID, packLocation.workerExecutableURL, packLocation.manifestURL),
-            standaloneContract: (descriptor, admission, manifest.capabilities.recoversLostOutcomes),
+            standaloneContract: (descriptor, admission, recoversLostOutcomes),
             acquireTargetOwnership: { try TrainerTargetOwnership.acquire(for: descriptor) }
         )
     }

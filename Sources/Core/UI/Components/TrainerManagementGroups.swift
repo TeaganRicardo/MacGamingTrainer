@@ -316,6 +316,25 @@ private struct TrainerMaintenanceActionLayout: Layout {
     }
 }
 
+/// The App menu of the selected game: the same groups its page shows.
+package struct TrainerSelectedGameCommands: Commands {
+    @ObservedObject private var application: TrainerApplicationCoordinator
+    @ObservedObject private var localization: TrainerLocalizationStore
+
+    package init(application: TrainerApplicationCoordinator, localization: TrainerLocalizationStore) {
+        _application = ObservedObject(wrappedValue: application)
+        _localization = ObservedObject(wrappedValue: localization)
+    }
+
+    package var body: some Commands {
+        let groups = application.terminationRequested ? nil
+            : application.context(id: application.selectedGameID)?.managementGroups(localization: localization)
+        if let groups, !groups.isEmpty {
+            TrainerManagementCommandMenu(title: localization.localized("host.trainerMenu"), groups: groups)
+        }
+    }
+}
+
 package struct TrainerManagementCommandMenu: Commands {
     let title: String
     let groups: [TrainerManagementGroup]

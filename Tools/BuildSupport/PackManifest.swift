@@ -60,7 +60,8 @@ enum BuildPackManifest {
             recoversLostOutcomes: rawCapabilities["recoversLostOutcomes"] as! Bool,
             quitResetSettingsPaths: rawCapabilities["quitResetSettingsPaths"] as! [String],
             presentationKeyPrefix: rawCapabilities["presentationKeyPrefix"] as! String,
-            sidebarIconResource: rawCapabilities["sidebarIconResource"] as? String
+            sidebarIconResource: rawCapabilities["sidebarIconResource"] as? String,
+            workbench: rawCapabilities["workbench"] as? String
         )
 
         if let contract = raw["commandContract"] {
@@ -154,7 +155,7 @@ enum BuildPackManifest {
             packVersion: packVersion,
             moduleProtocolVersion: moduleProtocolVersion,
             hostProtocolRange: GamePackValidator.defaultCoreHostRange,
-            requiredCoreCapabilities: ["file_channel_v1"],
+            requiredCoreCapabilities: ["file_channel_v1"] + (capabilities.workbench == nil ? [] : [GamePackWorkbench.coreCapability]),
             worker: worker,
             targetApplication: targetApp,
             steamAppId: raw["steamAppId"] as? String,

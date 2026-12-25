@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "referencePack.gold": "Gold",
+    "referencePack.gifts": "Gifts Received",
+    "referencePack.enabled": "Sample Switch",
+    "referencePack.enabled.help": "Turns the sample setting on or off.",
+    "referencePack.addGold": "Add Gold",
+    "referencePack.addGold.help": "Adds 25 gold.",
+    "referencePack.addGold.button": "Add",
+    "referencePack.status.offline": "Offline Sample",
+    "referencePack.issue.full": "Gold is already at its limit of {0}.",
+    "referencePack.error.range": "Enter a whole number from {0} to {1}.",
+    "referencePack.error.changed": "The gold amount changed. Try again."
+  }
+}

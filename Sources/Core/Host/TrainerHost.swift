@@ -5,7 +5,7 @@ import SwiftUI
 /// The page frame does not observe the Host context, which publishes several
 /// times per setting edit: each redraw would update every control on the page.
 /// A view that shows Host state observes it itself.
-struct TrainerHostView<Module: TrainerGameModule>: View {
+struct TrainerHostView<Module: TrainerGameWorkbench>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     private let context: TrainerGameContext<Module>
@@ -43,7 +43,7 @@ struct TrainerHostView<Module: TrainerGameModule>: View {
 
 /// Observe selection directly. Passing a new navigate closure through the
 /// environment invalidates every section button on each status publication.
-struct TrainerHostSidebarSections<Module: TrainerGameModule>: View {
+struct TrainerHostSidebarSections<Module: TrainerGameWorkbench>: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let context: TrainerGameContext<Module>
     @ObservedObject var navigation: TrainerSectionNavigation
@@ -150,7 +150,7 @@ extension TrainerWorkbenchSearchCatalog {
     }
 }
 
-extension TrainerGameModule {
+extension TrainerGameWorkbench {
     @MainActor package static func resolvedWorkbenchSearch(
         model: Model, management: TrainerManagementGroupSource
     ) -> TrainerWorkbenchSearchCatalog? {
@@ -188,7 +188,7 @@ package struct TrainerHostWorkbenchSearch: View {
     }
 }
 
-struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
+struct TrainerHostSidebarCard<Module: TrainerGameWorkbench>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @ObservedObject private var context: TrainerGameContext<Module>
@@ -217,7 +217,7 @@ struct TrainerHostSidebarCard<Module: TrainerGameModule>: View {
     var body: some View {
         let pause = model.hostActionPause
         TrainerSidebarCard(
-            descriptor: Module.descriptor, presentation: Module.presentation,
+            descriptor: context.identity.descriptor, presentation: context.identity.presentation(),
             connected: model.connected, busy: context.backendStatus.busy, preserveStatusColor: pause?.preservesStatusColor == true,
             targetRunning: context.services.targetObservation.isRunning,
             operationToken: context.backendStatus.operation, statusToken: model.connectionStatus.title,

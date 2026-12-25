@@ -42,7 +42,7 @@ struct GenerateBindings: BuildToolPlugin {
                 let id = declaration?["id"] as? String ?? ""
                 sources += resources.filter { ["\(id).en.json", "\(id).zh-CN.json"].contains($0["destination"] ?? "") }
                     .compactMap { $0["source"] }.map { module.appendingPathComponent($0) }
-                let shared = ["Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift", "Sources/Core/Save/TrainerSaveRequest.swift"].map { root.appendingPathComponent($0) }
+                let shared = ["Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift", "Sources/Core/Save/TrainerSaveRequest.swift"].map { root.appendingPathComponent($0) }
                     + inputs.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "BackendFiles.swift" }.sorted { $0.path < $1.path }
                 sources += shared
                 filenames = ["WorkerBinding.swift"] + shared.map(\.lastPathComponent)

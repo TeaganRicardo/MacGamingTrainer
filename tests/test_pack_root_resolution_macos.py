@@ -232,7 +232,51 @@ struct CoreOnlyStandalonePackHarness {
 '''
 
 
+CORE_MODULE = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
+
+
 class PackRootResolutionTests(unittest.TestCase):
+    def test_core_opens_shows_and_drives_a_declared_pack(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-declared-pack-") as td:
+            tmp = Path(td)
+            build_tool = compile_build_tool(tmp / "mgt-build-tool")
+            home = tmp / "home"
+            modules = home / "Library/Application Support/MacGamingTrainer/Modules"
+            pack = modules / "reference"
+
+            def build(module: Path, output: Path) -> None:
+                subprocess.run([str(build_tool), "build-pack", "--module-dir", str(module), "--output", str(output)],
+                               cwd=ROOT, check=True, capture_output=True, text=True)
+
+            source = ROOT / "ContractFixtures/reference_pack"
+            build(source, pack)
+            other = tmp / "other_pack"
+            shutil.copytree(source, other)
+            for file in [path for path in other.rglob("*") if path.is_file()]:
+                file.write_text(file.read_text(encoding="utf-8").replace("reference_pack", "other_pack"), encoding="utf-8")
+                file.rename(file.with_name(file.name.replace("reference_pack", "other_pack")))
+            build(other, modules / "same-keys")
+            shutil.copytree(pack, modules / "second-copy")
+            shutil.copytree(pack, modules / "damaged")
+            with (modules / "damaged/workbench.json").open("a") as declaration:
+                declaration.write("\n")
+            harness = tmp / "DeclaredPackJourney"
+            build_offline_fixture(
+                "declared_pack_core_only",
+                modules=[CORE_MODULE],
+                support_flags=("-parse-as-library", "-swift-version", "5"),
+                harness_sources=[ROOT / "tests/fixtures/swift/DeclaredPackJourney.swift",
+                                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift"],
+                output=harness,
+                swiftc=shutil.which("swiftc"),
+                cwd=ROOT,
+            )
+            env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
+            env.pop("MGT_MODULE_RESOURCES_ROOT", None)
+            run = subprocess.run([str(harness)], cwd=tmp, env=env, text=True, capture_output=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("declared_pack_journey_ok", run.stdout)
+
     def test_build_and_load_standalone_reference_pack_in_core_only_host(self) -> None:
         if sys.platform != "darwin":
             self.skipTest("macOS-only standalone codesign and AppKit presentation check")
@@ -240,9 +284,6 @@ class PackRootResolutionTests(unittest.TestCase):
         swiftc = shutil.which("swiftc")
         if not swiftc:
             self.fail("swiftc required")
-
-        core_sources = tuple(sorted((ROOT / "Sources/Core").rglob("*.swift")))
-        core_module = SwiftModule(SWIFT_CORE_MODULE, core_sources, private=True)
 
         with tempfile.TemporaryDirectory(prefix="mgt-f7-standalone-") as td:
             tmp = Path(td)
@@ -307,7 +348,7 @@ class PackRootResolutionTests(unittest.TestCase):
             harness_bin = tmp / "CoreOnlyHarness"
             build_offline_fixture(
                 "pack_root_resolution_core_only",
-                modules=[core_module],
+                modules=[CORE_MODULE],
                 support_flags=("-parse-as-library", "-swift-version", "5"),
                 harness_sources=[harness_source],
                 output=harness_bin,

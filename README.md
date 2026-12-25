@@ -92,6 +92,7 @@ The ordinary command uses the same native compiler as the packaged Worker, inclu
 - `Modules/<id>/worker/` — each module’s Swift Worker, live controls, and Save capabilities.
 - `Modules/<id>/native/` — module-owned native libraries declared by its manifest.
 - `ContractFixtures/reference_module/` — Swift starter template and executable offline module contract.
+- `ContractFixtures/reference_pack/` — the smallest pack with a [declared workbench](docs/development/game-pack-workbench.md), used to test Core without a game.
 - `Modules/<id>/evidence/` — each game’s research, coverage data, incident records and supported-build evidence.
 - `Modules/<id>/tools/` — module-owned tools, including catalog and code generators where applicable.
 - `Tools/` and `tests/` — build, validation, and executable contracts.
