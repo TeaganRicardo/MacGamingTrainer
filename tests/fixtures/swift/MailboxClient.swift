@@ -285,13 +285,34 @@ private func warmDispatchReadSource() throws {
         cancelled.signal()
     }
     source.resume()
-    defer {
-        source.cancel()
-        cancelled.wait()
-    }
+    // Cancel on every failure path; only capture the warmed baseline after
+    // the cancel handler has actually closed its descriptor.
+    defer { source.cancel() }
     var byte: UInt8 = 1
     try require(send(pair[1], &byte, 1, 0) == 1)
     try require(ready.wait(timeout: .now() + .seconds(2)) == .success)
+    source.cancel()
+    try require(cancelled.wait(timeout: .now() + .seconds(1)) == .success)
+}
+
+/// The wake descriptor now closes in the cancelled DispatchSource's handler.
+/// Give that asynchronous teardown a bounded chance to complete, but still
+/// require the exact original count: a leaked descriptor is a test failure.
+private func requireDescriptorCount(_ expected: Int, arch: String, line: Int = #line) throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    let initial = try descriptorCount()
+    var actual = initial
+    while actual > expected && ContinuousClock.now < deadline {
+        usleep(1_000)
+        actual = try descriptorCount()
+    }
+    guard actual == expected else {
+        throw Failure.descriptors(line: line, expected: expected, actual: actual)
+    }
+    if initial > expected {
+        let detail = "mailbox_fixture_descriptor_drain arch=\(arch) initial=\(initial) final=\(actual) baseline=\(expected)\n"
+        FileHandle.standardError.write(Data(detail.utf8))
+    }
 }
 
 final class SelectedWorkerAdapter: WorkerAdapter {
@@ -526,10 +547,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             }
             try connected.close()
         }
-        let after = try descriptorCount()
-        guard after == baseline else {
-            throw Failure.descriptors(line: #line, expected: baseline, actual: after)
-        }
+        try requireDescriptorCount(baseline, arch: params["arch"] as! String)
         data["idle_us"] = [UInt64(cpuUS)]
         return WorkerReply(data)
     }

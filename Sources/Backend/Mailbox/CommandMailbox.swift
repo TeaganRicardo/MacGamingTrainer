@@ -268,7 +268,6 @@ private final class MailboxSlot: @unchecked Sendable {
     private var wakeSource: DispatchSourceRead?
     private let wakeQueue = DispatchQueue(label: "MacGamingTrainer.MailboxWake")
     private let commandWake = DispatchSemaphore(value: 0)
-    private let wakeClosed = DispatchGroup()
     private static let size = MemoryLayout<MGTMailboxSlot>.size
 
     init(_ endpoint: MailboxEndpoint, onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
@@ -301,7 +300,7 @@ private final class MailboxSlot: @unchecked Sendable {
         let semaphore = commandWake
         source.setEventHandler { [weak self] in
             var byte: UInt8 = 0
-            while self?.hasWakeSource == true {
+            while true {
                 let received = recv(readFD, &byte, 1, MSG_DONTWAIT)
                 if received > 0 {
                     if byte == 1 {
@@ -319,12 +318,7 @@ private final class MailboxSlot: @unchecked Sendable {
                 break
             }
         }
-        let completion = wakeClosed
-        completion.enter()
-        source.setCancelHandler {
-            Darwin.close(readFD)
-            completion.leave()
-        }
+        source.setCancelHandler { Darwin.close(readFD) }
         wakeSource = source
         source.resume()
     }
@@ -353,10 +347,6 @@ private final class MailboxSlot: @unchecked Sendable {
 
     func close() throws {
         cancelWakeSource()
-        // The serialized producer owns explicit close. Complete the descriptor
-        // release before handing back the retired lease. The read handler and
-        // deinit only request cancellation, since either can run on wakeQueue.
-        wakeClosed.wait()
         let status = mgt_mailbox_close(memory, hi, lo)
         guard status == MGT_MAILBOX_OK else {
             throw MailboxFailure.rejected(Int32(status.rawValue), "Mailbox close failed")
