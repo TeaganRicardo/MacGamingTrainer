@@ -120,7 +120,8 @@ run() {
 offline_eligible() {
   case "$1" in
     tests/test_backend_request_outcomes.py|tests/test_core_percent_fields.py|\
-    tests/test_delivered_archive_macos.py|tests/test_swift_build_cache_macos.py|\
+    tests/test_delivered_archive_macos.py|tests/test_development_worker_macos.py|\
+    tests/test_swift_build_cache_macos.py|\
     Modules/hades/tests/test_hades_worker_save_replay.py) return 0 ;;
     *) return 1 ;;
   esac
