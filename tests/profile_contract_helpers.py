@@ -23,7 +23,8 @@ def profile_request(command, name=None, **params):
 
 
 class ProfileArchiveComparator:
-    def __init__(self, archive: Path, directory: Path, run, *, saved_name, game_version=None, transform_reply=None):
+    def __init__(self, archive: Path, directory: Path, run, *, saved_name, game_version=None,
+                 transform_reply=None, transform_documents=None):
         with gzip.open(archive, "rt", encoding="utf-8") as source:
             self.expected = iter(json.load(source)["batches"])
         self.directory = directory
@@ -31,6 +32,7 @@ class ProfileArchiveComparator:
         self.saved_name = saved_name
         self.game_version = game_version
         self.transform_reply = transform_reply
+        self.transform_documents = transform_documents
         self.stamps = {}
         self.total = 0
 
@@ -75,7 +77,10 @@ class ProfileArchiveComparator:
                                             if reply.get(key) != wanted.get(key)})
         documents = {path.relative_to(self.directory).as_posix(): json.loads(path.read_bytes())
                      for path in self.directory.rglob("*.json")}
-        assert documents == self.expand(contract["documents"]), (batch[-1], documents)
+        expected_documents = self.expand(contract["documents"])
+        if self.transform_documents is not None:
+            expected_documents = self.transform_documents(expected_documents)
+        assert documents == expected_documents, (batch[-1], documents)
         return actual
 
     def assert_exhausted(self):

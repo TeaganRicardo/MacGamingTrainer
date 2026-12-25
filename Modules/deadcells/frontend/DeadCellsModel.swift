@@ -361,7 +361,7 @@ final class DeadCellsModel: TrainerHostModel {
             return true
         }
         guard let command = BackendManagementCommand(rawValue: reply.command),
-              [.listProfiles, .saveProfile, .loadProfile, .deleteProfile].contains(command),
+              [.listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile].contains(command),
               let inventory = reply.decodeManagementResult(DeadCellsProfileSection.OfflineInventory.self),
               let payload = reply.result else { return false }
         applyProfileMetadata(payload, inventory: inventory)

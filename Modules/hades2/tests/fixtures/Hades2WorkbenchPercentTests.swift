@@ -86,24 +86,27 @@ final class FixtureContracts: XCTestCase {
         let goodFactor = try damage.parse("150%")
         let goodPercent = try XCTUnwrap(stats["enemyHealth"]).parse("150%")
         // Independently decoded Worker profile units and values; the swapped units do not survive.
-        let valid = Hades2Preferences.normalize([
+        let valid = try Hades2Preferences.normalize([
             "damageMultiplier": goodFactor, "statLocks": ["enemyHealth": goodPercent],
         ], version)
         XCTAssertTrue(valid["damageMultiplier"] as? Double == 1.5)
         XCTAssertTrue((valid["statLocks"] as? [String: Double])?["enemyHealth"] == 150)
-        let swapped = Hades2Preferences.normalize([
+        let swapped = try Hades2Preferences.normalize([
             "damageMultiplier": 150, "statLocks": ["enemyHealth": 1.5],
-        ], version)
+        ], version - 1)
         XCTAssertTrue(swapped["damageMultiplier"] as? Double == 1)
         XCTAssertTrue((swapped["statLocks"] as? [String: Double])?["enemyHealth"] == nil)
+        XCTAssertThrowsError(try Hades2Preferences.normalize([
+            "damageMultiplier": 150, "statLocks": ["enemyHealth": 1.5],
+        ], version))
         for (id, field) in stats {
             let value = try field.parse("75.125%")
-            let profile = Hades2Preferences.normalize(["statLocks": [id: value]], version)
+            let profile = try Hades2Preferences.normalize(["statLocks": [id: value]], version)
             XCTAssertTrue((profile["statLocks"] as? [String: Double])?[id] == 75.125,
                          "hades2: \(id): Worker lock encoding; expected 75.125 percent.")
         }
-        let native = Hades2Preferences.normalize([:], version)
-        let explicitZero = Hades2Preferences.normalize(["chaosGateProbability": 0], version)
+        let native = try Hades2Preferences.normalize([:], version)
+        let explicitZero = try Hades2Preferences.normalize(["chaosGateProbability": 0], version)
         XCTAssertTrue(native["chaosGateProbability"] is NSNull && explicitZero["chaosGateProbability"] as? Double == 0)
         // Old identical text "100" passed factor 100 or percent 100, not identical factors.
         XCTAssertTrue(80 * 100 == 8000 && 80 * 100 / 100 == 80)

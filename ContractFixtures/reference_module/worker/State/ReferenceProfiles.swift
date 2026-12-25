@@ -33,8 +33,10 @@ struct ReferenceProfiles {
     struct Result {
         let rows: [[String: Any]]
         var shortcuts: [String: Any]? = nil
+        var profileBytes: String? = nil
 
         var fields: [String: Any] {
+            if let profileBytes { return ["profileBytes": profileBytes] }
             var fields: [String: Any] = ["profiles": rows]
             fields["shortcuts"] = shortcuts
             return fields
@@ -55,41 +57,70 @@ struct ReferenceProfiles {
     }
 
     func dispatch(_ command: String, params: [String: Any], enabled: inout Bool, scale: inout Double, chance: inout Double) throws -> Result {
-        do {
-            let name = params["name"]
-            switch SelectedWorkerCommand(rawValue: command) {
-            case .saveProfile:
+        let mapped: ProfileCommandAction
+        switch SelectedWorkerCommand(rawValue: command) {
+        case .saveProfile: mapped = .save
+        case .deleteProfile: mapped = .delete
+        case .loadProfile: mapped = .load
+        case .manageNewerProfile: mapped = .manageNewer
+        default: mapped = .list
+        }
+        var output = Result(rows: [])
+        let result = try ProfileCommands.run(
+            action: mapped,
+            params: params,
+            store: store,
+            errors: Self.errors(for: store),
+            savePayload: {
                 var features: [String: Any] = ["enabled": enabled]
                 if scale != SelectedWorkerCommand.SampleScale.defaultValue { features["sampleScale"] = scale }
                 if chance != SelectedWorkerCommand.SampleChance.defaultValue { features["sampleChance"] = chance }
-                return Result(rows: try store.save(name, payload: features, shortcuts: params["shortcuts"]))
-            case .deleteProfile:
-                return Result(rows: try store.delete(name))
-            case .loadProfile:
-                let record = try store.load(name)
+                return features
+            },
+            saveResult: { _, saved in
+                output = Result(rows: saved.profiles)
+                return [:]
+            },
+            loadResult: { record in
                 let features = record["features"] as! [String: Any]
                 enabled = features["enabled"] as! Bool
-                scale = Self.number(features["sampleScale"]) ?? SelectedWorkerCommand.SampleScale.defaultValue
-                chance = Self.number(features["sampleChance"]) ?? SelectedWorkerCommand.SampleChance.defaultValue
-                return Result(rows: try store.list(), shortcuts: record["shortcuts"] as? [String: Any])
-            default:
-                return Result(rows: try store.list())
+                scale = BackendFiles.number(features["sampleScale"]) ?? SelectedWorkerCommand.SampleScale.defaultValue
+                chance = BackendFiles.number(features["sampleChance"]) ?? SelectedWorkerCommand.SampleChance.defaultValue
+                output = Result(rows: try store.list(), shortcuts: record["shortcuts"] as? [String: Any])
+                return [:]
+            },
+            deleteResult: { _, profiles in
+                output = Result(rows: profiles)
+                return [:]
             }
-        } catch ProfileFailure.invalidName {
-            throw WorkerFailure("profile_invalid", "referenceFixture.error.profileInvalid")
-        } catch ProfileFailure.invalidShortcuts {
-            throw WorkerFailure("invalid_value", "referenceFixture.error.invalidValue")
-        } catch ProfileFailure.notFound {
-            throw WorkerFailure("profile_not_found", "referenceFixture.error.profileNotFound")
-        } catch BackendStorageError.unsupportedVersion(let version) where version > store.versions.upperBound {
-            throw WorkerFailure("profile_unsupported_schema", "referenceFixture.error.profileNewerFormat")
-        } catch {
-            if command == "save_profile" || command == "delete_profile" {
-                throw WorkerFailure("profile_write_failed", "referenceFixture.error.profileWriteFailed",
-                                    diagnostic: String(describing: error))
-            }
-            throw WorkerFailure("profile_read_failed", "referenceFixture.error.profileReadFailed",
-                                diagnostic: String(describing: error))
+        )
+        switch mapped {
+        case .list:
+            return Result(rows: result["profiles"] as? [[String: Any]] ?? [])
+        case .manageNewer:
+            return Result(rows: result["profiles"] as? [[String: Any]] ?? [],
+                          profileBytes: result["profileBytes"] as? String)
+        case .save, .load, .delete:
+            return output
         }
+    }
+
+    private static func errors(for store: ProfileStore) -> ProfileCommandErrorMap {
+        ProfileCommandErrorMap(
+            invalidName: { _, _ in WorkerFailure("profile_invalid", "referenceFixture.error.profileInvalid") },
+            invalidShortcuts: WorkerFailure("invalid_value", "referenceFixture.error.invalidValue"),
+            notFound: { _, _ in WorkerFailure("profile_not_found", "referenceFixture.error.profileNotFound") },
+            unsupportedSchema: { version, oversized in
+                guard oversized || version.map({ $0 > store.versions.upperBound }) == true else { return nil }
+                return WorkerFailure("profile_unsupported_schema", "referenceFixture.error.profileNewerFormat")
+            },
+            malformed: nil,
+            invalidPayload: WorkerFailure("profile_read_failed", "referenceFixture.error.profileReadFailed"),
+            fallback: { error, writing in
+                WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
+                              writing ? "referenceFixture.error.profileWriteFailed" : "referenceFixture.error.profileReadFailed",
+                              diagnostic: String(describing: error))
+            }
+        )
     }
 }

@@ -14,7 +14,7 @@ final class Hades2PreferenceTests: XCTestCase {
             "rerollsLock": 7.0, "elementLocks": ["Fire": 8, "Aether": 3.0, "Void": 2, "Water": "oops"] as Fields,
             "nextRoomReward": "WeaponUpgrade",
         ]
-        let clean = Hades2Preferences.normalize(raw, 14)
+        let clean = try Hades2Preferences.normalize(raw, 14)
         let stats = clean["statLocks"] as! Fields
         XCTAssertTrue(Set(stats.keys) == ["grasp", "enemyHealth"] && stats["grasp"] as? Int == 30
                      && stats["enemyHealth"] as? Double == 175.5, "\(stats)")
@@ -26,10 +26,10 @@ final class Hades2PreferenceTests: XCTestCase {
         XCTAssertTrue(clean["elementLocks"] as? [String: Int] == ["Fire": 8, "Aether": 3])
         XCTAssertTrue(clean["nextRoomReward"] == nil && clean["nextRoomRewardToken"] == nil)
 
-        let partial = Hades2Preferences.normalize(["vitalLocks": ["health": ["current": 50],
+        let partial = try Hades2Preferences.normalize(["vitalLocks": ["health": ["current": 50],
             "mana": ["current": 10], "armor": ["current": 5]]], 14)
         XCTAssertTrue(partial["vitalLocks"] as? [String: [String: Double]] == ["armor": ["current": 5]])
-        let invalid = Hades2Preferences.normalize([
+        let invalid = try Hades2Preferences.normalize([
             "statLocks": ["grasp": 30.5, "enemyHealth": 9],
             "vitalLocks": ["health": ["current": 0, "max": 100], "mana": ["current": 20, "max": Double.infinity],
                            "armor": ["current": -1]],
@@ -42,17 +42,45 @@ final class Hades2PreferenceTests: XCTestCase {
 
         let toggles: Fields = ["gardenQoL": true, "infiniteMoney": true, "infiniteRerolls": true,
                                "resourceLocks": ["Money": 25, "Ore": 7], "rerollsLock": 3]
-        let old = Hades2Preferences.normalize(toggles, 9)
+        let old = try Hades2Preferences.normalize(toggles, 9)
         XCTAssertTrue(old["gardenQoL"] == nil && old["mature_garden"] == nil)
         XCTAssertTrue(old["infiniteMoney"] as? Bool == false && old["infiniteRerolls"] as? Bool == false)
         XCTAssertTrue(old["resourceLocks"] as? [String: Int] == ["Money": 25, "Ore": 7] && old["rerollsLock"] as? Int == 3)
-        let current = Hades2Preferences.normalize(toggles, 14)
-        XCTAssertTrue(current["resourceLocks"] as? [String: Int] == ["Ore": 7] && current["rerollsLock"] is NSNull)
+        let historical14 = try Hades2Preferences.normalize(toggles, 14)
+        XCTAssertTrue(historical14["resourceLocks"] as? [String: Int] == ["Ore": 7] && historical14["rerollsLock"] is NSNull)
         let enabled = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteMoney", "value": true], to: old)
         let rerolls = try Hades2Preferences.applying(.setDesired, ["feature": "infiniteRerolls", "value": true], to: enabled)
         let actual = try JSONSerialization.data(withJSONObject: rerolls, options: [.sortedKeys])
-        let expected = try JSONSerialization.data(withJSONObject: current, options: [.sortedKeys])
+        let expected = try JSONSerialization.data(withJSONObject: historical14, options: [.sortedKeys])
         XCTAssertTrue(actual == expected)
+
+        // Current v15 refuses malformed/out-of-bounds/inconsistent/unknown fields fail-closed.
+        let current = Hades2Preferences.versions.upperBound
+        let rejectedPayloads: [Fields] = [
+            ["invincibility": 1],
+            ["gameSpeed": 10.5],
+            ["gameSpeed": true],
+            ["boonRarity": ["target": "Mythic", "forceLegendary": false, "forceDuo": false]],
+            ["statLocks": ["grasp": 30.5]],
+            ["statLocks": ["enemyHealth": 9]],
+            ["vitalLocks": ["health": ["current": 50, "max": 40]]],
+            ["vitalLocks": ["health": ["current": 50]]],
+            ["resourceLocks": ["": 1]],
+            ["resourceLocks": ["Money": 1_000_000]],
+            ["elementLocks": ["Void": 1]],
+            ["elementLocks": ["Fire": "oops"]],
+            ["gatheringProbabilities": ["fish": 101]],
+            ["chaosGateProbability": -1],
+            ["rerollsLock": 2.5],
+            ["biomeTimerFrozen": "true"],
+            ["godMode": true],
+            ["unexpectedKey": true],
+        ]
+        for bad in rejectedPayloads {
+            XCTAssertThrowsError(try Hades2Preferences.normalize(bad, current), "\(bad)") { error in
+                XCTAssertEqual(error as? BackendStorageError, .invalidPayload)
+            }
+        }
     }
 
     func testHistoricalPercentagesAndCurrentBounds() throws {
@@ -143,7 +171,7 @@ final class Hades2PreferenceTests: XCTestCase {
 
             // A retired alias is valid migration input, not current authority.
             for payload: Fields in [["godMode": true], ["godMode": true, "invincibility": false]] {
-                let normalized = try canonicalDesired(payload, version: current, directory: directory)
+                let normalized = try canonicalDesired(payload, version: current - 1, directory: directory)
                 XCTAssertEqual(normalized["invincibility"] as? Bool, false)
                 XCTAssertNil(normalized["godMode"])
             }
@@ -199,7 +227,9 @@ final class Hades2PreferenceTests: XCTestCase {
         let opened = try XCTUnwrap(try store.load())
         XCTAssertEqual(opened.version, version)
         XCTAssertEqual(try Data(contentsOf: store.path), bytes)
-        return Hades2Preferences.normalize(opened.document, opened.version)
+        var stripped = opened.document
+        stripped.removeValue(forKey: "schemaVersion")
+        return try Hades2Preferences.normalize(stripped, opened.version)
     }
 
     private func assertSameDesired(_ actual: Fields, _ expected: Fields, label: String) throws {
@@ -221,9 +251,9 @@ final class Hades2PreferenceTests: XCTestCase {
             "damageMultiplier": 3.75, "moneyMultiplier": 2, "resourceMultiplier": 100, "damageEnabled": true,
             "statLocks": ["enemyDamage": 150.0, "attackSpeed": 200, "manaCost": 80.1234],
         ]
-        for version in [0, 6, 12, 13, range.upperBound] {
-            let enabled = Hades2Preferences.normalize(seed, version)
-            let disabled = Hades2Preferences.normalize(seed.merging(["damageEnabled": false]) { _, new in new }, version)
+        for version in [0, 6, 12, 13, 14] {
+            let enabled = try Hades2Preferences.normalize(seed, version)
+            let disabled = try Hades2Preferences.normalize(seed.merging(["damageEnabled": false]) { _, new in new }, version)
             XCTAssertTrue(enabled["damageMultiplier"] as? Double == 3.75)
             XCTAssertTrue(disabled["damageMultiplier"] as? Double == (version < 13 ? 1.0 : 3.75))
             XCTAssertTrue(enabled["moneyMultiplier"] as? Double == 2 && enabled["resourceMultiplier"] as? Double == 100)
@@ -232,6 +262,12 @@ final class Hades2PreferenceTests: XCTestCase {
             XCTAssertTrue(locks["manaCost"] as? Double == (version < 14 ? nil : 80.1234))
             XCTAssertTrue((enabled["boonRarity"] as? Fields)?["multiplier"] as? Double == 100)
         }
+        let currentSeed: Fields = [
+            "damageMultiplier": 3.75, "moneyMultiplier": 2, "resourceMultiplier": 100,
+            "statLocks": ["enemyDamage": 150.0, "attackSpeed": 200, "manaCost": 80.1234],
+        ]
+        let currentNormalized = try Hades2Preferences.normalize(currentSeed, range.upperBound)
+        XCTAssertTrue(currentNormalized["damageMultiplier"] as? Double == 3.75)
         let profiles = ProfileStore(root: directory.appendingPathComponent("percent-profiles"),
             versions: 3...7, payloadKey: "desired", slugLength: 24,
             payloadVersion: ("desiredSchemaVersion", range.upperBound), normalize: Hades2Preferences.normalize)
@@ -246,7 +282,7 @@ final class Hades2PreferenceTests: XCTestCase {
         let unchanged = try Data(contentsOf: legacyPath)
         XCTAssertTrue(unchanged == originalBytes)
 
-        _ = try profiles.save("current-factor", payload: seed)
+        _ = try profiles.save("current-factor", payload: currentSeed)
         let persisted = try BackendFiles.json(Data(contentsOf: profiles.path("current-factor")))
         let current = try profiles.load("current-factor")["desired"] as! Fields
         for desired in [current, persisted["desired"] as! Fields] {
@@ -298,7 +334,7 @@ final class Hades2PreferenceTests: XCTestCase {
         try original.write(to: store.path)
         let opened = try store.load()!
         XCTAssertTrue(opened.version == 0)
-        let desired = Hades2Preferences.normalize(opened.document, opened.version)
+        let desired = try Hades2Preferences.normalize(opened.document, opened.version)
         XCTAssertTrue(desired["gardenQoL"] == nil)
         for key in ["resourceLocks", "elementLocks", "statLocks"] {
             XCTAssertTrue((desired[key] as! Fields).isEmpty, key)
@@ -325,7 +361,7 @@ final class Hades2PreferenceTests: XCTestCase {
 
         var compatible = opened.document
         compatible["godMode"] = true
-        let wanted = Hades2Preferences.normalize(compatible, opened.version)
+        let wanted = try Hades2Preferences.normalize(compatible, opened.version)
         let calls = Hades2DesiredReconciler.executableCalls(desired: wanted, observed: observed, forceFull: false)
         XCTAssertTrue(calls.count == 1 && calls[0].command == "set_feature", "\(calls)")
         XCTAssertTrue(Hades2DesiredReconciler.objectsEqual(calls[0].params, ["feature": "invincibility", "value": true]))
@@ -361,13 +397,13 @@ final class Hades2PreferenceTests: XCTestCase {
             Set(fields.keys).isDisjoint(with: retired.keys) && fields["gameSpeed"] as? Double == 1.75
         }
         let versions = Hades2Preferences.versions
-        let defaults = Hades2Preferences.normalize([:], versions.upperBound)
+        let defaults = try Hades2Preferences.normalize([:], versions.upperBound)
         XCTAssertTrue(Set(defaults.keys).isDisjoint(with: retired.keys))
 
         var payload: Fields = retired
         payload["gameSpeed"] = 1.75
         let desired = VersionedDocumentStore(path: directory.appendingPathComponent("desired-state.json"), versions: versions)
-        for version in [3, 4, 8, 9, 11, 12, 13, versions.upperBound] {
+        for version in [3, 4, 8, 9, 11, 12, 13, 14] {
             var raw = payload
             raw["schemaVersion"] = version
             let bytes = try JSONSerialization.data(withJSONObject: raw) + Data("\r\n".utf8)
@@ -375,18 +411,19 @@ final class Hades2PreferenceTests: XCTestCase {
             let opened = try desired.load()!
             let unchanged = try Data(contentsOf: desired.path)
             XCTAssertTrue(opened.version == version && unchanged == bytes)
-            let normalized = Hades2Preferences.normalize(opened.document, opened.version)
+            let normalized = try Hades2Preferences.normalize(opened.document, opened.version)
             XCTAssertTrue(clean(normalized), "Desired schema \(version) kept obsolete world intent or lost game speed")
             try desired.save(normalized)
             let saved = try desired.load()!
             XCTAssertTrue(saved.version == versions.upperBound && clean(saved.document))
         }
+        XCTAssertThrowsError(try Hades2Preferences.normalize(payload, versions.upperBound))
 
         let profiles = ProfileStore(root: directory.appendingPathComponent("profiles"),
             versions: 3...7, payloadKey: "desired", slugLength: 24,
             payloadVersion: ("desiredSchemaVersion", versions.upperBound), normalize: Hades2Preferences.normalize)
-        payload["statLocks"] = ["moveSpeed": 130, "castRadius": 120]
-        _ = try profiles.save("current", payload: payload)
+        let canonicalPayload: Fields = ["gameSpeed": 1.75, "statLocks": ["moveSpeed": 130, "castRadius": 120]]
+        _ = try profiles.save("current", payload: canonicalPayload)
         let written = try BackendFiles.json(Data(contentsOf: profiles.path("current")))
         XCTAssertTrue(written["schemaVersion"] as? Int == 7 && written["desiredSchemaVersion"] as? Int == versions.upperBound)
         let current = try profiles.load("current")
@@ -397,8 +434,10 @@ final class Hades2PreferenceTests: XCTestCase {
 
         let path = profiles.path("legacy")
         // Desired schema 11 predates castRadius (introduced in schema 14).
+        var legacyPayload = payload
+        legacyPayload["statLocks"] = ["moveSpeed": 130, "castRadius": 120]
         let legacy: Fields = ["schemaVersion": 6, "desiredSchemaVersion": 11, "name": "legacy",
-                              "updatedAt": "2026-11-09T00:00:00Z", "desired": payload]
+                              "updatedAt": "2026-11-09T00:00:00Z", "desired": legacyPayload]
         let bytes = try JSONSerialization.data(withJSONObject: legacy) + Data("\r\n".utf8)
         try bytes.write(to: path)
         let loaded = try profiles.load("legacy")

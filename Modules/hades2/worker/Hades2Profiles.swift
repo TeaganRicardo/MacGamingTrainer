@@ -83,13 +83,20 @@ final class Hades2Profiles {
     func reload() {
         do {
             let stored = try desired.load()
-            values = Hades2Preferences.normalize(stored?.document ?? [:], stored?.version ?? desired.versions.upperBound)
+            let document: Fields
+            if var loaded = stored?.document {
+                loaded.removeValue(forKey: "schemaVersion")
+                document = loaded
+            } else {
+                document = [:]
+            }
+            values = try Hades2Preferences.normalize(document, stored?.version ?? desired.versions.upperBound)
             writeFailure = nil
             initialized = stored != nil
             runtimeDirty = stored != nil
             persistenceDirty = false
         } catch {
-            values = Hades2Preferences.normalize([:], desired.versions.upperBound)
+            values = (try? Hades2Preferences.normalize([:], 0)) ?? [:]
             writeFailure = desiredFailure(error, reading: true)
             initialized = false
         }
@@ -162,82 +169,98 @@ final class Hades2Profiles {
         }
     }
 
+    private static var profileErrors: ProfileCommandErrorMap {
+        ProfileCommandErrorMap(
+            invalidName: { action, params in
+                let id = params["profileId"] as? String ?? ""
+                let key: String
+                if action == .manageNewer && (id.isEmpty || id.contains("/") || id.contains("\\") || id.contains("\0")) {
+                    key = "profileNameSeparator"
+                } else if let name = params["name"] as? String, action != .manageNewer || params["action"] as? String == "copy" {
+                    key = name.contains("/") || name.contains("\\") ? "profileNameSeparator" : "profileNameLength"
+                } else {
+                    key = "profileNameInvalid"
+                }
+                return WorkerFailure("invalid_request", "hades2.error." + key)
+            },
+            invalidShortcuts: WorkerFailure("invalid_request", "hades2.error.profileShortcutsInvalid"),
+            notFound: { _, _ in WorkerFailure("invalid_request", "hades2.error.profileNotFound") },
+            unsupportedSchema: { version, _ in
+                guard let version else { return nil }
+                return Self.schema("Profile", String(version), Self.versions.upperBound, older: version < Self.versions.lowerBound)
+            },
+            malformed: WorkerFailure("invalid_request", "hades2.error.profileCorrupt"),
+            invalidPayload: WorkerFailure("invalid_request", "hades2.error.profileCorrupt"),
+            fallback: { error, writing in
+                WorkerFailure("persistence_failed", writing ? "hades2.error.localWriteFailed" : "hades2.error.profileReadFailed",
+                              diagnostic: BackendDiagnostic.detail(for: error))
+            }
+        )
+    }
+
     func loadProfileForConnected(_ name: Any?) throws -> (name: Any, shortcuts: Any, profiles: [Fields]) {
-        do {
+        try ProfileCommands.translate(action: .load, params: ["name": name as Any], errors: Self.profileErrors) {
             let row = try profiles.load(name)
             try commit(row["desired"] as! Fields)
             runtimeDirty = true
             let list = try profiles.list()
             return (row["name"]!, row["shortcuts"]!, list)
-        } catch {
-            throw translateProfileError(error, action: .loadProfile, params: ["name": name as Any])
-        }
-    }
-
-    private func translateProfileError(_ error: Error, action: SelectedWorkerCommand, params: Fields) -> WorkerFailure {
-        let name = params["name"]
-        switch error {
-        case let failure as WorkerFailure:
-            return failure
-        case ProfileFailure.invalidName:
-            let id = params["profileId"] as? String ?? ""
-            let key: String
-            if action == .manageNewerProfile && (id.isEmpty || id.contains("/") || id.contains("\\") || id.contains("\0")) {
-                key = "profileNameSeparator"
-            } else if let name = name as? String, action != .manageNewerProfile || params["action"] as? String == "copy" {
-                key = name.contains("/") || name.contains("\\") ? "profileNameSeparator" : "profileNameLength"
-            } else { key = "profileNameInvalid" }
-            return WorkerFailure("invalid_request", "hades2.error." + key)
-        case ProfileFailure.invalidShortcuts:
-            return WorkerFailure("invalid_request", "hades2.error.profileShortcutsInvalid")
-        case ProfileFailure.notFound:
-            return WorkerFailure("invalid_request", "hades2.error.profileNotFound")
-        case BackendStorageError.unsupportedVersion(let version):
-            return Self.schema("Profile", String(version), Self.versions.upperBound, older: version < Self.versions.lowerBound)
-        case BackendStorageError.malformed:
-            return WorkerFailure("invalid_request", "hades2.error.profileCorrupt")
-        default:
-            let reading = action == .loadProfile || action == .listProfiles ||
-                (action == .manageNewerProfile && params["action"] as? String == "export")
-            return WorkerFailure("persistence_failed", reading ? "hades2.error.profileReadFailed" : "hades2.error.localWriteFailed",
-                                 diagnostic: BackendDiagnostic.detail(for: error))
         }
     }
 
     func run(_ action: SelectedWorkerCommand, _ params: Fields) throws -> WorkerReply {
-        let name = params["name"]
-        do {
-            switch action {
-            case .reloadPreferences:
-                reload()
-                return observation()
-            case .resetDesired, .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
+        switch action {
+        case .reloadPreferences:
+            reload()
+            return observation()
+        case .resetDesired, .setDesired, .setBoonRarityDesired, .setGatheringDesired, .setChaosGateDesired:
+            do {
                 try commit(Hades2Preferences.applying(action, params, to: values))
                 return observation()
-            case .listProfiles:
-                return WorkerReply(["profiles": try profiles.list()])
-            case .saveProfile:
-                try requireRollbackBackup()
-                let clean = try ProfileStore.name(name)
-                let list = try profiles.save(clean, payload: values, shortcuts: params["shortcuts"])
-                return WorkerReply(["saved": true, "name": clean, "profiles": list])
-            case .loadProfile:
-                let row = try profiles.load(name)
-                try commit(row["desired"] as! Fields)
-                return observation(["loadedProfile": row["name"]!, "shortcuts": row["shortcuts"]!,
-                                    "profiles": try profiles.list()])
-            case .deleteProfile:
-                try requireRollbackBackup()
-                let clean = try ProfileStore.name(name)
-                return WorkerReply(["deleted": true, "name": clean, "profiles": try profiles.delete(clean)])
-            case .manageNewerProfile:
-                if params["action"] as? String != "export" { try requireRollbackBackup() }
-                return WorkerReply(try profiles.manageNewer(action: params["action"] as? String ?? "",
-                    identifier: params["profileId"] as? String ?? "", name: name))
+            } catch let failure as WorkerFailure {
+                throw failure
+            } catch {
+                throw Self.profileErrors.fallback(error, false)
+            }
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
+            let mapped: ProfileCommandAction
+            switch action {
+            case .listProfiles: mapped = .list
+            case .saveProfile: mapped = .save
+            case .loadProfile: mapped = .load
+            case .deleteProfile: mapped = .delete
+            case .manageNewerProfile: mapped = .manageNewer
             default: preconditionFailure("Not a profile command")
             }
-        } catch {
-            throw translateProfileError(error, action: action, params: params)
+            var loadedObservation: WorkerReply?
+            let result = try ProfileCommands.run(
+                action: mapped,
+                params: params,
+                store: profiles,
+                errors: Self.profileErrors,
+                beforeWrite: { needsWrite in
+                    if needsWrite { try self.requireRollbackBackup() }
+                },
+                savePayload: { self.values },
+                saveResult: { clean, saved in
+                    ["saved": true, "name": clean, "profiles": saved.profiles]
+                },
+                loadResult: { row in
+                    try self.commit(row["desired"] as! Fields)
+                    loadedObservation = self.observation([
+                        "loadedProfile": row["name"]!,
+                        "shortcuts": row["shortcuts"]!,
+                        "profiles": try self.profiles.list(),
+                    ])
+                    return [:]
+                },
+                deleteResult: { clean, list in
+                    ["deleted": true, "name": clean, "profiles": list]
+                }
+            )
+            return loadedObservation ?? WorkerReply(result)
+        default:
+            preconditionFailure("Not a profile command")
         }
     }
 }

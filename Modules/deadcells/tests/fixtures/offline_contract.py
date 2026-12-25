@@ -1,5 +1,6 @@
 """Replay Dead Cells Save, settings, profile and Workshop contracts with only prebuilt Swift artifacts."""
 
+import base64
 import hashlib
 import json
 import os
@@ -548,6 +549,21 @@ def check_backup_members(exchange, roots, app_id):
     assert saved["valid"] is True and saved["fileCount"] == len(members), backup
     assert snapshot(result(backup), saved["id"]) == {f"{root}/{name}": data for (root, name), data in members.items()}
 
+    unnamed, = exchange(request("members-unnamed-backup", "core.save.backup"))
+    unnamed_saved = result(unnamed)["operation"]
+    assert unnamed_saved["valid"] is True and unnamed_saved["fileCount"] == len(members), unnamed
+    unnamed_row = next(row for row in result(unnamed)["snapshots"] if row["id"] == unnamed_saved["id"])
+    assert unnamed_row["name"].endswith(" · 4 Save Files"), unnamed_row
+    assert unnamed_row["nameDetails"] == ["Save Slot 0", "Game Settings", "1 Custom Preset"], unnamed_row
+    assert unnamed_row["localizedPresentation"]["en"]["name"].endswith(" · 4 Save Files"), unnamed_row
+    assert unnamed_row["localizedPresentation"]["en"]["details"] == [
+        "Save Slot 0", "Game Settings", "1 Custom Preset",
+    ], unnamed_row
+    assert unnamed_row["localizedPresentation"]["zh-CN"]["name"].endswith(" · 4 个存档文件"), unnamed_row
+    assert unnamed_row["localizedPresentation"]["zh-CN"]["details"] == [
+        "存档槽 0", "游戏设置", "1 个自定义预设",
+    ], unnamed_row
+
     # Restore replaces exactly the members and checkpoints what it replaced.
     write({key: b"changed-" + data for key, data in members.items()})
     restored, = exchange(request("members-restore", "core.save.restore", snapshotId=saved["id"]))
@@ -760,7 +776,7 @@ def check_profile_files(exchange, home):
     current = json.loads(current_bytes)
     updated_current = current.pop("updatedAt")
     assert isinstance(updated_current, str) and updated_current
-    assert current == {"name": "试验", "schemaVersion": 1, "gameID": "deadcells",
+    assert current == {"name": "试验", "schemaVersion": 2, "gameID": "deadcells",
                        "features": fast, "shortcuts": shortcuts}, current
     expected_profiles = [*ordered, {"name": "试验", "id": current_path.stem,
                                    "updatedAt": updated_current, "shortcuts": shortcuts}]
@@ -787,6 +803,52 @@ def check_profile_files(exchange, home):
     assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
         **original, current_path.name: current_bytes,
     }
+
+    copy_id = profile_path("Copy").stem
+    for name in ("Later", "OverInt", "OverUInt"):
+        source_id = profile_path(name).stem
+        source_bytes = original[profile_path(name).name]
+        exported, copied, duplicate, bad_id = exchange(
+            request(f"{name}-export", "manage_newer_profile", action="export", profileId=source_id),
+            request(f"{name}-copy", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
+            request(f"{name}-dup", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
+            request(f"{name}-bad", "manage_newer_profile", action="export", profileId="../bad"),
+        )
+        assert base64.b64decode(result(exported)["profileBytes"]) == source_bytes, exported
+        copy_entry = next(row for row in result(copied)["profiles"] if row["id"] == copy_id)
+        assert copy_entry["name"] == "Copy" and copy_entry["newerSchemaVersion"] == str(future[name]), copy_entry
+        assert json.loads(profile_path("Copy").read_bytes()) == {**json.loads(source_bytes), "name": "Copy"}
+        refusal(duplicate, "profile_write_failed", "deadcells.error.profileWriteFailed")
+        refusal(bad_id, "profile_invalid", "deadcells.error.profileInvalid")
+        deleted, = exchange(request(f"{name}-delete", "manage_newer_profile", action="delete", profileId=copy_id))
+        assert deleted["ok"] and not profile_path("Copy").exists(), deleted
+        assert {row["name"] for row in result(deleted)["profiles"]} == {row["name"] for row in expected_profiles}
+
+    assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
+        **original, current_path.name: current_bytes,
+    }
+
+    # Current-schema (v2) validation fails closed without overwriting or quarantining.
+    strict_cases = {
+        "V2Fast": {**DEFAULTS, "gameSpeed": 7.0},
+        "V2Slow": {**DEFAULTS, "gameSpeed": 0},
+        "V2Extra": {**DEFAULTS, "unknownFlag": True},
+        "V2Missing": {"infiniteHealth": False, "gameSpeed": 1.0},
+    }
+    strict_bytes = {}
+    for name, features in strict_cases.items():
+        seed(name, 2, features)
+        strict_bytes[name] = profile_path(name).read_bytes()
+    replies = exchange(
+        request("before-v2", "load_profile", name="试验"),
+        *(request(f"load-{name}", "load_profile", name=name) for name in strict_cases),
+        request("after-v2", "status"),
+    )
+    assert replies[0]["ok"] and result(replies[-1])["desired"] == fast, replies[-1]
+    for name, reply in zip(strict_cases, replies[1:-1]):
+        refusal(reply, "profile_read_failed", "deadcells.error.profileReadFailed")
+        assert profile_path(name).read_bytes() == strict_bytes[name]
+        assert not list(profiles.glob(profile_path(name).name + ".corrupt-*"))
 
 
 def check_corrupt_profile_replacement(exchange, home):

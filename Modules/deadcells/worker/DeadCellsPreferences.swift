@@ -124,22 +124,20 @@ struct DeadCellsPreferences {
 
     static func normalizeProfile(_ payload: Fields, version: Int) throws -> Fields {
         guard payload["infiniteHealth"] != nil, payload["gameSpeed"] != nil, payload.keys.allSatisfy({ kinds[$0] != nil }) else {
-            throw WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed",
-                                diagnostic: "Profile features do not match the Dead Cells settings")
+            throw BackendStorageError.invalidPayload
+        }
+        if version >= 2, payload.keys != defaults.keys {
+            throw BackendStorageError.invalidPayload
         }
         var normalized = defaults
         for (name, raw) in payload {
             var value = raw
-            // Profiles written before the speed range was tightened accepted 0...10.
-            if name == "gameSpeed", let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-               (0...10).contains(number.doubleValue) {
-                value = min(3.0, max(0.25, number.doubleValue))
+            // Profiles written before the v2 schema tightened the speed range accepted 0...10.
+            if version < 2, name == "gameSpeed", let number = BackendFiles.number(raw, in: 0...10) {
+                value = min(3.0, max(0.25, number))
             }
             do { normalized[name] = try setting(name, value) }
-            catch is WorkerFailure {
-                throw WorkerFailure("profile_read_failed", "deadcells.error.profileReadFailed",
-                                    diagnostic: "Profile feature value is invalid")
-            }
+            catch is WorkerFailure { throw BackendStorageError.invalidPayload }
         }
         return normalized
     }
@@ -159,12 +157,12 @@ struct DeadCellsPreferences {
             guard let value = raw as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { throw invalid }
             return value.boolValue
         case .multiplier:
-            guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { throw invalid }
-            guard (0.25...3.0).contains(value.doubleValue) else {
+            guard let doubleValue = BackendFiles.number(raw) else { throw invalid }
+            guard (0.25...3.0).contains(doubleValue) else {
                 throw WorkerFailure("invalid_value", "deadcells.error.\(name)Range")
             }
             // Round the original binary64 to hundredths, not an intermediate product by 100.
-            return Double(String(format: "%.2f", value.doubleValue))!
+            return Double(String(format: "%.2f", doubleValue))!
         }
     }
 }

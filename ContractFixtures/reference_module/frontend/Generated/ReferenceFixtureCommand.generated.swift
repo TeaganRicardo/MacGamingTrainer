@@ -15,6 +15,7 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
     case saveProfile = "save_profile"
     case loadProfile = "load_profile"
     case deleteProfile = "delete_profile"
+    case manageNewerProfile = "manage_newer_profile"
     case diagnostics = "diagnostics"
     case fail = "fail"
     case saveEditorInventory = "save_editor_inventory"
@@ -62,7 +63,7 @@ enum ReferenceFixtureCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .listProfiles, .saveProfile, .deleteProfile, .diagnostics, .fail, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
+        case .status, .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile, .diagnostics, .fail, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
         default: return true
         }
     }

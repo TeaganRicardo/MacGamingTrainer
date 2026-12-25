@@ -297,7 +297,7 @@ private func checkHistoricalDurableReplay(luaBinary: String, fixtureScript: Stri
     }
 
     let lua = try fresh()
-    var desired = Hades2Preferences.normalize(["infiniteMana": true,
+    var desired = try Hades2Preferences.normalize(["infiniteMana": true,
         "statLocks": ["grasp": 45], "vitalLocks": ["health": ["current": 90, "max": 100]]],
         Hades2Preferences.versions.upperBound)
     _ = try replay(lua, desired: desired)

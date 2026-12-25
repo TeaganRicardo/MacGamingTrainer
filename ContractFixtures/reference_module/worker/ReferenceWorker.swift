@@ -92,6 +92,10 @@ final class ReferenceWorker: WorkerAdapter {
         let observation: SessionObservation?
 
         func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            if let profileBytes = result.profileBytes {
+                return try TypedWorkerReply(body: ["profileBytes": profileBytes], target: .independent)
+                    .encode(id: id, identity: identity)
+            }
             let profiles = try result.typedRows()
             if let observation {
                 let body = LoadedProfileReply(profiles: profiles, shortcuts: try result.shortcuts?.mapValues(BackendValue.init),
@@ -123,7 +127,7 @@ final class ReferenceWorker: WorkerAdapter {
         }
         let command = SelectedWorkerCommand(rawValue: request.command)
         switch command {
-        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             let result = try profileResult(request.command, request.moduleParameters())
             return ProfileResponse(result: result, observation: command == .loadProfile ? sessionObservation : nil)
         case .diagnostics:
@@ -168,7 +172,7 @@ final class ReferenceWorker: WorkerAdapter {
             enabled = Self.truthy(params[SelectedWorkerCommand.SampleFeature.valueParam]
                                   ?? SelectedWorkerCommand.SampleFeature.defaultValue)
         case .disableAll: enabled = false
-        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             let result = try profileResult(command, params).fields
             return command == "load_profile" ? observation(result) : WorkerReply(result)
         case .diagnostics:

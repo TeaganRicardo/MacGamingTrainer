@@ -844,6 +844,20 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("status")
             assert row["ok"] is True and row["result"]["status"] == "ready", row
 
+            # Connected load_profile failure after durable commit still reports committed shortcuts
+            # on the error state without forcing a game restart.
+            shortcuts = {"_layoutVersion": 1, "invincibility": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"}}
+            row, _ = client.call("save_profile", {"name": "ConnectedFail", "shortcuts": shortcuts})
+            assert row["ok"] is True, row
+            run1.set_scene("lua-fail-once")
+            row, _ = client.call("load_profile", {"name": "ConnectedFail"})
+            assert row["ok"] is False and row["error"]["code"] == "lua_error", row
+            assert row["state"]["shortcuts"] == shortcuts, row
+            row, _ = client.call("delete_profile", {"name": "ConnectedFail"})
+            assert row["ok"] is True, row
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+
             # A status the game has claimed but is still running at the worker's 2 s mailbox
             # deadline settles from the game's own receipt while the Host still waits: it is
             # never reported unknown and needs no game restart.
