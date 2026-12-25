@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "reference_pack",
+  "displayName": "Reference Pack",
+  "packVersion": "1.0.0",
+  "protocolVersion": 1,
+  "commandContract": {
+    "metadata": "commands.json"
+  },
+  "buildRequirements": {
+    "swiftWorker": true
+  },
+  "app": {
+    "bundleIdentifier": "com.gao.macgamingtrainer.reference-pack",
+    "displayName": "Mac Gaming Trainer - Reference Pack"
+  },
+  "targetApplication": {
+    "processName": "Reference Pack Target",
+    "bundleIdentifier": "com.example.macgamingtrainer.reference-pack-target"
+  },
+  "hostCapabilities": {
+    "recoversLostOutcomes": false,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "referencePack.",
+    "workbench": "workbench.json"
+  },
+  "appResources": [
+    {"source": "workbench.json", "destination": "workbench.json"},
+    {"source": "reference_pack.en.json", "destination": "reference_pack.en.json"},
+    {"source": "reference_pack.zh-CN.json", "destination": "reference_pack.zh-CN.json"}
+  ]
+}

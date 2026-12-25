@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "referencePack.gold": "金币",
+    "referencePack.gifts": "已收到的礼物",
+    "referencePack.enabled": "示例开关",
+    "referencePack.enabled.help": "打开或关闭示例设置。",
+    "referencePack.addGold": "增加金币",
+    "referencePack.addGold.help": "增加 25 金币。",
+    "referencePack.addGold.button": "增加",
+    "referencePack.status.offline": "离线示例",
+    "referencePack.issue.full": "金币已达到上限 {0}。",
+    "referencePack.error.range": "请输入 {0} 到 {1} 之间的整数。",
+    "referencePack.error.changed": "金币数量已变化，请重试。"
+  }
+}

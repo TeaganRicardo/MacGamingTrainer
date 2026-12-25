@@ -156,21 +156,25 @@ public struct GamePackManifest: Codable, Hashable, Sendable {
         public let quitResetSettingsPaths: [String]
         public let presentationKeyPrefix: String
         public let sidebarIconResource: String?
+        /// The resource that declares the pack's workbench (`GamePackWorkbench`).
+        public let workbench: String?
 
         public init(
             recoversLostOutcomes: Bool,
             quitResetSettingsPaths: [String],
             presentationKeyPrefix: String,
-            sidebarIconResource: String? = nil
+            sidebarIconResource: String? = nil,
+            workbench: String? = nil
         ) {
             self.recoversLostOutcomes = recoversLostOutcomes
             self.quitResetSettingsPaths = quitResetSettingsPaths
             self.presentationKeyPrefix = presentationKeyPrefix
             self.sidebarIconResource = sidebarIconResource
+            self.workbench = workbench
         }
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case recoversLostOutcomes, quitResetSettingsPaths, presentationKeyPrefix, sidebarIconResource
+            case recoversLostOutcomes, quitResetSettingsPaths, presentationKeyPrefix, sidebarIconResource, workbench
         }
 
         public init(from decoder: Decoder) throws {
@@ -179,6 +183,7 @@ public struct GamePackManifest: Codable, Hashable, Sendable {
             quitResetSettingsPaths = try fields.decode([String].self, forKey: .quitResetSettingsPaths)
             presentationKeyPrefix = try fields.decode(String.self, forKey: .presentationKeyPrefix)
             sidebarIconResource = try fields.decodeStrictOptional(String.self, forKey: .sidebarIconResource)
+            workbench = try fields.decodeStrictOptional(String.self, forKey: .workbench)
         }
     }
 
@@ -334,7 +339,7 @@ private struct AnyManifestCodingKey: CodingKey {
     init?(intValue: Int) { nil }
 }
 
-private func decodeStrictContainer<Keys: CodingKey & CaseIterable>(
+func decodeStrictContainer<Keys: CodingKey & CaseIterable>(
     _ keys: Keys.Type,
     from decoder: Decoder
 ) throws -> KeyedDecodingContainer<Keys> {
@@ -343,13 +348,13 @@ private func decodeStrictContainer<Keys: CodingKey & CaseIterable>(
     let actual = Set(raw.allKeys.map(\.stringValue))
     if let unknown = actual.subtracting(allowed).sorted().first {
         throw DecodingError.dataCorrupted(
-            .init(codingPath: decoder.codingPath, debugDescription: "Unknown field in pack manifest: \(unknown)")
+            .init(codingPath: decoder.codingPath, debugDescription: "Unknown field in pack: \(unknown)")
         )
     }
     return try decoder.container(keyedBy: Keys.self)
 }
 
-private extension KeyedDecodingContainer {
+extension KeyedDecodingContainer {
     func decodeStrictOptional<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T? {
         contains(key) ? try decode(type, forKey: key) : nil
     }
@@ -359,6 +364,7 @@ public enum GamePackValidationError: Error, Equatable, CustomStringConvertible {
     case unreadableManifest(String)
     case malformedJSON(String)
     case unsupportedSchemaVersion(Int)
+    case unsupportedWorkbenchVersion(Int)
     case invalidField(String)
     case incompatibleHostProtocol(pack: GamePackManifest.ProtocolRange, core: GamePackManifest.ProtocolRange)
     case missingCoreCapability(String)
@@ -377,6 +383,8 @@ public enum GamePackValidationError: Error, Equatable, CustomStringConvertible {
             return "Malformed pack manifest JSON: \(message)"
         case .unsupportedSchemaVersion(let version):
             return "Unsupported packSchemaVersion \(version); Core supports up to \(GamePackManifest.currentSchemaVersion)."
+        case .unsupportedWorkbenchVersion(let version):
+            return "Unsupported workbenchVersion \(version); Core supports \(GamePackWorkbench.currentVersion)."
         case .invalidField(let message):
             return message
         case .incompatibleHostProtocol(let pack, let core):
@@ -409,6 +417,7 @@ public enum GamePackValidator {
         "file_channel_v1",
         "lifecycle_events_v1",
         "outcome_recovery_v1",
+        GamePackWorkbench.coreCapability,
     ]
 
     private static let supportedArchitectures: Set<String> = ["arm64", "x86_64"]
@@ -501,6 +510,10 @@ public enum GamePackValidator {
         let normalizedResources = try validatePathList(manifest.resources, field: "resources")
         let resourceSet = Set(normalizedResources)
         try validateCapabilities(manifest.capabilities, resources: resourceSet)
+        if manifest.capabilities.workbench != nil, !seenCaps.contains(GamePackWorkbench.coreCapability) {
+            throw GamePackValidationError.invalidField(
+                "A declared workbench requires the Core capability \(GamePackWorkbench.coreCapability).")
+        }
 
         do {
             _ = try TrainerCommandAdmissionTable(packCommands: manifest.commands)
@@ -577,6 +590,10 @@ public enum GamePackValidator {
                     actual: actualHash
                 )
             }
+        }
+        _ = try GamePackWorkbench.load(for: manifest) { path in
+            guard let file = discovered[path] else { throw GamePackValidationError.missingFile(path) }
+            return try Data(contentsOf: file.url)
         }
         return manifest
     }
@@ -764,6 +781,12 @@ public enum GamePackValidator {
             let cleanIcon = try safeRelativePath(icon, field: "capabilities.sidebarIconResource")
             guard resources.contains(cleanIcon) else {
                 throw GamePackValidationError.invalidField("Pack sidebarIconResource must be declared in resources: \(cleanIcon)")
+            }
+        }
+        if let workbench = capabilities.workbench {
+            let path = try safeRelativePath(workbench, field: "capabilities.workbench")
+            guard resources.contains(path) else {
+                throw GamePackValidationError.invalidField("Pack workbench must be declared in resources: \(path)")
             }
         }
     }

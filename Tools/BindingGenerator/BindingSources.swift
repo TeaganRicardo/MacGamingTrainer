@@ -110,20 +110,6 @@ func binding(_ raw: [String: Any], swiftWorker: Bool = true) throws -> String {
         package static func makeContext() -> AnyTrainerGameContext {
             AnyTrainerGameContext(TrainerGameContext<\(module)>())
         }
-
-        @MainActor @CommandsBuilder
-        package static func makeManagementCommands(
-            application: TrainerApplicationCoordinator,
-            localization: TrainerLocalizationStore
-        ) -> some Commands {
-            if !application.terminationRequested && application.selectedGameID == \(module).descriptor.id,
-               let context = application.context(id: \(module).descriptor.id)?.typed(as: \(module).self) {
-                let groups = context.managementGroups(localization: localization)
-                if !groups.isEmpty {
-                    TrainerManagementCommandMenu(title: localization.localized("host.trainerMenu"), groups: groups)
-                }
-            }
-        }
     }
 
     """
@@ -133,7 +119,6 @@ func catalog(_ manifests: [[String: Any]]) throws -> String {
     let names = try frontends.map { try text($0["moduleType"], "moduleType") + "Binding" }
     let imports = try frontends.map { "import " + (try text($0["swiftModule"], "swiftModule")) + "\n" }.joined()
     let contexts = names.map { "            \($0).makeContext()" }.joined(separator: ",\n")
-    let commands = names.map { "        \($0).makeManagementCommands(application: application, localization: localization)\n" }.joined()
     return header + "import SwiftUI\nimport TrainerCore\n" + imports + """
     @MainActor
     enum TrainerGameCatalog {
@@ -142,12 +127,6 @@ func catalog(_ manifests: [[String: Any]]) throws -> String {
     \(contexts)
             ]
         }
-    }
-    struct TrainerGameCatalogCommands: Commands {
-        @ObservedObject var application: TrainerApplicationCoordinator
-        @ObservedObject var localization: TrainerLocalizationStore
-        var body: some Commands {
-    \(commands)    }
     }
 
     """
@@ -171,11 +150,17 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
     guard url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw GenerationError("Command metadata must not use symlinks") }
     try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent())
     let frontend = manifest["frontend"] as? [String: Any] ?? [:]
-    let swiftModule = try text(frontend["swiftModule"], "frontend.swiftModule")
-    guard matches(swiftModule, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else {
-        throw GenerationError("frontend.swiftModule must be a Swift module identifier.")
+    // A pack that declares its workbench has no Swift frontend to name.
+    let defaultEnum: String
+    if worker, manifest["frontend"] == nil { defaultEnum = "PackCommand" }
+    else {
+        let swiftModule = try text(frontend["swiftModule"], "frontend.swiftModule")
+        guard matches(swiftModule, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else {
+            throw GenerationError("frontend.swiftModule must be a Swift module identifier.")
+        }
+        defaultEnum = swiftModule + "Command"
     }
-    let enumName = try text(spec["enumName"] ?? swiftModule + "Command", "enumName")
+    let enumName = try text(spec["enumName"] ?? defaultEnum, "enumName")
     guard matches(enumName, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else { throw GenerationError("Invalid command enum") }
     let timeout = try number(spec["defaultTimeoutSeconds"] ?? 6.0, "defaultTimeoutSeconds").doubleValue
     guard MGTModuleManifestContract.isValidCommandTimeout(timeout) else { throw GenerationError("Invalid default timeout: expected 1 nanosecond through 24 hours") }
@@ -248,7 +233,7 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
     return (enumName, lines.joined(separator: "\n"))
 }
 func workerSharedCoreSources(_ root: URL, layout: WorkerBindingLayout) -> [URL] {
-    let runtime = ["Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift", "Sources/Core/Save/TrainerSaveRequest.swift"]
+    let runtime = ["Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift", "Sources/Core/Save/TrainerSaveRequest.swift"]
     let paths = layout == .flattened ? ["Sources/Core/Runtime/TrainerJSON.swift"] + runtime : runtime
     return paths.map { root.appendingPathComponent($0) }
 }

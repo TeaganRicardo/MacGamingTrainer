@@ -1,11 +1,5 @@
 import SwiftUI
 
-package enum TrainerMetricTint {
-    case vitality, energy, currency, protection
-    case impact, precision, tempo, reach, area, duration, mobility
-    case economy, recovery, capacity, evasion, resistance, chance, charge, stability
-}
-
 package struct TrainerTheme {
     /// Inline label/control and field/unit groups share the same rhythm in every game.
     package static let inlinePairSpacing: CGFloat = 6

@@ -23,6 +23,7 @@ from build_support_fixture import compile_build_tool
 # Cover every discovered owner without coupling the Core test to game IDs.
 MODULE_DIRS = {game_id: manifest.parent for game_id, manifest in discover_module_manifests(ROOT).items()}
 MODULE_DIRS["reference_fixture"] = ROOT / "ContractFixtures/reference_module"
+MODULE_DIRS["reference_pack"] = ROOT / "ContractFixtures/reference_pack"
 
 FORBIDDEN_TOP_LEVEL_KEYS = {
     "frontend",
@@ -487,9 +488,92 @@ class PackManifestContractTests(unittest.TestCase):
                 self.assertIn("colliding on-disk paths", refused.stderr)
                 self.assertEqual(collision_manifest.read_bytes(), before)
 
+    def test_declared_workbench_refusals(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-workbench-") as td:
+            pack = Path(td) / "pack"
+            module = MODULE_DIRS["reference_pack"]
+            manifest = self.stage_pack_tree("reference_pack", module, pack)
+            declared = json.loads(manifest.read_bytes())
+            self.assertEqual(declared["capabilities"]["workbench"], "workbench.json")
+            self.assertIn("workbench_v1", declared["requiredCoreCapabilities"])
+            workbench = pack / "workbench.json"
+            original = workbench.read_text(encoding="utf-8")
+            chinese = pack / "reference_pack.zh-CN.json"
+
+            def metric(plan: dict) -> dict:
+                return plan["sections"][0]["groups"][0]["metrics"][0]
+
+            def row(plan: dict, index: int = 0) -> dict:
+                return plan["sections"][1]["groups"][0]["rows"][index]
+
+            def newer(plan: dict) -> None:
+                # A newer declaration is refused for its version, not for a field this Core cannot name.
+                plan["workbenchVersion"] = 2
+                plan["layout"] = {}
+
+            refusals = {
+                "Unsupported workbenchVersion 2": newer,
+                "Unknown field in pack: color": lambda plan: metric(plan).update(color="red"),
+                "Unknown workbench row kind slider": lambda plan: row(plan).update(kind="slider"),
+                "Unknown workbench button for a toggle": lambda plan: row(plan).update(button="referencePack.gold"),
+                "unknown icon sparkle": lambda plan: row(plan).update(icon="sparkle"),
+                "unknown tint red": lambda plan: metric(plan).update(tint="red"),
+                "enabled uses the undeclared command launch": lambda plan: row(plan)["action"].update(command="launch"),
+                "enabled needs a valueParam": lambda plan: row(plan)["action"].pop("valueParam"),
+                "addGold has no value to send": lambda plan: row(plan, 1)["action"].update(valueParam="value"),
+                "gold sends value twice": lambda plan: metric(plan)["edit"]["action"].update(params={"value": 1}),
+                "gold has invalid bounds": lambda plan: metric(plan)["edit"]["count"].update(minimum=10_000),
+                "names the unknown switch missing": lambda plan: metric(plan).update(feature="missing"),
+                "duplicate control ID gold": lambda plan: row(plan, 1).update(id="gold"),
+                "duplicate section ID values": lambda plan: plan["sections"][1].update(id="values"),
+                "referencePack.missing is not in both string tables": lambda plan: row(plan).update(title="referencePack.missing"),
+                "anotherGame.title is outside the pack's own keys": lambda plan: row(plan).update(title="anotherGame.title"),
+                "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
+                "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
+                "declare the management group once": lambda plan: plan["sections"].pop(),
+            }
+            before = manifest.read_bytes()
+            for reason, change in refusals.items():
+                with self.subTest(reason=reason):
+                    plan = json.loads(original)
+                    change(plan)
+                    workbench.write_text(json.dumps(plan), encoding="utf-8")
+                    # Even with matching hashes, a declaration Core cannot show is not a usable pack.
+                    current = json.loads(before)
+                    entry = next(item for item in current["files"] if item["path"] == "workbench.json")
+                    entry.update(bytes=workbench.stat().st_size, sha256=hashlib.sha256(workbench.read_bytes()).hexdigest())
+                    manifest.write_text(json.dumps(current), encoding="utf-8")
+                    refused = self.run_tool("verify-pack", pack, check=False)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn(reason, refused.stderr)
+            workbench.write_text(original, encoding="utf-8")
+
+            def refuses(reason: str, declaration: Path = module / "module.json") -> None:
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", "worker/reference_pack-worker", check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(reason, refused.stderr)
+
+            strings = chinese.read_text(encoding="utf-8")
+            table = json.loads(strings)
+            del table["entries"]["referencePack.gold"]
+            chinese.write_text(json.dumps(table), encoding="utf-8")
+            refuses("referencePack.gold is not in both string tables")
+            chinese.write_text(json.dumps({**json.loads(strings), "schemaVersion": 2}), encoding="utf-8")
+            refuses("reference_pack.zh-CN.json has an unsupported schemaVersion")
+            chinese.write_text(strings, encoding="utf-8")
+            source = Path(td) / "source"
+            shutil.copytree(module, source)
+            raw = json.loads((source / "module.json").read_text(encoding="utf-8"))
+            raw["hostCapabilities"]["quitResetSettingsPaths"] = ["reference_pack/settings.json"]
+            (source / "module.json").write_text(json.dumps(raw), encoding="utf-8")
+            refuses("quitResetSettingsPaths needs session.quit", source / "module.json")
+
     def test_host_capabilities_match_frontend_game_modules(self) -> None:
         for game_id, module_dir in MODULE_DIRS.items():
             manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))
+            if "frontend" not in manifest:
+                continue
             declared = manifest["hostCapabilities"]
 
             frontend_swift = "\n".join(

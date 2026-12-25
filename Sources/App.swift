@@ -111,10 +111,10 @@ private struct WindowTitleBridge: View {
         let localization = TrainerLocalizationStore(
             defaultLanguage: .preferred(from: Locale.preferredLanguages))
         _localization = StateObject(wrappedValue: localization)
-        _owner = StateObject(wrappedValue: ApplicationOwner(TrainerApplicationCoordinator(
-            contexts: TrainerGameCatalog.makeContexts(),
-            localization: localization
-        )))
+        let application = TrainerApplicationCoordinator(
+            contexts: TrainerGameCatalog.makeContexts(), localization: localization)
+        TrainerInstalledPacks.open(in: application)
+        _owner = StateObject(wrappedValue: ApplicationOwner(application))
     }
 
     var body: some Scene {
@@ -148,7 +148,7 @@ private struct WindowTitleBridge: View {
                 Button("Return to Last Working Worker") { application.replaceSelectedWorker(rollback: true) }
             }
             #endif
-            TrainerGameCatalogCommands(application: application, localization: localization)
+            TrainerSelectedGameCommands(application: application, localization: localization)
         }
     }
 }
