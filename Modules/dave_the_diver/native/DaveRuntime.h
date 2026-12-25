@@ -47,6 +47,8 @@ typedef struct {
     DaveRegion region;
     uint64_t actor, weapon, accessory;
     uint32_t profile, report, buffs;
+    uintptr_t saveObject; // Local identity only; never put a managed address on the wire.
+    bool saveUnloaded; // Confirmed by IsGameLoaded; missing evidence is not an unload.
     bool harpoonFight, speedBlocked, renewSpeed;
     float value[METRIC_COUNT];
     uint32_t metrics, readOnly;
@@ -79,6 +81,8 @@ typedef struct {
     int (*stock)(DaveStock wanted, int32_t *before, int32_t *after);
     // Every owned item in one pass. Returns a mask of the stores that were read.
     uint32_t (*counts)(DaveStock *out, unsigned capacity, unsigned *count);
+    // An outstanding lock receipt only needs loaded-save identity, not metrics.
+    DaveFrame (*readSave)(void);
 } DaveRuntime;
 
 int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, size_t size);

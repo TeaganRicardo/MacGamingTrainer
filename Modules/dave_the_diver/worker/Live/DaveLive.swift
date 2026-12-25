@@ -24,7 +24,7 @@ final class DaveLive {
         direct = try DaveDirect(manifest: WorkerConfiguration.manifestURL, directory: directory)
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
                                          codec: DaveRecoveryJournal.format)
-        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...4)
+        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...5)
         do {
             let settings = try DavePreferences.load(store, trainer: trainer)
             session = RuntimeTargetSession(journal: journal, desired: settings)
@@ -135,6 +135,7 @@ final class DaveLive {
                 }
                 stage = .observation
                 try session.observe(snapshot, for: owner, verifiedReady: true)
+                try saveSettings(session.desired.forSave(snapshot.saveToken))
                 return reply(pid: target.lifetime.pid, restart: !session.ready)
             } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
                 if active != nil { return status(unanswered: true) }
@@ -289,6 +290,7 @@ final class DaveLive {
             let snapshot = try exchange(Packet())
             try session.observe(snapshot, for: owner, verifiedReady: true, retireConfirmed: true)
             try requireReady(owner)
+            try saveSettings(session.desired.forSave(snapshot.saveToken))
             try restoreSettings { try requireTime(DaveDirect.packetSeconds) }
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
@@ -319,6 +321,7 @@ final class DaveLive {
             if let result { try session.observe(result, for: owner, verifiedReady: true) }
         } catch let idle as DaveDirect.NotStarted { throw idle }
         catch { throw admitted ? Self.unknown : notAdmitted(error) }
+        if let observed = session.observed { try saveSettings(session.desired.forSave(observed.saveToken)) }
     }
 
     private func saveSettings(_ settings: DavePreferences) throws {
@@ -370,15 +373,16 @@ final class DaveLive {
         var stagedSettings = settings
         if command == .setLock, let field = params["field"] as? String {
             guard settingsAvailable else { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
+            guard let observed = session.observed else { throw Self.unavailable }
             if packet.enabled {
-                if let current = session.observed?.values[field], Self.validLockValue(field, current) {
-                    stagedSettings = try previous.withLock(field, value: current)
+                if let current = observed.values[field], Self.validLockValue(field, current) {
+                    stagedSettings = try previous.withLock(field, value: current, owner: observed.saveToken)
                 }
             } else {
-                stagedSettings = try previous.withLock(field, value: nil)
+                stagedSettings = try previous.withLock(field, value: nil, owner: observed.saveToken)
             }
-        } else if command == .setValue, let field = params["field"] as? String {
-            stagedSettings = previous.updatingLockedValue(field, value: packet.value)
+        } else if command == .setValue, let field = params["field"] as? String, let observed = session.observed {
+            stagedSettings = previous.updatingLockedValue(field, value: packet.value, owner: observed.saveToken)
         }
         if let stagedSettings { try saveSettings(stagedSettings) }
         let result: Snapshot
@@ -402,15 +406,15 @@ final class DaveLive {
         }
         if command == .disconnect { close() }
         guard result.accepted else {
-            if stagedSettings != nil { try? saveSettings(previous) }
+            try saveSettings(previous.forSave(result.saveToken))
             throw WorkerFailure("not_ready", command == .setItemCount ? "daveTheDiver.error.itemKept"
                                                                       : "daveTheDiver.status.waiting")
         }
-        if command == .setLock, packet.enabled, let field = params["field"] as? String,
-           let actual = result.values[field], let synced = try? session.desired.withLock(field, value: actual),
-           synced != session.desired {
-            try? saveSettings(synced)
+        var confirmed = session.desired.forSave(result.saveToken)
+        if command == .setLock, packet.enabled, let field = params["field"] as? String, let actual = result.values[field] {
+            confirmed = try confirmed.withLock(field, value: actual, owner: result.saveToken)
         }
+        try saveSettings(confirmed)
         let latest = reply(pid: target.lifetime.pid)
         var payload = latest.payload
         switch command {
