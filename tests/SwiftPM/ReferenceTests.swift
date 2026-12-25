@@ -16,6 +16,40 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
+    func testManifestDataReaderUsesPackMarkerBeforeTypedProjection() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let exported = directory.appendingPathComponent("exported-module.json")
+        let legacy = Data(#"{"protocolVersion":1,"nested":{"packSchemaVersion":2},}"#.utf8)
+        try legacy.write(to: exported)
+        // Marker-free legacy data is returned unchanged, even for a typed
+        // reader whose decoder accepts a trailing comma in that dialect.
+        XCTAssertEqual(try BackendFiles.moduleManifestData(at: exported), legacy)
+        let valid = Data(#"{"\u0070ackSchemaVersion":1,"moduleProtocolVersion":1,"resources":["labels.en.json"]}"#.utf8)
+        try valid.write(to: exported)
+        XCTAssertEqual(try BackendFiles.moduleManifestData(at: exported), valid)
+        XCTAssertEqual(try BackendFiles.moduleManifest(at: exported)["resources"] as? [String], ["labels.en.json"])
+        var withBOM = Data([0xEF, 0xBB, 0xBF])
+        withBOM.append(valid)
+        let malformed = [
+            #"{"packSchemaVersion":null,"moduleProtocolVersion":1}"#,
+            #"{"\u0070ackSchemaVersion":1.0,"moduleProtocolVersion":1}"#,
+            #"{"packSchemaVersion":1,"moduleProtocolVersion":1.0}"#,
+            #"{"packSchemaVersion":1,"resources":[],"resourc\u0065s":["labels.en.json"]}"#,
+            #"{"packSchemaVersion":1,"resources":[],}"#,
+            #"{"packSchemaVersion":2,"future":1e999}"#,
+        ].map { Data($0.utf8) }
+        for bad in malformed + [withBOM] {
+            try bad.write(to: exported)
+            XCTAssertThrowsError(try BackendFiles.moduleManifestData(at: exported))
+            XCTAssertThrowsError(try BackendFiles.moduleManifest(at: exported))
+        }
+        let canonical = directory.appendingPathComponent("pack.json")
+        try legacy.write(to: canonical)
+        XCTAssertThrowsError(try BackendFiles.moduleManifestData(at: canonical))
+    }
+
     func testWorkerLocalizationSchema() throws {
         for encoded in [#"{"entries":{"key":"value"}}"#, #"{"schemaVersion":1,"entries":{"key":"value"}}"#,
                         #"{"entries":{"key":"value","schemaVersion":"1"},"schemaVersion":1}"#] {

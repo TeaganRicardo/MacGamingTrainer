@@ -51,7 +51,7 @@ final class DaveDirect {
 
     init(manifest: URL, directory: URL) throws {
         self.directory = directory
-        let spec = try BackendFiles.json(Data(contentsOf: manifest))
+        let spec = try BackendFiles.moduleManifest(at: manifest)
         guard let target = spec["targetApplication"] as? [String: Any],
               let id = spec["steamAppId"] as? String, !id.isEmpty, id.allSatisfy(\.isNumber),
               let process = target["processName"] as? String,

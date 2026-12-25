@@ -56,7 +56,7 @@ struct HadesPresence {
     private let supportedUUID: String
 
     init(manifest: URL, home: URL) throws {
-        let fields = try BackendFiles.json(Data(contentsOf: manifest))
+        let fields = try BackendFiles.moduleManifest(at: manifest)
         guard let target = fields["targetApplication"] as? [String: Any],
               let build = fields["supportedBuild"] as? [String: Any],
               let id = fields["steamAppId"] as? String, let name = target["processName"] as? String,

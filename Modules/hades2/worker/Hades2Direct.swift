@@ -40,7 +40,7 @@ enum Hades2Direct {
               let queryUUID = Arm64MachBootstrap.packagedDylibUUID(at: query) else {
             throw DirectBootstrapRefusal.incompatible("Missing or unreadable Hades II native query helper")
         }
-        let build = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: WorkerConfiguration.manifestURL))
+        let build = try JSONDecoder().decode(Manifest.self, from: BackendFiles.moduleManifestData(at: WorkerConfiguration.manifestURL))
         let table = try JSONDecoder().decode(
             Symbols.self, from: Data(contentsOf: module.appendingPathComponent("backend/symbols.json")))
         return Arm64MachPlan(

@@ -329,6 +329,19 @@ class PackManifestContractTests(unittest.TestCase):
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertIn("packSchemaVersion", res.stderr)
 
+            # Pack tools use the same raw-byte duplicate/token boundary as Core.
+            ambiguous = clone_pack("ambiguous_resources")
+            raw = (ambiguous / "pack.json").read_text(encoding="utf-8")
+            escaped = raw.replace('"resources"', r'"resourc\u0065s"', 1)
+            (ambiguous / "pack.json").write_text(escaped, encoding="utf-8")
+            self.run_tool("verify-pack", ambiguous)
+            duplicate = escaped.replace('"resourc\\u0065s"', r'"resources": [], "resourc\u0065s"', 1)
+            self.assertNotEqual(escaped, duplicate)
+            (ambiguous / "pack.json").write_text(duplicate, encoding="utf-8")
+            refused = self.run_tool("verify-pack", ambiguous, check=False)
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertIn("Duplicate JSON key", refused.stderr)
+
             # 7. emit-pack-manifest refuses symlinked --pack-dir before writing inside target
             sym_target = base / "sym_target"
             shutil.copytree(canonical, sym_target)

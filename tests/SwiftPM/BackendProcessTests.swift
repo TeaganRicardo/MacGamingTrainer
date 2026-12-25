@@ -33,7 +33,15 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertEqual(projected["id"] as? String, "réponse")
         XCTAssertTrue(projected["scalar"] is NSNull)
         XCTAssertNil(try TrainerJSON.receipt(with: Data("[null, 0]".utf8)))
-        XCTAssertThrowsError(try TrainerJSON.receipt(with: Data(#"{"state":{"a":0,"\u0061":1}}"#.utf8)))
+        let duplicate = Data(#"{"state":{"private-key/path":0,"\u0070rivate-key/path":1}}"#.utf8)
+        XCTAssertThrowsError(try TrainerJSON.receipt(with: duplicate)) { error in
+            // Worker-supplied keys are not diagnostics: BackendProcess reports
+            // the fixed message, not the repeated free-text member name.
+            XCTAssertEqual(BackendDiagnostic.detail(for: error), "Duplicate key in backend receipt.")
+        }
+        XCTAssertThrowsError(try TrainerJSON.indexEncodedNumbers(duplicate, uniqueKeys: true)) { error in
+            XCTAssertEqual(BackendDiagnostic.detail(for: error), "Duplicate JSON key 'private-key/path'.")
+        }
     }
     func testPipeLifetime() throws {
         try runChecks("test_pipe_lifetime")

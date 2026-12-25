@@ -419,6 +419,40 @@ final class GamePackManifestTests: XCTestCase {
             }
         }
 
+        for (raw, expected) in [
+            (#"{}"#, GamePackValidationError.invalidField("packSchemaVersion is required.")),
+            (#"{"packSchemaVersion":true}"#, .invalidField("packSchemaVersion must be an integer.")),
+            (#"{"packSchemaVersion":1e0}"#, .invalidField("packSchemaVersion must be an integer.")),
+            (#"{"packSchemaVersion":9999999999999999999999}"#, .unsupportedSchemaVersion(Int.max)),
+            (#"{"packSchemaVersion":-9999999999999999999999}"#, .invalidField("packSchemaVersion must be an integer.")),
+            (#"{"files":[{"bytes":1e0}],"moduleProtocolVersion":1.0,"packSchemaVersion":1}"#,
+             .invalidField("Expected exact integer JSON token, found '1e0'.")),
+        ] {
+            assertValidationError(try GamePackValidator.validateManifestData(Data(raw.utf8))) {
+                XCTAssertEqual($0, expected)
+            }
+        }
+        // A duplicate key is malformed even when its second spelling is escaped
+        // or the schema is not yet understood by this version of Core.
+        for raw in [
+            #"{"packSchemaVersion":2,"\u0070ackSchemaVersion":1}"#,
+            #"{"packSchemaVersion":2,"future":{"key":1,"\u006bey":2}}"#,
+            #"{"packSchemaVersion":1,"future":[1,]}"#,
+        ] {
+            assertValidationError(try GamePackValidator.validateManifestData(Data(raw.utf8))) { error in
+                guard case .malformedJSON = error else { return XCTFail("Expected .malformedJSON, got \(error)") }
+            }
+        }
+        for malformed in [Data([0xEF, 0xBB, 0xBF]) + built.jsonData, built.jsonData + Data([0]), rawText.data(using: .utf16)!] {
+            assertValidationError(try GamePackValidator.validateManifestData(malformed)) { error in
+                guard case .malformedJSON = error else { return XCTFail("Expected .malformedJSON, got \(error)") }
+            }
+        }
+        // A Data slice can have a nonzero starting index: token offsets still
+        // refer to the original bytes and exact byte sizes must not round.
+        let padded = (Data([0]) + built.jsonData).dropFirst()
+        XCTAssertEqual(try GamePackValidator.validateManifestData(padded), built.manifest)
+
         // Case-variant PACK.JSON inside resources/files is refused at manifest validation.
         for alias in ["PACK.JSON", "PACK.JSON/nested", "pack.json/nested"] {
             var badResourceCase = rawJSON
@@ -460,6 +494,16 @@ final class GamePackManifestTests: XCTestCase {
         let expBytes = replaceFirstRegex(#""bytes"\s*:\s*\#(firstBytes)\b"#, in: rawText, with: "\"bytes\": 1e1")
         assertValidationError(try GamePackValidator.validateManifestData(Data(expBytes.utf8))) { error in
             guard case .invalidField = error else { return XCTFail("Expected .invalidField, got \(error)") }
+        }
+
+        for bytes: Int64 in [9_007_199_254_740_993, .max] {
+            let precise = replaceFirstRegex(#""bytes"\s*:\s*\#(firstBytes)\b"#, in: rawText, with: "\"bytes\": \(bytes)")
+            let parsed = try GamePackValidator.validateManifestData(Data(precise.utf8))
+            XCTAssertTrue(parsed.files.contains(where: { $0.bytes == bytes }))
+        }
+        let beyondInt64 = replaceFirstRegex(#""bytes"\s*:\s*\#(firstBytes)\b"#, in: rawText, with: "\"bytes\": 9223372036854775808")
+        assertValidationError(try GamePackValidator.validateManifestData(Data(beyondInt64.utf8))) { error in
+            guard case .malformedJSON = error else { return XCTFail("Expected .malformedJSON, got \(error)") }
         }
 
         // Duplicate JSON keys (top-level & nested).

@@ -137,7 +137,7 @@ enum DeadCellsDirect {
     /// parity itself before mutating anything, and refuses (-1) on mismatch.
     static func plan(executablePath: String) throws -> RosettaDirectPlan {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-        let build = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: WorkerConfiguration.manifestURL))
+        let build = try JSONDecoder().decode(Manifest.self, from: BackendFiles.moduleManifestData(at: WorkerConfiguration.manifestURL))
         let overlayURL = try materializeOverlay(
             executablePath: executablePath,
             patchURL: module.appendingPathComponent(patchResource))

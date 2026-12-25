@@ -13,4 +13,4 @@ if [[ "$(uname -s)" == Darwin ]]; then
 else
     compiler=(swiftc -I "$source_dir/LinuxDigest")
 fi
-exec "${compiler[@]}" -module-name MGTBuildTool "$source_dir"/*.swift -o "$1"
+exec "${compiler[@]}" -package-name MacGamingTrainer -module-name MGTBuildTool "$source_dir"/*.swift -o "$1"

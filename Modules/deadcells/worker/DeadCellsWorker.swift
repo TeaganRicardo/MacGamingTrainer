@@ -25,7 +25,7 @@ final class DeadCellsWorker: WorkerAdapter {
     init(dataDirectory: URL, live: (any DeadCellsLiveRoute)?) throws {
         self.live = live
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
-        let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        let manifest = try BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)
         let appID = manifest["steamAppId"] as? String ?? ""
         // The player can install or move the game while the worker runs.
         let archive = { SteamBundleInstall.file("res.pak", home: home, appID: appID, directory: "Dead Cells") }
