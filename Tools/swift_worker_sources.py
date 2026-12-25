@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from build_inputs import runtime_source_files
-from manifest_contract import GameModuleManifest, product_version
+from manifest_contract import GameModuleManifest
 from module_support import HOST_PROTOCOL_VERSION, ROOT, swift_string
 
 
@@ -28,7 +28,7 @@ enum WorkerConfiguration {{
     static let identity = BackendProtocolExpectation(
         gameID: {swift_string(manifest.id)}, hostProtocolVersion: {HOST_PROTOCOL_VERSION},
         moduleProtocolVersion: {manifest.module_protocol_version})
-    static let backendVersion = {swift_string(product_version(ROOT / 'Info.plist'))}
+    static let backendVersion = {swift_string(manifest.pack_version)}
     static let gameJSON = {swift_string(metadata)}
     static let displayName = {swift_string(manifest.display_name)}
 }}

@@ -116,6 +116,7 @@ Rules are tagged by how they are enforced:
 
 1. **Single Owner per Version, Identity & Build Image (`app.json`, `Info.plist`, `module.json`)** `[CI-enforced]`
    - **Product version** (`CFBundleShortVersionString` / `CFBundleVersion`): lives ONLY in [`Info.plist`](../../Info.plist) and changes ONLY in release PRs (`AGENTS.md`).
+   - **Pack version**: `packVersion` (`MAJOR.MINOR.PATCH`) in the game's `module.json` is the version its Worker reports; it is independent of the product version.
    - **Product manifest**: product name, bundle ID, minimum macOS, host architectures, and bundled `modules` live in [`app.json`](../../app.json).
    - **Supported game build**: exact verified game build identity lives ONLY under `supportedBuild` in the module's `module.json` (`architecture`, `uuid`, `originalExecutableSHA256`, `referenceDirectory`, optional `nativeUUIDHeader`, `steamBuildID` whenever `steamAppId` is declared, and **exactly one** of `bundleVersion`, `contentBuildInfo`, or `buildVersion` — use `buildVersion` for non-Steam builds, matching [`Tools/supported_build.py`](../../Tools/supported_build.py)).
    - Never hardcode or duplicate versions, build IDs, UUIDs, or SHA-256 hashes in Python/Swift code, workflows, or docs — read them from their owner.

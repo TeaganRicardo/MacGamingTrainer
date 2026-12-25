@@ -21,7 +21,7 @@ enum DirectWorkers {
         let backend = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent("Sources/Backend"))
         let adapter = try BuildIO.sourceFiles(root: root, directory: worker)
         let sources = workerSharedCoreSources(root, layout: .flattened) + (backend + adapter).filter { $0.pathExtension == "swift" }
-        return Inputs(sources: sources, binding: try workerBinding(root: root, manifest: object(module.appendingPathComponent("module.json")),
+        return Inputs(sources: sources, binding: try workerBinding(manifest: object(module.appendingPathComponent("module.json")),
                                                                     module: module, layout: .flattened))
     }
 

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 from math import ceil
 from pathlib import Path
+import plistlib
 from statistics import median
 import sys
 from tempfile import TemporaryDirectory
@@ -221,8 +222,10 @@ def run(project, repeats):
     print(f"clean optimized build: {perf_counter() - start:.3f}s")
     assert exercise(project, "optimized") == expected
 
-    # Neither an App edit nor an unrelated worker should enter this build.
+    # Neither an App edit, an App release nor an unrelated worker should enter this build.
     (project / "Sources/App.swift").write_text("#error(\"Host compiled\")")
+    product = plistlib.loads((project / "Info.plist").read_bytes())
+    (project / "Info.plist").write_bytes(plistlib.dumps({**product, "CFBundleShortVersionString": "987.6.5"}))
     other = project / "Modules/other/worker"
     other.mkdir(parents=True)
     (other / "Unused.swift").write_text("#error(\"sibling compiled\")")

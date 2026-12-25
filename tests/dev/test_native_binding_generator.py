@@ -57,7 +57,7 @@ def main():
         # Source export discovery and actual numeric metadata, not checked-in output text.
         exported = scratch / "export"
         exported.mkdir()
-        for relative in ["Info.plist", "Sources/Core", "Sources/Backend", "ContractFixtures/reference_module"]:
+        for relative in ["Sources/Core", "Sources/Backend", "ContractFixtures/reference_module"]:
             src, dst = ROOT / relative, exported / relative
             dst.parent.mkdir(parents=True, exist_ok=True)
             if src.is_dir(): shutil.copytree(src, dst)

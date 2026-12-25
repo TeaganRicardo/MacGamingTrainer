@@ -67,6 +67,7 @@ func swiftCase(_ name: String) -> String {
 func matches(_ value: String, _ pattern: String) -> Bool { value.range(of: pattern, options: .regularExpression) != nil }
 /// Serialize the shared contract's normalized metadata in the established
 /// binding field order. Defaults and validation belong to that contract.
+/// The Worker reports its pack version as `backendVersion`, not in here.
 func renderPublicMetadata(_ m: MGTModuleManifestContract.Object) -> String {
     let target = m["targetApplication"] as! MGTModuleManifestContract.Object
     var fields = ["\"processName\": " + quote(target["processName"] as! String),
@@ -274,14 +275,9 @@ enum WorkerBindingLayout {
     case flattened, swiftPM
 }
 
-func workerBinding(root: URL, manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
+func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
     let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
     let (enumName, contract) = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
-    let plist = (try? Data(contentsOf: root.appendingPathComponent("Info.plist")))
-        .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
-    let candidate = plist?["CFBundleShortVersionString"] as? String ?? ""
-    let parts = candidate.components(separatedBy: ".")
-    let version = parts.count == 3 && parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) ? candidate : "0.0.0"
     let configuration = contract + """
 
     typealias SelectedWorkerCommand = \(enumName)
@@ -290,7 +286,7 @@ func workerBinding(root: URL, manifest: [String: Any], module: URL, layout: Work
         static let identity = BackendProtocolExpectation(
             gameID: \(quote(metadata["id"] as! String)), hostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
             moduleProtocolVersion: \(metadata["protocolVersion"] as! Int))
-        static let backendVersion = \(quote(version))
+        static let backendVersion = \(quote(metadata["packVersion"] as! String))
         static let gameJSON = \(quote(renderPublicMetadata(metadata)))
         static let displayName = \(quote(metadata["displayName"] as! String))
     }
@@ -325,7 +321,7 @@ func generate(root: URL, name: String, target: URL, games: [String], scriptedFix
         _ = try MGTBuildManifest.loadModule(root: root, id: module.lastPathComponent)
         return ["GameBinding.generated.swift": Data(try binding(manifest, swiftWorker: !scriptedFixturePeer).utf8)]
     }
-    let worker = try workerBinding(root: root, manifest: manifest, module: module, layout: .swiftPM)
+    let worker = try workerBinding(manifest: manifest, module: module, layout: .swiftPM)
     var result = ["WorkerBinding.swift": Data(worker.utf8)]
     for source in try sharedSources(root) {
         guard result[source.lastPathComponent] == nil else { throw GenerationError("Duplicate Swift worker filename: \(source.lastPathComponent)") }

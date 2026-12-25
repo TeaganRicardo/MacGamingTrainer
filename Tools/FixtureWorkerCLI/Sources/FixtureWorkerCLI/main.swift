@@ -121,7 +121,7 @@ private func flags(root: URL, worker: URL) throws -> [String] {
     #endif
     let headers = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent(native))
         .filter { ["h", "modulemap"].contains($0.pathExtension) }
-    let declarations = [root.appendingPathComponent("app.json"), root.appendingPathComponent("Info.plist"),
+    let declarations = [root.appendingPathComponent("app.json"),
                         worker.deletingLastPathComponent().appendingPathComponent("module.json"),
                         worker.deletingLastPathComponent().appendingPathComponent("commands.json")]
     return ["-DMGT_SWIFT_WORKER_NATIVE_INPUTS_" + (try fingerprint(root: root, headers)),

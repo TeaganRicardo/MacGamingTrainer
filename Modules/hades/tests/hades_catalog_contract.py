@@ -144,14 +144,14 @@ if __name__ == "__main__":
     fixtures = tests / "fixtures"
     sys.path[:0] = [str(root / "Tools"), str(fixtures)]
     from hades_storage_contract import exchange
-    from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION, product_version
+    from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
 
     host, worker, module = map(Path, sys.argv[1:4])
     label = sys.argv[4]
     manifest = GameModuleManifest.load(tests.parent / "module.json")
     identity = {"gameID": manifest.id, "protocolVersion": HOST_PROTOCOL_VERSION,
                 "moduleProtocolVersion": manifest.module_protocol_version}
-    hello = {"game": manifest.public_metadata(), "backendVersion": product_version(root / "Info.plist"),
+    hello = {"game": manifest.public_metadata(), "backendVersion": manifest.pack_version,
              "hostProtocolVersion": HOST_PROTOCOL_VERSION, "lifecycleEventsVersion": 1}
 
     # Reuse the fixed legacy detached profile projection. Before a status poll

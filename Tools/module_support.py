@@ -392,6 +392,7 @@ def load_manifest(game_id: str) -> BuildManifest:
 def normalized_manifest(manifest: BuildManifest) -> dict:
     return {
         **manifest.runtime.public_metadata(),
+        'packVersion': manifest.runtime.pack_version,
         'hostProtocolVersion': HOST_PROTOCOL_VERSION,
         **({'supportedBuild': manifest.raw['supportedBuild']} if 'supportedBuild' in manifest.raw else {}),
         **({'commandContract': {

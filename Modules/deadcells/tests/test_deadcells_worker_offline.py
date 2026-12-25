@@ -19,7 +19,7 @@ from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
 from fixtures.offline_contract import DEFAULTS, FLAGS, pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
-from manifest_contract import HOST_PROTOCOL_VERSION, product_version  # noqa: E402
+from manifest_contract import HOST_PROTOCOL_VERSION  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from package_app import package_app_resources  # noqa: E402
 from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
@@ -544,12 +544,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         payload = expected.get("result", {})
         if command == "hello":
             payload.update(game=manifest.public_metadata(), hostProtocolVersion=HOST_PROTOCOL_VERSION,
-                           backendVersion=product_version(ROOT / "Info.plist"))
+                           backendVersion=manifest.pack_version)
         elif command == "diagnostics":
             # Preserve the complete independent historical receipt, plus the
             # canonical report metadata and worker-declared check presentation.
             identity = {key: expected[key] for key in ("gameID", "protocolVersion", "moduleProtocolVersion")}
-            identity["backendVersion"] = product_version(ROOT / "Info.plist")
+            identity["backendVersion"] = manifest.pack_version
             report = assert_diagnostic_report(actual)
             assert {key: report.get(key) for key in identity} == identity, report
             report.pop("generatedAt")  # Checked as a timestamp by the shared assertion.

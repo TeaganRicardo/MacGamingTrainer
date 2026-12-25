@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "reference_fixture",
   "displayName": "Reference Fixture",
+  "packVersion": "1.0.0",
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",

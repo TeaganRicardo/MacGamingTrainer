@@ -189,7 +189,7 @@ def _verify_worker_signature(worker, manifest, module):
                             capture_output=True, text=True)
     if result.returncode:
         raise ValueError(f'Swift worker failed signature verification: {worker}\n{result.stderr.strip()}')
-    identifier = f'Identifier={manifest.app.bundle_identifier}.{worker.name}'
+    identifier = f'Identifier={module.app.bundle_identifier}.{worker.name}'
     relative = module.requirements.entitlements
     expected = plistlib.loads((ROOT / relative).read_bytes()) if relative else {}
     for arch in manifest.architectures:

@@ -1,7 +1,6 @@
 """Passive module.json and JSONL metadata used by the host build and test tools."""
 
 import json
-import plistlib
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Optional, Tuple, Union
 
 _ID_RE = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
+_PACK_VERSION_RE = re.compile(r'(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}')
 _RESTORE_POLICIES = frozenset({'hotPreferred', 'stoppedOnly'})
 _SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
 
@@ -23,28 +23,6 @@ _SUPPORTED_BUILD_RESOURCE_PREFIX = '@supportedBuild/'
     (Path(__file__).resolve().parent / "BuildSupport/ModuleManifestContract.swift").read_text(encoding="utf-8"),
 )
 HOST_PROTOCOL_VERSION = int(_host_protocol_version)
-
-
-def product_version(*info_plists: Path) -> str:
-    """Read the app-level SemVer without introducing a second version source.
-
-    Source-tree execution finds the repository Info.plist. A packaged backend
-    finds Contents/Info.plist. Detached test fixtures may have neither; in that
-    case 0.0.0 is an explicit non-release sentinel, not a product version.
-    """
-    for candidate in info_plists:
-        if not candidate.is_file():
-            continue
-        try:
-            with candidate.open('rb') as stream:
-                value = plistlib.load(stream).get('CFBundleShortVersionString')
-        except (OSError, ValueError, plistlib.InvalidFileException):
-            continue
-        if isinstance(value, str):
-            parts = value.split('.')
-            if len(parts) == 3 and all(part.isdigit() for part in parts):
-                return value
-    return '0.0.0'
 
 
 class ManifestError(ValueError):
@@ -205,6 +183,7 @@ class GameModuleManifest:
 
     id: str
     display_name: str
+    pack_version: str
     module_protocol_version: int
     process_name: str
     bundle_identifier: str
@@ -233,6 +212,9 @@ class GameModuleManifest:
         display_name = data.get('displayName')
         if not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 120:
             raise ManifestError('displayName must be a non-empty string.')
+        pack_version = data.get('packVersion')
+        if not isinstance(pack_version, str) or not _PACK_VERSION_RE.fullmatch(pack_version):
+            raise ManifestError('packVersion must be MAJOR.MINOR.PATCH.')
         protocol_version = data.get('protocolVersion')
         if type(protocol_version) is not int or not 1 <= protocol_version <= 1_000_000:
             raise ManifestError('protocolVersion must be a positive integer.')
@@ -265,6 +247,7 @@ class GameModuleManifest:
         return cls(
             id=game_id,
             display_name=display_name.strip(),
+            pack_version=pack_version,
             module_protocol_version=protocol_version,
             process_name=process_name.strip(),
             bundle_identifier=bundle_identifier.strip(),

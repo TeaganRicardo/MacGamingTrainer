@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "dave_the_diver",
   "displayName": "DAVE THE DIVER",
+  "packVersion": "1.0.0",
   "protocolVersion": 4,
   "commandContract": {
     "metadata": "commands.json",

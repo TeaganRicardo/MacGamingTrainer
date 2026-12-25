@@ -36,7 +36,7 @@ struct GenerateBindings: BuildToolPlugin {
             let module = target.directoryURL.deletingLastPathComponent()
             sources = [module.appendingPathComponent("module.json")]
             if target.directoryURL.lastPathComponent == "worker" {
-                sources += [module.appendingPathComponent("commands.json"), root.appendingPathComponent("Info.plist")]
+                sources.append(module.appendingPathComponent("commands.json"))
                 let declaration = try MGTMetadataJSON.decode(Data(contentsOf: module.appendingPathComponent("module.json"))) as? [String: Any]
                 let resources = declaration?["appResources"] as? [[String: String]] ?? []
                 let id = declaration?["id"] as? String ?? ""
