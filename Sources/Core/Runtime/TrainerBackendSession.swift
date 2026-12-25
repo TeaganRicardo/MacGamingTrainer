@@ -177,6 +177,8 @@ package final class TrainerBackendSession {
     private let client: BackendClient
     #endif
     private let packagedWorker: (id: String, executable: URL, manifest: URL)?
+    private let standaloneContract: (descriptor: GameModuleDescriptor, admission: TrainerCommandAdmissionTable,
+                                     recoversLostOutcomes: Bool)?
     private let acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
     private var targetOwnership: TrainerTargetOwnership?
     package private(set) var targetOwnershipIssue: TrainerTextToken? {
@@ -227,10 +229,13 @@ package final class TrainerBackendSession {
     private init(
         client: BackendClient,
         packagedWorker: (id: String, executable: URL, manifest: URL)?,
+        standaloneContract: (descriptor: GameModuleDescriptor, admission: TrainerCommandAdmissionTable,
+                             recoversLostOutcomes: Bool)? = nil,
         acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
     ) {
         self.client = client
         self.packagedWorker = packagedWorker
+        self.standaloneContract = standaloneContract
         self.acquireTargetOwnership = acquireTargetOwnership
         refreshTargetOwnership()
     }
@@ -239,19 +244,19 @@ package final class TrainerBackendSession {
         self.init(client: client, packagedWorker: nil, acquireTargetOwnership: acquireTargetOwnership)
     }
 
-    /// Binds the session to a validated standalone pack or legacy bundle location.
-    package convenience init(packLocation: GamePackLocation) {
-        self.init(packLocation: packLocation, acquireTargetOwnership: nil)
-    }
-
-    convenience init(
-        packLocation: GamePackLocation,
-        acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)?
-    ) {
+    /// An external pack is one verified contract: its Worker path, target
+    /// ownership, descriptor, recovery and admission all come from its manifest.
+    package convenience init(packLocation: GamePackLocation) throws {
+        guard let manifest = packLocation.manifest else {
+            throw GamePackValidationError.unreadableManifest("Standalone session requires a pack.json manifest.")
+        }
+        let descriptor = try packLocation.makeDescriptor()
+        let admission = try packLocation.makeCommandAdmissionTable()
         self.init(
             client: BackendClient(process: BackendProcess(executableURL: packLocation.workerExecutableURL)),
             packagedWorker: (packLocation.moduleID, packLocation.workerExecutableURL, packLocation.manifestURL),
-            acquireTargetOwnership: acquireTargetOwnership
+            standaloneContract: (descriptor, admission, manifest.capabilities.recoversLostOutcomes),
+            acquireTargetOwnership: { try TrainerTargetOwnership.acquire(for: descriptor) }
         )
     }
 
@@ -261,8 +266,10 @@ package final class TrainerBackendSession {
         contentsURL: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
         acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil
     ) {
+        let location = GamePackLocation.bundled(moduleID: descriptor.id, contentsURL: contentsURL)
         self.init(
-            packLocation: .bundled(moduleID: descriptor.id, contentsURL: contentsURL),
+            client: BackendClient(process: BackendProcess(executableURL: location.workerExecutableURL)),
+            packagedWorker: (location.moduleID, location.workerExecutableURL, location.manifestURL),
             acquireTargetOwnership: acquireTargetOwnership
         )
     }
@@ -373,6 +380,9 @@ package final class TrainerBackendSession {
         guard !terminationRequested, !client.isStarted else { return }
         let scriptURL: URL
         do {
+            if let standaloneContract, standaloneContract.descriptor != descriptor {
+                throw GamePackValidationError.invalidField("Standalone session descriptor does not match its pack manifest.")
+            }
             scriptURL = try resolveScriptURL(descriptor, backendScriptURL)
         } catch {
             publishStartupFailure(error, log: log)
@@ -380,7 +390,7 @@ package final class TrainerBackendSession {
         }
         configuration = Configuration(
             descriptor: descriptor,
-            recoversLostOutcomes: recoversLostOutcomes,
+            recoversLostOutcomes: standaloneContract?.recoversLostOutcomes ?? recoversLostOutcomes,
             scriptURL: scriptURL,
             applyPayload: applyPayload,
             applyDecodedReply: applyDecodedReply,
@@ -421,6 +431,7 @@ package final class TrainerBackendSession {
         send(
             command.rawValue,
             params: params,
+            connected: connected,
             operation: operation,
             interaction: interaction,
             operationArguments: operationArguments,
@@ -441,7 +452,7 @@ package final class TrainerBackendSession {
     /// undeclared command names before any Worker dispatch.
     package func send(
         commandName: String,
-        using table: TrainerCommandAdmissionTable,
+        using table: TrainerCommandAdmissionTable? = nil,
         connected: Bool,
         params: [String: Any] = [:],
         operation: String,
@@ -455,16 +466,10 @@ package final class TrainerBackendSession {
         failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
-        guard let rule = table.rule(for: commandName) else {
-            let failure = BackendFailure(
-                code: "invalid_request",
-                presentation: "host.backend.error.invalidRequest",
-                diagnostic: "Undeclared pack command: \(commandName)",
-                recoveryPath: nil,
-                presentationArguments: []
-            )
-            failed?(failure)
-            completion?(false)
+        let bound = standaloneContract?.admission
+        guard (bound == nil || table == nil || bound == table),
+              let rule = (bound ?? table)?.rule(for: commandName) else {
+            rejectPackCommand(commandName, failed: failed, completion: completion)
             return
         }
         send(
@@ -484,9 +489,21 @@ package final class TrainerBackendSession {
         )
     }
 
+    private func rejectPackCommand(
+        _ command: String, failed: ((BackendFailure) -> Void)?, completion: ((Bool) -> Void)?
+    ) {
+        failed?(BackendFailure(
+            code: "invalid_request", presentation: "host.backend.error.invalidRequest",
+            diagnostic: "Command does not match the active pack admission: \(command)",
+            recoveryPath: nil, presentationArguments: []
+        ))
+        completion?(false)
+    }
+
     package func send(
         _ command: String,
         params: [String: Any] = [:],
+        connected: Bool = true,
         typedParameters: BackendTypedParameters? = nil,
         operation: String,
         interaction: TrainerRequestInteraction = .barrier,
@@ -502,6 +519,18 @@ package final class TrainerBackendSession {
         failed: ((BackendFailure) -> Void)? = nil,
         completion: ((Bool) -> Void)? = nil
     ) {
+        let packRule = standaloneContract?.admission.rule(for: command)
+        if standaloneContract != nil && packRule == nil {
+            rejectPackCommand(command, failed: failed, completion: completion)
+            return
+        }
+        // The raw/typed shared Host entrypoints cannot weaken a standalone
+        // pack's declaration. A caller may request offline intent only when
+        // that command explicitly supports it.
+        let timeout = packRule?.timeout ?? timeout
+        let requiresTrustedTarget = packRule?.requiresTrustedTarget(connected: connected)
+            ?? requiresTrustedTarget
+        let requiresTargetOwnership = packRule?.requiresTargetOwnership ?? requiresTargetOwnership
         #if MGT_DEVELOPMENT_WORKER
         if replacingWorker || startupFailed {
             failed?(BackendFailure(code: "backend_unavailable", presentation: "host.backend.error.unavailable",

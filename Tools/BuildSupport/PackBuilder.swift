@@ -37,19 +37,22 @@ enum BuildPackBuilder {
             throw BuildToolError("module.json must be a regular non-symlink file: \(manifestURL.path)")
         }
 
-        let cleanOutput = rawOutputDir.standardizedFileURL
-        if let existingKind = GamePackValidator.nodeKind(atPath: cleanOutput.path) {
-            if existingKind == .symlink {
-                throw BuildToolError("Pack output path must not be a symlink: \(cleanOutput.path)")
-            }
-            guard existingKind == .directory else {
-                throw BuildToolError("Pack output path exists and is not a directory: \(cleanOutput.path)")
-            }
+        let requestedOutput = rawOutputDir.standardizedFileURL
+        guard GamePackValidator.nodeKind(atPath: requestedOutput.path) != .symlink else {
+            throw BuildToolError("Pack output path must not be a symlink: \(requestedOutput.path)")
+        }
+        let cleanOutput = requestedOutput.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(requestedOutput.lastPathComponent, isDirectory: true).standardizedFileURL
+        let buildRoot = BuildIO.root.standardizedFileURL.resolvingSymlinksInPath()
+        guard !contains(cleanOutput, moduleDir), !contains(moduleDir, cleanOutput),
+              !contains(cleanOutput, buildRoot) else {
+            throw BuildToolError("Pack output must not overlap its source module or replace its build checkout.")
         }
 
         let raw = try MGTBuildManifest.json(manifestURL)
         let metadata = try MGTModuleManifestContract.publicMetadata(raw: raw)
         let id = metadata["id"] as! String
+        _ = try replaceableDestination(cleanOutput, id: id)
         guard try MGTModuleManifestContract.hostCapabilities(raw: raw) != nil else {
             throw BuildToolError("Module manifest requires hostCapabilities for standalone pack builds: \(manifestURL.path)")
         }
@@ -57,6 +60,10 @@ enum BuildPackBuilder {
 
         let frontend = try MGTModuleManifestContract.object(raw["frontend"] ?? [:], "frontend")
         let architectures = try resolveArchitectures(requestedArchitectures, frontend: frontend)
+        #if !os(macOS)
+        try MGTBuildManifest.check(architectures == [hostArchitecture()],
+            "Portable Worker builds support only the current host architecture.")
+        #endif
         let minimumMacOS: String
         if let requestedMinimumMacOS, !requestedMinimumMacOS.isEmpty {
             _ = try MGTBuildManifest.version(requestedMinimumMacOS, "minimum-macos")
@@ -89,7 +96,7 @@ enum BuildPackBuilder {
             entitlementURL = resolved
         }
 
-        let nativeLibs = try MGTModuleManifestContract.array(raw["nativeLibraries"], "nativeLibraries")
+        let nativeLibs = try MGTBuildManifest.normalizedNativeLibraries(raw, module: moduleDir)
         let rawResources = try MGTModuleManifestContract.array(raw["appResources"], "appResources")
         let supported = raw["supportedBuild"] as? MGTBuildManifest.Object
         var destinations = [GamePackManifest.fileName, "worker/\(id)-worker"]
@@ -106,15 +113,7 @@ enum BuildPackBuilder {
             stagedResources.append((srcURL, destRel))
             destinations.append(destRel)
         }
-        if needsTimeWarp {
-            destinations.append("native/libMGTTimeWarp.dylib")
-            destinations.append("native/LICENSE.fishhook")
-        }
-        for item in nativeLibs {
-            let lib = try MGTModuleManifestContract.object(item, "nativeLibrary")
-            let filename = try MGTModuleManifestContract.string(lib["filename"], "native filename")
-            destinations.append("native/" + filename)
-        }
+        destinations += MGTBuildManifest.nativeResourceDestinations(nativeLibs, processTimeWarp: needsTimeWarp)
         try MGTBuildManifest.validateDestinations(destinations)
 
         let outputParent = cleanOutput.deletingLastPathComponent()
@@ -147,7 +146,9 @@ enum BuildPackBuilder {
             try fm.createDirectory(at: nativeStage, withIntermediateDirectories: true)
             let nativeOut = stageDir.appendingPathComponent("native", isDirectory: true)
             let nativeManifest = tempRoot.appendingPathComponent("native-manifest.json")
-            try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys]).write(to: nativeManifest)
+            var nativeDeclaration = raw
+            nativeDeclaration["nativeLibraries"] = nativeLibs
+            try JSONSerialization.data(withJSONObject: nativeDeclaration, options: [.sortedKeys]).write(to: nativeManifest)
 
             var commonArgs = [
                 "--output-dir", nativeOut.path,
@@ -171,8 +172,7 @@ enum BuildPackBuilder {
                 _ = try BuildNative.run("build-native", [
                     nativeManifest.path, moduleDir.path, nativeStage.path,
                 ] + commonArgs)
-                for item in nativeLibs {
-                    let lib = try MGTModuleManifestContract.object(item, "nativeLibrary")
+                for lib in nativeLibs {
                     let filename = try MGTModuleManifestContract.string(lib["filename"], "native filename")
                     nativeBinaryPaths.append(nativeOut.appendingPathComponent(filename).path)
                 }
@@ -241,15 +241,14 @@ enum BuildPackBuilder {
         #endif
 
         // 5. Emit pack.json and verify inside staging directory, then install to cleanOutput.
-        _ = try BuildPackManifest.emit(
+        let stagedManifest = try BuildPackManifest.emit(
             manifestURL: manifestURL,
             packDirectory: stageDir,
             workerRelativePath: workerRel,
             architectures: architectures
         )
 
-        try installPackDirectory(from: stageDir, to: cleanOutput, tempRoot: tempRoot)
-        return try GamePackValidator.validatePack(at: cleanOutput)
+        return try installPackDirectory(from: stageDir, to: cleanOutput, tempRoot: tempRoot, id: stagedManifest.id)
     }
 
     private static func resolveArchitectures(_ requested: [String], frontend: [String: Any]) throws -> [String] {
@@ -277,22 +276,62 @@ enum BuildPackBuilder {
         #endif
     }
 
-    private static func installPackDirectory(from stageDir: URL, to destination: URL, tempRoot: URL) throws {
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let backup = tempRoot.appendingPathComponent("previous-pack", isDirectory: true)
-        let hadExisting = GamePackValidator.nodeKind(atPath: destination.path) != nil
-        if hadExisting {
-            try fm.moveItem(at: destination, to: backup)
+    private static func contains(_ directory: URL, _ candidate: URL) -> Bool {
+        let prefix = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+        return candidate.path == directory.path || candidate.path.hasPrefix(prefix)
+    }
+
+    /// A caller may publish to a missing/empty directory, or replace a
+    /// previously verified pack for the same game. Unrelated content is not
+    /// a pack revision and must never be moved or deleted by this builder.
+    private static func replaceableDestination(_ destination: URL, id: String) throws -> Bool {
+        guard let kind = GamePackValidator.nodeKind(atPath: destination.path) else { return false }
+        guard kind == .directory else {
+            throw BuildToolError("Pack output must be a real directory: \(destination.path)")
         }
+        if try fm.contentsOfDirectory(atPath: destination.path).isEmpty { return true }
+        let prior = try GamePackValidator.validatePack(at: destination)
+        guard prior.id == id else {
+            throw BuildToolError("Pack output belongs to a different game: \(prior.id)")
+        }
+        return true
+    }
+
+    static func installPackDirectory(from stageDir: URL, to destination: URL, tempRoot: URL, id: String) throws -> GamePackManifest {
+        // The backup is a sibling of the disposable staging tree. Even a
+        // failed rollback (including filesystem permission errors) cannot
+        // erase the only surviving previous pack during staging cleanup.
+        let backup = tempRoot.deletingLastPathComponent()
+            .appendingPathComponent(tempRoot.lastPathComponent + "-previous-pack", isDirectory: true)
+        // Recheck before renaming: the destination could have been created or
+        // changed while the Worker was compiling.
+        let hadExisting = try replaceableDestination(destination, id: id)
+        if hadExisting { try fm.moveItem(at: destination, to: backup) }
+        var installed = false
+        let verified: GamePackManifest
         do {
             try fm.moveItem(at: stageDir, to: destination)
-            if hadExisting { try? fm.removeItem(at: backup) }
+            installed = true
+            verified = try GamePackValidator.validatePack(at: destination)
+            try MGTBuildManifest.check(verified.id == id, "Published pack identity changed.")
         } catch {
-            if hadExisting, GamePackValidator.nodeKind(atPath: destination.path) == nil {
-                try? fm.moveItem(at: backup, to: destination)
+            let publicationError = error
+            do {
+                if installed { try fm.moveItem(at: destination, to: stageDir) }
+                if hadExisting { try fm.moveItem(at: backup, to: destination) }
+            } catch {
+                let recovery = hadExisting ? " Previous pack retained at \(backup.path)." : ""
+                throw BuildToolError("Pack publication failed: \(publicationError). Rollback failed: \(error).\(recovery)")
             }
-            throw error
+            throw publicationError
         }
+        if hadExisting {
+            do { try fm.removeItem(at: backup) }
+            catch {
+                FileHandle.standardError.write(Data("Previous pack retained at \(backup.path): \(error)\n".utf8))
+            }
+        }
+        return verified
     }
 
     static func run(_ command: String, _ arguments: [String]) throws -> Bool {

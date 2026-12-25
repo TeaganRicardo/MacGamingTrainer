@@ -190,20 +190,23 @@ final class GamePackLocationTests: XCTestCase {
             "Fixture request failed (Game, 7)."
         )
 
-        // Even an already-constructed standalone layout rejects symlinked files directly on resourceURL.
+        // A declared resource replaced after opening the pack must not resolve
+        // through a symlink (not merely fail the undeclared-resource guard).
         let outsideFile = temp.appendingPathComponent("secret.json")
         try Data("{}".utf8).write(to: outsideFile)
-        try FileManager.default.createSymbolicLink(
-            at: packDir.appendingPathComponent("linked.json"),
-            withDestinationURL: outsideFile
-        )
-        XCTAssertNil(location.resourceURL(relativePath: "linked.json"))
+        let commandsFile = packDir.appendingPathComponent("commands.json")
+        let commandsBytes = try Data(contentsOf: commandsFile)
+        try FileManager.default.removeItem(at: commandsFile)
+        try FileManager.default.createSymbolicLink(at: commandsFile, withDestinationURL: outsideFile)
+        XCTAssertNil(location.resourceURL(relativePath: "commands.json"))
+        XCTAssertNil(TrainerModuleResources.data(in: location, relativePath: "commands.json"))
         XCTAssertThrowsError(try GamePackLocation.loadStandalonePack(at: packDir)) { error in
-            XCTAssertEqual(error as? GamePackValidationError, .symlinkRejected("linked.json"))
+            XCTAssertEqual(error as? GamePackValidationError, .symlinkRejected("commands.json"))
         }
 
-        // Restore valid clean pack without symlink before launching worker.
-        try FileManager.default.removeItem(at: packDir.appendingPathComponent("linked.json"))
+        // Restore valid clean pack before launching worker.
+        try FileManager.default.removeItem(at: commandsFile)
+        try commandsBytes.write(to: commandsFile)
         let verifiedLocation = try GamePackLocation.loadStandalonePack(at: packDir)
         let descriptor = try verifiedLocation.makeDescriptor()
         let admissionTable = try verifiedLocation.makeCommandAdmissionTable()
