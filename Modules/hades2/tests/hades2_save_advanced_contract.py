@@ -429,6 +429,37 @@ class AdvancedEdits(SwiftSaveCase):
             self.stage(raw_resource["id"], "set", 30)
         self.assertEqual(self.review()["actionCount"], 1)
 
+    def test_integers_beyond_64_bits_reach_the_save_exactly_or_not_at_all(self):
+        exact, inexact = 2**64, 2**64 + 1
+        self.raw["Wide"] = [(float(exact), {"Child": "old"}), (1.0, {"Child": "one"})]
+        self.install()
+        wide = ("GameState", "Raw", "Wide")
+        for component in (inexact, node("number", inexact)):
+            with self.refusal("hades2.saveEditor.error.invalidQuery"):
+                self.rows((*wide, component))
+        number, members = self.row("Number"), self.row("Members")
+        nested = {"luaType": "table", "entries": [{"key": node("number", inexact), "value": node("number", 1)}]}
+        for value in (inexact, node("number", inexact), nested):
+            with self.refusal("hades2.saveEditor.error.typedLuaMutation"):
+                self.stage(number["id"], "set", value)
+        with self.refusal("hades2.saveEditor.error.typedLuaMutation"):
+            self.stage(members["id"], "addMembership", {"key": node("number", inexact), "value": node("number", 1)})
+        self.assertEqual(self.review()["actionCount"], 0)
+
+        # The path spelling 1 or 1.0 is part of the entry ID, not of the Lua key.
+        one, real = self.rows((*wide, 1))[0], self.rows((*wide, 1.0))[0]
+        self.assertNotEqual(one["id"], real["id"])
+        self.assertEqual(one["value"], real["value"])
+
+        child, = self.rows((*wide, exact))
+        self.stage(child["id"], "set", "changed")
+        self.stage(number["id"], "set", exact)
+        self.stage(members["id"], "addMembership", {"key": node("number", exact), "value": node("number", 2**53 + 2)})
+        self.apply()
+        saved = read_save(self.path).roots[0]["GameState"]["Raw"]
+        self.assertEqual((saved["Number"], saved["Wide"][float(exact)]["Child"]), (float(exact), "changed"))
+        self.assertEqual(saved["Members"][float(exact)], 2**53 + 2)
+
     def test_advanced_bypasses_semantic_whitelist_but_not_linked_action_conflicts(self):
         raw_resource = self.row("MetaCurrency", ("GameState", "Resources"))
         self.stage(raw_resource["id"], "set", -10)

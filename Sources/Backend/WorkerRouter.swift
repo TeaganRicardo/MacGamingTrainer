@@ -37,8 +37,9 @@ final class WorkerRouter {
         BackendInboundRequest.validatedName(value)
     }
 
-    /// JSON encoders may write 1.0 as 1. Record numeric kinds in the same
-    /// canonical object order so those two mutations cannot share a receipt.
+    /// JSON encoders may write 1.0 as 1 and round an integer beyond 64 bits.
+    /// Record numeric kinds and those digits in the same canonical object
+    /// order so two such mutations cannot share a receipt.
     private func fingerprint(_ request: BackendFields) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -48,6 +49,9 @@ final class WorkerRouter {
             switch item {
             case .real: data.append(1)
             case .integer, .unsigned: data.append(2)
+            case .wide(let digits):
+                data.append(3)
+                data.append(contentsOf: digits.utf8)
             case .object(let fields):
                 for key in fields.keys.sorted() { numbers(fields[key]!) }
             case .array(let items): items.forEach(numbers)
@@ -73,13 +77,7 @@ final class WorkerRouter {
             return try errorReply(nil, .invalid("request id must be a UTF-8 string of 1 to 128 characters"))
         }
         let key = Data(id.utf8)
-        let wideIntegers = request.saveIntegerWitness
-        let fields = request.fields
-        var stamp = try fingerprint(fields)
-        if let wideIntegers {
-            stamp.append(0)
-            stamp.append(contentsOf: wideIntegers.replayKey.utf8)
-        }
+        let stamp = try fingerprint(request.fields)
         if let previous = receipts[key] {
             guard stamp == previous.fingerprint else {
                 return try errorReply(id, WorkerFailure("duplicate_conflict", "host.backend.error.invalidRequest",
@@ -103,7 +101,6 @@ final class WorkerRouter {
             else if command == BackendOutcomeRecovery.command { result = try recoverOutcome(params) }
             else {
                 result = try adapter.response(WorkerInvocation(id: id, command: command, params: params,
-                                                              saveIntegerWitness: wideIntegers,
                                                               deadline: request.deadline))
             }
             dispatched = true

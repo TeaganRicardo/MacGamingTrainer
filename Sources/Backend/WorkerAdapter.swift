@@ -37,7 +37,6 @@ struct WorkerInvocation {
     let id: String
     let command: String
     let params: BackendFields
-    let saveIntegerWitness: BackendSaveIntegerWitness?
     /// The Host's `BackendRequestDeadline`, if it sent one. The Host stops
     /// waiting then, however late this request arrived.
     var deadline: UInt64? = nil
@@ -56,12 +55,11 @@ struct WorkerInvocation {
         return received.advanced(by: remaining - .seconds(1))
     }
 
-    /// Old domain implementations may still use local object models. The
-    /// lexical refusal belongs at their existing Save codec boundary.
+    /// Old domain implementations may still use local object models. A Save
+    /// Editor codec must refuse an integer it could only write rounded.
     func moduleParameters() -> [String: Any] {
-        var fields = params.mapValues(\.foundation)
-        saveIntegerWitness?.restoreIfInexact(in: &fields)
-        return fields
+        let exactIntegers = command.hasPrefix("save_editor_")
+        return params.mapValues { $0.foundation(exactIntegers: exactIntegers) }
     }
 }
 

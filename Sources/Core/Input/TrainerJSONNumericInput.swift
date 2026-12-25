@@ -63,7 +63,7 @@ package enum TrainerJSONNumericInput {
     package static func jsonObject(from text: String) -> Any? {
         try? TrainerJSON.object(with: Data(text.utf8)) { token in
             guard let value = number(token) else { return nil }
-            // Preserve structural integers such as Lua table sizes, while
+            // Preserve structural integers such as table sizes, while
             // leaving explicit floats and the signed zero token as IEEE values.
             if token != "-0" {
                 if let integer = Int64(token) { return NSNumber(value: integer) }

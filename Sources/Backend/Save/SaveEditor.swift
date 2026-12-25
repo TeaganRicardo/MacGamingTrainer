@@ -391,6 +391,15 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return (normalized, bytes)
     }
 
+    private func containsBackendValue(_ value: Any?) -> Bool {
+        switch value {
+        case is BackendValue: return true
+        case let fields as [String: Any]: return fields.values.contains(where: containsBackendValue)
+        case let items as [Any]: return items.contains(where: containsBackendValue)
+        default: return false
+        }
+    }
+
     private func prepared(_ doc: Document, planner: SaveBatchPlanner<Codec.Document>, edits: [SaveEdit],
                           language: String, stagedSet: String? = nil) throws
         -> (candidate: Codec.Document, bytes: Data, review: SaveObject, retained: [SaveEdit]) {
@@ -418,7 +427,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             }
             let (document, bytes) = try normalized(proposal, codec: doc.codec)
             try doc.codec.validate(document)
-            let actions = zip(inputs, results).map { input, result -> SaveObject in
+            let actions = try zip(inputs, results).map { input, result -> SaveObject in
                 let (edit, row) = input
                 var action = row.filter { ["name", "owner", "group", "operations", "hasChildren", "warning",
                                            "valueType", "choices"].contains($0.key) }
@@ -426,6 +435,9 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                 action["operation"] = edit.operation
                 action["before"] = row["displayValue"]
                 action["after"] = result.after
+                if containsBackendValue(edit.value) {
+                    throw SaveFailure.value("Invalid save edit value.")
+                }
                 action["value"] = edit.value ?? NSNull()
                 action["effects"] = result.effects.map {
                     ["id": $0.id, "name": $0.name, "before": $0.before, "after": $0.after]
@@ -465,6 +477,9 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             }
             // A typed editor may need the original input representation to reopen
             // a pending edit. Equality and Apply still use the decoded candidate.
+            if saveBool(old["reviewUsesInput"]) == true, containsBackendValue(edit.value) {
+                throw SaveFailure.value("Invalid save edit value.")
+            }
             let reviewValue = saveBool(old["reviewUsesInput"]) == true ? edit.value : new["value"]
             return ["id": edit.id, "name": old["name"]!, "before": old["displayValue"]!, "after": new["displayValue"]!,
                     "operation": edit.operation, "valueType": old["valueType"]!, "value": reviewValue ?? NSNull(),

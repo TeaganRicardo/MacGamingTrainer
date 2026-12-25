@@ -181,6 +181,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert conflict["error"]["code"] == explicit["error"]["code"] == "duplicate_conflict"
     assert missing["ok"] and rejected["error"]["code"] == "invalid_request"
 
+    # Integers beyond 64 bits that round to one Double are different requests
+    # in any field of any command. Only the same digits repeat a request.
+    def beyond(value):
+        return {"id": "beyond", "command": "status", "params": {"note": [value], "probe": "echo", "text": "first"}}
+    first, repeated, neighbor, real = worker_exchange(worker, manifest, home, [
+        beyond(2**64), beyond(2**64), beyond(2**64 + 1), beyond(float(2**64)),
+    ])
+    assert first == repeated and first["result"]["echo"] == "first"
+    assert neighbor["error"]["code"] == real["error"]["code"] == "duplicate_conflict"
+
     # The adapter applies the command but returns a result the router cannot encode.
     # Reusing the request ID must settle from the receipt, not reset a later edit.
     unencodable = {"id": "unencodable", "command": "set_gold", "params": {"value": 72, "probe": "unencodable"}}
