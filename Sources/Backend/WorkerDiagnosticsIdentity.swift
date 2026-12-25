@@ -38,7 +38,7 @@ final class WorkerDiagnosticsReport {
         manifestURL: URL = WorkerConfiguration.manifestURL,
         identity: BackendProtocolExpectation = WorkerConfiguration.identity
     ) {
-        let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? BackendFiles.json($0) }
+        let manifest = try? BackendFiles.moduleManifest(at: manifestURL)
         supportedBuild = manifest?["supportedBuild"] as? [String: Any]
         self.identity = identity
     }

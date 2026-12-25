@@ -20,8 +20,8 @@ rm -f "$ROOT/Tools/validate_game_module.py" "$ROOT/Tools/generate_game_binding.p
    "$ROOT/Tools/clean_signing_metadata.py" "$ROOT/Tools/package_app.py"
 SOURCES=()
 for source in "$ROOT"/Tools/BuildSupport/*.swift; do [[ "$source" == */main.swift ]] || SOURCES+=("$source"); done
-xcrun swiftc "${SOURCES[@]}" "$ROOT/tests/dev/PackagingCompare.swift" -o "$SCRATCH/compare"
-xcrun swiftc "$ROOT"/Tools/BuildSupport/*.swift -o "$SCRATCH/build-tool"
+xcrun swiftc -package-name MacGamingTrainer "${SOURCES[@]}" "$ROOT/tests/dev/PackagingCompare.swift" -o "$SCRATCH/compare"
+bash "$ROOT/Tools/BuildSupport/compile.sh" "$SCRATCH/build-tool"
 SDK="$(xcrun --sdk macosx --show-sdk-version)"
 # Deny interpreter execution, including absolute paths and shebang interpreters.
 PROFILE='(version 1)(allow default)(deny process-exec (regex #".*/[Pp]ython([0-9]+([.][0-9]+)*)?$"))'

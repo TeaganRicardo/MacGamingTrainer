@@ -41,6 +41,11 @@ func installedSourceHashes() throws {
         .appendingPathComponent("hades2.installed_source_hashes.json")
     precondition(staged == expectedResource, "the declaration, not the source layout, chooses the resource")
     precondition(Hades2SaveSources.storyHash(staged) == CommandLine.arguments[3])
+    let packResources = ["hades2.installed_source_hashes.json"]
+    let pack: SaveObject = ["packSchemaVersion": 1, "resources": packResources, "appResources": []]
+    precondition(Hades2SaveSources.reference(in: pack) == staged)
+    precondition(Hades2SaveSources.reference(in: ["packSchemaVersion": 1, "resources": packResources + packResources]) == nil)
+    precondition(Hades2SaveSources.reference(in: ["packSchemaVersion": 1, "resources": [], "appResources": manifest["appResources"]!]) == nil)
     precondition(Hades2SaveSources.reference(in: ["appResources": []]) == nil)
     let declarations = manifest["appResources"] as! [SaveObject]
     precondition(Hades2SaveSources.reference(in: ["appResources": declarations + declarations]) == nil)

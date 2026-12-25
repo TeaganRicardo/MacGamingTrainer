@@ -26,7 +26,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
 
     init(dataDirectory: URL) throws {
         let manifest = WorkerConfiguration.manifestURL
-        let fields = try BackendFiles.json(Data(contentsOf: manifest))
+        let fields = try BackendFiles.moduleManifest(at: manifest)
         guard let target = fields["targetApplication"] as? [String: Any],
               let build = fields["supportedBuild"] as? [String: Any],
               let uuid = (build["uuid"] as? String).flatMap(UUID.init(uuidString:)) else {

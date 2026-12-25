@@ -16,7 +16,7 @@ import Glibc
 /// packaging tools. Contains only runtime identity, compatibility, integrity,
 /// capability, and command admission metadata — zero source-tree build inputs.
 public struct GamePackManifest: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = RuntimePackJSON.currentSchemaVersion
     public static let fileName = "pack.json"
 
     public struct ProtocolRange: Codable, Hashable, Sendable {
@@ -440,15 +440,20 @@ public enum GamePackValidator {
         supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
         supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
     ) throws -> GamePackManifest {
-        try StrictJSON.validate(data)
+        do {
+            try RuntimePackJSON.validate(data)
+        } catch {
+            switch error {
+            case .malformedJSON(let detail): throw GamePackValidationError.malformedJSON(detail)
+            case .unsupportedSchemaVersion(let version): throw GamePackValidationError.unsupportedSchemaVersion(version)
+            case .invalidField(let detail): throw GamePackValidationError.invalidField(detail)
+            }
+        }
         let manifest: GamePackManifest
         do {
             manifest = try JSONDecoder().decode(GamePackManifest.self, from: data)
         } catch {
             throw GamePackValidationError.malformedJSON(String(describing: error))
-        }
-        guard manifest.packSchemaVersion == GamePackManifest.currentSchemaVersion else {
-            throw GamePackValidationError.unsupportedSchemaVersion(manifest.packSchemaVersion)
         }
         guard MGTModuleManifestContract.matches(manifest.id, MGTModuleManifestContract.idPattern) else {
             throw GamePackValidationError.invalidField("Pack id must be a lowercase safe identifier.")
@@ -893,280 +898,5 @@ public enum GamePackValidator {
             }
         }
         return discovered
-    }
-}
-
-/// Single-pass strict JSON pre-validator ensuring BOM/NUL-free UTF-8, no trailing
-/// commas, no duplicate keys, exact top-level object shape, Guarantee 2 schema
-/// version inspection before full decoding, and exact integer tokens on
-/// schema/protocol/byte-size fields.
-private enum StrictJSON {
-    private enum Frame {
-        case object(parentKey: String?, seen: Set<String>, phase: ObjectPhase)
-        case array(parentKey: String?, phase: ArrayPhase)
-    }
-
-    private enum ObjectPhase {
-        case startOrEnd
-        case colon(key: String)
-        case value(key: String)
-        case commaOrEnd
-    }
-
-    private enum ArrayPhase {
-        case startOrEnd
-        case value
-        case commaOrEnd
-    }
-
-    static func validate(_ data: Data) throws {
-        guard !data.starts(with: [0xEF, 0xBB, 0xBF]), !data.contains(0),
-              String(data: data, encoding: .utf8) != nil else {
-            throw GamePackValidationError.malformedJSON("Expected UTF-8 JSON without BOM or NUL bytes.")
-        }
-        // Let Foundation verify RFC 8259 syntax/unicode escapes/finite numbers first.
-        let foundation: Any
-        do {
-            foundation = try JSONSerialization.jsonObject(with: data, options: [])
-        } catch {
-            throw GamePackValidationError.malformedJSON(error.localizedDescription)
-        }
-        guard foundation is [String: Any] else {
-            throw GamePackValidationError.malformedJSON("Pack manifest must be a JSON object.")
-        }
-
-        let bytes = Array(data)
-        var cursor = 0
-        func skipWS() {
-            while cursor < bytes.count, [9, 10, 13, 32].contains(bytes[cursor]) { cursor += 1 }
-        }
-        func scanString() throws -> String {
-            let start = cursor
-            cursor += 1
-            var escaped = false
-            while cursor < bytes.count {
-                let b = bytes[cursor]
-                cursor += 1
-                if b == 34 {
-                    if !escaped {
-                        return String(decoding: bytes[(start + 1)..<(cursor - 1)], as: UTF8.self)
-                    }
-                    return try JSONDecoder().decode(String.self, from: Data(bytes[start..<cursor]))
-                }
-                if b == 92 {
-                    escaped = true
-                    guard cursor < bytes.count else { break }
-                    cursor += 1
-                } else if b < 0x20 {
-                    throw GamePackValidationError.malformedJSON("Unescaped control character in JSON string.")
-                }
-            }
-            throw GamePackValidationError.malformedJSON("Unterminated JSON string.")
-        }
-        func scanNumberToken() throws -> String {
-            let start = cursor
-            while cursor < bytes.count {
-                let b = bytes[cursor]
-                guard [UInt8(45), 43, 46, 69, 101].contains(b) || (48...57).contains(b) else { break }
-                cursor += 1
-            }
-            let token = String(decoding: bytes[start..<cursor], as: UTF8.self)
-            guard token.range(of: #"\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z"#,
-                              options: .regularExpression) != nil else {
-                throw GamePackValidationError.malformedJSON("Invalid JSON number token: \(token)")
-            }
-            return token
-        }
-
-        skipWS()
-        guard cursor < bytes.count, bytes[cursor] == 123 else {
-            throw GamePackValidationError.malformedJSON("Pack manifest must begin with '{'.")
-        }
-        cursor += 1
-
-        var frames: [Frame] = [.object(parentKey: nil, seen: [], phase: .startOrEnd)]
-        var schemaVersionToken: String?
-        var sawNonIntegerSchema = false
-        var firstExactIntegerError: GamePackValidationError?
-
-        func requiresExactInteger(forObjectKey key: String) -> Bool {
-            if frames.count == 1 {
-                return key == "moduleProtocolVersion"
-            }
-            if frames.count == 2, case .object(parentKey: "hostProtocolRange", _, _) = frames[1] {
-                return key == "minimum" || key == "maximum"
-            }
-            if frames.count == 3,
-               case .array(parentKey: "files", _) = frames[1],
-               case .object(parentKey: nil, _, _) = frames[2] {
-                return key == "bytes"
-            }
-            return false
-        }
-
-        func consumeScalar(forObjectKey key: String?) throws {
-            let isTopLevelSchema = frames.count == 1 && key == "packSchemaVersion"
-            let b = bytes[cursor]
-            if b == 34 {
-                _ = try scanString()
-                if isTopLevelSchema { sawNonIntegerSchema = true }
-            } else if b == 45 || (48...57).contains(b) {
-                let token = try scanNumberToken()
-                if isTopLevelSchema {
-                    schemaVersionToken = token
-                    return
-                }
-                if let key, requiresExactInteger(forObjectKey: key) {
-                    if token.range(of: #"\A-?(?:0|[1-9][0-9]*)\z"#, options: .regularExpression) == nil,
-                       firstExactIntegerError == nil {
-                        firstExactIntegerError = .invalidField("Expected exact integer JSON token, found '\(token)'.")
-                    }
-                }
-            } else if bytes[cursor...].starts(with: [116, 114, 117, 101]) {
-                cursor += 4
-                if isTopLevelSchema { sawNonIntegerSchema = true }
-            } else if bytes[cursor...].starts(with: [102, 97, 108, 115, 101]) {
-                cursor += 5
-                if isTopLevelSchema { sawNonIntegerSchema = true }
-            } else if bytes[cursor...].starts(with: [110, 117, 108, 108]) {
-                cursor += 4
-                if isTopLevelSchema { sawNonIntegerSchema = true }
-            } else {
-                throw GamePackValidationError.malformedJSON("Unexpected JSON token.")
-            }
-        }
-
-        while !frames.isEmpty {
-            skipWS()
-            guard cursor < bytes.count else {
-                throw GamePackValidationError.malformedJSON("Unexpected end of JSON.")
-            }
-            let frameIndex = frames.count - 1
-            switch frames[frameIndex] {
-            case .object(let parentKey, var seen, let phase):
-                switch phase {
-                case .startOrEnd:
-                    if bytes[cursor] == 125 {
-                        cursor += 1
-                        frames.removeLast()
-                    } else if bytes[cursor] == 34 {
-                        let key = try scanString()
-                        guard seen.insert(key).inserted else {
-                            throw GamePackValidationError.malformedJSON("Duplicate key '\(key)' in pack manifest.")
-                        }
-                        frames[frameIndex] = .object(parentKey: parentKey, seen: seen, phase: .colon(key: key))
-                    } else {
-                        throw GamePackValidationError.malformedJSON("Trailing comma or invalid object key.")
-                    }
-                case .colon(let key):
-                    guard bytes[cursor] == 58 else {
-                        throw GamePackValidationError.malformedJSON("Expected ':' after key '\(key)'.")
-                    }
-                    cursor += 1
-                    frames[frameIndex] = .object(parentKey: parentKey, seen: seen, phase: .value(key: key))
-                case .value(let key):
-                    frames[frameIndex] = .object(parentKey: parentKey, seen: seen, phase: .commaOrEnd)
-                    let step = bytes[cursor]
-                    if step == 123 {
-                        if frames.count == 1 && key == "packSchemaVersion" { sawNonIntegerSchema = true }
-                        cursor += 1
-                        frames.append(.object(parentKey: key, seen: [], phase: .startOrEnd))
-                    } else if step == 91 {
-                        if frames.count == 1 && key == "packSchemaVersion" { sawNonIntegerSchema = true }
-                        cursor += 1
-                        frames.append(.array(parentKey: key, phase: .startOrEnd))
-                    } else {
-                        try consumeScalar(forObjectKey: key)
-                    }
-                case .commaOrEnd:
-                    if bytes[cursor] == 44 {
-                        cursor += 1
-                        skipWS()
-                        guard cursor < bytes.count, bytes[cursor] == 34 else {
-                            throw GamePackValidationError.malformedJSON("Trailing comma in JSON object.")
-                        }
-                        let key = try scanString()
-                        guard seen.insert(key).inserted else {
-                            throw GamePackValidationError.malformedJSON("Duplicate key '\(key)' in pack manifest.")
-                        }
-                        frames[frameIndex] = .object(parentKey: parentKey, seen: seen, phase: .colon(key: key))
-                    } else if bytes[cursor] == 125 {
-                        cursor += 1
-                        frames.removeLast()
-                    } else {
-                        throw GamePackValidationError.malformedJSON("Expected ',' or '}' in JSON object.")
-                    }
-                }
-            case .array(let parentKey, let phase):
-                switch phase {
-                case .startOrEnd:
-                    if bytes[cursor] == 93 {
-                        cursor += 1
-                        frames.removeLast()
-                    } else {
-                        frames[frameIndex] = .array(parentKey: parentKey, phase: .commaOrEnd)
-                        let step = bytes[cursor]
-                        if step == 123 {
-                            cursor += 1
-                            frames.append(.object(parentKey: nil, seen: [], phase: .startOrEnd))
-                        } else if step == 91 {
-                            cursor += 1
-                            frames.append(.array(parentKey: nil, phase: .startOrEnd))
-                        } else {
-                            try consumeScalar(forObjectKey: nil)
-                        }
-                    }
-                case .value:
-                    frames[frameIndex] = .array(parentKey: parentKey, phase: .commaOrEnd)
-                    let step = bytes[cursor]
-                    if step == 123 {
-                        cursor += 1
-                        frames.append(.object(parentKey: nil, seen: [], phase: .startOrEnd))
-                    } else if step == 91 {
-                        cursor += 1
-                        frames.append(.array(parentKey: nil, phase: .startOrEnd))
-                    } else {
-                        try consumeScalar(forObjectKey: nil)
-                    }
-                case .commaOrEnd:
-                    if bytes[cursor] == 44 {
-                        cursor += 1
-                        skipWS()
-                        guard cursor < bytes.count, bytes[cursor] != 93 else {
-                            throw GamePackValidationError.malformedJSON("Trailing comma in JSON array.")
-                        }
-                        frames[frameIndex] = .array(parentKey: parentKey, phase: .value)
-                    } else if bytes[cursor] == 93 {
-                        cursor += 1
-                        frames.removeLast()
-                    } else {
-                        throw GamePackValidationError.malformedJSON("Expected ',' or ']' in JSON array.")
-                    }
-                }
-            }
-        }
-        skipWS()
-        guard cursor == bytes.count else {
-            throw GamePackValidationError.malformedJSON("Unexpected trailing bytes after JSON object.")
-        }
-
-        if let token = schemaVersionToken {
-            if let version = Int(token), token.range(of: #"\A-?(?:0|[1-9][0-9]*)\z"#, options: .regularExpression) != nil {
-                if version != GamePackManifest.currentSchemaVersion {
-                    throw GamePackValidationError.unsupportedSchemaVersion(version)
-                }
-            } else if token.range(of: #"\A[1-9][0-9]*\z"#, options: .regularExpression) != nil {
-                throw GamePackValidationError.unsupportedSchemaVersion(Int.max)
-            } else {
-                throw GamePackValidationError.invalidField("packSchemaVersion must be an integer.")
-            }
-        } else if sawNonIntegerSchema {
-            throw GamePackValidationError.invalidField("packSchemaVersion must be an integer.")
-        } else {
-            throw GamePackValidationError.invalidField("packSchemaVersion is required.")
-        }
-        if let firstExactIntegerError {
-            throw firstExactIntegerError
-        }
     }
 }

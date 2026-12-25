@@ -246,8 +246,8 @@ package enum TrainerJSON {
         return tokens
     }
 
-    /// A structural index for our own JSONEncoder output. Numeric values in
-    /// this temporary document are token ordinals, not the original numbers.
+    /// A structural index of JSON numeric tokens. Numeric values in this
+    /// temporary document are token ordinals, not the original numbers.
     package struct NumberIndex: Decodable {
         package enum Node {
             case number(Int), object([String: Int]), array([Int]), scalar, bool(Bool), string(String)
@@ -326,9 +326,10 @@ package enum TrainerJSON {
         }
     }
 
-    package static func indexEncodedNumbers(_ data: Data) throws -> (root: NumberIndex, ranges: [Range<Int>]) {
+    package static func indexEncodedNumbers(_ data: Data, uniqueKeys: Bool = false) throws -> (root: NumberIndex, ranges: [Range<Int>]) {
         var ranges = [Range<Int>]()
-        let indexed = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: false, mode: .bareIndices) { _, range in
+        let indexed = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: uniqueKeys,
+                                         mode: uniqueKeys ? .strictIndex : .bareIndices) { _, range in
             let slot = ranges.count
             ranges.append(range)
             return slot
@@ -378,7 +379,7 @@ package enum TrainerJSON {
         }
     }
 
-    private enum RewriteMode { case witness, bareIndices, request }
+    private enum RewriteMode { case witness, bareIndices, strictIndex, request }
 
     private static func rewriteNumbers(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
                                        mode: RewriteMode = .witness,
@@ -410,8 +411,8 @@ package enum TrainerJSON {
                                 ? try JSONDecoder().decode(String.self, from: Data(bytes[stringStart..<index]))
                                 : String(decoding: bytes[(stringStart + 1)..<(index - 1)], as: UTF8.self)
                             guard scopes[scope]?.insert(key).inserted == true else {
-                                throw BackendDiagnostic.fixedError("Duplicate key in backend receipt.",
-                                                                   domain: NSCocoaErrorDomain, code: 3840)
+                                let detail = mode == .strictIndex ? "Duplicate JSON key '\(key)'." : "Duplicate key in backend receipt."
+                                throw BackendDiagnostic.fixedError(detail, domain: NSCocoaErrorDomain, code: 3840)
                             }
                         }
                     }
@@ -471,7 +472,8 @@ package enum TrainerJSON {
                     var next = index + 1
                     while next < bytes.count && [9, 10, 13, 32].contains(bytes[next]) { next += 1 }
                     if next < bytes.count && (bytes[next] == 93 || bytes[next] == 125) {
-                        throw BackendDiagnostic.fixedError("Trailing comma in JSON request.", domain: NSCocoaErrorDomain, code: 3840)
+                        let detail = mode == .strictIndex ? "Trailing comma in JSON." : "Trailing comma in JSON request."
+                        throw BackendDiagnostic.fixedError(detail, domain: NSCocoaErrorDomain, code: 3840)
                     }
                 }
                 result.append(byte); index += 1
@@ -532,4 +534,84 @@ package enum TrainerJSON {
     }
 
     private static func wireNumber(_ token: String) -> NSNumber? { ReceiptNumber(token)?.foundation }
+}
+
+/// Runtime pack JSON has a shared lexical boundary before Host and Worker
+/// interpret their respective schema projections. Foundation owns syntax and
+/// string decoding; the existing token index preserves exact numeric spelling
+/// and detects duplicate members before either decoder can discard them.
+package enum RuntimePackJSON {
+    package static let currentSchemaVersion = 1
+
+    package enum Refusal: Swift.Error {
+        case malformedJSON(String)
+        case unsupportedSchemaVersion(Int)
+        case invalidField(String)
+    }
+
+    // Detect the marker without decoding its value. Legacy declarations still
+    // belong to their own consumer's decoder, not to the strict pack grammar.
+    private struct SchemaMarker: Decodable {
+        private enum CodingKeys: String, CodingKey { case packSchemaVersion }
+        let present: Bool
+        init(from decoder: Decoder) throws {
+            present = try decoder.container(keyedBy: CodingKeys.self).contains(.packSchemaVersion)
+        }
+    }
+
+    package static func hasSchemaMarker(_ data: Data) -> Bool {
+        (try? JSONDecoder().decode(SchemaMarker.self, from: data))?.present == true
+    }
+
+    package static func validate(_ data: Data) throws(Refusal) {
+        guard !data.starts(with: [0xEF, 0xBB, 0xBF]), !data.contains(0),
+              String(data: data, encoding: .utf8) != nil else {
+            throw .malformedJSON("Expected UTF-8 JSON without BOM or NUL bytes.")
+        }
+        let index: TrainerJSON.NumberIndex, ranges: [Range<Int>]
+        do {
+            _ = try JSONSerialization.jsonObject(with: data)
+            (index, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+        } catch {
+            throw .malformedJSON(error.localizedDescription)
+        }
+        guard case .object(let root) = index.nodes[0] else {
+            throw .malformedJSON("Pack manifest must be a JSON object.")
+        }
+        func token(_ slot: Int) -> (text: String, offset: Int)? {
+            guard case .number(let ordinal) = index.nodes[slot] else { return nil }
+            let range = ranges[ordinal]
+            let text = String(decoding: data.dropFirst(range.lowerBound).prefix(range.count), as: UTF8.self)
+            return (text, range.lowerBound)
+        }
+        func exactInteger(_ text: String) -> Bool { !text.contains(where: { ".eE".contains($0) }) }
+        // Schema recognition precedes all version-specific field requirements.
+        guard let schema = root["packSchemaVersion"] else {
+            throw .invalidField("packSchemaVersion is required.")
+        }
+        guard let text = token(schema)?.text, exactInteger(text) else {
+            throw .invalidField("packSchemaVersion must be an integer.")
+        }
+        if let version = Int(text) {
+            guard version == currentSchemaVersion else { throw .unsupportedSchemaVersion(version) }
+        } else if !text.hasPrefix("-") {
+            throw .unsupportedSchemaVersion(Int.max)
+        } else {
+            throw .invalidField("packSchemaVersion must be an integer.")
+        }
+
+        var slots = [root["moduleProtocolVersion"]].compactMap { $0 }
+        if let rangeSlot = root["hostProtocolRange"], case .object(let range) = index.nodes[rangeSlot] {
+            slots += [range["minimum"], range["maximum"]].compactMap { $0 }
+        }
+        if let filesSlot = root["files"], case .array(let files) = index.nodes[filesSlot] {
+            for slot in files {
+                if case .object(let file) = index.nodes[slot], let size = file["bytes"] { slots.append(size) }
+            }
+        }
+        // Preserve the first offending integer token in document order.
+        if let invalid = slots.compactMap(token).filter({ !exactInteger($0.text) }).min(by: { $0.offset < $1.offset }) {
+            throw .invalidField("Expected exact integer JSON token, found '\(invalid.text)'.")
+        }
+    }
 }
