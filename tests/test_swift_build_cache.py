@@ -191,9 +191,9 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         manifest["displayName"] = name
         self.declaration.write_text(json.dumps(manifest))
 
-    def build(self, name, *, optimize=False):
+    def build(self, name, *, optimize=False, scratch=None):
         output = self.root / name
-        build_fixture_worker(self.project, GAME, output, optimize=optimize)
+        build_fixture_worker(self.project, GAME, output, optimize=optimize, scratch=scratch)
         return output
 
     def read(self, output):
@@ -233,7 +233,11 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         self.assertEqual(explicit[explicit.index("-target") + 1], "arm64-apple-macosx24.1")
 
     def test_warm_reuse_and_inputs_change_the_worker(self):
-        first = self.build("first")
+        # The native cache must not change identity when the directory is
+        # created beneath an alias and is subsequently accessed directly.
+        alias = self.root / "scratch-parent-alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        first = self.build("first", scratch=alias / "scratch" / GAME)
         artifact = self.product()
         initial = artifact.stat()
         self.assertEqual(self.read(first), "debug ordinary 1 1")
@@ -263,10 +267,21 @@ class FixtureWorkerBuildTests(unittest.TestCase):
 
     def test_missing_product_relinks_and_failed_compile_does_not_publish(self):
         previous = self.build("current").read_bytes()
-        self.product().unlink()
+        artifact = self.product()
+        objects = artifact.parent / "incremental/objects"
+
+        def object_identity():
+            return {path.name: (path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes())
+                    for path in objects.glob("*.o")}
+
+        before = object_identity()
+        self.assertTrue(before)
+        artifact.unlink()
         output = self.build("current")
+        self.assertEqual(object_identity(), before)
         self.assertEqual(output.read_bytes(), previous)
-        self.assertTrue(self.product().is_file())
+        self.assertEqual(artifact.read_bytes(), output.read_bytes())
+        self.assertEqual(self.read(output), "debug ordinary 1 1")
         self.source.write_text("let swiftValue: Int = invalidFixtureValue\n")
         with self.assertRaises(subprocess.CalledProcessError):
             self.build("current")

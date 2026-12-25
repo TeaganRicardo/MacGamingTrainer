@@ -10,15 +10,19 @@ let package = Package(
         .executable(name: "MountedSaveManager", targets: ["MountedSaveManager"]),
     ],
     dependencies: [
-        .package(name: "MacGamingTrainer", path: "../../.."),
         .package(name: "FixturePlugins", path: "../../SwiftPMPlugins"),
     ],
     targets: [
-        .executableTarget(name: "MountedGenericSaveEditor", dependencies: [.product(name: "TrainerCore", package: "MacGamingTrainer")],
+        // The fixture models implement package-scoped Core protocols. Compile
+        // the real Core once in this same test package so those protocols use
+        // their production default witnesses, not test-only implementations.
+        .target(name: "TrainerCore", path: "TrainerCore",
+                swiftSettings: [.unsafeFlags(["-enable-testing", "-strict-concurrency=targeted", "-warnings-as-errors"])]),
+        .executableTarget(name: "MountedGenericSaveEditor", dependencies: ["TrainerCore"],
                           path: "generic", plugins: [.plugin(name: "MountedCoreSaveSources", package: "FixturePlugins")]),
-        .executableTarget(name: "MountedOfflineSaveEditor", dependencies: [.product(name: "TrainerCore", package: "MacGamingTrainer")],
+        .executableTarget(name: "MountedOfflineSaveEditor", dependencies: ["TrainerCore"],
                           path: "offline", plugins: [.plugin(name: "MountedCoreSaveSources", package: "FixturePlugins")]),
-        .executableTarget(name: "MountedSaveManager", dependencies: [.product(name: "TrainerCore", package: "MacGamingTrainer")],
+        .executableTarget(name: "MountedSaveManager", dependencies: ["TrainerCore"],
                           path: "manager", plugins: [.plugin(name: "MountedCoreSaveSources", package: "FixturePlugins")]),
     ],
     swiftLanguageModes: [.v5]

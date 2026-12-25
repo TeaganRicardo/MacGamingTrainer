@@ -25,7 +25,7 @@ def build_fixture_worker(
             sdk = subprocess.check_output(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
         env["SDKROOT"] = sdk
     subprocess.run(["bash", BUILD_TOOL, "build-fixture-worker", root, game_id, output.absolute(),
-                    "release" if optimize else "debug", scratch.resolve()], env=env, check=True)
+                    "release" if optimize else "debug", scratch.absolute()], env=env, check=True)
 
 
 def stage_worker_runtime(root: Path, selection: str, resources: Path, *, plan: Path | None = None) -> None:

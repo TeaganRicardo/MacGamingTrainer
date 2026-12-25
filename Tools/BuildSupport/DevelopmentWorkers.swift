@@ -339,7 +339,16 @@ enum BuildDevelopmentWorkers {
             }
             let root = URL(fileURLWithPath: args[0]).standardizedFileURL
             let output = URL(fileURLWithPath: args[2]).standardizedFileURL
-            let scratch = URL(fileURLWithPath: args[4]).standardizedFileURL
+            let scratchPath = URL(fileURLWithPath: args[4], isDirectory: true)
+            // On macOS, standardizing a not-yet-created directory can retain
+            // /private/var until it exists, then spell the same path /var.
+            // Compile paths and cache records must use one physical identity.
+            try fm.createDirectory(at: scratchPath, withIntermediateDirectories: true)
+            guard let physicalPath = realpath(scratchPath.path, nil) else {
+                throw BuildToolError("Cannot resolve fixture Worker cache: \(scratchPath.path)")
+            }
+            defer { free(physicalPath) }
+            let scratch = URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
             guard fm.changeCurrentDirectoryPath(root.path) else { throw BuildToolError("Cannot enter checkout: \(root.path)") }
             try build(root: root, id: args[1], output: output, clean: false, snapshotRuntime: false,
                       fixture: Fixture(scratch: scratch, mode: args[3]))
