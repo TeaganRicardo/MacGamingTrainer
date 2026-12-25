@@ -37,19 +37,23 @@ package final class TrainerPackLibrary: ObservableObject {
     private let application: TrainerApplicationCoordinator
     private let log: (String) -> Void
     private var watcher: TrainerFolderWatcher?
-    private var changes: AnyCancellable?
+    private var changes: Set<AnyCancellable> = []
 
     private var items: [TrainerPackStore.Item] = []
     private var active: [String: TrainerPackStore.Version] = [:]
     /// Versions that did not start, by fingerprint. The same content is not tried again.
     private var failed: [String: TrainerTextToken] = [:]
+    /// Why the last attempt changed nothing. The next look at the folder tries again.
+    private var refused: [String: TrainerTextToken] = [:]
     /// A version that has not proved itself. Until Core has recorded that its
-    /// Worker greeted the Host, the previous version and its copy stay available.
+    /// Worker greeted the Host, the copy of the previous version stays.
     private struct Trial {
         enum Phase { case starting, greeted, failed }
         /// The version to return to. A first installation has none.
         var previous: TrainerPackStore.Version?
         let deadline: Date
+        /// The App was restarted during the trial, so a game may hold its code.
+        let resumed: Bool
         var phase = Phase.starting
     }
     private var trials: [String: Trial] = [:]
@@ -75,10 +79,16 @@ package final class TrainerPackLibrary: ObservableObject {
         items = store.items()
         openAtLaunch()
         reconcile()
-        changes = application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+        application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
             self.reconcile()
-        }
+        }.store(in: &changes)
+        // The player may have made room on the disk.
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
+            guard let self, !self.refused.isEmpty || !self.trials.isEmpty else { return }
+            self.refused = [:]
+            self.reconcile()
+        }.store(in: &changes)
         try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         watcher = TrainerFolderWatcher(store.directory) { [weak self] in self?.scan() }
     }
@@ -131,6 +141,7 @@ package final class TrainerPackLibrary: ObservableObject {
             guard let self else { return }
             self.scanning = false
             self.items = items
+            self.refused = [:]
             self.reconcile()
             if self.scanAgain { self.scanAgain = false; self.scan() }
         }
@@ -153,16 +164,20 @@ package final class TrainerPackLibrary: ObservableObject {
 
     // MARK: Changes
 
-    /// Open the version that worked last, then let `reconcile` update it like at
-    /// any other time: a new version has not proved itself yet, a game left
-    /// running can still hold the old code, and an item can be half copied.
+    /// Open the version that was open last, then let `reconcile` update it like
+    /// at any other time: a game left running can still hold its code, a new
+    /// version has not proved itself yet, and an item can be half copied.
     private func openAtLaunch() {
         let candidates = candidates
         for id in store.lastActiveIDs() where application.context(id: id) == nil {
             guard let last = store.lastActive(id: id) else { continue }
-            if candidates[id] != nil || items.contains(where: { $0.name == last.item })
-                || last.holdsGameCode && TrainerTargetProcessMonitor(last.manifest).isRunning {
-                if open(last) { store.discardCopies(id: id, keeping: last) }
+            let version = last.version
+            if candidates[id] != nil || items.contains(where: { $0.name == version.item })
+                || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
+                do { guard try open(version, pack(version)) else { continue } }
+                catch { fail(version.fingerprint, version.item, error); continue }
+                if last.onTrial { tryOut(id, returningTo: last.previous, resumed: true) }
+                else { store.discardCopies(id: id, keeping: version) }
             } else {
                 store.discardCopies(id: id)
             }
@@ -173,14 +188,14 @@ package final class TrainerPackLibrary: ObservableObject {
         settleTrials()
         guard !changing, !application.terminationRequested else { publish(); return }
         let candidates = candidates
-        for id in Set(active.keys).union(candidates.keys).sorted() where trials[id].map({ $0.phase == .failed }) ?? true {
+        for id in Set(active.keys).union(candidates.keys).sorted() where trials[id]?.phase != .starting {
             guard let current = active[id] else {
-                if let next = candidates[id], failed[next.fingerprint] == nil, !needsReservedPrefix(next) { install(next) }
+                if let next = candidates[id], reason(next) == nil, !needsReservedPrefix(next) { install(next) }
                 continue
             }
             if let next = candidates[id] {
                 if next.fingerprint == current.fingerprint { follow(next, renamedFrom: current); continue }
-                guard failed[next.fingerprint] == nil, !needsReservedPrefix(next),
+                guard reason(next) == nil, !needsReservedPrefix(next),
                       hold(id, current, next) == nil else { continue }
                 replace(id, current, with: next)
             } else if !items.contains(where: { $0.name == current.item }) {
@@ -190,6 +205,11 @@ package final class TrainerPackLibrary: ObservableObject {
             if changing { break }
         }
         publish()
+    }
+
+    /// Why this content is not in use.
+    private func reason(_ candidate: TrainerPackStore.Candidate) -> TrainerTextToken? {
+        failed[candidate.fingerprint] ?? refused[candidate.fingerprint]
     }
 
     /// Why this game cannot change now. Another game never appears here.
@@ -215,8 +235,14 @@ package final class TrainerPackLibrary: ObservableObject {
         let renamed = TrainerPackStore.Version(manifest: current.manifest, fingerprint: current.fingerprint,
                                                item: item.item, directory: current.directory)
         active[current.manifest.id] = renamed
-        guard trials[current.manifest.id] == nil else { return }
-        do { try store.recordActive(renamed) } catch { log("Game pack \(item.item): \(error)") }
+        do { try record(current.manifest.id) } catch { log("Game pack \(item.item): \(error)") }
+    }
+
+    /// Write what is in use now.
+    private func record(_ id: String) throws {
+        guard let version = active[id] else { return }
+        if let trial = trials[id] { try store.recordTrial(version, previous: trial.previous) }
+        else { try store.recordActive(version) }
     }
 
     private func recheckSoon() {
@@ -229,8 +255,17 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     private func install(_ candidate: TrainerPackStore.Candidate) {
+        let id = candidate.manifest.id
+        if let refusal = application.refusal(adding: id, prefix: candidate.manifest.capabilities.presentationKeyPrefix) {
+            // The player may still cancel a quit; that says nothing about the pack.
+            if refusal == .quitting || refusal == .anotherChangeRunning { recheckSoon(); return }
+            refuse(candidate, refusal)
+            return
+        }
         do {
-            if open(try store.prepare(candidate)) { tryOut(candidate.manifest.id, returningTo: nil) }
+            let next = try store.prepare(candidate), pack = try pack(next)
+            try store.recordTrial(next, previous: nil)
+            if open(next, pack) { tryOut(id, returningTo: nil) }
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
@@ -243,48 +278,52 @@ package final class TrainerPackLibrary: ObservableObject {
         return pack
     }
 
-    private func open(_ version: TrainerPackStore.Version) -> Bool {
+    private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack) -> Bool {
         let id = version.manifest.id
-        do {
-            let pack = try pack(version)
-            if let refusal = application.addGame(TrainerModuleVersion(pack)) {
-                // The player may still cancel a quit; that says nothing about the pack.
-                if refusal == .quitting || refusal == .anotherChangeRunning { recheckSoon(); return false }
-                failed[version.fingerprint] = refusal.token
-                log("Game pack \(version.item) refused: \(id) \(version.manifest.packVersion), \(refusal).")
-                return false
-            }
-            active[id] = version
-            log("Game pack \(version.item) opened: \(id) \(version.manifest.packVersion).")
-            return true
-        } catch {
-            fail(version.fingerprint, version.item, error)
+        if let refusal = application.addGame(TrainerModuleVersion(pack)) {
+            log("Game pack \(version.item) not opened: \(id) \(version.manifest.packVersion), \(refusal).")
             return false
         }
+        active[id] = version
+        log("Game pack \(version.item) opened: \(id) \(version.manifest.packVersion).")
+        return true
     }
 
     private func replace(_ id: String, _ current: TrainerPackStore.Version, with candidate: TrainerPackStore.Candidate) {
+        guard application.canPresent(candidate.manifest.capabilities.presentationKeyPrefix, for: id) else {
+            refuse(candidate, .presentationPrefix)
+            return
+        }
+        // A version that did not start is nothing to return to.
+        let previous = trials[id]?.phase == .failed ? trials[id]!.previous : current
         do {
-            let next = try store.prepare(candidate)
-            let pack = try pack(next)
-            changing = true
-            application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
-                changing = false
-                guard refusal == nil else {
-                    if refusal == .presentationPrefix { failed[candidate.fingerprint] = refusal!.token }
-                    log("Game pack \(id) update waits: \(refusal!).")
-                    return
-                }
+            let next = try store.prepare(candidate), pack = try pack(next)
+            // From here on the new version may reach the game.
+            try store.recordTrial(next, previous: previous)
+            change(id, to: pack, "updated from \(current.name) to \(next.name)") { [self] in
                 active[id] = next
-                log("Game pack \(id) updated from \(current.name) to \(next.name).")
-                // A version that did not start is nothing to return to.
-                tryOut(id, returningTo: trials[id].map(\.previous) ?? current)
+                tryOut(id, returningTo: previous)
             }
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
-    private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?) {
-        trials[id] = Trial(previous: previous, deadline: Date().addingTimeInterval(trialSeconds))
+    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, completion: @escaping () -> Void) {
+        changing = true
+        application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
+            changing = false
+            if let refusal {
+                // `hold` and the prefix were checked in this same turn.
+                log("Game pack \(id) not \(done): \(refusal).")
+                do { try record(id) } catch { log("Game pack \(id): \(error)") }
+                return
+            }
+            log("Game pack \(id) \(done).")
+            completion()
+        }
+    }
+
+    private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?, resumed: Bool = false) {
+        trials[id] = Trial(previous: previous, deadline: Date().addingTimeInterval(trialSeconds), resumed: resumed)
         application.context(id: id)?.startBackendIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + trialSeconds + 0.1) { [weak self] in self?.reconcile() }
         DispatchQueue.main.async { [weak self] in self?.reconcile() }
@@ -309,40 +348,36 @@ package final class TrainerPackLibrary: ObservableObject {
             }
             guard let previous = trial.previous else { continue }
             guard application.hold(on: id) == nil else { recheckSoon(); continue }
+            if trial.resumed, current.manifest.changesResidentCode(to: previous.manifest), application.targetIsRunning(id) { continue }
             goBack(id, to: previous)
         }
     }
 
-    /// Record the version before anything the previous one needs is removed. A
-    /// failed record keeps the trial, so the next look tries again.
+    /// The trial ends once that is recorded. Until then the record names this
+    /// version and the one before it, and the next look tries again.
     private func accept(_ id: String, _ version: TrainerPackStore.Version) {
-        do {
-            try store.recordActive(version)
-            store.discardCopies(id: id, keeping: version)
-        } catch is TrainerPackStore.NewerRecord {
-            log("Game pack \(id): a newer App keeps the record of this game. It stays as it is.")
-        } catch {
-            logOnce("Game pack \(id) \(version.name) not recorded: \(error.localizedDescription)")
+        do { try store.recordActive(version) } catch {
+            logOnce("Game pack \(id) \(version.name) still recorded as on trial: \(error.localizedDescription)")
             return
         }
         trials[id] = nil
+        store.discardCopies(id: id, keeping: version)
     }
 
     /// The trial ends only when the previous version is back.
     private func goBack(_ id: String, to previous: TrainerPackStore.Version) {
+        func wait(_ reason: String) { logOnce("Game pack \(id) cannot return to \(previous.name) yet: \(reason)") }
+        guard application.canPresent(previous.manifest.capabilities.presentationKeyPrefix, for: id) else {
+            wait("its text prefix is taken.")
+            return
+        }
         guard let pack = try? pack(previous) else {
             log("Game pack \(id) \(previous.name) is no longer intact.")
             trials[id]!.previous = nil
             return
         }
-        changing = true
-        application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
-            changing = false
-            if let refusal {
-                logOnce("Game pack \(id) cannot return to \(previous.name) yet: \(refusal).")
-                return
-            }
-            log("Game pack \(id) returned to \(previous.name).")
+        do { try store.recordActive(previous) } catch { wait(error.localizedDescription); return }
+        change(id, to: pack, "returned to \(previous.name)") { [self] in
             active[id] = previous
             trials[id] = nil
             store.discardCopies(id: id, keeping: previous)
@@ -357,6 +392,8 @@ package final class TrainerPackLibrary: ObservableObject {
             guard refusal == nil else { return }
             active[id] = nil
             trials[id] = nil
+            // Another pack may have wanted its text prefix.
+            refused = [:]
             store.discardCopies(id: id)
             log("Game pack \(id) removed.")
             DispatchQueue.main.async { [weak self] in self?.reconcile() }
@@ -364,8 +401,13 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     private func fail(_ fingerprint: String, _ item: String, _ error: Error) {
-        failed[fingerprint] = TrainerPackStore.Problem(error).token(item)
-        log("Game pack \(item) refused: \(error)")
+        refused[fingerprint] = TrainerPackStore.Problem(error).token(item)
+        logOnce("Game pack \(item) refused: \(error)")
+    }
+
+    private func refuse(_ candidate: TrainerPackStore.Candidate, _ refusal: TrainerGameChangeRefusal) {
+        refused[candidate.fingerprint] = refusal.token
+        logOnce("Game pack \(candidate.item) refused: \(candidate.manifest.id) \(candidate.manifest.packVersion), \(refusal).")
     }
 
     private func logOnce(_ line: String) {
@@ -386,7 +428,7 @@ package final class TrainerPackLibrary: ObservableObject {
             var detail: String?
             if trials[id]?.phase == .starting { status = .starting }
             else if let offered = candidates[id] {
-                if let reason = failed[offered.fingerprint] { status = .refused(reason) }
+                if let reason = reason(offered) { status = .refused(reason) }
                 else if offered.fingerprint != current.fingerprint {
                     status = .updating(version: offered.manifest.packVersion, hold: hold(id, current, offered))
                 }
@@ -407,7 +449,7 @@ package final class TrainerPackLibrary: ObservableObject {
                                 status: .refused(problem.token(item.name)), detail: problem.description))
                 logOnce(item.name, problem)
             case .success(let candidate):
-                let reason = candidates[candidate.manifest.id]?.item == item.name ? failed[candidate.fingerprint]
+                let reason = candidates[candidate.manifest.id]?.item == item.name ? reason(candidate)
                     : TrainerTextToken(key: "host.modules.refused.otherCopy")
                 guard let reason else { continue }
                 next.append(Row(id: item.name, gameID: nil, name: candidate.manifest.displayName,
@@ -442,8 +484,12 @@ private extension TrainerPackStore.Item {
 
 private extension TrainerPackStore.Problem {
     func token(_ item: String) -> TrainerTextToken {
-        TrainerTextToken(key: kind == .incompatible ? "host.modules.refused.incompatible" : "host.modules.refused.damaged",
-                         arguments: [item])
+        let reason = switch kind {
+        case .incompatible: "incompatible"
+        case .damaged: "damaged"
+        case .notSaved: "notSaved"
+        }
+        return TrainerTextToken(key: "host.modules.refused." + reason, arguments: [item])
     }
 }
 

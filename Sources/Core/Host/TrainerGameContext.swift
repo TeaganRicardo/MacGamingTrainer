@@ -928,12 +928,16 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     }
 
     package func addGame(_ game: TrainerModuleVersion) -> TrainerGameChangeRefusal? {
-        if let refusal = changeRefusal { return refusal }
-        guard !contexts.contains(where: { $0.id == game.id }) else { return .alreadyInstalled }
-        guard canPresent(game) else { return .presentationPrefix }
+        if let refusal = refusal(adding: game.id, prefix: game.presentationKeyPrefix) { return refusal }
         contexts.append(open(game))
         selectedGameID = selectedGameID ?? game.id
         return nil
+    }
+
+    func refusal(adding id: String, prefix: String) -> TrainerGameChangeRefusal? {
+        if let refusal = changeRefusal { return refusal }
+        guard !contexts.contains(where: { $0.id == id }) else { return .alreadyInstalled }
+        return canPresent(prefix, for: id) ? nil : .presentationPrefix
     }
 
     /// Stop the installed version as quitting would, then open the new one in its place.
@@ -974,9 +978,10 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         return changingGames ? .anotherChangeRunning : nil
     }
 
-    private func canPresent(_ game: TrainerModuleVersion, replacing old: AnyTrainerGameContext? = nil) -> Bool {
-        game.presentationKeyPrefix.isEmpty || localization.canRegisterModulePresentation(
-            prefix: game.presentationKeyPrefix, replacing: old?.presentationKeyPrefix ?? "")
+    /// Whether the texts of a new version of `id` would leave every other game's alone.
+    func canPresent(_ prefix: String, for id: String) -> Bool {
+        prefix.isEmpty || localization.canRegisterModulePresentation(
+            prefix: prefix, replacing: contexts.first { $0.id == id }?.presentationKeyPrefix ?? "")
     }
 
     private func open(_ game: TrainerModuleVersion) -> AnyTrainerGameContext {
@@ -994,7 +999,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         guard let old = contexts.first(where: { $0.id == id }) else { completion(.notInstalled); return }
         if let game {
             guard game.version != old.moduleVersion else { completion(.alreadyInstalled); return }
-            guard canPresent(game, replacing: old) else { completion(.presentationPrefix); return }
+            guard canPresent(game.presentationKeyPrefix, for: id) else { completion(.presentationPrefix); return }
         }
         func stopRefusal() -> TrainerGameChangeRefusal? {
             if old.runningTargetNeedsRestart() { return .targetRestartRequired }

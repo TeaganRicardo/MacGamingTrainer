@@ -8,16 +8,18 @@ import Foundation
 package struct TrainerPackStore: Sendable {
     /// Why a folder item cannot be used, in the player's terms and for the log.
     package struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
-        package enum Kind: Sendable { case incompatible, damaged }
+        package enum Kind: Sendable { case incompatible, damaged, notSaved }
         package let kind: Kind
         package let description: String
 
         init(_ error: Error) {
             description = String(describing: error)
-            switch error as? GamePackValidationError {
-            case .unsupportedSchemaVersion, .unsupportedWorkbenchVersion, .incompatibleHostProtocol, .missingCoreCapability:
+            switch error {
+            case GamePackValidationError.unsupportedSchemaVersion, GamePackValidationError.unsupportedWorkbenchVersion,
+                 GamePackValidationError.incompatibleHostProtocol, GamePackValidationError.missingCoreCapability, is NewerRecord:
                 kind = .incompatible
-            default: kind = .damaged
+            case is GamePackValidationError, is DecodingError: kind = .damaged
+            default: kind = error is CocoaError || error is POSIXError ? .notSaved : .damaged
             }
         }
     }
@@ -51,10 +53,22 @@ package struct TrainerPackStore: Sendable {
         let result: Result<Candidate, Problem>
     }
 
+    /// The version that is open. It is written before that version opens, so a
+    /// restarted App opens the code that a running game may already hold.
     private struct Record: Codable {
         var schemaVersion = 1
         let version: String
         let item: String
+        /// Its Worker has not been seen to start.
+        let onTrial: Bool
+        /// The version to return to if it does not.
+        let previous: String?
+    }
+
+    struct Active {
+        let version: Version
+        let onTrial: Bool
+        let previous: Version?
     }
 
     private struct RecordFormat: Decodable { let schemaVersion: Int }
@@ -135,6 +149,7 @@ package struct TrainerPackStore: Sendable {
 
     /// Copy a candidate and verify the copy. The folder item is not read again.
     func prepare(_ candidate: Candidate) throws -> Version {
+        guard !hasNewerRecord(candidate.manifest.id) else { throw NewerRecord() }
         let version = Version(manifest: candidate.manifest, fingerprint: candidate.fingerprint, item: candidate.item,
                               directory: copy(candidate.manifest.id, candidate.manifest.packVersion + "-" + candidate.fingerprint))
         if (try? self.candidate(at: version.directory, item: version.item))?.isSameContent(as: candidate) == true { return version }
@@ -149,15 +164,18 @@ package struct TrainerPackStore: Sendable {
         return version
     }
 
-    /// The version that was in use last, if its copy is still intact.
-    func lastActive(id: String) -> Version? {
+    /// The version that was open last, if its copy is still intact.
+    func lastActive(id: String) -> Active? {
         guard let data = try? Data(contentsOf: record(id)),
-              let saved = try? JSONDecoder().decode(Record.self, from: data), saved.schemaVersion == 1,
-              !saved.version.isEmpty, !saved.version.hasPrefix("."), !saved.version.contains("/") else { return nil }
-        let directory = copy(id, saved.version)
-        guard let current = try? candidate(at: directory, item: saved.item), current.manifest.id == id else { return nil }
-        let version = Version(manifest: current.manifest, fingerprint: current.fingerprint, item: saved.item, directory: directory)
-        return version.name == saved.version ? version : nil
+              let saved = try? JSONDecoder().decode(Record.self, from: data), saved.schemaVersion == 1 else { return nil }
+        func intact(_ name: String) -> Version? {
+            guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/") else { return nil }
+            let directory = copy(id, name)
+            guard let current = try? candidate(at: directory, item: saved.item), current.manifest.id == id else { return nil }
+            let version = Version(manifest: current.manifest, fingerprint: current.fingerprint, item: saved.item, directory: directory)
+            return version.name == name ? version : nil
+        }
+        return intact(saved.version).map { Active(version: $0, onTrial: saved.onTrial, previous: saved.previous.flatMap(intact)) }
     }
 
     func lastActiveIDs() -> [String] {
@@ -166,9 +184,13 @@ package struct TrainerPackStore: Sendable {
         }.sorted()
     }
 
-    func recordActive(_ version: Version) throws {
+    func recordActive(_ version: Version) throws { try write(version, onTrial: false) }
+
+    func recordTrial(_ version: Version, previous: Version?) throws { try write(version, onTrial: true, previous: previous) }
+
+    private func write(_ version: Version, onTrial: Bool, previous: Version? = nil) throws {
         guard !hasNewerRecord(version.manifest.id) else { throw NewerRecord() }
-        try JSONEncoder().encode(Record(version: version.name, item: version.item))
+        try JSONEncoder().encode(Record(version: version.name, item: version.item, onTrial: onTrial, previous: previous?.name))
             .write(to: record(version.manifest.id), options: .atomic)
     }
 
@@ -178,12 +200,12 @@ package struct TrainerPackStore: Sendable {
         return format.schemaVersion > 1
     }
 
-    /// Remove Core's copies of a game, except the one that is still needed.
+    /// Remove Core's copies of a game, except the one that is still needed. A
+    /// newer App's record and every copy it may name stay in any case.
     func discardCopies(id: String, keeping kept: Version? = nil) {
+        guard !hasNewerRecord(id) else { return }
         let parent = active.appendingPathComponent(id, isDirectory: true)
         guard let kept else { try? files.removeItem(at: parent); return }
-        // A newer App's record may name any of them.
-        guard !hasNewerRecord(id) else { return }
         for name in (try? files.contentsOfDirectory(atPath: parent.path)) ?? []
         where name != kept.name && name != record(id).lastPathComponent {
             try? files.removeItem(at: parent.appendingPathComponent(name))

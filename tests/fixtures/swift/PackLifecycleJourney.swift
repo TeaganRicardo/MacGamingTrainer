@@ -9,6 +9,26 @@ private func fail(_ message: String) -> Never {
     exit(1)
 }
 
+/// Another process that takes a folder item away while Core copies it, once.
+private final class PassingChange: @unchecked Sendable {
+    private let lock = NSLock()
+    private let game: String, other: URL
+    private var done = false
+    var happened: Bool { lock.withLock { done } }
+
+    init(_ game: String, _ other: URL) { (self.game, self.other) = (game, other) }
+
+    func read(_ url: URL) throws -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !done, url.path.contains("/.active/\(game)/.staging-") else { return try Data(contentsOf: url) }
+        done = true
+        let modules = URL(fileURLWithPath: url.path.components(separatedBy: "/.active/")[0], isDirectory: true)
+        try FileManager.default.removeItem(at: modules.appendingPathComponent(game + ".mgtpack"))
+        return try Data(contentsOf: other.appendingPathComponent(url.lastPathComponent))
+    }
+}
+
 /// One Core that installs, updates and removes packs while it runs.
 @MainActor
 private final class Journey {
@@ -16,6 +36,8 @@ private final class Journey {
     nonisolated static let game = "reference_pack", other = "other_pack"
     let packs: URL
     var log: [String] = []
+    var logged: ((String) -> Void)?
+    var readManifest: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
     var localization = TrainerLocalizationStore(defaultLanguage: .en)
     var application: TrainerApplicationCoordinator!
     var library: TrainerPackLibrary!
@@ -41,7 +63,11 @@ private final class Journey {
         localization = TrainerLocalizationStore(defaultLanguage: .en)
         localization.language = .en
         application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        library = TrainerPackLibrary(application: application, trialSeconds: Self.trialSeconds) { [weak self] in self?.log.append($0) }
+        library = TrainerPackLibrary(application: application, store: TrainerPackStore(readManifest: readManifest),
+                                     trialSeconds: Self.trialSeconds) { [weak self] in
+            self?.log.append($0)
+            self?.logged?($0)
+        }
         library.start()
         // Only the selected game starts its Worker without being asked.
         if application.context(id: Self.game) != nil { application.selectedGameID = Self.game }
@@ -81,8 +107,11 @@ private final class Journey {
         application.context(id: id)?.typed(as: TrainerPackGame.self)
     }
     func value(_ control: String) -> BackendValue? { context()?.model.state?.controls[control]?.value }
+    func refused(_ reason: String, _ argument: String = "reference_pack.mgtpack") -> TrainerPackLibrary.Status {
+        .refused(TrainerTextToken(key: "host.modules.refused." + reason, arguments: [argument]))
+    }
     func notStarted(_ version: String) -> TrainerPackLibrary.Status {
-        .refused(TrainerTextToken(key: "host.modules.refused.notStarted", arguments: [version]))
+        refused("notStarted", version)
     }
 
     private func row(control id: String) -> GamePackWorkbench.Row {
@@ -106,6 +135,16 @@ private final class Journey {
         return ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasSuffix(".json") }.sorted()
     }
     var record: URL { library.store.directory.appendingPathComponent(".active/\(Self.game)/active.json") }
+    /// Whether anything can be written to the record.
+    func lockRecord(_ locked: Bool) throws {
+        try FileManager.default.setAttributes([.immutable: locked], ofItemAtPath: record.path)
+        if !locked { becomeActive() }
+    }
+    func recorded(_ version: String, onTrial: Bool = false) -> Bool {
+        let last = library.store.lastActive(id: Self.game)
+        return last?.version.manifest.packVersion == version && last?.onTrial == onTrial
+    }
+    func becomeActive() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
     var settings: URL { BackendDataLayout.directory(gameID: Self.game).appendingPathComponent("settings.json") }
     func writeSettings(_ text: String) throws {
         try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -124,6 +163,7 @@ private func edit(in window: NSWindow) {
 }
 
 /// Every reason to wait, one after another, and only for the game's own page.
+/// Everything that depends on whether the game runs is here: both halves see its process.
 @MainActor
 private func changes(_ app: Journey, game: String) throws {
     app.install("v1", "other")
@@ -199,26 +239,45 @@ private func changes(_ app: Journey, game: String) throws {
         process.terminate()
         process.waitUntilExit()
         // An unbundled game posts no exit notification; becoming active looks again.
-        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        app.becomeActive()
     }
+    guard app.context(Journey.other) === other, other.session.lifecycleID == otherLifecycle else { fail("Another game was touched") }
+    other.toolWindows.closeAll()
+
+    // Core records a version before it opens. If that fails, the recorded version
+    // stays: a game would otherwise hold code that a restarted App does not open.
+    try app.lockRecord(true)
+    app.install("resident")
+    app.wait("the version that cannot be recorded") { app.status() == app.refused("notSaved") }
+    guard app.context() === second, app.version() == "2.0.0", app.recorded("2.0.0") else { fail("An unrecorded version opened") }
     var process = try start()
     defer { process.terminate() }
-    app.install("resident")
+    guard app.restart() == "2.0.0." else { fail("Another version opened than the one the game met") }
+    app.wait("the running game after a restart") { app.status() == .updating(version: "4.0.0", hold: .gameRunning) }
+    try app.lockRecord(false)
     app.wait("the game holds the update") { app.status() == .updating(version: "4.0.0", hold: .gameRunning) }
     // Removing the pack first is no way around that.
     app.remove()
     app.wait("the held removal") { app.status() == .removing(hold: .gameRunning) && app.version() == "2.0.0" }
     app.install("resident")
     app.wait("the update after the removal") { app.status() == .updating(version: "4.0.0", hold: .gameRunning) }
-    guard app.context(Journey.other) === other, other.session.lifecycleID == otherLifecycle else { fail("Another game was touched") }
-    other.toolWindows.closeAll()
-    guard app.restart() == "2.0.0." else { fail("Another version opened while the game holds the code of 2.0.0") }
-    app.wait("the pinned version after a restart") { app.status() == .updating(version: "4.0.0", hold: .gameRunning) }
     exit(process)
+
+    // The new version starts, but Core cannot record that. A restart still opens
+    // that version, because the game may hold its code by now.
+    app.logged = { if $0.contains("to 4.0.0") { try? app.lockRecord(true) } }
     app.wait("the update after the game exits") { app.version() == "4.0.0" && app.status() == .installed && app.value("gold") != nil }
+    app.logged = nil
+    app.wait("the failed record") { app.log.contains { $0.contains("still recorded as on trial") } }
+    process = try start()
+    guard app.recorded("4.0.0", onTrial: true), app.copies.count == 2, app.restart() == "4.0.0." else {
+        fail("The record does not name the version in use")
+    }
+    app.wait("the resumed trial") { app.version() == "4.0.0" && app.status() == .installed && app.value("gold") != nil }
+    try app.lockRecord(false)
+    app.wait("the finished trial") { app.recorded("4.0.0") && app.copies.count == 1 }
 
     // A request with an unknown outcome locks the game process, and no new version lifts that.
-    process = try start()
     app.settle(0.7)
     app.toggleEnabled()
     app.wait("the connection to the game") { app.context()!.model.connected }
@@ -239,10 +298,38 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the removal") { app.application.contexts.map(\.id) == [Journey.other] }
     guard FileManager.default.fileExists(atPath: app.settings.path), app.copies.isEmpty else { fail("The removal took the wrong files") }
     app.install("v1")
-    app.wait("the reinstalled pack") { app.version() == "1.0.0" && app.status() == .installed }
+    app.wait("the reinstalled pack") { app.version() == "1.0.0" && app.status() == .installed && app.recorded("1.0.0") }
+
+    // After a restart during a trial, a version that does not start still keeps
+    // the game: Core no longer knows whether its code was loaded before.
+    app.logged = { if $0.contains("to 3.2.0") { try? app.lockRecord(true) } }
+    app.install("broken_resident")
+    app.wait("the return that cannot be recorded") { app.log.contains { $0.contains("cannot return to 1.0.0") } }
+    app.logged = nil
+    process = try start()
+    guard app.version() == "3.2.0", app.restart() == "3.2.0." else { fail("A version opened that is not in the record") }
+    app.wait("the resumed trial that fails") { app.status() == app.notStarted("3.2.0") }
+    try app.lockRecord(false)
+    app.settle()
+    guard app.version() == "3.2.0", app.recorded("3.2.0", onTrial: true) else { fail("The game's code was replaced while it runs") }
+    exit(process)
+    app.wait("the previous version") { app.version() == "1.0.0" && app.recorded("1.0.0") }
+
+    // A newer App's record and copies stay, whatever happens to the item. That App may have left its code in the game.
+    let future = Data("{\"schemaVersion\":2,\"version\":\"9.0.0-0000000000000000\"}".utf8), copies = app.copies
+    try future.write(to: app.record)
+    func untouched() throws -> Bool { try Data(contentsOf: app.record) == future && app.copies == copies }
+    app.remove()
+    app.wait("the removal beside a newer record") { app.context() == nil }
+    guard try untouched() else { fail("Removing the pack took a newer record") }
+    app.install("v2")
+    app.wait("the refused pack") { app.status("reference_pack.mgtpack") == app.refused("incompatible") }
+    _ = app.restart()
+    app.wait("the refused pack after a restart") { app.status("reference_pack.mgtpack") == app.refused("incompatible") }
+    guard try untouched(), app.context() == nil, app.status(Journey.other) != nil else { fail("A newer record was changed") }
 }
 
-/// Versions that do not start, records that cannot be written, and newer formats.
+/// Versions that do not start, and copies and records that cannot be written.
 @MainActor
 private func recovery(_ app: Journey) throws {
     let files = FileManager.default
@@ -269,26 +356,32 @@ private func recovery(_ app: Journey) throws {
     // A first version that never starts is not installed, also after a restart, and gives way to one that does.
     app.install("broken")
     app.wait("the broken first version") { app.status() == app.notStarted("3.0.0") }
-    guard app.library.store.lastActive(id: Journey.game) == nil else { fail("A version that never started was recorded") }
+    guard app.recorded("3.0.0", onTrial: true) else { fail("A version that never started was recorded as working") }
+    // An item that changes only while Core copies it is tried again once it is back.
+    let passing = PassingChange(Journey.other, app.pack("taking"))
+    app.readManifest = { try passing.read($0) }
     _ = app.restart()
     app.wait("the broken first version again") { app.status() == app.notStarted("3.0.0") }
-    guard app.library.store.lastActive(id: Journey.game) == nil else { fail("A version that never started was recorded") }
+    guard app.recorded("3.0.0", onTrial: true) else { fail("A version that never started was recorded as working") }
     app.install("v1", "other")
-    app.wait("version 1") { app.version() == "1.0.0" && app.status() == .installed && app.status(Journey.other) == .installed }
-    app.wait("the recorded version 1") { app.library.store.lastActive(id: Journey.game)?.manifest.packVersion == "1.0.0" }
+    app.wait("version 1") { app.version() == "1.0.0" && app.recorded("1.0.0") }
+    app.wait("the failed copy") { passing.happened && app.log.contains { $0.contains("other_pack.mgtpack refused") } }
+    app.settle(0.7)
+    guard app.context(Journey.other) == nil, app.row(Journey.other) == nil else { fail("A pack opened without its item") }
+    app.install("other")
+    app.wait("the restored item") { app.status(Journey.other) == .installed }
+    app.readManifest = { try Data(contentsOf: $0) }
 
-    // Until the new version is recorded, the recorded one stays.
-    try files.setAttributes([.immutable: true], ofItemAtPath: app.record.path)
+    // Until the new version can be recorded, the version in use stays.
+    let first = app.context()!
+    try app.lockRecord(true)
     app.install("v2")
-    app.wait("version 2") { app.version() == "2.0.0" && app.status() == .installed && app.log.contains { $0.contains("not recorded") } }
-    guard app.copies.count == 2 else { fail("The recorded version was removed: \(app.copies)") }
+    app.wait("the version that cannot be recorded") { app.status() == app.refused("notSaved") }
+    guard app.context() === first, app.recorded("1.0.0") else { fail("An unrecorded version opened") }
     guard app.restart() == "1.0.0." else { fail("The recorded version did not open") }
-    app.wait("version 2 again") { app.version() == "2.0.0" && app.status() == .installed }
-    try files.setAttributes([.immutable: false], ofItemAtPath: app.record.path)
-    app.application.objectWillChange.send()
-    app.wait("the recorded version 2") {
-        app.library.store.lastActive(id: Journey.game)?.manifest.packVersion == "2.0.0" && app.copies.count == 1
-    }
+    app.wait("the refused record again") { app.status() == app.refused("notSaved") }
+    try app.lockRecord(false)
+    app.wait("version 2") { app.version() == "2.0.0" && app.status() == .installed && app.recorded("2.0.0") && app.copies.count == 1 }
 
     // The previous version keeps its text prefix during a trial, and a refused return is tried again.
     let other = app.context(Journey.other)!
@@ -322,16 +415,6 @@ private func recovery(_ app: Journey) throws {
     app.wait("the rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
     guard app.restart() == "2.0.0." else { fail("A version that never started replaced the working one") }
     app.wait("the second rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
-
-    // A newer App's record is never overwritten, and its copies stay. The game still opens.
-    app.quit()
-    let future = Data("{\"schemaVersion\":2,\"version\":\"9.0.0-0000000000000000\"}".utf8), copies = app.copies
-    try future.write(to: app.record)
-    app.open()
-    app.install("v1")
-    app.wait("a version beside the newer record") { app.version() == "1.0.0" && app.status() == .installed }
-    app.settle()
-    guard try Data(contentsOf: app.record) == future, Set(app.copies).isSuperset(of: copies) else { fail("A newer record was changed") }
 }
 
 @main

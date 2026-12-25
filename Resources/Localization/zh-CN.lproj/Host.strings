@@ -11,6 +11,7 @@
 "host.modules.refused.conflict" = "此模块与另一个游戏冲突。";
 "host.modules.refused.damaged" = "{0} 不是完整的游戏模块。未作任何更改。";
 "host.modules.refused.incompatible" = "{0} 需要其他版本的本应用。未作任何更改。";
+"host.modules.refused.notSaved" = "无法复制或记录 {0}。请检查可用磁盘空间。未作任何更改。";
 "host.modules.refused.notStarted" = "版本 {0} 未能启动。";
 "host.modules.refused.otherCopy" = "正在使用此模块的另一份副本。";
 "host.modules.remove" = "移除";
