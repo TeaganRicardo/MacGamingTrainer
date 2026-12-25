@@ -265,24 +265,33 @@ private func descriptorCount() throws -> Int {
     try FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count
 }
 
-/// The wake descriptor now closes in the cancelled DispatchSource's handler.
-/// Give that asynchronous teardown a bounded chance to complete, but still
-/// require the exact original count: a leaked descriptor is a test failure.
-private func requireDescriptorCount(_ expected: Int, arch: String, line: Int = #line) throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-    let initial = try descriptorCount()
-    var actual = initial
-    while actual > expected && ContinuousClock.now < deadline {
-        usleep(1_000)
-        actual = try descriptorCount()
+/// libdispatch may create process-lifetime bookkeeping on its first read
+/// source. Establish that baseline without acquiring or hiding a mailbox lease.
+private func warmDispatchReadSource() throws {
+    var pair = [Int32](repeating: -1, count: 2)
+    try require(socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0)
+    defer { Darwin.close(pair[1]) }
+    let readFD = pair[0]
+    let ready = DispatchSemaphore(value: 0)
+    let cancelled = DispatchSemaphore(value: 0)
+    let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: DispatchQueue(label: "FixtureRead"))
+    source.setEventHandler {
+        var byte: UInt8 = 0
+        _ = recv(readFD, &byte, 1, MSG_DONTWAIT)
+        ready.signal()
     }
-    guard actual == expected else {
-        throw Failure.descriptors(line: line, expected: expected, actual: actual)
+    source.setCancelHandler {
+        Darwin.close(readFD)
+        cancelled.signal()
     }
-    if initial > expected {
-        let detail = "mailbox_fixture_descriptor_drain arch=\(arch) initial=\(initial) final=\(actual) baseline=\(expected)\n"
-        FileHandle.standardError.write(Data(detail.utf8))
+    source.resume()
+    defer {
+        source.cancel()
+        cancelled.wait()
     }
+    var byte: UInt8 = 1
+    try require(send(pair[1], &byte, 1, 0) == 1)
+    try require(ready.wait(timeout: .now() + .seconds(2)) == .success)
 }
 
 final class SelectedWorkerAdapter: WorkerAdapter {
@@ -465,6 +474,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             _ = try endpoint(pid, slice: cpu == CPU_TYPE_ARM64 ? CPU_TYPE_X86_64 : CPU_TYPE_ARM64).ping()
         }
         try expect(.wrongPeer) { _ = try endpoint(getppid()).ping() }
+        try warmDispatchReadSource()
         let baseline = try descriptorCount()
         let box = try CommandMailbox(peer)
         let other = try CommandMailbox(endpoint(params["other"] as! pid_t))
@@ -516,7 +526,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             }
             try connected.close()
         }
-        try requireDescriptorCount(baseline, arch: params["arch"] as! String)
+        let after = try descriptorCount()
+        guard after == baseline else {
+            throw Failure.descriptors(line: #line, expected: baseline, actual: after)
+        }
         data["idle_us"] = [UInt64(cpuUS)]
         return WorkerReply(data)
     }
