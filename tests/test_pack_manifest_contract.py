@@ -528,6 +528,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "duplicate section ID values": lambda plan: plan["sections"][1].update(id="values"),
                 "referencePack.missing is not in both string tables": lambda plan: row(plan).update(title="referencePack.missing"),
                 "anotherGame.title is outside the pack's own keys": lambda plan: row(plan).update(title="anotherGame.title"),
+                "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
             }
@@ -546,13 +547,27 @@ class PackManifestContractTests(unittest.TestCase):
                     self.assertNotEqual(refused.returncode, 0)
                     self.assertIn(reason, refused.stderr)
             workbench.write_text(original, encoding="utf-8")
-            table = json.loads(chinese.read_text(encoding="utf-8"))
+
+            def refuses(reason: str, declaration: Path = module / "module.json") -> None:
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", "worker/reference_pack-worker", check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(reason, refused.stderr)
+
+            strings = chinese.read_text(encoding="utf-8")
+            table = json.loads(strings)
             del table["entries"]["referencePack.gold"]
             chinese.write_text(json.dumps(table), encoding="utf-8")
-            refused = self.run_tool("emit-pack-manifest", "--manifest", module / "module.json", "--pack-dir", pack,
-                                    "--worker", "worker/reference_pack-worker", check=False)
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("referencePack.gold is not in both string tables", refused.stderr)
+            refuses("referencePack.gold is not in both string tables")
+            chinese.write_text(json.dumps({**json.loads(strings), "schemaVersion": 2}), encoding="utf-8")
+            refuses("reference_pack.zh-CN.json has an unsupported schemaVersion")
+            chinese.write_text(strings, encoding="utf-8")
+            source = Path(td) / "source"
+            shutil.copytree(module, source)
+            raw = json.loads((source / "module.json").read_text(encoding="utf-8"))
+            raw["hostCapabilities"]["quitResetSettingsPaths"] = ["reference_pack/settings.json"]
+            (source / "module.json").write_text(json.dumps(raw), encoding="utf-8")
+            refuses("quitResetSettingsPaths needs session.quit", source / "module.json")
 
     def test_host_capabilities_match_frontend_game_modules(self) -> None:
         for game_id, module_dir in MODULE_DIRS.items():

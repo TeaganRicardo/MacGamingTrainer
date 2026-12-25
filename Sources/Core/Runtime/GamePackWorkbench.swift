@@ -43,8 +43,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let connect: Action?
         public let disconnect: Action?
         public let disableAll: Action?
+        /// Sent before the App quits, so the Worker can release what must not outlive it.
+        public let quit: Action?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, disableAll }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, disableAll, quit }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -52,6 +54,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             connect = try fields.decodeStrictOptional(Action.self, forKey: .connect)
             disconnect = try fields.decodeStrictOptional(Action.self, forKey: .disconnect)
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
+            quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
         }
     }
 
@@ -225,7 +228,13 @@ private func unknown(_ what: String, in decoder: Decoder) -> DecodingError {
 
 extension GamePackWorkbench {
     private struct Version: Decodable { let workbenchVersion: Int }
-    private struct StringTable: Decodable { let entries: [String: String] }
+    private struct StringTable: Decodable {
+        let schemaVersion: Int?
+        let entries: [String: String]
+    }
+
+    /// The only Host texts a pack may name. Every other Host key stays free to change.
+    public static let hostTexts: Set<String> = ["host.section.values", "host.section.common", "host.section.management"]
 
     /// Read the declaration of a pack whose files already match its manifest.
     static func load(for manifest: GamePackManifest, resource: (String) throws -> Data) throws -> GamePackWorkbench? {
@@ -236,13 +245,21 @@ extension GamePackWorkbench {
             guard manifest.resources.contains(table) else {
                 throw GamePackValidationError.invalidField("A declared workbench needs the string table \(table).")
             }
-            let keys: Dictionary<String, String>.Keys
-            do { keys = try JSONDecoder().decode(StringTable.self, from: resource(table)).entries.keys }
+            let strings: StringTable
+            do { strings = try JSONDecoder().decode(StringTable.self, from: resource(table)) }
             catch { throw GamePackValidationError.invalidField("Pack string table \(table) is unreadable: \(error)") }
-            texts = texts.map { $0.intersection(keys) } ?? Set(keys)
+            guard strings.schemaVersion ?? 1 == 1 else {
+                throw GamePackValidationError.invalidField("Pack string table \(table) has an unsupported schemaVersion.")
+            }
+            texts = texts.map { $0.intersection(strings.entries.keys) } ?? Set(strings.entries.keys)
         }
-        return try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
-                             prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
+        let workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
+                                      prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
+        // The Host starts a Worker on quit for these paths, and only `quit` tells it why.
+        guard manifest.capabilities.quitResetSettingsPaths.isEmpty || workbench.session.quit != nil else {
+            throw GamePackValidationError.invalidField("Pack workbench: quitResetSettingsPaths needs session.quit.")
+        }
+        return workbench
     }
 
     static func validated(_ data: Data, commands: Set<String>, prefix: String, texts: Set<String>) throws -> GamePackWorkbench {
@@ -266,7 +283,8 @@ extension GamePackWorkbench {
             if !valid { throw GamePackValidationError.invalidField("Pack workbench: " + message()) }
         }
         func text(_ key: String?) throws {
-            guard let key, !key.hasPrefix("host.") else { return }
+            guard let key, !Self.hostTexts.contains(key) else { return }
+            try require(!key.hasPrefix("host."), "\(key) is not a Host text that packs may use.")
             try require(key.hasPrefix(prefix), "\(key) is outside the pack's own keys.")
             try require(texts.contains(key), "\(key) is not in both string tables.")
         }
@@ -282,7 +300,8 @@ extension GamePackWorkbench {
             }
         }
         for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
-                              ("disconnect", session.disconnect), ("disableAll", session.disableAll)] {
+                              ("disconnect", session.disconnect), ("disableAll", session.disableAll),
+                              ("quit", session.quit)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")

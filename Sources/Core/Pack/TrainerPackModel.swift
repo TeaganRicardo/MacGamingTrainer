@@ -14,6 +14,7 @@ final class TrainerPackModel: TrainerHostModel {
     @ObservationIgnored private var statusObserver: UUID?
     /// The Host announces only the first Worker. A replacement has to be asked too.
     @ObservationIgnored private var hadWorker = false
+    @ObservationIgnored private var askedAfterStaleReply = false
     private var status: TrainerBackendStatus
 
     /// Nil until the Worker reports, and again once a report no longer applies.
@@ -99,16 +100,32 @@ final class TrainerPackModel: TrainerHostModel {
     func applyBackendPayload(_ payload: [String: Any]) {
         guard let report = payload[WorkbenchState.payloadKey] else { return }
         do {
-            let data = try JSONSerialization.data(withJSONObject: report)
+            // Without fragments, a report that is not an object raises past `catch`.
+            let data = try JSONSerialization.data(withJSONObject: report, options: [.fragmentsAllowed])
             let next = try JSONDecoder().decode(WorkbenchState.self, from: data)
             if next.connected != connected { generation &+= 1 }
             if state != next { state = next }
             unreadableState = false
+            askedAfterStaleReply = false
         } catch {
             retire()
             unreadableState = true
             services.logSink.append("Unreadable workbench state: \(error)")
         }
+    }
+
+    /// A reply about an earlier process is not shown, but its command may have
+    /// changed a setting. Ask once: a second stale answer means that the Host and
+    /// the Worker see different processes, and asking again would never end.
+    func applyStaleBackendPayload(_ payload: [String: Any]) {
+        guard payload[WorkbenchState.payloadKey] != nil, !askedAfterStaleReply else { return }
+        askedAfterStaleReply = true
+        refreshFromHost()
+    }
+
+    func prepareForTermination(completion: @escaping () -> Void) {
+        guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
+        send(quit, operation: "host.disableAll", announceSuccess: false) { _ in completion() }
     }
 
     // MARK: Controls
@@ -135,6 +152,8 @@ final class TrainerPackModel: TrainerHostModel {
         return TrainerFeaturePresentation(
             acknowledged: chosen ?? false,
             pending: pendingToggles[row.id],
+            // Without a reading the switch is dimmed, not shown as off.
+            supported: chosen != nil,
             connected: connected,
             observedActive: control?.active == true,
             canActivate: connected,

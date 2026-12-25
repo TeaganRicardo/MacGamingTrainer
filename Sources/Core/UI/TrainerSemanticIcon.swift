@@ -1,5 +1,6 @@
 /// Portable identities only. Game catalogs, navigation and settings share these
 /// values without importing SwiftUI or depending on a system symbol version.
+/// Game packs name these cases: renaming or removing one breaks released packs.
 package enum TrainerSemanticIcon: String, CaseIterable, Hashable, Sendable {
     case heart, enemyHeart, cappedHeart, shield, medicalShield, leafShield, inwardShield, armor
     case bolt, burst, enemyBurst, sharpStar, hit, sector, waves, dash, slashes, trails, comet

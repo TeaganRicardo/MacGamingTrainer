@@ -104,6 +104,19 @@ struct DeclaredPackJourney {
             fail("Search and its control disagree: \(results)")
         }
 
+        // A report Core cannot read is an issue of this game, never a crash or an old value.
+        for unreadable: Any in [NSNull(), "text", 7, [1], ["connected": "yes"]] {
+            model.applyBackendPayload(["workbench": unreadable])
+            guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"],
+                  !model.togglePresentation(model.workbench.toggles[0]).supported else {
+                fail("An unreadable report was accepted: \(unreadable)")
+            }
+        }
+        // A reply about an earlier process is not shown, and is asked for again only once.
+        model.applyStaleBackendPayload(["workbench": NSNull()])
+        guard model.state == nil else { fail("A stale report was shown") }
+        wait("the repeated report") { shows(gold: "9999", gifts: "1") && model.hostCurrentIssues.isEmpty }
+
         // Another language needs no new report.
         localization.language = .zhCN
         wait("the Chinese page") { text("示例开关") }
