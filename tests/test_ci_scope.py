@@ -9,19 +9,9 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from oracles.ci_scope import (
-    artifact_plan as prior_artifact_plan, ci_plan as prior_ci_plan,
-    documentation_only as prior_documentation_only, proposed_tests,
-)
 from ci_cache_fixture import check_test_cache
 from ci_runner_fixture import check_required_gates, check_runners
-from module_inventory import ModuleInventoryError
-from oracles.test_platform import (
-    estimated_seconds, native_numeric_coverage, platform_for_test, select_tests, shard, tracked_tests,
-)
 
 REPO = Path(__file__).resolve().parents[1]
 ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
@@ -32,74 +22,69 @@ subprocess.run([
     "-o", ROUTER,
 ], check=True, timeout=90)
 
-# Synthetic repositories below retain deliberately historical Python AST
-# declarations. Supply those fixture weights without changing their inputs;
-# the production launcher is also compared to the old planner at the end.
-LEGACY_WEIGHTS = Path(ROUTER_SCRATCH.name) / "legacy-weights.sh"
-LEGACY_WEIGHTS.write_text(
-    "PYTHONPATH=" + repr(os.pathsep.join((str(REPO / "Tools"), str(REPO / "tests")))) + " python3 - \"$@\" <<'PY'\n"
-    "from pathlib import Path\n"
-    "import json, sys\n"
-    "from oracles.test_platform import estimated_seconds, select_tests\n"
-    "weights = {}\n"
-    "for scope in sys.argv[2:]:\n"
-    "    if tests := select_tests('macos', Path.cwd(), scope=scope):\n"
-    "        weights[scope] = estimated_seconds(tests)\n"
-    "print(json.dumps(weights))\n"
-    "PY\n",
-)
+# Stands in for `Tools/test_platform.sh --macos-weights SCOPE...`: five seconds for each
+# tracked Mac test, so a scope without one gets no lane.
+WEIGHTS = Path(ROUTER_SCRATCH.name) / "weights.sh"
+WEIGHTS.write_text(r"""
+shift
+for scope; do
+  tests="Modules/$scope/tests"
+  if [ "$scope" = core ]; then tests=tests; fi
+  count=$(git grep -lE '^(# mgt-test: |MGT_PLATFORM = ")(macos|both)' -- ":(glob)$tests/test_*.py" | wc -l)
+  if [ "$count" -gt 0 ]; then rows+="${rows:+,}\"$scope\":$((count * 5))"; fi
+done
+echo "{$rows}"
+""")
+
+MAC = "# mgt-test: macos\n"
+ALL = "core alpha beta"
+TESTS_ONLY = "only tests or non-build documentation changed"
+FULL_RUN = "full run; full run"
 
 
-def ci_plan(base: str, root: Path, *, macos: bool = False) -> dict:
-    expected = prior_ci_plan(base, root, macos=macos)
-    result = subprocess.run(
-        [ROUTER, "--base", base, "--macos-plan" if macos else "--plan", root, LEGACY_WEIGHTS],
-        capture_output=True, text=True, check=True, timeout=25,
+def route(root: Path, base: str, mode: str, *, full: bool = False, event: str = "push",
+          discovery: Path = WEIGHTS) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [ROUTER, "--base", base, mode, root, discovery], capture_output=True, text=True, timeout=25,
+        env={**os.environ, "MGT_CI_FULL": str(int(full)), "GITHUB_EVENT_NAME": event},
     )
-    actual = json.loads(result.stdout)
-    # Swift and Python wrap OS/Git exceptions differently; all routing fields
-    # and reasons for successfully classified inputs must agree.
-    if "could not be determined" in expected["reason"]:
-        assert "could not be determined" in actual["reason"], (base, expected, actual)
-        actual["reason"] = expected["reason"]
-    assert actual == expected, (base, expected, actual)
-    return actual
-
-def artifact_plan(base: str, root: Path) -> dict:
-    expected = prior_artifact_plan(base, root)
-    actual = json.loads(subprocess.check_output(
-        [ROUTER, "--base", base, "--artifacts", root, LEGACY_WEIGHTS], text=True,
-    ))
-    if "could not be determined" in expected["reason"]:
-        assert "could not be determined" in actual["reason"], (expected, actual)
-        actual["reason"] = expected["reason"]
-    assert actual == expected, (base, expected, actual)
-    return actual
 
 
-def documentation_only(base: str, root: Path) -> bool:
-    status = subprocess.run(
-        [ROUTER, "--base", base, "--documentation-only", root, LEGACY_WEIGHTS],
-        check=False, capture_output=True,
-    ).returncode
+def planned(root: Path, base: str, mode: str, **options) -> dict:
+    result = route(root, base, mode, **options)
+    assert result.returncode == 0, result
+    return json.loads(result.stdout)
+
+
+def check_plan(root: Path, base: str, scopes: str, lanes: str, apps: str, reason: str, *, mode: str, **options) -> None:
+    """Compare every field of a plan.
+
+    `lanes` lists the Mac lanes by name and `apps` the diagnostic Apps, after
+    "app" when the unified App is built. A reason ending in "..." is a prefix,
+    for text that quotes an operating system or Git error.
+    """
+    plan = planned(root, base, mode, **options)
+    unified, *diagnostics = apps.split() if apps.startswith("app") else ["", *apps.split()]
+    expected = {
+        "run": bool(scopes), "scopes": scopes.split(), "app": bool(unified), "diagnostics": diagnostics,
+        "macos_jobs": [{"name": lane, "scopes": lane.split("+")} for lane in lanes.split()],
+    }
+    actual = plan.pop("reason")
+    assert plan == expected, (base, expected, plan, actual)
+    if reason.endswith("..."):
+        assert actual.startswith(reason[:-3]), (base, reason, actual)
+    else:
+        assert actual == reason, (base, reason, actual)
+
+
+def documentation_only(root: Path, base: str) -> bool:
+    status = route(root, base, "--documentation-only").returncode
     assert status in (0, 1)
-    actual = status == 0
-    assert actual == prior_documentation_only(base, root), base
-    return actual
+    return status == 0
 
 
-ALPHA = "Modules/alpha/tests/test_alpha.py"
-BETA = "Modules/beta/tests/test_beta.py"
-SHARED = "tests/test_shared.py"
-# A folder without a module manifest is not a module, so its tests are shared.
-UNKNOWN = "Modules/future_game/tests/test_unknown.py"
-ALPHA_ONLY = [ALPHA]
-BETA_ONLY = [BETA]
-CORE_ONLY = [SHARED]
-FULL = [ALPHA, BETA, SHARED, UNKNOWN]
-
-
-def check_scenarios(root: Path) -> None:
+def fixture_repository(root: Path):
+    """Return git, write and commit for a new repository."""
     def git(*args: str) -> str:
         return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
 
@@ -113,15 +98,38 @@ def check_scenarios(root: Path) -> None:
         git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
         return git("rev-parse", "HEAD")
 
-    def builds(base: str) -> tuple[bool, list[str]]:
-        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-            plan = artifact_plan(base, root)
-        return plan["app"], plan["diagnostics"]
-
-    NO_BUILD = (False, [])
-    FULL_BUILD = (True, ["alpha", "beta"])
-
     git("init", "-q")
+    return git, write, commit
+
+
+ALPHA = "Modules/alpha/tests/test_alpha.py"
+BETA = "Modules/beta/tests/test_beta.py"
+SHARED = "tests/test_shared.py"
+# A folder without a module manifest is not a module, so its tests are shared.
+UNKNOWN = "Modules/future_game/tests/test_unknown.py"
+FULL = [ALPHA, BETA, SHARED, UNKNOWN]
+
+
+def check_scenarios(root: Path) -> None:
+    git, write, commit = fixture_repository(root)
+
+    def expect(base: str, scopes: str, lanes: str, apps: str, reason: str, *, full: bool = False) -> None:
+        """Check the Linux plan, and that the two narrower questions get the same answer."""
+        check_plan(root, base, scopes, lanes, apps, reason, mode="--plan", full=full)
+        artifacts = planned(root, base, "--artifacts", full=full)
+        assert artifacts["app"] is apps.startswith("app"), (base, artifacts)
+        assert artifacts["diagnostics"] == apps.removeprefix("app").split(), (base, artifacts)
+        if not reason.endswith("..."):
+            assert artifacts["reason"] == (reason.split("; ")[-1] if scopes else TESTS_ONLY), (base, artifacts)
+        if not full:
+            assert documentation_only(root, base) is (not scopes), base
+
+    EVERY_APP = "app alpha beta"
+    ALPHA_TESTS = f"isolated scopes (alpha); {TESTS_ONLY}"
+    BETA_TESTS = f"isolated scopes (beta); {TESTS_ONLY}"
+    CORE_TESTS = f"isolated scopes (core); {TESTS_ONLY}"
+    ALPHA_BUILD = "isolated scopes (alpha); build inputs only in alpha"
+
     write(
         "Modules/alpha/module.json",
         json.dumps(
@@ -150,133 +158,95 @@ def check_scenarios(root: Path) -> None:
     # A change inside one module runs ONLY that module's tests and diagnostic build (no Core/sibling tests, no unified App).
     write("Modules/alpha/backend/code.py", "value = 2\n")
     alpha_change = commit()
-    assert proposed_tests(base, FULL, root)[0] == ALPHA_ONLY
-    assert builds(base) == (False, ["alpha"])
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        plan = ci_plan(base, root)
-        assert plan == {
-            "run": True,
-            "scopes": ["alpha"],
-            "macos_jobs": [],
-            "app": False,
-            "diagnostics": ["alpha"],
-            "reason": plan["reason"],
-        }
-    assert builds(alpha_change) == FULL_BUILD, "an empty diff builds every product module"
-    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-        full_plan = ci_plan(base, root)
-        assert full_plan["scopes"] == ["core", "alpha", "beta"]
-        assert artifact_plan(base, root)["diagnostics"] == ["alpha", "beta"]
-        assert artifact_plan(base, root)["app"] is True
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert ci_plan(base, root)["scopes"] == ["alpha"]
+    expect(base, "alpha", "", "alpha", ALPHA_BUILD)
+    expect(base, ALL, "", EVERY_APP, FULL_RUN, full=True)
+    # An empty diff runs every scope and builds every product module.
+    expect(alpha_change, ALL, "", EVERY_APP, "full suite for an empty diff; mixed modules or an empty diff")
 
-    write(BETA, 'MGT_PLATFORM = "macos"\n')
+    write(BETA, MAC)
     beta_test_change = commit()
-    assert proposed_tests(alpha_change, FULL, root)[0] == BETA_ONLY
-    assert builds(alpha_change) == NO_BUILD, "a module test change builds no App"
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        beta_plan = ci_plan(alpha_change, root)
-        assert beta_plan["scopes"] == ["beta"]
-        assert beta_plan["macos_jobs"] == [{"name": "beta", "scopes": ["beta"], "shard": "1/1"}]
-        assert beta_plan["app"] is False and beta_plan["diagnostics"] == []
+    # A module test change builds no App.
+    expect(alpha_change, "beta", "beta", "", BETA_TESTS)
 
     # Direct Core test changes run ONLY core scope and build no App.
     write(SHARED, "assert True\n")
     core_test_change = commit()
-    assert proposed_tests(beta_test_change, FULL, root)[0] == CORE_ONLY
-    assert builds(beta_test_change) == NO_BUILD
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        core_plan = ci_plan(beta_test_change, root)
-        assert core_plan["scopes"] == ["core"]
-        assert core_plan["macos_jobs"] == []
+    expect(beta_test_change, "core", "", "", CORE_TESTS)
 
     # A shared helper that no test names runs only Core (see check_shared_inputs).
     write("tests/fixtures/shared.py", "value = 2\n")
     shared_change = commit()
-    assert proposed_tests(core_test_change, FULL, root)[0] == CORE_ONLY
-    assert builds(core_test_change) == NO_BUILD, "a shared test helper builds no App"
+    expect(core_test_change, "core", "", "", CORE_TESTS)
 
     # Mixed module build inputs run both module scopes (no core) and full App build.
     write("Modules/alpha/backend/code.py", "value = 3\n")
     write("Modules/beta/backend/code.py", "value = 3\n")
     mixed_change = commit()
-    assert proposed_tests(shared_change, FULL, root)[0] == [ALPHA, BETA]
-    assert builds(shared_change) == FULL_BUILD
+    expect(shared_change, "alpha beta", "beta", EVERY_APP,
+           "isolated scopes (alpha, beta); mixed modules or an empty diff")
 
     write(UNKNOWN, "assert True\n")
     unknown_change = commit()
-    assert proposed_tests(mixed_change, FULL, root)[0] == FULL
-    assert builds(mixed_change) == FULL_BUILD, "a folder without a manifest is an uncertain build input"
+    # A folder without a manifest is an uncertain build input.
+    expect(mixed_change, ALL, "beta", EVERY_APP,
+           f"full suite for shared or unknown ownership in {UNKNOWN}; shared or unknown ownership in {UNKNOWN}")
 
     # Swift worker sources follow the same ownership as Python backend sources.
     write("Modules/alpha/worker/Adapter.swift", "struct Adapter {}\n")
     worker_change = commit()
-    assert proposed_tests(unknown_change, FULL, root)[0] == ALPHA_ONLY
+    expect(unknown_change, "alpha", "", "alpha", ALPHA_BUILD)
     write("Sources/Backend/WorkerRouter.swift", "struct WorkerRouter {}\n")
     previous = commit()
-    assert proposed_tests(worker_change, FULL, root)[0] == FULL
+    shared_source = "shared or unknown ownership in Sources/Backend/WorkerRouter.swift"
+    expect(worker_change, ALL, "beta", EVERY_APP, f"full suite for {shared_source}; {shared_source}")
 
     # Each kind of module-owned test resource stays isolated to that single module.
-    for owner, expected in (("alpha", ALPHA_ONLY), ("beta", BETA_ONLY)):
+    for owner, lanes, reason in (("alpha", "", ALPHA_TESTS), ("beta", "beta", BETA_TESTS)):
         for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py", "swiftpm-test-contracts.json"):
             write(f"Modules/{owner}/tests/{resource}", "{}\n")
             current = commit()
-            assert set(tracked_tests(root)) == set(FULL)
-            with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-                assert proposed_tests(previous, FULL, root)[0] == expected, (owner, resource)
-                if resource == "swiftpm-test-contracts.json":
-                    route = ci_plan(previous, root)
-                    assert route["scopes"] == [owner] and not route["app"] and not route["diagnostics"]
-            assert builds(previous) == NO_BUILD, (owner, resource)
-            with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-                assert ci_plan(previous, root)["scopes"] == ["core", "alpha", "beta"]
-                assert artifact_plan(previous, root)["diagnostics"] == ["alpha", "beta"]
+            expect(previous, owner, lanes, "", reason)
+            expect(previous, ALL, "beta", EVERY_APP, FULL_RUN, full=True)
             previous = current
 
     # Test change in alpha + build input in beta run [alpha, beta] tests (no core) and build only beta's diagnostic App.
     write("Modules/alpha/tests/sample_helper.py", "changed = True\n")
     write("Modules/beta/backend/code.py", "value = 4\n")
     split_change = commit()
-    assert proposed_tests(previous, FULL, root)[0] == [ALPHA, BETA]
-    assert builds(previous) == (False, ["beta"])
+    expect(previous, "alpha beta", "beta", "beta", "isolated scopes (alpha, beta); build inputs only in beta")
 
     # Shared build inputs and documentation mixed with tests keep their own meaning.
-    write("Sources/Core/Shared.swift", "// shared\n")
+    write("Sources/Core/Shared.swift", "struct Core {}\n")
     write("Modules/alpha/tests/sample_helper.py", "changed = 2\n")
     shared_input = commit()
-    assert builds(split_change) == FULL_BUILD
+    shared_source = "shared or unknown ownership in Sources/Core/Shared.swift"
+    expect(split_change, ALL, "beta", EVERY_APP, f"full suite for {shared_source}; {shared_source}")
     write("docs/development/guide.md", "Documentation")
     write("tests/fixtures/shared.py", "value = 3\n")
     previous = commit()
-    assert builds(shared_input) == NO_BUILD, "documentation and tests build no App"
+    expect(shared_input, "core", "", "", CORE_TESTS)
 
     # Deleting or renaming inside one module stays scoped to it.
     (root / "Modules/alpha/backend/code.py").unlink()
     module_deletion = commit()
-    assert proposed_tests(previous, FULL, root)[0] == ALPHA_ONLY
-    assert builds(previous) == (False, ["alpha"])
+    expect(previous, "alpha", "", "alpha", ALPHA_BUILD)
 
     renamed = "Modules/alpha/tests/test_alpha_renamed.py"
     (root / ALPHA).rename(root / renamed)
     alpha_rename = commit()
-    renamed_full = [renamed, BETA, SHARED, UNKNOWN]
-    assert proposed_tests(module_deletion, renamed_full, root)[0] == [renamed]
+    expect(module_deletion, "alpha", "", "", ALPHA_TESTS)
 
-    # Moving a test between a module and tests/ touches a shared helper path (dir rename) -> alpha + core via move?
-    # Note: moving Modules/alpha/tests/... -> tests/test_alpha_moved.py has one path in alpha and one direct Core test!
+    # Moving a test from a module to tests/ touches both its old and its new scope.
     (root / renamed).rename(root / "tests/test_alpha_moved.py")
     commit()
-    moved_full = ["tests/test_alpha_moved.py", BETA, SHARED, UNKNOWN]
-    assert proposed_tests(alpha_rename, moved_full, root)[0] == ["tests/test_alpha_moved.py", SHARED]
-    assert builds(alpha_rename) == NO_BUILD
+    expect(alpha_rename, "core alpha", "", "", f"isolated scopes (core, alpha); {TESTS_ONLY}")
 
     # Moving code into a module's tests changes only that module's diagnostic App input.
     write("Modules/beta/backend/fixture_data.py", "value = 1\n")
     before_move = commit()
     (root / "Modules/beta/backend/fixture_data.py").rename(root / "Modules/beta/tests/fixture_data.py")
     commit()
-    assert builds(before_move) == (False, ["beta"])
+    expect(before_move, "beta", "beta", "beta", "isolated scopes (beta); build inputs only in beta")
 
     # Known non-build docs and non-packaged evidence markdown skip CI; packaged evidence markdown and backend docs do not.
     before_docs = git("rev-parse", "HEAD")
@@ -284,37 +254,32 @@ def check_scenarios(root: Path) -> None:
     write("docs/development/guide.md", "Documentation")
     write("Modules/alpha/evidence/notes.md", "Research notes")
     docs = commit()
-    assert documentation_only(before_docs, root)
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        assert ci_plan(before_docs, root)["run"] is False
-    assert not documentation_only(docs, root)
+    expect(before_docs, "", "", "", "documentation-only change")
+    assert not documentation_only(root, docs), "an empty diff is not a documentation change"
     write("Modules/alpha/evidence/build1/packaged.md", "Packaged resource doc")
     packaged_evidence = commit()
-    assert not documentation_only(docs, root)
+    expect(docs, "alpha", "", "alpha", ALPHA_BUILD)
     write("Modules/alpha/backend/NOTICE.md", "Packaged license")
     packaged_doc = commit()
-    assert not documentation_only(packaged_evidence, root)
+    expect(packaged_evidence, "alpha", "", "alpha", ALPHA_BUILD)
     (root / "Modules/alpha/backend/NOTICE.md").rename(root / "docs/development/notice.md")
     commit()
-    assert not documentation_only(packaged_doc, root)
-    assert not documentation_only("missing-base", root)
+    expect(packaged_doc, "alpha", "", "alpha", ALPHA_BUILD)
+    # A base that cannot be read never narrows the run.
+    expect("missing-base", ALL, "beta", EVERY_APP, "full suite because scope could not be determined (...")
 
     # An explicitly packaged file remains a build input under the module's tests directory.
     before_packaged_fixture = git("rev-parse", "HEAD")
     write(packaged_fixture, '{"version": 2}\n')
     edited_packaged_fixture = commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        fixture_plan = ci_plan(before_packaged_fixture, root)
-    assert fixture_plan["run"] and fixture_plan["scopes"] == ["alpha"]
-    assert (fixture_plan["app"], fixture_plan["diagnostics"]) == (False, ["alpha"])
+    expect(before_packaged_fixture, "alpha", "", "alpha", ALPHA_BUILD)
 
     (root / packaged_fixture).unlink()
     commit()
-    assert builds(edited_packaged_fixture) == (False, ["alpha"])
+    expect(edited_packaged_fixture, "alpha", "", "alpha", ALPHA_BUILD)
 
     # Deleting a packager-normalized resource (`./evidence/...`) or leaving an unresolvable
     # `appResources` declaration must not be classified as documentation-only.
-    before_dot_resource = git("rev-parse", "HEAD")
     write(
         "Modules/alpha/module.json",
         json.dumps(
@@ -332,13 +297,8 @@ def check_scenarios(root: Path) -> None:
     added_dot_resource = commit()
     (root / "Modules/alpha/evidence/packaged_dot.md").unlink()
     commit()
-    assert not documentation_only(added_dot_resource, root)
-    assert builds(added_dot_resource) == (False, ["alpha"])
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        dot_plan = ci_plan(added_dot_resource, root)
-        assert dot_plan["run"] is True and dot_plan["scopes"] == ["alpha"]
+    expect(added_dot_resource, "alpha", "", "alpha", ALPHA_BUILD)
 
-    before_bad_manifest = git("rev-parse", "HEAD")
     write(
         "Modules/beta/module.json",
         json.dumps({"id": "beta", "appResources": [{"source": "@supportedBuild/bad.md", "destination": "bad.md"}]}),
@@ -346,7 +306,7 @@ def check_scenarios(root: Path) -> None:
     bad_manifest = commit()
     write("Modules/beta/evidence/notes.md", "Unrelated note")
     commit()
-    assert not documentation_only(bad_manifest, root)
+    expect(bad_manifest, "beta", "beta", "beta", "isolated scopes (beta); build inputs only in beta")
 
     # Editing or deleting the resolved target of an in-module symlinked packaged resource
     # (`evidence/packaged-notes.md -> save_editor.md`) must stay a module build input.
@@ -369,19 +329,11 @@ def check_scenarios(root: Path) -> None:
     added_symlink = commit()
     write("Modules/alpha/evidence/save_editor.md", "Save editor notes v2\n")
     commit()
-    assert not documentation_only(added_symlink, root)
-    assert builds(added_symlink) == (False, ["alpha"])
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        symlink_edit_plan = ci_plan(added_symlink, root)
-        assert symlink_edit_plan["run"] is True and symlink_edit_plan["scopes"] == ["alpha"]
+    expect(added_symlink, "alpha", "", "alpha", ALPHA_BUILD)
     before_delete_target = git("rev-parse", "HEAD")
     (root / "Modules/alpha/evidence/save_editor.md").unlink()
     commit()
-    assert not documentation_only(before_delete_target, root)
-    assert builds(before_delete_target) == (False, ["alpha"])
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        symlink_delete_plan = ci_plan(before_delete_target, root)
-        assert symlink_delete_plan["run"] is True and symlink_delete_plan["scopes"] == ["alpha"]
+    expect(before_delete_target, "alpha", "", "alpha", ALPHA_BUILD)
 
     # Changing an intermediate link changes the packaged resource without editing its endpoints.
     write("Modules/alpha/evidence/save_editor.md", "Save editor notes\n")
@@ -394,12 +346,8 @@ def check_scenarios(root: Path) -> None:
     intermediate.unlink()
     intermediate.symlink_to("alternate.md")
     commit()
-
-    assert not documentation_only(before_retarget, root)
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        retarget_plan = ci_plan(before_retarget, root)
-    assert retarget_plan["run"] and retarget_plan["scopes"] == ["core", "alpha", "beta"]
-    assert (retarget_plan["app"], retarget_plan["diagnostics"]) == FULL_BUILD
+    expect(before_retarget, ALL, "beta", EVERY_APP, "full suite because scope could not be determined "
+           "(symbolic link changed at Modules/alpha/evidence/active-notes.md); build inputs could not be determined (...")
 
     symlink_path.unlink()
     intermediate.unlink()
@@ -417,98 +365,84 @@ def check_scenarios(root: Path) -> None:
         ),
     )
     write("Modules/alpha/evidence/build1/packaged.md", "Initial packaged resource\n")
-    before_docs = commit()
-    assert before_dot_resource != before_bad_manifest and before_docs
 
     # Lane grouping packs light multi-scope runs onto 1 runner and heavy runs across at most 2.
-    write("tests/test_core_mac.py", 'MGT_PLATFORM = "macos"\n')
-    write("Modules/alpha/tests/test_alpha_mac.py", 'MGT_PLATFORM = "macos"\n')
-    write("Modules/beta/tests/test_beta_mac.py", 'MGT_PLATFORM = "macos"\n')
+    write("tests/test_core_mac.py", MAC)
+    write("Modules/alpha/tests/test_alpha_mac.py", MAC)
+    write("Modules/beta/tests/test_beta_mac.py", MAC)
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-        light_plan = ci_plan("HEAD", root, macos=True)
-        assert light_plan["macos_jobs"] == [
-            {"name": "core+alpha+beta", "scopes": ["core", "alpha", "beta"], "shard": "1/1"}
-        ]
-        weights = {
-            "tests/test_core_mac.py": 200,
-            "Modules/alpha/tests/test_alpha_mac.py": 500,
-            "Modules/beta/tests/test_beta_mac.py": 400,
-        }
-        with patch("oracles.ci_scope.test_platform.estimated_seconds", side_effect=lambda tests: weights[tests[-1]]):
-            balanced_plan = prior_ci_plan("HEAD", root, macos=True)
-            assert balanced_plan["macos_jobs"] == [
-                {"name": "core+beta", "scopes": ["core", "beta"], "shard": "1/1"},
-                {"name": "alpha", "scopes": ["alpha"], "shard": "1/1"},
-            ]
+
+    def expect_mac(base: str, scopes: str, lanes: str, apps: str, reason: str, **options) -> None:
+        check_plan(root, base, scopes, lanes, apps, reason, mode="--macos-plan", **options)
+
+    ONE_LANE = "core+alpha+beta"
+    expect_mac("HEAD", ALL, ONE_LANE, EVERY_APP, FULL_RUN, full=True)
+    injected = Path(ROUTER_SCRATCH.name) / "injected-weights.sh"
+    for weights, lanes in (
+        ({"core": 200, "alpha": 500, "beta": 400}, "core+beta alpha"),
+        ({"core": 100, "alpha": 300, "beta": 200}, ONE_LANE),
+        ({"core": 101, "alpha": 300, "beta": 200}, "core+beta alpha"),
+        ({"core": 301, "alpha": 301, "beta": 301}, "core+alpha beta"),
+        ({"alpha": 700}, "alpha"),
+        ({}, ""),
+    ):
+        injected.write_text(f"echo '{json.dumps(weights)}'\n")
+        expect_mac("HEAD", ALL, lanes, EVERY_APP, FULL_RUN, full=True, discovery=injected)
 
     # Pure Linux CI/docs changes never book a Mac, but mixed changes still cover their owner.
     prior = git("rev-parse", "HEAD")
-    write(".github/workflows/linux-contracts.yml", "name: Linux\n")
+    linux_workflow = ".github/workflows/linux-contracts.yml"
+    write(linux_workflow, "name: Linux\n")
     write("Tools/run_linux_checks.sh", "true\n")
+    write("Tools/python_static_checks.py", "pass\n")
+    write("Tools/python_static_requirements.txt", "ruff\n")
     write("docs/illustrations/guide.svg", "<svg/>\n")
     linux_change = commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "pull_request"}):
-        assert not ci_plan(prior, root, macos=True)["run"]
-        assert ci_plan(prior, root)["run"], "Linux must still select its checks"
-        write("Modules/alpha/backend/code.py", "value = 3\n")
-        commit()
-        scoped = ci_plan(prior, root, macos=True)
-        assert scoped["scopes"] == ["alpha"] and scoped["diagnostics"] == ["alpha"] and not scoped["app"]
-        write(".github/workflows/build2-macos.yml", "name: Build 2 macOS\n")
-        commit()
-        unified = ci_plan(linux_change, root, macos=True)
-        assert unified["app"] and unified["diagnostics"] == [] and unified["scopes"] == ["core", "alpha", "beta"]
-        prior_wrapper = git("rev-parse", "HEAD")
-        write("build.sh", "echo package\n")
-        commit()
-        wrapper = ci_plan(prior_wrapper, root, macos=True)
-        assert wrapper["app"] and wrapper["diagnostics"] == ["alpha", "beta"]
-        assert wrapper["scopes"] == ["core", "alpha", "beta"]
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "push"}):
-        assert ci_plan(linux_change, root, macos=True)["diagnostics"] == ["alpha", "beta"]
+    expect_mac(prior, "", "", "", "no macOS inputs", event="pull_request")
+    # Linux must still select its checks.
+    expect(prior, ALL, ONE_LANE, EVERY_APP, f"full suite for shared or unknown ownership in {linux_workflow}; "
+           f"shared or unknown ownership in {linux_workflow}")
+    write("Modules/alpha/backend/code.py", "value = 3\n")
+    commit()
+    expect_mac(prior, "alpha", "alpha", "alpha", ALPHA_BUILD, event="pull_request")
+    mac_workflow = "shared or unknown ownership in .github/workflows/build2-macos.yml"
+    write(".github/workflows/build2-macos.yml", "name: Build 2 macOS\n")
+    commit()
+    expect_mac(linux_change, ALL, ONE_LANE, "app", f"full suite for {mac_workflow}; {mac_workflow}", event="pull_request")
+    prior_wrapper = git("rev-parse", "HEAD")
+    write("build.sh", "echo package\n")
+    commit()
+    wrapper = "shared or unknown ownership in build.sh"
+    expect_mac(prior_wrapper, ALL, ONE_LANE, EVERY_APP, f"full suite for {wrapper}; {wrapper}", event="pull_request")
+    expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, f"full suite for {mac_workflow}; {mac_workflow}", event="push")
     for event in ("pull_request", "workflow_dispatch", "schedule"):
-        with patch.dict(os.environ, {"MGT_CI_FULL": "1", "GITHUB_EVENT_NAME": event}):
-            plan = ci_plan("HEAD", root, macos=True)
-            assert plan["app"] and plan["diagnostics"] == ["alpha", "beta"]
-            assert plan["scopes"] == ["core", "alpha", "beta"]
+        expect_mac("HEAD", ALL, ONE_LANE, EVERY_APP, FULL_RUN, full=True, event=event)
 
     # Shared reference docs stay cheap, but cannot reintroduce a forbidden game root.
     shared_reference = git("rev-parse", "HEAD")
     write("docs/reference/core/guide.md", "Shared reference")
     before_misplaced = commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0", "GITHUB_EVENT_NAME": "pull_request"}):
-        assert not ci_plan(shared_reference, root)["run"]
-        assert not ci_plan(shared_reference, root, macos=True)["run"]
-        write("docs/reference/alpha/guide.md", "Misplaced game reference")
-        misplaced = commit()
-        try:
-            ci_plan(before_misplaced, root)
-        except ModuleInventoryError as error:
-            assert "docs/reference/alpha" in str(error)
-        else:
-            raise AssertionError("docs-only CI accepted a forbidden game reference directory")
-        assert not ci_plan(before_misplaced, root, macos=True)["run"]
-        git("rm", "-q", "docs/reference/alpha/guide.md")
-        commit()
-        assert not ci_plan(misplaced, root)["run"], "removing a misplaced document needs no test runner"
+    expect(shared_reference, "", "", "", "documentation-only change")
+    expect_mac(shared_reference, "", "", "", "no macOS inputs", event="pull_request")
+    write("docs/reference/alpha/guide.md", "Misplaced game reference")
+    misplaced = commit()
+    rejected = route(root, before_misplaced, "--plan", event="pull_request")
+    assert rejected.returncode == 2 and not rejected.stdout and "docs/reference/alpha" in rejected.stderr, rejected
+    expect_mac(before_misplaced, "", "", "", "no macOS inputs", event="pull_request")
+    git("rm", "-q", "docs/reference/alpha/guide.md")
+    commit()
+    # Removing a misplaced document needs no test runner.
+    expect(misplaced, "", "", "", "documentation-only change")
 
 
 def check_linux_only_test_scoping(root: Path) -> None:
-    def git(*args: str) -> str:
-        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+    git, write, commit = fixture_repository(root)
 
-    def write(path: str, text: str) -> None:
-        output = root / path
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(text)
+    def expect(base: str, scopes: str, lanes: str, apps: str, reason: str, *,
+               mode: str = "--macos-plan", full: bool = False) -> None:
+        check_plan(root, base, scopes, lanes, apps, reason, mode=mode, full=full)
 
-    def commit() -> str:
-        git("add", "-A")
-        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
-        return git("rev-parse", "HEAD")
-
-    git("init", "-q")
+    LEGACY_MAC = 'MGT_PLATFORM = "macos"\n'
     manifest = "Modules/alpha/module.json"
     alpha_linux_2 = "Modules/alpha/tests/test_alpha_extra.py"
     alpha_mac = "Modules/alpha/tests/test_alpha_macos.py"
@@ -520,11 +454,11 @@ def check_linux_only_test_scoping(root: Path) -> None:
     write("app.json", '{"modules":["alpha","beta"]}')
     write(ALPHA, "assert True\n")
     write(alpha_linux_2, "import test_alpha\n")
-    write(alpha_mac, 'MGT_PLATFORM = "macos"\n')
+    write(alpha_mac, MAC)
     write(BETA, "assert True\n")
-    write(beta_mac, 'MGT_PLATFORM = "macos"\n')
+    write(beta_mac, MAC)
     write(core_linux, "assert True\n")
-    write(core_mac, 'MGT_PLATFORM = "macos"\n')
+    write(core_mac, MAC)
     base = commit()
 
     # Pure Linux test edits (single module, core, transitive Linux consumer, or newly added Linux test) skip macOS.
@@ -532,14 +466,9 @@ def check_linux_only_test_scoping(root: Path) -> None:
     write(core_linux, "assert 2 == 2\n")
     write("tests/test_added_linux.py", "assert 3 == 3\n")
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        mac = ci_plan(base, root, macos=True)
-        linux = ci_plan(base, root, macos=False)
-        assert mac["run"] is False and mac["macos_jobs"] == []
-        assert linux["run"] is True and linux["scopes"] == ["core", "alpha"]
-
-    with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-        assert ci_plan(base, root, macos=True)["run"] is True
+    expect(base, "", "", "", "no macOS inputs")
+    expect(base, "core alpha", "core+alpha", "", f"isolated scopes (core, alpha); {TESTS_ONLY}", mode="--plan")
+    expect(base, ALL, "core+alpha+beta", "app alpha beta", FULL_RUN, full=True)
 
     # Historical blob deduplication must not collapse distinct candidate paths.
     # Both files share the same base blob; one is executable, and the other
@@ -550,32 +479,31 @@ def check_linux_only_test_scoping(root: Path) -> None:
     write(retained, "assert True  # one shared Git blob\n")
     write(removed, "assert True  # one shared Git blob\n")
     (root / retained).chmod(0o755)
-    write(alpha_mac, 'MGT_PLATFORM = "macos"\nimport test_batched_history_retained\n')
+    write(alpha_mac, MAC + "import test_batched_history_retained\n")
     batch_base = commit()
     assert git("rev-parse", f"{batch_base}:{retained}") == git("rev-parse", f"{batch_base}:{removed}")
     write(retained, "assert True  # changed and visible to alpha macOS\n")
     git("rm", "-q", removed)
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        batch_plan = ci_plan(batch_base, root, macos=True)
-        assert batch_plan["scopes"] == ["core", "alpha"]
-        assert batch_plan["reason"].endswith("excluded 1 Linux-only test(s); only tests or non-build documentation changed")
+    expect(batch_base, "core alpha", "core+alpha", "",
+           f"isolated scopes (core, alpha); excluded 1 Linux-only test(s); {TESTS_ONLY}")
 
     # Mixed PR: Linux-only test in alpha + backend change in beta schedules macOS ONLY for beta.
     git("checkout", "-q", "--detach", base)
     write(ALPHA, "assert 1 == 1\n")
     write("Modules/beta/backend/code.py", "x = 1\n")
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        mixed = ci_plan(base, root, macos=True)
-        assert mixed["scopes"] == ["beta"]
-        assert mixed["diagnostics"] == ["beta"]
-        assert mixed["macos_jobs"] == [{"name": "beta", "scopes": ["beta"], "shard": "1/1"}]
+    expect(base, "beta", "beta", "beta",
+           "isolated scopes (beta); excluded 1 Linux-only test(s); build inputs only in beta")
 
-    # Flipping MGT_PLATFORM in either direction retains macOS.
+    # Changing the declared platform in either direction retains macOS, also from
+    # the MGT_PLATFORM form that older revisions used and from unreadable source.
     for before_src, after_src in (
-        ("assert True  # before\n", 'MGT_PLATFORM = "macos"\n'),
-        ('MGT_PLATFORM = "macos"\n', "assert True\n"),
+        ("assert True  # before\n", MAC),
+        ("#!/usr/bin/env python3\n# mgt-test: both\n", "assert True\n"),
+        ("# mgt-test: linux\n", "pass\n"),
+        ("assert True  # before\n", LEGACY_MAC),
+        (LEGACY_MAC, "assert True\n"),
         ('(MGT_PLATFORM) = "macos"\n', "pass\n"),
         ('((MGT_PLATFORM)) = ("macos")\n', "pass\n"),
         ("x =\n", "pass\n"),
@@ -585,19 +513,34 @@ def check_linux_only_test_scoping(root: Path) -> None:
         flip_base = commit()
         write(ALPHA, after_src)
         commit()
-        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-            flip_plan = ci_plan(flip_base, root, macos=True)
-            assert flip_plan["run"] is True and flip_plan["scopes"] == ["alpha"]
+        expect(flip_base, "alpha", "alpha", "", f"isolated scopes (alpha); {TESTS_ONLY}")
 
-    # Direct or transitive macOS test consumers retain macOS on the consuming scopes.
+    # A macOS test may import cases from a Linux-only entrypoint of its own module,
+    # as the Hades II Save journeys do. Editing those cases must run the journeys.
     git("checkout", "-q", "--detach", base)
-    write(beta_mac, 'MGT_PLATFORM = "macos"\nimport test_alpha_extra\n')
-    consumer_base = commit()
-    write(ALPHA, "assert 4 == 4\n")
+    contracts = "Modules/alpha/tests/test_alpha_save_contracts.py"
+    write(contracts, "CASES = (1,)\n")
+    write("Modules/alpha/tests/test_alpha_save_journeys_macos.py", MAC + "from test_alpha_save_contracts import CASES\n")
+    cases_base = commit()
+    write(contracts, "CASES = (1, 2)\n")
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        consumer_plan = ci_plan(consumer_base, root, macos=True)
-        assert consumer_plan["run"] is True and consumer_plan["scopes"] == ["alpha", "beta"]
+    expect(cases_base, "alpha", "alpha", "", f"isolated scopes (alpha); {TESTS_ONLY}")
+
+    # A consumer in another module, reached through another Linux-only test or a
+    # directory it lists, retains macOS on the consuming scope as well.
+    for consumer, changed, scopes in (
+        (LEGACY_MAC + "import test_alpha_extra\n", ALPHA, "alpha beta"),
+        (MAC + "import test_alpha_extra\n", ALPHA, "alpha beta"),
+        (MAC + "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n"
+         'CASES = (ROOT / "tests").glob("*.py")\n', core_linux, "core beta"),
+    ):
+        git("checkout", "-q", "--detach", base)
+        write(beta_mac, consumer)
+        consumer_base = commit()
+        write(changed, "assert 4 == 4\n")
+        commit()
+        expect(consumer_base, scopes, scopes.replace(" ", "+"), "",
+               f"isolated scopes ({scopes.replace(' ', ', ')}); {TESTS_ONLY}")
 
     # A non-test consumer (tool/workflow) fails closed to full suite.
     git("checkout", "-q", "--detach", base)
@@ -605,9 +548,7 @@ def check_linux_only_test_scoping(root: Path) -> None:
     tool_base = commit()
     write(ALPHA, "assert 5 == 5\n")
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        tool_plan = ci_plan(tool_base, root, macos=True)
-        assert tool_plan["run"] is True and tool_plan["scopes"] == ["core", "alpha", "beta"]
+    expect(tool_base, ALL, "core+alpha+beta", "", f"full suite because Tools/runner.py refers to {ALPHA}; {TESTS_ONLY}")
 
     # Packaged test entrypoints still run macOS and build their owner diagnostic App.
     git("checkout", "-q", "--detach", base)
@@ -617,42 +558,28 @@ def check_linux_only_test_scoping(root: Path) -> None:
     pkg_base = commit()
     write(ALPHA, "assert 6 == 6\n")
     commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        pkg_plan = ci_plan(pkg_base, root, macos=True)
-        assert pkg_plan["run"] is True and pkg_plan["diagnostics"] == ["alpha"]
+    expect(pkg_base, "alpha", "alpha", "alpha", "isolated scopes (alpha); build inputs only in alpha")
 
 
 def check_shared_inputs(root: Path) -> None:
-    ALL = ["core", "alpha", "beta"]
-    MAC = 'MGT_PLATFORM = "macos"\n'
     HEADER = "from pathlib import Path\nimport sys\nROOT = Path(__file__).resolve().parents[3]\n"
+    git, write, commit = fixture_repository(root)
 
-    def git(*args: str) -> str:
-        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
-
-    def write(path: str, text: str) -> None:
-        output = root / path
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(text)
-
-    def commit() -> str:
-        git("add", "-A")
-        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
-        return git("rev-parse", "HEAD")
-
-    def plan_after(*changes: tuple[str, str], setup: tuple[tuple[str, str], ...] = (), full: str = "0") -> dict:
-        """Plan a commit of these edits on the base, after committing any setup there first."""
+    def expect(change: tuple[str, str], scopes: str, apps: str, reason: str, *,
+               setup: tuple[str, str] | None = None, full: bool = False) -> None:
+        """Plan a commit of this edit on the base, after committing any setup there first."""
         git("checkout", "-q", "--detach", base)
-        for path, text in setup:
-            write(path, text)
-        start = commit() if setup else base
-        for path, text in changes:
-            write(path, text)
+        start = base
+        if setup:
+            write(*setup)
+            start = commit()
+        write(*change)
         commit()
-        with patch.dict(os.environ, {"MGT_CI_FULL": full}):
-            return ci_plan(start, root)
+        check_plan(root, start, scopes, scopes.replace(" ", "+"), apps, reason, mode="--plan", full=full)
 
-    git("init", "-q")
+    def isolated(change: tuple[str, str], scopes: str, *, setup: tuple[str, str] | None = None) -> None:
+        expect(change, scopes, "", f"isolated scopes ({scopes.replace(' ', ', ')}); {TESTS_ONLY}", setup=setup)
+
     write("Modules/alpha/module.json", json.dumps({"id": "alpha"}))
     write("Modules/beta/module.json", json.dumps({"id": "beta"}))
     write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
@@ -671,22 +598,16 @@ def check_shared_inputs(root: Path) -> None:
     write("docs/guide.md", "tests/core_helper.py and alpha_helper are documented here.\n")
     base = commit()
 
-    def scopes(*changes: tuple[str, str], setup: tuple[tuple[str, str], ...] = ()) -> list[str]:
-        plan = plan_after(*changes, setup=setup)
-        assert [scope for job in plan["macos_jobs"] for scope in job["scopes"]] == plan["scopes"], plan
-        assert not plan["app"] and not plan["diagnostics"], plan
-        return plan["scopes"]
-
     # A helper only Core uses runs only Core; markdown that names it is not a user.
-    assert scopes(("tests/core_helper.py", "value = 2\n")) == ["core"]
+    isolated(("tests/core_helper.py", "value = 2\n"), "core")
     # A helper a module test imports runs that module with Core, also through another helper.
-    assert scopes(("tests/alpha_helper.py", "from indirect import value as other\n")) == ["core", "alpha"]
-    assert scopes(("tests/indirect.py", "value = 2\n")) == ["core", "alpha"]
+    isolated(("tests/alpha_helper.py", "from indirect import value as other\n"), "core alpha")
+    isolated(("tests/indirect.py", "value = 2\n"), "core alpha")
     # A fixture named by path runs the module that names it; a sibling it does not name does not.
-    assert scopes(("tests/fixtures/kit/Thing.swift", "struct Thing { let x = 1 }\n")) == ["core", "beta"]
-    assert scopes(("tests/fixtures/kit/Other.swift", "struct Other { let x = 1 }\n")) == ["core"]
+    isolated(("tests/fixtures/kit/Thing.swift", "struct Thing { let x = 1 }\n"), "core beta")
+    isolated(("tests/fixtures/kit/Other.swift", "struct Other { let x = 1 }\n"), "core")
     # A new helper no test names yet runs only Core.
-    assert scopes(("tests/fixtures/new_case.py", "value = 1\n")) == ["core"]
+    isolated(("tests/fixtures/new_case.py", "value = 1\n"), "core")
 
     # A directory a module test names reaches every file in it, in any spelling.
     other = ("tests/fixtures/kit/Other.swift", "struct Other { let x = 1 }\n")
@@ -698,38 +619,33 @@ def check_shared_inputs(root: Path) -> None:
         ('HELPERS = sorted(Path(__file__).resolve().parents[3].joinpath("tests").iterdir())\n', helper),
         ('subprocess.run(["probe", str(ROOT / "tests")])\n', helper),
     ):
-        beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + listing),)
-        assert scopes(change, setup=beta) == ["core", "beta"], listing
+        isolated(change, "core beta", setup=("Modules/beta/tests/test_beta.py", MAC + HEADER + listing))
 
     # Source facts must distinguish an actual path from formatting and
     # retain a dependency if an expression doesn't prove a sibling directory.
     snippets = (
-        ('label = f"{result.testsRun} tests"\n', ["core"]),
-        ('path = f"{ROOT}/tests"\n', ["core", "beta"]),
-        ('folder = PREFIX + ROOT / "Modules"\npath = folder / "tests"\n', ["core", "beta"]),
-        ('folder = ROOT / "Modules" / selected["id"]\npath = folder / "tests"\n', ["core"]),
+        ('label = f"{result.testsRun} tests"\n', "core"),
+        ('path = f"{ROOT}/tests"\n', "core beta"),
+        ('folder = PREFIX + ROOT / "Modules"\npath = folder / "tests"\n', "core beta"),
+        ('folder = ROOT / "Modules" / selected["id"]\npath = folder / "tests"\n', "core"),
     )
     for source, expected in snippets:
-        beta = (("Modules/beta/tests/test_beta.py", MAC + HEADER + source),)
-        assert scopes(helper, setup=beta) == expected, source
+        isolated(helper, expected, setup=("Modules/beta/tests/test_beta.py", MAC + HEADER + source))
 
     # Anything that cannot be traced to test code runs every scope.
-    unresolved = {
-        "a workflow names it": ((".github/workflows/ci.yml", "run: python3 tests/core_helper.py\n"), helper),
-        "a tool names it": (("Tools/runner.py", "import core_helper\n"), helper),
-        "an unknown module folder names it": (("Modules/future/tests/test_future.py", "import core_helper\n"), helper),
-        "Python loads it unnamed": ((), ("tests/conftest.py", "value = 1\n")),
-        "it has no name to search for": ((), ("tests/fixtures/.marker", "x\n")),
-    }
-    for case, (setup, change) in unresolved.items():
-        plan = plan_after(change, setup=(setup,) if setup else ())
-        assert plan["scopes"] == ALL and [s for job in plan["macos_jobs"] for s in job["scopes"]] == ALL, (case, plan)
-        assert "full suite because" in plan["reason"], (case, plan)
+    for setup, change, reason in (
+        ((".github/workflows/ci.yml", "run: python3 tests/core_helper.py\n"), helper,
+         ".github/workflows/ci.yml refers to tests/core_helper.py"),
+        (("Tools/runner.py", "import core_helper\n"), helper, "Tools/runner.py refers to tests/core_helper.py"),
+        (("Modules/future/tests/test_future.py", "import core_helper\n"), helper,
+         "Modules/future/tests/test_future.py refers to tests/core_helper.py"),
+        (None, ("tests/conftest.py", "value = 1\n"), "tests/conftest.py may be loaded without being named"),
+        (None, ("tests/fixtures/.marker", "x\n"), "tests/fixtures/.marker may be loaded without being named"),
+    ):
+        expect(change, ALL, "", f"full suite because {reason}; {TESTS_ONLY}", setup=setup)
 
     # Nightly, manual and full-ci runs keep every scope.
-    plan = plan_after(("tests/core_helper.py", "value = 2\n"), full="1")
-    assert plan["scopes"] == ALL and plan["reason"].startswith("full run"), plan
-
+    expect(helper, ALL, "app alpha beta", FULL_RUN, full=True)
 
 
 def check_macos_offline_slot(root: Path) -> None:
@@ -833,7 +749,7 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
             paths[test] = receipts[0]
         if overlap and entries:
             assert paths[plan[1]] != paths[plan[3]]
-            assert "macOS offline slot (core, shard 1/1): 2 isolated test(s)." in output, output
+            assert "macOS offline slot (core): 2 isolated test(s)." in output, output
         assert f"executed {len(entries)} of {len(entries)} scheduled" in output, output
         if failure:
             assert f"FAILED: {plan[1 if failure == 'offline' else 2]}" in output, output
@@ -842,20 +758,7 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
 
 
 def check_native_speed_preview_routing(root: Path) -> None:
-    def write(path, source):
-        file = root / path
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(source)
-
-    def git(*args):
-        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
-
-    def commit():
-        git("add", "-A")
-        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
-        return git("rev-parse", "HEAD")
-
-    git("init", "-q")
+    _git, write, commit = fixture_repository(root)
     write("app.json", '{"modules":["alpha","beta"]}')
     for game in ("alpha", "beta"):
         write(f"Modules/{game}/module.json", json.dumps({
@@ -872,10 +775,7 @@ def check_native_speed_preview_routing(root: Path) -> None:
     base = commit()
 
     def plan(previous, *, full=False, mode="--native-preview-plan"):
-        with patch.dict(os.environ, {"MGT_CI_FULL": "1" if full else "0"}):
-            return json.loads(subprocess.check_output(
-                [ROUTER, "--base", previous, mode, root, LEGACY_WEIGHTS], text=True,
-            ))
+        return planned(root, previous, mode, full=full)
 
     cases = [
         ("Sources/Core/Slider.swift", "class Slider {}", True),
@@ -904,8 +804,8 @@ def check_native_speed_preview_routing(root: Path) -> None:
     for path, source, required in cases:
         write(path, source)
         head = commit()
-        route = plan(base)
-        assert route["run"] is required and set(route) == {"run", "reason"}, (path, route)
+        preview = plan(base)
+        assert preview["run"] is required and set(preview) == {"run", "reason"}, (path, preview)
         if path.startswith("tests/native_speed_preview/") or path == ".github/workflows/native-speed-preview.yml":
             regular = plan(base, mode="--macos-plan")
             assert not regular["run"] and not regular["app"] and regular["macos_jobs"] == [], (path, regular)
@@ -928,13 +828,10 @@ def check_native_speed_preview_routing(root: Path) -> None:
     # Missing or malformed scenario metadata is not an unselected check.
     write("tests/native_speed_preview/fixture_scenarios.json", "not-json")
     malformed = commit()
-    with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-        args = [ROUTER, "--base", head, "--native-preview-plan", root, LEGACY_WEIGHTS]
-        assert subprocess.run(args, capture_output=True).returncode != 0
-        (root / "tests/native_speed_preview/fixture_scenarios.json").unlink()
-        commit()
-        args[2] = malformed
-        assert subprocess.run(args, capture_output=True).returncode != 0
+    assert route(root, head, "--native-preview-plan").returncode != 0
+    (root / "tests/native_speed_preview/fixture_scenarios.json").unlink()
+    commit()
+    assert route(root, malformed, "--native-preview-plan").returncode != 0
     print("native_speed_preview_routing_ok")
 
 
@@ -974,6 +871,79 @@ def check_native_preview_deployment(work: Path) -> None:
     print("native_preview_deployment_ok", minimum)
 
 
+def discovered(root: Path, *args: str) -> list[str]:
+    return subprocess.check_output(["bash", root / "Tools/test_platform.sh", *args], text=True).splitlines()
+
+
+def weights(root: Path, *scopes: str) -> dict[str, int]:
+    return json.loads("".join(discovered(root, "--macos-weights", *scopes)))
+
+
+def check_discovery(root: Path) -> None:
+    """Only tracked tests run, in the scope that owns them and on the platforms they declare."""
+    git, write, _commit = fixture_repository(root)
+    local = "Modules/alpha/tests/test_local.py"
+    shared = "tests/test_shared.py"
+    for name in ("test_platform.sh", "test_platform.swift"):
+        write(f"Tools/{name}", (REPO / "Tools" / name).read_text())
+    write("Tools/test_platform_weights.json", json.dumps({shared: 40}))
+    write("Modules/alpha/module.json", '{"id": "alpha"}')
+    write("Modules/alpha/tests/test_untracked.py", MAC)
+    write(local, MAC)
+    write(shared, "pass\n")
+    git("add", "--", local, shared)
+    for platform, scope, tests in (
+        ("macos", "all", [local]), ("macos", "alpha", [local]), ("macos", "core", []),
+        ("linux", "all", [shared]),
+    ):
+        assert discovered(root, platform, "--scope", scope) == tests, (platform, scope)
+    assert weights(root, "core", "alpha") == {"alpha": 5}
+    write(shared, "#!/usr/bin/env python3\n# mgt-test: both\n")
+    for platform, alpha in (("linux", []), ("macos", [local])):
+        assert discovered(root, platform, "--scope", "core") == [shared]
+        assert discovered(root, platform, "--scope", "alpha") == alpha
+    assert weights(root, "core", "alpha") == {"alpha": 5, "core": 40}
+
+
+def check_repository() -> None:
+    """A full run covers every scope once, and discovery lists every tracked test where it declares."""
+    modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
+    scopes = ["core", *modules]
+    plan, preview = (json.loads(subprocess.check_output(
+        ["bash", REPO / "Tools/ci_scope.sh", "--base", "HEAD", mode], text=True, env={**os.environ, "MGT_CI_FULL": "1"},
+    )) for mode in ("--macos-plan", "--native-preview-plan"))
+    lanes = plan.pop("macos_jobs")
+    assert plan == {
+        "run": True, "scopes": scopes, "app": True, "reason": FULL_RUN,
+        "diagnostics": json.loads((REPO / "app.json").read_text())["modules"],
+    }, plan
+    assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
+    assert len(lanes) == 2 and sorted(scope for lane in lanes for scope in lane["scopes"]) == sorted(scopes), lanes
+    assert all(lane == {"name": "+".join(lane["scopes"]), "scopes": lane["scopes"]} for lane in lanes), lanes
+
+    paths = subprocess.check_output(
+        ["git", "-C", REPO, "ls-files", ":(glob)tests/test_*.py", ":(glob)Modules/*/tests/test_*.py"], text=True,
+    ).splitlines()
+    declared = {}
+    for path in paths:
+        lines = (REPO / path).read_text().splitlines()
+        header = lines[lines[0].startswith("#!")]
+        declared[path] = header.split()[2:] if header.startswith("# mgt-test: ") else ["linux"]
+    macos = [path for path in paths if declared[path][0] in ("macos", "both")]
+    assert discovered(REPO, "macos", "--scope", "all") == macos
+    assert discovered(REPO, "linux", "--scope", "all") == [path for path in paths if declared[path][0] in ("linux", "both")]
+
+    seconds = json.loads((REPO / "Tools/test_platform_weights.json").read_text())
+    owned = {scope: [path for path in macos if path.startswith("tests/" if scope == "core" else f"Modules/{scope}/")]
+             for scope in scopes}
+    assert weights(REPO, *scopes) == {
+        scope: sum(seconds.get(path, 5) for path in tests) for scope, tests in owned.items() if tests
+    }
+    assert discovered(REPO, "macos", "--scope", "all", "--native-numeric-coverage") == [
+        "\t".join((path, *declared[path][1:])) for tests in owned.values() for path in tests if declared[path][1:]
+    ]
+
+
 # Keep the existing scenarios running and make both failures diagnosable if
 # the new group and an existing group fail in the same invocation.
 shared_inputs_failed = False
@@ -1010,58 +980,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
     check_scenarios(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
-    root = Path(temporary)
-    local = "Modules/alpha/tests/test_local.py"
-    untracked = "Modules/alpha/tests/test_untracked.py"
-    shared = "tests/test_shared.py"
-    for entry in (local, untracked, shared):
-        path = root / entry
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('MGT_PLATFORM = "macos"\n' if entry == local else "pass\n")
-    subprocess.run(["git", "-C", root, "init", "-q"], check=True)
-    subprocess.run(["git", "-C", root, "add", "--", local, shared], check=True)
-    assert tracked_tests(root) == [local, shared]
-    assert tracked_tests(root, scope="core") == [shared]
-    assert tracked_tests(root, scope="alpha") == [local]
-    assert platform_for_test(root / local) == "macos"
-    assert platform_for_test(root / shared) == "linux"
-    assert select_tests("macos", root) == [local]
-    assert select_tests("macos", root, scope="core") == []
-    assert select_tests("macos", root, scope="alpha") == [local]
-    assert estimated_seconds([local]) == 5
-    (root / shared).write_text('MGT_PLATFORM = "both"\n')
-    for lane in ("linux", "macos"):
-        assert select_tests(lane, root, scope="core") == [shared]
-        assert shared not in select_tests(lane, root, scope="alpha")
-
-with patch.dict(os.environ, {"MGT_CI_FULL": "1"}):
-    repo_root = Path(__file__).resolve().parents[1]
-    repo_plan = ci_plan("HEAD", repo_root, macos=True)
-    native_plan = subprocess.check_output(
-        ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--macos-plan"], text=True,
-    )
-    native = json.loads(native_plan)
-    preview = json.loads(subprocess.check_output(
-        ["bash", repo_root / "Tools/ci_scope.sh", "--base", "HEAD", "--native-preview-plan"], text=True,
-    ))
-    assert preview["run"] is (repo_root / "tests/native_speed_preview/fixture_scenarios.json").exists()
-    assert native == repo_plan
-    assert len(repo_plan["macos_jobs"]) == 2
-    assert sorted(s for job in repo_plan["macos_jobs"] for s in job["scopes"]) == sorted(repo_plan["scopes"])
-# Only the Swift tool discovers production tests; keep the old parser here as
-# an independently computed oracle for current headers and lane selection.
-def discovered(*args):
-    return subprocess.check_output(["bash", REPO / "Tools/test_platform.sh", *args], text=True).splitlines()
-
-
-for platform in ("linux", "macos"):
-    expected = select_tests(platform, REPO)
-    assert discovered(platform, "--scope", "all") == expected
-    for part in (1, 2):
-        assert discovered(platform, "--scope", "all", "--shard", f"{part}/2") == shard(expected, part, 2)
-assert discovered("macos", "--scope", "all", "--native-numeric-coverage") == [
-    "\t".join(row) for row in native_numeric_coverage(REPO)
-]
+    check_discovery(Path(temporary))
+check_repository()
 print("ci_scope_ok")
 if shared_inputs_failed:
     raise SystemExit("CI shared input scenarios failed")

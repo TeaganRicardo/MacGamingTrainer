@@ -1,7 +1,7 @@
 name: Build 2 macOS
 
-# The App build and each macOS test shard run on separate hosted runners at the
-# same time. AppKit journeys stay serial in each shard; its named headless
+# The App build and each macOS test lane run on separate hosted runners at the
+# same time. AppKit journeys stay serial in each lane; its named headless
 # fixtures may use one additional slot on the same runner.
 on:
   push:
@@ -226,7 +226,6 @@ jobs:
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
       LANE_SCOPES: ${{ toJSON(matrix.job.scopes) }}
-      LANE_SHARD: ${{ matrix.job.shard }}
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
     steps:
@@ -252,7 +251,6 @@ jobs:
         env:
           CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Tools/build_inputs.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'tests/SwiftPMPlugins/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/swiftpm_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py', 'tests/swift_fixture_layout.py', 'tests/swiftpm_offline_fixture.py', 'tests/swiftpm_fixture_builder.swift', 'tests/swift_test_toolchain.py') }}
         run: |
-          echo "MGT_SWIFT_TEST_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/modules" >> "$GITHUB_ENV"
           echo "MGT_SWIFTPM_WORKER_SCRATCH_DIR=$RUNNER_TEMP/swift-test-cache/worker-swiftpm" >> "$GITHUB_ENV"
           echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
           cache_tool="$RUNNER_TEMP/mgt-ci-cache"
@@ -311,13 +309,13 @@ jobs:
           result=0
           while IFS= read -r scope; do
             started=$SECONDS
-            if bash Tools/run_macos_checks.sh --scope "$scope" --shard "$LANE_SHARD" --overlap-offline; then
+            if bash Tools/run_macos_checks.sh --scope "$scope" --overlap-offline; then
               outcome=success
             else
               outcome=failure
               result=1
             fi
-            echo "macOS test ($scope $LANE_SHARD) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "macOS test ($scope) duration: $((SECONDS-started))s ($outcome)." | tee -a "$GITHUB_STEP_SUMMARY"
           done < <(jq -er '.[]' <<< "$LANE_SCOPES")
           exit "$result"
 

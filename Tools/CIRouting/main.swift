@@ -129,7 +129,7 @@ struct Router {
         guard !active.isEmpty else { return [] }
         let scopes = active.map(\.0)
         func lane(_ scopes: [String]) -> [String: Any] {
-            ["name": scopes.joined(separator: "+"), "scopes": scopes, "shard": "1/1"]
+            ["name": scopes.joined(separator: "+"), "scopes": scopes]
         }
         if active.count == 1 || active.reduce(0, { $0 + $1.1 }) <= 600 { return [lane(scopes)] }
         var buckets = [Set<String>(), Set<String>()], totals = [0, 0]

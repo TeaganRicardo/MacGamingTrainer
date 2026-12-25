@@ -10,15 +10,12 @@ import sys
 import tempfile
 from textwrap import dedent
 from unittest import TestCase
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from oracles.ci_scope import ci_plan  # noqa: E402
 from command_metadata import CommandMetadataError, parse_command_contract  # noqa: E402
 from generate_module_commands import check_scoped_bindings, render_contract, render_manifest_commands  # noqa: E402
 from module_inventory import discover_module_ids  # noqa: E402
-from oracles.test_platform import native_numeric_coverage, select_tests  # noqa: E402
 
 CASE = TestCase()
 NUMERIC = {
@@ -81,6 +78,17 @@ def manifest(identity, *, portable_test=None):
     if portable_test is not None:
         data["commandContract"]["portableNumericTest"] = portable_test
     return data
+
+
+def discover(root, *args):
+    """Run a fixture checkout's own copy of the test discovery."""
+    return subprocess.run(["bash", root / "Tools/test_platform.sh", *args], capture_output=True, text=True, check=False)
+
+
+def selected(root, platform, scope):
+    result = discover(root, platform, "--scope", scope)
+    assert result.returncode == 0, result
+    return result.stdout.splitlines()
 
 
 def check_schema(command_binary, root):
@@ -245,7 +253,7 @@ def check_schema(command_binary, root):
     return rows
 
 
-def check_scopes(root, rows, command_binary):
+def check_scopes(root, rows, command_binary, router):
     def git(*args):
         return subprocess.check_output(
             ["git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
@@ -273,10 +281,13 @@ def check_scopes(root, rows, command_binary):
         return None
 
     def check_plan(base, scope):
-        for macos in (False, True):
-            plan = ci_plan(base, root, macos=macos)
-            assert plan["scopes"] == [scope], plan
-            assert [lane["scopes"] for lane in plan["macos_jobs"]] == [[scope]], plan
+        for mode in ("--plan", "--macos-plan"):
+            plan = json.loads(subprocess.check_output(
+                [router, "--base", base, mode, root, root / "Tools/test_platform.sh"],
+                text=True, env={**os.environ, "MGT_CI_FULL": "0"},
+            ))
+            assert plan["run"] and plan["scopes"] == [scope], plan
+            assert plan["macos_jobs"] == [{"name": scope, "scopes": [scope]}], plan
 
     def linux_runner(scope):
         return subprocess.run(["bash", "Tools/run_linux_checks.sh", "--scope", scope], cwd=root,
@@ -325,7 +336,7 @@ let title = "6 × 4"
     assert cli("product").returncode == 0
     result = linux_runner("product")
     assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
-    assert select_tests("macos", root=root, scope="product") == ["Modules/product/tests/test_product_model.py"]
+    assert selected(root, "macos", "product") == ["Modules/product/tests/test_product_model.py"]
 
     # A previously registered fixture does not cover a fresh authored editor.
     authored = write(
@@ -396,8 +407,8 @@ let title = "6 × 4"
     assert set(discover_module_ids(root)) == {"product", "unbundled"}
     portable = "Modules/unbundled/tests/test_unbundled_numeric.py"
     native = "Modules/unbundled/tests/test_unbundled_model.py"
-    assert select_tests("linux", root=root, scope="unbundled") == []
-    assert select_tests("macos", root=root, scope="unbundled") == [native]
+    assert selected(root, "linux", "unbundled") == []
+    assert selected(root, "macos", "unbundled") == [native]
     rejected = cli("unbundled")
     assert rejected.returncode == 2 and "unbundled: extraCount: explicit numeric declaration" in rejected.stderr, rejected
     with CASE.assertRaisesRegex(CommandMetadataError, "unbundled: extraCount: explicit numeric declaration"):
@@ -468,13 +479,14 @@ let title = "6 × 4"
     write(portable, "# mgt-test: both\n")
     result = linux_runner("unbundled")
     assert result.returncode == 0 and f"PASS: {portable}" in result.stdout, result
-    assert select_tests("linux", root=root, scope="unbundled") == [portable]
-    assert select_tests("macos", root=root, scope="unbundled") == [native, portable]
+    assert selected(root, "linux", "unbundled") == [portable]
+    assert selected(root, "macos", "unbundled") == [native, portable]
     assert check_scoped_bindings(root, "unbundled") == ["unbundled"]
     accepted = cli("unbundled")
     assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
     fixed_pr = commit()
-    assert ci_plan(current, root)["scopes"] == ["unbundled"] and fixed_pr != new_pr
+    check_plan(current, "unbundled")
+    assert fixed_pr != new_pr
 
     # Manifest identity is independent of app.json and of the generated binding.
     wrong = write("Modules/unbundled/module.json", json.dumps(manifest("mistyped")))
@@ -491,7 +503,7 @@ let title = "6 × 4"
     commit()
     check_plan(fixed_pr, "core")
     assert check_scoped_bindings(root, "core") == ["reference_fixture"]
-    assert select_tests("macos", root=root, scope="core") == ["tests/test_core_model.py"]
+    assert selected(root, "macos", "core") == ["tests/test_core_model.py"]
     result = linux_runner("core")
     assert result.returncode == 0 and "PASS: tests/test_core_numeric.py" in result.stdout, result
     accepted = cli("core")
@@ -560,14 +572,18 @@ elif MODE == "verified":
     child('print("native_numeric_ok")')
 '''
     mac_code = "# mgt-test: macos unbundled.numeric native_numeric_ok\n" + source
+
+    def coverage():
+        return discover(root, "macos", "--scope", "unbundled", "--native-numeric-coverage")
+
     path.write_text(mac_code)
-    with CASE.assertRaisesRegex(ValueError, "unbundled: no tracked macOS test"):
-        native_numeric_coverage(root, "unbundled")
+    untracked = coverage()
+    assert untracked.returncode == 2 and "unbundled: no tracked macOS test" in untracked.stderr, untracked
 
     path.write_text(source)  # Tracked, but Linux-only by default.
     subprocess.run(["git", "-C", root, "add", "Modules"], check=True)
-    with CASE.assertRaisesRegex(ValueError, "unbundled: no tracked macOS test"):
-        native_numeric_coverage(root, "unbundled")
+    linux_only = coverage()
+    assert linux_only.returncode == 2 and "unbundled: no tracked macOS test" in linux_only.stderr, linux_only
     base_env = dict(os.environ, PYTHONPATH=str(ROOT / "tests"), NUMERIC_FIXTURE_MODE="empty")
 
     def runner(script, env=base_env):
@@ -581,13 +597,13 @@ elif MODE == "verified":
     assert "executed 1 of 1 scheduled (1 passed, 0 failed)" in missing.stdout, missing
 
     path.write_text(mac_code.replace("unbundled.numeric native_numeric_ok", "incomplete", 1))
-    with CASE.assertRaisesRegex(ValueError, r"expected # mgt-test:"):
-        native_numeric_coverage(root, "unbundled")
+    incomplete = coverage()
+    assert incomplete.returncode == 2 and "expected # mgt-test:" in incomplete.stderr, incomplete
 
     path.write_text(mac_code)
-    assert native_numeric_coverage(root, "unbundled") == [
-        ("Modules/unbundled/tests/test_unbundled_model_flow.py", "unbundled.numeric", "native_numeric_ok")
-    ]
+    assert coverage().stdout == (
+        "Modules/unbundled/tests/test_unbundled_model_flow.py\tunbundled.numeric\tnative_numeric_ok\n"
+    )
     planned = runner("run_linux_checks.sh")
     assert planned.returncode == 0 and "PASS: Verify scheduled native numeric coverage" in planned.stdout, planned
     path.write_text(mac_code.replace("# mgt-test: macos ", "# mgt-test: both ", 1))
@@ -661,11 +677,16 @@ def main():
             ["bash", ROOT / "Tools/compile_binding_tool.sh", "--compile", command_binary, "MGTCommandContract"],
             check=True, timeout=90,
         )
+        router = fixture / "router"
+        subprocess.run([
+            "swiftc", "-module-name", "MGTCIRouter", *sorted((ROOT / "Tools/CIRouting").glob("*.swift")),
+            *(ROOT / "Tools/BuildSupport" / f"{name}.swift"
+              for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")), "-o", router,
+        ], check=True, timeout=90)
         rows = check_schema(command_binary, fixture / "schema-sources")
         scopes_root = fixture / "scope-sources"
         scopes_root.mkdir()
-        with patch.dict(os.environ, {"MGT_CI_FULL": "0"}):
-            check_scopes(scopes_root, rows, command_binary)
+        check_scopes(scopes_root, rows, command_binary, router)
     assert check_scoped_bindings(ROOT, "core") == ["reference_fixture"]
     with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-") as temporary:
         check_native_execution(Path(temporary).resolve())

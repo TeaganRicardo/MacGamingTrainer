@@ -13,8 +13,7 @@ independent expected data. CI discovers them by path with
 `bash Tools/test_platform.sh`; a `# mgt-test:` header declares a non-default
 platform and any required native journey, without executing Python. The Swift
 CI router (`Tools/ci_scope.sh`) and discovery tool are the sole planning
-implementations; the historical Python algorithms live under `tests/oracles/`
-for independent parity checks. The Swift
+implementations, and `tests/test_ci_scope.py` checks their literal output. The Swift
 assertions run in a SwiftPM `.testTarget` under `swift test --filter`. The
 fixture driver checks that
 each requested XCTest case actually ran, not just the process exit status.
@@ -148,7 +147,7 @@ The native router selects this preview once in the independent
 `Native speed previews` workflow when its Core/frontend, scripted peers,
 shared fixture, generation, staging or declared resource inputs change, and on
 full runs. Unrelated games and tests do not select it. Preview-only inputs
-do not require a regular macOS test shard or App build. Ordinary test shards
+do not require a regular macOS test lane or App build. Ordinary test lanes
 use the trusted Bitrise pool, as does the single independent foreground preview.
 Its independent `preview-check` reports failure when a selected preview fails,
 is cancelled or is missing. It is not a dependency of the required Build 2 gate.

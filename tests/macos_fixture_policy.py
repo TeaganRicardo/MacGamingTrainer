@@ -391,7 +391,7 @@ def _report_expiry(budget: FixtureBudget, elapsed: float, phase: str,
                    diagnostics: Sequence[Path], environ: Mapping[str, str], wrapper_step: str | None) -> None:
     context = ''.join(f" {key}={environ[var]}" for key, var in (
         ("job", "GITHUB_JOB"), ("scope", "MGT_MACOS_TEST_SCOPE"),
-        ("shard", "MGT_MACOS_TEST_SHARD"), ("test", "MGT_MACOS_TEST_PATH"),
+        ("test", "MGT_MACOS_TEST_PATH"),
     ) if environ.get(var))
     if wrapper_step is not None:
         context += f" wrapper_step={wrapper_step}"
