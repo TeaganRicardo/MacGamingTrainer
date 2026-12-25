@@ -11,12 +11,13 @@
 "host.modules.refused.conflict" = "This module conflicts with another game.";
 "host.modules.refused.damaged" = "{0} is not a complete game module. Nothing was changed.";
 "host.modules.refused.incompatible" = "{0} needs a different version of this App. Nothing was changed.";
-"host.modules.refused.notStarted" = "Version {0} did not start. The previous version is still in use.";
+"host.modules.refused.notStarted" = "Version {0} did not start.";
 "host.modules.refused.otherCopy" = "Another copy of this module is in use.";
 "host.modules.remove" = "Remove";
 "host.modules.removeFailed" = "{0} could not be removed from the Modules folder.";
 "host.modules.removing" = "This module will be removed.";
 "host.modules.showFolder" = "Show Modules Folder";
+"host.modules.starting" = "Starting…";
 "host.modules.title" = "Game Modules";
 "host.modules.updating" = "Version {0} is ready.";
 "host.gameLibrary" = "Game Library";

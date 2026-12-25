@@ -190,6 +190,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &subscriptions)
+        // A change of the game can wait for its last tool window to close.
+        toolWindows.$hasOpenWindows.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
             self?.applicationBecameActive()
         }.store(in: &subscriptions)
@@ -729,6 +733,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     fileprivate let workerIsStarted: () -> Bool
     fileprivate let runningTargetNeedsRestart: () -> Bool
     fileprivate let hasOpenToolWindows: () -> Bool
+    fileprivate let ownsToolWindow: (NSWindow) -> Bool
     fileprivate let targetIsRunning: () -> Bool
     private let backendStatusValue: () -> TrainerBackendStatus
     fileprivate let restartLock: () -> TrainerRestartLock?
@@ -763,6 +768,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         runningTargetNeedsRestart = { context.runningTargetNeedsRestart }
         restartLock = { context.restartLock }
         hasOpenToolWindows = { context.toolWindows.hasOpenWindows }
+        ownsToolWindow = context.toolWindows.owns
         targetIsRunning = { context.targetMonitor.refresh(); return context.services.targetObservation.isRunning }
         backendStatusValue = { context.backendStatus }
         inherit = context.inherit
@@ -948,8 +954,13 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         if game.connected { return .connected }
         if game.hasOpenToolWindows() { return .toolWindow }
         if !game.canTerminate { return .busy }
-        let editing = id == selectedGameID && NSApplication.shared.windows.contains {
-            ($0.firstResponder as? NSTextView)?.isFieldEditor == true
+        // The Host window and its sheets show the selected game's page. A tool
+        // window belongs to its own game, whichever page is selected. A closed
+        // window can stay in this list with its field still active.
+        let editing = id == selectedGameID && NSApplication.shared.windows.contains { window in
+            (window.isVisible || window.isMiniaturized || NSApplication.shared.isHidden)
+                && (window.firstResponder as? NSTextView)?.isFieldEditor == true
+                && !contexts.contains { $0.ownsToolWindow(window) }
         }
         return editing ? .editing : nil
     }

@@ -29,6 +29,10 @@ package struct TrainerPackStore: Sendable {
         /// Names the exact content: two builds may carry the same `packVersion`.
         let fingerprint: String
         let source: URL
+
+        func isSameContent(as other: Candidate) -> Bool {
+            fingerprint == other.fingerprint && manifest == other.manifest
+        }
     }
 
     /// Core's own verified copy of one version.
@@ -53,13 +57,20 @@ package struct TrainerPackStore: Sendable {
         let item: String
     }
 
+    private struct RecordFormat: Decodable { let schemaVersion: Int }
+
+    /// A newer App wrote this game's record, so this one leaves it as it is.
+    struct NewerRecord: Error {}
+
     static let itemExtension = "mgtpack"
     let directory: URL
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
+    private let readManifest: @Sendable (URL) throws -> Data
 
-    package init(directory: URL? = nil) {
+    package init(directory: URL? = nil, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.directory = directory ?? BackendDataLayout.root().appendingPathComponent("Modules", isDirectory: true)
+        self.readManifest = readManifest
     }
 
     // MARK: Folder items
@@ -76,11 +87,10 @@ package struct TrainerPackStore: Sendable {
     }
 
     private func candidate(at source: URL, item: String) throws -> Candidate {
-        let manifest = try GamePackValidator.validatePack(at: source)
+        let (manifest, digest) = try GamePackValidator.identifyPack(at: source, readManifest: readManifest)
         guard manifest.capabilities.workbench != nil else {
             throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
         }
-        let digest = try GamePackValidator.sha256Hex(fileAt: source.appendingPathComponent(GamePackManifest.fileName))
         return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(16)), source: source)
     }
 
@@ -116,7 +126,7 @@ package struct TrainerPackStore: Sendable {
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {
         try files.copyItem(at: candidate.source, to: destination)
-        guard try self.candidate(at: destination, item: candidate.item).fingerprint == candidate.fingerprint else {
+        guard try self.candidate(at: destination, item: candidate.item).isSameContent(as: candidate) else {
             throw GamePackValidationError.unreadableManifest("The pack changed while it was copied.")
         }
     }
@@ -127,7 +137,7 @@ package struct TrainerPackStore: Sendable {
     func prepare(_ candidate: Candidate) throws -> Version {
         let version = Version(manifest: candidate.manifest, fingerprint: candidate.fingerprint, item: candidate.item,
                               directory: copy(candidate.manifest.id, candidate.manifest.packVersion + "-" + candidate.fingerprint))
-        if (try? self.candidate(at: version.directory, item: version.item))?.fingerprint == version.fingerprint { return version }
+        if (try? self.candidate(at: version.directory, item: version.item))?.isSameContent(as: candidate) == true { return version }
         let parent = version.directory.deletingLastPathComponent()
         try files.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
@@ -157,14 +167,23 @@ package struct TrainerPackStore: Sendable {
     }
 
     func recordActive(_ version: Version) throws {
+        guard !hasNewerRecord(version.manifest.id) else { throw NewerRecord() }
         try JSONEncoder().encode(Record(version: version.name, item: version.item))
             .write(to: record(version.manifest.id), options: .atomic)
+    }
+
+    private func hasNewerRecord(_ id: String) -> Bool {
+        guard let data = try? Data(contentsOf: record(id)),
+              let format = try? JSONDecoder().decode(RecordFormat.self, from: data) else { return false }
+        return format.schemaVersion > 1
     }
 
     /// Remove Core's copies of a game, except the one that is still needed.
     func discardCopies(id: String, keeping kept: Version? = nil) {
         let parent = active.appendingPathComponent(id, isDirectory: true)
         guard let kept else { try? files.removeItem(at: parent); return }
+        // A newer App's record may name any of them.
+        guard !hasNewerRecord(id) else { return }
         for name in (try? files.contentsOfDirectory(atPath: parent.path)) ?? []
         where name != kept.name && name != record(id).lastPathComponent {
             try? files.removeItem(at: parent.appendingPathComponent(name))

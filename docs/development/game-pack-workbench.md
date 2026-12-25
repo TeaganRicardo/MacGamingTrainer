@@ -67,7 +67,7 @@ The player drops a pack on the window or copies it into `~/Library/Application S
 - one of the game's tool windows is open, or the player is editing a field on its page;
 - the update changes a file in `residentResources` while the game runs. The builder lists every native library there. A module adds other files that a running game loads and that cannot be replaced in place, such as a script, in `hostCapabilities.residentResources`. This also holds after the App restarts.
 
-Page, texts and Worker change together. The previous copy stays until the new Worker has greeted Core; if it does not start, the previous version returns and that content is not tried again. An incomplete or incompatible item never replaces a working version. Removing a pack keeps the game's settings, presets and backups, because they are stored by game ID outside the pack.
+Page, texts and Worker change together. Every new version is on trial until its Worker has greeted Core and Core has recorded that; until then the previous copy and its text prefix stay reserved. If the Worker does not start, the previous version returns and that content is not tried again until the App restarts. A first installation has no version to return to: the game stays visible with its error and is not recorded as working. An incomplete or incompatible item never replaces a working version. Removing a pack keeps the game's settings, presets and backups, because they are stored by game ID outside the pack.
 
 ## Try a pack
 

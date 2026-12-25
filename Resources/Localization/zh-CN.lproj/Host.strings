@@ -11,12 +11,13 @@
 "host.modules.refused.conflict" = "此模块与另一个游戏冲突。";
 "host.modules.refused.damaged" = "{0} 不是完整的游戏模块。未作任何更改。";
 "host.modules.refused.incompatible" = "{0} 需要其他版本的本应用。未作任何更改。";
-"host.modules.refused.notStarted" = "版本 {0} 未能启动。仍在使用之前的版本。";
+"host.modules.refused.notStarted" = "版本 {0} 未能启动。";
 "host.modules.refused.otherCopy" = "正在使用此模块的另一份副本。";
 "host.modules.remove" = "移除";
 "host.modules.removeFailed" = "无法从模块文件夹中移除 {0}。";
 "host.modules.removing" = "将移除此模块。";
 "host.modules.showFolder" = "显示模块文件夹";
+"host.modules.starting" = "正在启动…";
 "host.modules.title" = "游戏模块";
 "host.modules.updating" = "版本 {0} 已就绪。";
 "host.gameLibrary" = "游戏库";

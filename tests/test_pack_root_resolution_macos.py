@@ -273,23 +273,47 @@ class PackRootResolutionTests(unittest.TestCase):
             def variant(name: str, module: Path) -> None:
                 """A version with the same compiled Worker, declared again."""
                 run("emit-pack-manifest", "--manifest", module / "module.json", "--pack-dir", packs / name,
-                    "--worker", "worker/reference_pack-worker")
+                    "--worker", f"worker/{json.loads((module / 'module.json').read_text(encoding='utf-8'))['id']}-worker")
 
+            # A Worker that can connect, take its time, lose a request and meet newer settings.
+            set_gold, no_settings = 'gold = try amount(request.params["value"])', "init(dataDirectory: URL) throws {}"
+            worker = (ROOT / "ContractFixtures/reference_pack/worker/ReferencePackWorker.swift").read_text(encoding="utf-8")
+            for text in (set_gold, no_settings, "connected: false", "gifts += 1"):
+                self.assertEqual(worker.count(text), 1, text)
+            observed = {
+                "connected: false": "connected: enabled",
+                set_gold: set_gold + "\n            if gold == 13 { exit(3) }\n            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }",
+            }
+            older = {no_settings: """init(dataDirectory: URL) throws {
+                let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
+                if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }
+            }"""}
+            second = {"gifts += 1": "gifts += 2", '"Add Gold"': '"Add More Gold"'}
             builds = {
-                "v1": source("v1", "1.0.0", {}),
-                "v2": source("v2", "2.0.0", {"gifts += 1": "gifts += 2", '"Add Gold"': '"Add More Gold"'}),
+                "v1": source("v1", "1.0.0", observed | older),
+                "v2": source("v2", "2.0.0", observed | second),
                 "other": source("other", "1.0.0", {"reference_pack": "other_pack", "referencePack.": "otherPack.",
                                                    game.name: "mgt-othergame"}),
             }
             with ThreadPoolExecutor(3) as pool:
                 list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
-            for name in ("damaged", "broken", "resident"):
+            for name in ("damaged", "broken", "resident", "redeclared", "moved"):
                 shutil.copytree(packs / "v2", packs / name)
+            shutil.copytree(packs / "other", packs / "taking")
             (packs / "damaged/workbench.json").unlink()
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
             (packs / "resident/resident.txt").write_text("in-game code 2", encoding="utf-8")
             variant("resident", source("resident", "4.0.0", {}))
+            variant("redeclared", source("redeclared", "2.0.1", {}))
+            # Takes a while to fail, so another pack can arrive during its trial. Its texts have another prefix.
+            (packs / "moved/worker/reference_pack-worker").write_text("#!/bin/sh\nsleep 1\nexit 1\n", encoding="utf-8")
+            renamed = source("moved", "3.1.0", {"referencePack.": "movedPack."})
+            taking = source("taking", "2.0.0", {"reference_pack": "other_pack", game.name: "mgt-othergame"})
+            for name, module in (("moved", renamed), ("taking", taking)):
+                for resource in ("workbench.json", *(path.name for path in module.glob("*_pack.*.json"))):
+                    shutil.copyfile(module / resource, packs / name / resource)
+                variant(name, module)
 
             harness = tmp / "PackLifecycleJourney"
             build_offline_fixture(
@@ -298,13 +322,19 @@ class PackRootResolutionTests(unittest.TestCase):
                 harness_sources=[ROOT / "tests/fixtures/swift/PackLifecycleJourney.swift"],
                 output=harness, swiftc=shutil.which("swiftc"), cwd=ROOT,
             )
-            home = tmp / "home"
-            home.mkdir()
-            env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
-            env.pop("MGT_MODULE_RESOURCES_ROOT", None)
-            done = subprocess.run([str(harness), str(packs), str(game)], cwd=tmp, env=env, text=True, capture_output=True, timeout=120)
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            self.assertIn("pack_lifecycle_journey_ok", done.stdout)
+            def journey(name: str) -> tuple[str, subprocess.CompletedProcess[str]]:
+                home = tmp / name
+                home.mkdir()
+                env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
+                env.pop("MGT_MODULE_RESOURCES_ROOT", None)
+                return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
+                                            capture_output=True, timeout=120)
+
+            with ThreadPoolExecutor(2) as pool:
+                for name, done in pool.map(journey, ("changes", "recovery")):
+                    with self.subTest(journey=name):
+                        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                        self.assertIn(f"pack_{name}_journey_ok", done.stdout)
 
     def test_core_opens_shows_and_drives_a_declared_pack(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-declared-pack-") as td:

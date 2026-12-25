@@ -536,6 +536,18 @@ public enum GamePackValidator {
         supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
         supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
     ) throws -> GamePackManifest {
+        try identifyPack(at: directory, supportedHostRange: supportedHostRange,
+                         supportedCoreCapabilities: supportedCoreCapabilities).manifest
+    }
+
+    /// The validated manifest and the hash of the very bytes it was read from. A
+    /// second read could find another pack in the same folder.
+    static func identifyPack(
+        at directory: URL,
+        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
+        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities,
+        readManifest: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    ) throws -> (manifest: GamePackManifest, digest: String) {
         let rootPath = directory.standardizedFileURL.path
         guard let rootType = lstatFileType(rootPath) else {
             throw GamePackValidationError.unreadableManifest("Pack directory does not exist: \(rootPath)")
@@ -560,7 +572,7 @@ public enum GamePackValidator {
 
         let manifestData: Data
         do {
-            manifestData = try Data(contentsOf: manifestURL)
+            manifestData = try readManifest(manifestURL)
         } catch {
             throw GamePackValidationError.unreadableManifest(error.localizedDescription)
         }
@@ -601,7 +613,7 @@ public enum GamePackValidator {
             guard let file = discovered[path] else { throw GamePackValidationError.missingFile(path) }
             return try Data(contentsOf: file.url)
         }
-        return manifest
+        return (manifest, try sha256Hex(of: manifestData))
     }
 
     private static func safeRelativePath(_ path: String, field: String) throws -> String {

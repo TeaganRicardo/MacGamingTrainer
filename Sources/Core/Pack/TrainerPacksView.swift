@@ -56,6 +56,7 @@ package struct TrainerPacksView: View {
         }
         return switch row.status {
         case .installed: localization.localized("host.modules.installed")
+        case .starting: localization.localized("host.modules.starting")
         case .updating(let version, let hold): waiting("host.modules.updating", [version], hold)
         case .removing(let hold): waiting("host.modules.removing", [], hold)
         case .refused(let reason): localization.string(reason)
