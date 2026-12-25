@@ -56,6 +56,7 @@ def _launch_save_journey(
     kind: str,
     journey: str,
     dump_commands_on_failure: bool = False,
+    fixture: str | None = None,
 ):
     temp = tempfile.TemporaryDirectory(prefix=prefix)
     base = Path(temp.name)
@@ -69,7 +70,7 @@ def _launch_save_journey(
         MGT_SAVE_JOURNEY_FIXTURE=str(base),
         MGT_SAVE_JOURNEY_KIND=kind,
     )
-    stage(base, kind, FIXTURES.parents[1])
+    stage(base, fixture or kind, FIXTURES.parents[1])
     result = launch_fixture(
         [str(binary), FixtureWorker(str(binary.with_name("hades2-save-worker"))), str(base / "module.json")],
         cwd=ROOT,
@@ -325,6 +326,41 @@ def _run_container_journey(binary: Path) -> None:
         temp.cleanup()
 
 
+def _run_core_journey(binary: Path) -> None:
+    temp, base, result = _launch_save_journey(
+        binary,
+        prefix="mgt-core-save-journey-",
+        kind="core",
+        fixture="record",
+        journey="native.hades2_core_save_editor",
+    )
+    try:
+        # The journey compares Core's receipts with the disk. This reads the same bytes independently.
+        original = read_save(base / "source-original.sav").roots[0]["GameState"]
+        applied = read_save(base / "after-core.sav").roots[0]["GameState"]
+        assert applied["GiftRecord"]["Hecate"]["GiftPoints"] == 10 and applied["GiftResourceRecord"]["GiftPoints"] == 14
+        assert struct.pack("<d", applied["AdvancedFixture"]["Number"]) == struct.pack("<d", -0.0)
+        assert applied["Resources"]["MetaCurrency"] == original["Resources"]["MetaCurrency"]
+        assert applied["UnknownFutureField"]["Marker"] == "fixed-source"
+        restored = read_save(base / "after-backup.sav").roots[0]["GameState"]
+        assert struct.pack("<d", restored["AdvancedFixture"]["LargeScalar"]).hex() == "020000000000f07f"
+        assert restored["UnknownFutureField"]["Marker"] == "initial-target"  # From the backup, not the newer target.
+        def log(name):
+            return [json.loads(line) for line in (base / name).read_text().splitlines()]
+        requests = log("commands-before-loss.jsonl")
+        opens = [request["params"] for request in requests if request["command"] == "save_editor_open"]
+        assert opens and all(params["contract"] == 1 for params in opens)
+        # Two applies that installed and one refused for its missing target.
+        assert sum(request["command"] == "save_editor_apply" for request in requests) == 3
+        assert sum(request["command"] == "save_editor_confirm_recovery" for request in requests) == 1
+        unknown = [request["command"] for request in log("commands-unknown-apply.jsonl")]
+        assert unknown.count("save_editor_apply") == 1 and unknown[-1] == "save_editor_apply"
+        print(result.stdout.strip())
+        print("core_save_editor_bytes_and_requests_ok")
+    finally:
+        temp.cleanup()
+
+
 def _run_group(label, cases, executable, *, parallel=False):
     started = time.monotonic()
 
@@ -359,6 +395,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
             FIXTURES / "SaveAdvancedPlayerJourney.swift",
             FIXTURES / "SaveRecordPlayerJourney.swift",
             FIXTURES / "SaveContainerPlayerJourney.swift",
+            FIXTURES / "SaveCoreEditorJourney.swift",
             FIXTURES / "SaveJourneysMain.swift",
         ],
         output=binary,
@@ -389,6 +426,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         ("advanced", _run_advanced_journey),
         ("record", _run_record_journey),
         ("container", _run_container_journey),
+        ("core", _run_core_journey),
     )
     started = time.monotonic()
     # The offline cases only share a read-only binary. Wait for both slots

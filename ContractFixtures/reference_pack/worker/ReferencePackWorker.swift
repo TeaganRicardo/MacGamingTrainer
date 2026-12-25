@@ -19,7 +19,7 @@ final class ReferencePackWorker: WorkerAdapter {
             status: .init("referencePack.status.offline"),
             controls: [
                 "enabled": .init(value: .bool(enabled), active: false),
-                "gold": .init(value: .integer(gold)),
+                "gold": .init(value: .integer(gold), binding: ["expectedGold": .integer(gold)]),
                 "gifts": .init(value: .integer(gifts)),
                 "addGold": .init(
                     issue: gold >= Self.limit ? .init("referencePack.issue.full", arguments: [String(Self.limit)]) : nil,
@@ -35,7 +35,11 @@ final class ReferencePackWorker: WorkerAdapter {
         case .setEnabled:
             guard case .bool(let value)? = request.params["value"] else { throw WorkerFailure.invalid("value must be a boolean") }
             enabled = value
-        case .setGold: gold = try amount(request.params["value"])
+        case .setGold:
+            guard request.params["expectedGold"] == .integer(gold) else {
+                throw WorkerFailure("stale_action", "referencePack.error.changed")
+            }
+            gold = try amount(request.params["value"])
         case .addGold:
             guard request.params["expectedGold"] == .integer(gold) else {
                 throw WorkerFailure("stale_action", "referencePack.error.changed")

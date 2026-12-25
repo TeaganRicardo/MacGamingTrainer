@@ -46,14 +46,16 @@ A reply that observes the game carries the complete state, never a patch:
 }
 ```
 
-- `value` is what the game or the Worker last confirmed. Leave it out when there is no reading; Core shows `—` and never assumes a default. A requested value is not a reading.
+- `value` is what the game or the Worker last confirmed. Leave it out when there is no reading; Core shows `—` and never assumes a default. A requested value is not a reading. Core shows exact signed and unsigned integers and round-trippable real text; a metric the current count editor cannot represent without loss stays visible but unavailable for editing.
 - `active` says whether the game reports a switch's effect. `value` alone is only the player's choice, so a switch that is on without `active` shows as waiting.
 - `issue` is why the control cannot be used now. The control, its lock button and its search result all show this reason. A control the Worker leaves out is unavailable.
-- `binding` returns unread with the control's next action. Put the run, item or profile the control describes in it, and refuse an action whose binding no longer matches.
+- `binding` returns unread with the control's next action. Put the run, item or profile the control describes in it, and refuse an action whose binding no longer matches. A binding cannot use a name already supplied by the declaration or its value parameter. A changed binding retires that control's unfinished draft; it cannot be committed to the new identity.
 
 Give the reply the target scope of what it describes: `process` or `observation` for a reading of the game, `independent` for settings that hold without it. Core drops a reply about an earlier game process and asks once more through `session.refresh`.
 
 The Worker still validates every command. Declared bounds only let Core refuse a typo without a round trip.
+
+Every successful workbench command returns the complete report. A missing or unreadable report invalidates the old readings. Greetings and unrelated management replies do not report the workbench.
 
 Core drops the whole state when the Worker stops or the connected game process changes, then asks the next Worker through `session.refresh`.
 

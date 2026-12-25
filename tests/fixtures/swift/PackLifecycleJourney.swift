@@ -90,13 +90,14 @@ private final class Journey {
             if case .rows(let rows) = group { rows } else { [] }
         }.first { $0.id == id }!
     }
-    func addGold() { context()!.model.perform(row(control: "addGold")) }
-    func toggleEnabled() { context()!.model.toggle(row(control: "enabled")) }
+    private func generation(_ control: String) -> UInt64 { context()!.model.controlGeneration(control) }
+    func addGold() { context()!.model.perform(row(control: "addGold"), generation: generation("addGold")) }
+    func toggleEnabled() { context()!.model.toggle(row(control: "enabled"), generation: generation("enabled")) }
     func setGold(_ amount: Double) {
         let metric = context()!.model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
             if case .metrics(let metrics, _) = group { metrics } else { [] }
         }.first { $0.id == "gold" }!
-        context()!.model.set(metric, to: amount)
+        context()!.model.set(metric, to: amount, generation: generation("gold"))
     }
 
     /// Names of Core's own copies.
