@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 /// Only module-owned Lua and normalized settings cross the command mailbox.
@@ -28,26 +27,10 @@ struct HadesResidentProgram {
         if runtime.worldDefinitions then
           assert(runtime.worldDefinitionsIdentity=="\(definitionsID)", "hades.error.restartRequired")
         else
-          runtime.worldDefinitions=\(try Self.literal(definitions))
+          runtime.worldDefinitions=\(try LuaLiteral.encode(definitions))
           runtime.worldDefinitionsIdentity="\(definitionsID)"
         end
         """
-    }
-
-    private static func literal(_ value: Any) throws -> String {
-        if value is NSNull { return "nil" }
-        if let fields = value as? [String: Any] {
-            let entries = try fields.keys.sorted().map { "[\(try literal($0))]=\(try literal(fields[$0]!))" }
-            return "{" + entries.joined(separator: ",") + "}"
-        }
-        if let text = value as? String {
-            return "\"" + text.utf8.map {
-                (32...126).contains($0) && $0 != 34 && $0 != 92 ? String(UnicodeScalar($0)) : String(format: "\\%03d", $0)
-            }.joined() + "\""
-        }
-        guard let number = value as? NSNumber, number.doubleValue.isFinite else { throw BackendStorageError.malformed }
-        if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
-        return number.stringValue
     }
 
     private static func header(_ id: String, method: String) throws -> String {
@@ -68,7 +51,7 @@ struct HadesResidentProgram {
     func command(_ id: String, method: String, values: [String: Any]) throws -> String {
         var source = try verified(id)
         if let scope = values["target"] as? [String: Any], let hero = scope["heroId"] as? String {
-            source += "\nif runtime.status().heroId ~= \(try Self.literal(hero)) then return \(try Self.literal(Self.stale(id))) end"
+            source += "\nif runtime.status().heroId ~= \(try LuaLiteral.encode(hero)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
         }
         let keys: [String]
         var deferred = false
@@ -95,10 +78,10 @@ struct HadesResidentProgram {
              "generate_chamber_object", "apply_world_exit", "cancel_world_exit",
              "apply_world_occurrence", "cancel_world_occurrence":
             let params = values.filter { $0.key != "target" }
-            return try source + "\nlocal result=runtime.\(method)(\(Self.literal(params)))\n" + receipt(id, method: method)
+            return try source + "\nlocal result=runtime.\(method)(\(LuaLiteral.encode(params)))\n" + receipt(id, method: method)
         default: throw BackendStorageError.malformed
         }
-        let args = try keys.map { try Self.literal(values[$0] ?? NSNull()) }.joined(separator: ",")
+        let args = try keys.map { try LuaLiteral.encode(values[$0] ?? NSNull()) }.joined(separator: ",")
         if deferred {
             return source + "\nreturn runtime.json(runtime.submit_trait_command('\(id)','\(method)',table.pack(\(args))))"
         }
@@ -110,7 +93,7 @@ struct HadesResidentProgram {
         local runtime=rawget(_G,"MacGamingTrainerHades")
         if type(runtime)~="table" or runtime.revision~="\(revision)" or not runtime.bootstrapId
           or not runtime.worldDefinitions or runtime.worldDefinitionsIdentity~="\(definitionsID)" then
-          return \(try Self.literal(Self.unavailable(id)))
+          return \(try LuaLiteral.encode(Self.unavailable(id)))
         end
         """
     }
@@ -144,7 +127,7 @@ struct HadesResidentProgram {
     func configure(_ id: String, features: HadesPreferences.Fields) throws -> String {
         """
         \(install(id))
-        local result=runtime.configure(\(try Self.literal(features)))
+        local result=runtime.configure(\(try LuaLiteral.encode(features)))
         \(try receipt(id, method: "configure"))
         """
     }
@@ -153,7 +136,7 @@ struct HadesResidentProgram {
         let prefix = "{\"__mgtReceipt\":\(try Self.header(id, method: method)),\"result\":"
         return """
         result.runtimeRevision="\(revision)"
-        return \(try Self.literal(prefix))..runtime.json(result)..'}'
+        return \(try LuaLiteral.encode(prefix))..runtime.json(result)..'}'
         """
     }
 }

@@ -8,13 +8,13 @@ import Foundation
 /// HashLink 1.10 overlay derived from the installed hlboot.dat, and the
 /// packaged mailbox library.
 enum DeadCellsDirect {
-    static let mode = "--bootstrap-mailbox"
+    static let mode = DirectBootstrapBridge.mode
     static let helper = "native/libMGTDeadCellsCommandMailbox.dylib"
     static let patchResource = "data/direct_overlay_patch.json"
-    private static let child = MailboxBootstrapChild()
+    private static let bridge = DirectBootstrapBridge()
 
     static func handoff(_ request: MailboxBootstrapRequest, target: BackendTarget) throws -> [String: Any] {
-        try child.handoff(request, target: target, mode: mode)
+        try bridge.handoff(request, target: target)
     }
 
     static func serve() -> Int32 {

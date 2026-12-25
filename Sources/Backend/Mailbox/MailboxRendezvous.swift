@@ -88,6 +88,18 @@ struct MailboxEndpoint {
         self.isCurrent = isCurrent
     }
 
+    static func forTarget(
+        _ target: BackendTarget, tag: String, game: UUID, helperFile: URL, cpu: cpu_type_t
+    ) throws -> MailboxEndpoint {
+        let owner = target.lifetime
+        let executable = target.executable.url
+        return try MailboxEndpoint(tag: tag, pid: owner.pid, game: game, helperFile: helperFile, cpu: cpu) {
+            guard let live = ProcessLifetime.identify(owner.pid), live.same(owner),
+                  let path = TrainerTargetExecutable.path(for: live.pid) else { return false }
+            return TrainerTargetExecutable(path).url == executable
+        }
+    }
+
     func ping() throws -> MailboxReply? {
         let reply: MailboxReply
         do {

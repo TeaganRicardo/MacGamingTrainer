@@ -3,11 +3,11 @@ import Foundation
 /// The first connection to a running Hades: Core's Rosetta bootstrap with the
 /// verified build's executable, update boundary and packaged mailbox library.
 enum HadesDirect {
-    static let mode = "--bootstrap-mailbox"
-    private static let child = MailboxBootstrapChild()
+    static let mode = DirectBootstrapBridge.mode
+    private static let bridge = DirectBootstrapBridge()
 
     static func handoff(_ request: MailboxBootstrapRequest, target: BackendTarget) throws -> [String: Any] {
-        try child.handoff(request, target: target, mode: mode)
+        try bridge.handoff(request, target: target)
     }
 
     static func serve() -> Int32 { RosettaDirectBootstrap.serve(plan: plan) }

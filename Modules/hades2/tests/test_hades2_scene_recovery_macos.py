@@ -42,6 +42,7 @@ def main() -> None:
                 MODULE / "worker/Hades2CommandValidation.swift",
                 MODULE / "worker/Hades2Preferences.swift",
                 MODULE / "worker/Hades2DesiredReconciler.swift",
+                ROOT / "Sources/Backend/Mailbox/LuaLiteral.swift",
                 MODULE / "worker/Hades2LuaCodec.swift",
                 MODULE / "worker/Hades2RecoveryJournal.swift",
                 FIXTURES / "Hades2SceneRecoveryContract.swift",

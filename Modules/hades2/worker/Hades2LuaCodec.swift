@@ -7,52 +7,27 @@ enum Hades2LuaCodec {
 
     /// Preserves exact UTF-8 bytes inside a Lua 5.2 string literal.
     static func literal(_ value: String) -> String {
-        let digits = Array("0123456789abcdef".utf8)
-        var bytes: [UInt8] = [34]
-        for byte in value.utf8 {
-            if byte >= 32 && byte != 34 && byte != 92 {
-                bytes.append(byte)
-            } else {
-                bytes += [92, 120, digits[Int(byte >> 4)], digits[Int(byte & 15)]]
-            }
-        }
-        bytes.append(34)
-        return String(decoding: bytes, as: UTF8.self)
+        LuaLiteral.string(value)
     }
 
     static func encode(_ raw: Any) throws -> String {
-        if raw is NSNull { return "nil" }
-        if let number = raw as? NSNumber {
-            if CFGetTypeID(number) == CFBooleanGetTypeID() {
-                return number.boolValue ? "true" : "false"
+        do {
+            return try LuaLiteral.encode(raw)
+        } catch BackendStorageError.malformed {
+            if containsNonFiniteNumber(raw) {
+                throw WorkerFailure("invalid_request", "hades2.error.statFinite", diagnostic: "Input must be a finite number.")
             }
-            let objCType = String(cString: number.objCType)
-            if objCType == "f" || objCType == "d" {
-                let d = number.doubleValue
-                guard d.isFinite else {
-                    throw WorkerFailure("invalid_request", "hades2.error.statFinite", diagnostic: "Input must be a finite number.")
-                }
-                return String(d)
-            }
-            return String(number.int64Value)
+            throw WorkerFailure("invalid_request", "hades2.error.invalidParamsObject", diagnostic: "Unsupported parameter type.")
         }
-        if let value = raw as? Bool { return value ? "true" : "false" }
-        if let string = raw as? String { return literal(string) }
-        if let dict = raw as? Object {
-            var pairs: [String] = []
-            pairs.reserveCapacity(dict.count)
-            for key in dict.keys.sorted() {
-                if let item = dict[key] {
-                    pairs.append("[\(literal(key))]=\(try encode(item))")
-                }
-            }
-            return "{\(pairs.joined(separator: ","))}"
+    }
+
+    private static func containsNonFiniteNumber(_ raw: Any) -> Bool {
+        if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return !number.doubleValue.isFinite
         }
-        if let array = raw as? [Any] {
-            let items = try array.map { try encode($0) }
-            return "{\(items.joined(separator: ","))}"
-        }
-        throw WorkerFailure("invalid_request", "hades2.error.invalidParamsObject", diagnostic: "Unsupported parameter type.")
+        if let array = raw as? [Any] { return array.contains(where: containsNonFiniteNumber) }
+        if let dict = raw as? Object { return dict.values.contains(where: containsNonFiniteNumber) }
+        return false
     }
 
     static func mutationSource(

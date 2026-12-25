@@ -219,15 +219,9 @@ final class DaveDirect {
     }
 
     private func makeEndpoint(_ target: BackendTarget) throws -> MailboxEndpoint {
-        let lifetime = target.lifetime
-        return try MailboxEndpoint(
-            tag: "dave", pid: lifetime.pid, game: uuid,
-            helperFile: helper,
-            cpu: CPU_TYPE_ARM64, isCurrent: {
-                guard ProcessLifetime.identify(lifetime.pid)?.same(lifetime) == true,
-                      let path = TrainerTargetExecutable.path(for: lifetime.pid) else { return false }
-                return TrainerTargetExecutable(path).url == target.executable.url
-            }
+        try MailboxEndpoint.forTarget(
+            target, tag: "dave", game: uuid,
+            helperFile: helper, cpu: CPU_TYPE_ARM64
         )
     }
 

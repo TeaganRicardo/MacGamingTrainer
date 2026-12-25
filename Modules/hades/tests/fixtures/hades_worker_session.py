@@ -293,6 +293,13 @@ def check_worker_session(root, launcher, invoke):
         assert not rows[4]["result"]["connected"], rows[4]
         if error:
             assert rows[3]["error"]["code"] == error and not rows[5]["ok"], rows
+            assert rows[4]["result"]["status"] == "restart_required", rows[4]
+            expected_outcome = "confirmed" if mode == "lost-ack" else "unknown"
+            assert rows[4]["result"]["recovery"]["outcome"] == expected_outcome, rows[4]
+            assert rows[5]["error"]["code"] == error, rows[5]
+            assert rows[5]["error"].get("earlierAction", False) is (error == "outcome_unknown"), rows[5]
+            marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+            assert json.loads(marker.read_bytes()).get("outcome", "unknown") == expected_outcome
             assert events[reset + 1:] == ["close"], events
         else:
             assert rows[3]["ok"] and rows[5]["ok"], rows
@@ -300,6 +307,30 @@ def check_worker_session(root, launcher, invoke):
             assert rows[5]["result"]["features"]["gameSpeed"]["actual"] == 2.5
             assert events[reset + 1:reset + 4] == ["disable-ack", "speed:1.0", "close"], events
     print("Hades explicit disconnect: desired bytes, reapply, lost/wrong receipt and lost ACK checked")
+
+    # A wrong-request-ID receipt on a live command keeps the outcome unknown and fences further work.
+    other = root / "command-wrong-id"
+    other.mkdir()
+    (other / "received").touch()
+    bad_edit = dict(id="bad", command="set_feature", params={"feature": "invincibility", "value": True})
+    blocked_action = dict(id="blocked", command="spawn_reward",
+                          params={"target": {"heroId": "hero"}, "reward": "ZeusUpgrade"})
+    wrong_rows = invoke(other, launcher, [
+        dict(id="join", command="connect"), bad_edit,
+        dict(id="after", command="status"), blocked_action, dict(id="rejoin", command="connect"),
+    ], worker=worker)["replies"]
+    assert wrong_rows[0]["ok"] and wrong_rows[1]["error"]["code"] == "outcome_unknown", wrong_rows
+    assert "earlierAction" not in wrong_rows[1]["error"], wrong_rows[1]
+    assert not wrong_rows[2]["result"]["connected"] and wrong_rows[2]["result"]["status"] == "restart_required", wrong_rows[2]
+    assert wrong_rows[2]["result"]["recovery"]["outcome"] == "unknown", wrong_rows[2]
+    assert not wrong_rows[3]["ok"] and wrong_rows[3]["error"]["code"] == "not_connected", wrong_rows[3]
+    assert not wrong_rows[4]["ok"] and wrong_rows[4]["error"]["code"] == "outcome_unknown", wrong_rows[4]
+    assert wrong_rows[4]["error"].get("earlierAction") is True, wrong_rows[4]
+    assert not (other / "Library/Application Support/MacGamingTrainer/hades/preferences.json").exists()
+    marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+    record = json.loads(marker.read_bytes())
+    assert record["method"] == "set_feature" and record.get("outcome", "unknown") == "unknown", record
+    assert (other / "trace").read_text().splitlines() == ["ping", "status", "ack", "set_feature", "close"]
 
     launch_fixture(
         [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_clock_exit.py").resolve()),

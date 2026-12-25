@@ -4,11 +4,11 @@ import Foundation
 /// the verified build's executable, symbol prefixes, packaged mailbox library,
 /// and native query library arguments.
 enum Hades2Direct {
-    static let mode = "--bootstrap-mailbox"
-    private static let child = MailboxBootstrapChild()
+    static let mode = DirectBootstrapBridge.mode
+    private static let bridge = DirectBootstrapBridge()
 
     static func handoff(_ request: MailboxBootstrapRequest, target: BackendTarget) throws -> [String: Any] {
-        try child.handoff(request, target: target, mode: mode)
+        try bridge.handoff(request, target: target)
     }
 
     static func serve() -> Int32 { Arm64MachBootstrap.serve(plan: plan) }
@@ -54,26 +54,15 @@ enum Hades2Direct {
                               outputOffset: ArgsLayout.output, outputCapacity: ArgsLayout.outputCapacity),
             makeArguments: { context in
                 var data = Data(count: ArgsLayout.size)
-                data.put(ArgsLayout.version, at: 0)
-                data.put(context.imageBase, at: ArgsLayout.imageBase)
-                data.put(context.deadlineNanoseconds, at: ArgsLayout.deadlineNS)
-                data.put(context.helperUUID.uuid, at: ArgsLayout.mailboxUUID)
-                data.put(queryUUID.uuid, at: ArgsLayout.queryUUID)
-                data.put(query.path, at: ArgsLayout.queryPath)
-                data.put(context.socketPath, at: ArgsLayout.socketPath)
+                data.mgtPut(ArgsLayout.version, at: 0)
+                data.mgtPut(context.imageBase, at: ArgsLayout.imageBase)
+                data.mgtPut(context.deadlineNanoseconds, at: ArgsLayout.deadlineNS)
+                data.mgtPut(context.helperUUID.uuid, at: ArgsLayout.mailboxUUID)
+                data.mgtPut(queryUUID.uuid, at: ArgsLayout.queryUUID)
+                data.mgtPut(query.path, at: ArgsLayout.queryPath)
+                data.mgtPut(context.socketPath, at: ArgsLayout.socketPath)
                 return data
             }
         )
-    }
-}
-
-private extension Data {
-    mutating func put<Value>(_ value: Value, at offset: Int) {
-        Swift.withUnsafeBytes(of: value) { replaceSubrange(offset..<(offset + $0.count), with: $0) }
-    }
-
-    /// The terminating zero comes from the cleared buffer.
-    mutating func put(_ text: String, at offset: Int) {
-        replaceSubrange(offset..<(offset + text.utf8.count), with: Data(text.utf8))
     }
 }

@@ -191,12 +191,7 @@ final class DeadCellsLiveSession {
     }
 
     static func endpoint(_ target: BackendTarget, game: UUID, helper: URL) throws -> MailboxEndpoint {
-        let owner = target.lifetime, executable = target.executable.url
-        return try MailboxEndpoint(tag: "dc", pid: owner.pid, game: game, helperFile: helper, cpu: CPU_TYPE_X86_64) {
-            guard ProcessLifetime.identify(owner.pid)?.same(owner) == true,
-                  let path = TrainerTargetExecutable.path(for: owner.pid) else { return false }
-            return TrainerTargetExecutable(path).url == executable
-        }
+        try MailboxEndpoint.forTarget(target, tag: "dc", game: game, helperFile: helper, cpu: CPU_TYPE_X86_64)
     }
 
     /// Reuse a mailbox already in the game, even one a previous worker
