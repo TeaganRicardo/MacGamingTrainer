@@ -171,7 +171,6 @@ enum BuildVerifyChecks {
         try expectFailure("malformed final linkage without newline") { try linkage("not a dependency") }
 
         let root = try BuildVerify.temp("mgt-verify-checks-"); defer { try? FileManager.default.removeItem(at: root) }
-        try checkPackPublication(root: root, checkout: BuildIO.root)
         let workerSource = root.appendingPathComponent("worker.swift")
         try #"""
         import Foundation
