@@ -55,13 +55,13 @@ def test_mounted_core_save_group_is_private_and_complete():
             lane.mkdir(exist_ok=True)
             published = lane / (name + "-private")
             env = dict(os.environ, TMPDIR=str(lane), MGT_MACOS_TEST_PATH=path,
-                       MGT_MACOS_TEST_SCOPE="core", MGT_MACOS_TEST_SHARD="1/2")
+                       MGT_MACOS_TEST_SCOPE="core")
             with patch.dict(os.environ, env), patch.object(
                 mounted_save.subprocess, "check_output", return_value="\n".join(plan),
             ) as discover, patch.object(mounted_save, "_build_products", side_effect=fail or build):
                 output = mounted_save.build_mounted_core_save_fixture(name, published)
                 if discover.called:
-                    assert discover.call_args.args[0][-5:] == ["macos", "--scope", "core", "--shard", "1/2"]
+                    assert discover.call_args.args[0][-3:] == ["macos", "--scope", "core"]
             assert output == published and output.read_text() == name and os.access(output, os.X_OK)
 
         lane = work / "one-lane"

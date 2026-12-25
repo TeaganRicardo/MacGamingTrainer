@@ -7,14 +7,11 @@ private struct DiscoveryError: Error, CustomStringConvertible {
 
 private let root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
 private let files = FileManager.default
-private let usage = "usage: test_platform.sh <linux|macos> [--scope SCOPE] [--exclude PATH] [--shard K/N] [--only FILE] [--native-numeric-coverage]"
+private let usage = "usage: test_platform.sh <linux|macos> [--scope SCOPE] [--native-numeric-coverage]"
 
 private struct Options {
     let platform: String
     var scope = ProcessInfo.processInfo.environment["MGT_CI_SCOPE"].flatMap { $0.isEmpty ? nil : $0 } ?? "all"
-    var exclusions = Set<String>()
-    var shard: (Int, Int)?
-    var only: String?
     var coverage = false
 
     init(_ arguments: [String]) throws {
@@ -30,22 +27,12 @@ private struct Options {
         while let option = tail.next() {
             switch option {
             case "--scope": scope = try value(option)
-            case "--exclude": exclusions.insert(try value(option))
-            case "--only": only = try value(option)
             case "--native-numeric-coverage": coverage = true
-            case "--shard":
-                let request = try value(option)
-                let parts = request.split(separator: "/", omittingEmptySubsequences: false)
-                guard parts.count == 2, parts.allSatisfy({ $0.range(of: #"\A[1-9][0-9]*\z"#, options: .regularExpression) != nil }),
-                      let part = Int(parts[0]), let total = Int(parts[1]), part <= total else {
-                    throw DiscoveryError("expected K/N with 1 <= K <= N")
-                }
-                shard = (part, total)
             default: throw DiscoveryError("unknown option \(option)")
             }
         }
-        if coverage && (platform != "macos" || !exclusions.isEmpty || shard != nil || only != nil) {
-            throw DiscoveryError("--native-numeric-coverage requires an unfiltered macOS scope")
+        if coverage && platform != "macos" {
+            throw DiscoveryError("--native-numeric-coverage requires a macOS scope")
         }
         if scope != "all", scope != "core" {
             guard scope.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil,
@@ -125,13 +112,9 @@ private func moduleScopes() throws -> [String] {
     return ["core"] + ids.sorted()
 }
 
-private func hostedWeights() throws -> [String: Int] {
-    let data = try Data(contentsOf: root.appendingPathComponent("Tools/test_platform_weights.json"))
-    return try JSONDecoder().decode([String: Int].self, from: data)
-}
-
 private func macOSWeights(scopes: [String]) throws -> String {
-    let weights = try hostedWeights()
+    let data = try Data(contentsOf: root.appendingPathComponent("Tools/test_platform_weights.json"))
+    let weights = try JSONDecoder().decode([String: Int].self, from: data)
     var totals: [String: Int] = [:]
     for scope in scopes {
         let options = try Options(["macos", "--scope", scope])
@@ -156,23 +139,7 @@ private func run(_ options: Options) throws -> [String] {
             return requirements
         }
     }
-    let only = try options.only.map { Set(try String(contentsOfFile: $0, encoding: .utf8).split(whereSeparator: \.isNewline).map(String.init)) }
-    let selected = try tracked(options.scope).filter { test in
-        (test.platform == options.platform || test.platform == "both") && !options.exclusions.contains(test.path)
-            && (only?.contains(test.path) ?? true)
-    }.map(\.path)
-    guard let (part, total) = options.shard, total != 1, !selected.isEmpty, part <= selected.count else {
-        return options.shard.map { $0.0 > selected.count ? [] : selected } ?? selected
-    }
-    let weights = try hostedWeights()
-    func weight(_ path: String) -> Int { weights[path] ?? 5 }
-    var loads = Array(repeating: 0, count: min(total, selected.count)), members = Set<String>()
-    for path in selected.sorted(by: { weight($0) == weight($1) ? $0 < $1 : weight($0) > weight($1) }) {
-        let lightest = loads.indices.min(by: { loads[$0] < loads[$1] })!
-        loads[lightest] += weight(path)
-        if lightest == part - 1 { members.insert(path) }
-    }
-    return selected.filter { members.contains($0) }
+    return try tracked(options.scope).filter { [options.platform, "both"].contains($0.platform) }.map(\.path)
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())

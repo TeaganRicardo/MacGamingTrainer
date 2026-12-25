@@ -48,12 +48,11 @@ def _build_products(outputs: Mapping[str, Path]) -> None:
 def _lane_batch(product: str) -> Path | None:
     current = os.environ.get("MGT_MACOS_TEST_PATH")
     scope = os.environ.get("MGT_MACOS_TEST_SCOPE")
-    shard = os.environ.get("MGT_MACOS_TEST_SHARD")
     lane = os.environ.get("TMPDIR")
-    if MOUNTED_SAVE_PRODUCTS.get(current) != product or not (scope and shard and lane):
+    if MOUNTED_SAVE_PRODUCTS.get(current) != product or not (scope and lane):
         return None
     planned = set(subprocess.check_output(
-        ["bash", str(ROOT / "Tools/test_platform.sh"), "macos", "--scope", scope, "--shard", shard],
+        ["bash", str(ROOT / "Tools/test_platform.sh"), "macos", "--scope", scope],
         cwd=ROOT, text=True,
     ).splitlines())
     if not MOUNTED_SAVE_PRODUCTS.keys() <= planned:
