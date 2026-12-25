@@ -312,8 +312,18 @@ private func changes(_ app: Journey, game: String) throws {
     try app.lockRecord(false)
     app.settle()
     guard app.version() == "3.2.0", app.recorded("3.2.0", onTrial: true) else { fail("The game's code was replaced while it runs") }
+    // Nor does a second version with the same in-game code that does not start either.
+    app.install("broken_again")
+    app.wait("the second trial that fails") { app.version() == "3.3.0" && app.status() == app.notStarted("3.3.0") }
+    app.settle()
+    app.becomeActive()
+    app.settle(0.7)
+    guard app.version() == "3.3.0", app.recorded("3.3.0", onTrial: true),
+          app.library.store.lastActive(id: Journey.game)?.previous?.manifest.packVersion == "1.0.0" else {
+        fail("A second trial forgot which code the game may hold")
+    }
     exit(process)
-    app.wait("the previous version") { app.version() == "1.0.0" && app.recorded("1.0.0") }
+    app.wait("the previous version") { app.version() == "1.0.0" && app.recorded("1.0.0") && app.copies.count == 1 }
 
     // A newer App's record and copies stay, whatever happens to the item. That App may have left its code in the game.
     let future = Data("{\"schemaVersion\":2,\"version\":\"9.0.0-0000000000000000\"}".utf8), copies = app.copies

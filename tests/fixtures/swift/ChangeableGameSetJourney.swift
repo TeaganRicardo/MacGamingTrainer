@@ -205,6 +205,17 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
           "a connected game was replaced")
     context(Alpha.self).model.connected = false
 
+    // The caller records a change only when nothing else can refuse it.
+    var records = 0
+    func record(_ done: Bool) -> () -> Bool { { records += 1; return done } }
+    context(Alpha.self).model.connected = true
+    check(refusal { application.replaceGame(with: game(Alpha.self, "2"), record: record(true), completion: $0) } == .connected
+          && records == 0, "a refused change was recorded")
+    context(Alpha.self).model.connected = false
+    check(refusal { application.replaceGame(with: game(Alpha.self, "2"), record: record(false), completion: $0) } == .notRecorded
+          && records == 1 && built == 0 && application.stoppingGameID == nil && request(Alpha.self, "unrecorded").done,
+          "a change that could not be recorded went ahead")
+
     // A tool window with unsaved work asks the player. Keeping it keeps this version.
     var decide: ((Bool) -> Void)?
     var windowsClosed = 0
@@ -218,12 +229,12 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     }
     openTool(asks: true)
     var kept: TrainerGameChangeRefusal??
-    application.replaceGame(with: game(Alpha.self, "2")) { kept = .some($0) }
+    application.replaceGame(with: game(Alpha.self, "2"), record: record(true)) { kept = .some($0) }
     check(kept == nil && decide != nil && application.addGame(game(OverlappingGame.self, "1")) == .anotherChangeRunning,
           "a change did not wait for the player, or a second one started beside it")
     check(request(Alpha.self, "while-asking").done, "the old version stopped working while its window asked")
     decide?(false)
-    check(kept == .some(.toolWindowKept) && context(Alpha.self).toolWindows.interactionEnabled && windowsClosed == 0,
+    check(kept == .some(.toolWindowKept) && records == 1 && context(Alpha.self).toolWindows.interactionEnabled && windowsClosed == 0,
           "keeping a window did not keep its game")
     check(built == 0 && application.contexts.map(ObjectIdentifier.init) == installed && request(Alpha.self, "still-works").done
           && localization.string("alphaSet.name") == "text of alphaSet.name",
@@ -245,9 +256,11 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     var approved: TrainerGameChangeRefusal??
     let replaced = departing(Alpha.self)
     stopping = replaced.session
-    application.replaceGame(with: game(Alpha.self, "2")) { approved = .some($0) }
+    application.replaceGame(with: game(Alpha.self, "2"), record: record(true)) { approved = .some($0) }
+    check(records == 1, "a change was recorded while the player was still asked")
     decide?(true)
     decide = nil
+    check(records == 2, "an approved change was not recorded once")
     check(application.context(id: Alpha.id) == nil && application.stoppingGameID == Alpha.id && built == 0,
           "a stopping game still took work, or its next version was built beside it")
     waitUntil(message: "the game is replaced") { approved != nil }

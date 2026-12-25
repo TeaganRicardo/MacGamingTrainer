@@ -306,10 +306,11 @@ class PackRootResolutionTests(unittest.TestCase):
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
             (packs / "resident/resident.txt").write_text("in-game code 2", encoding="utf-8")
             variant("resident", source("resident", "4.0.0", {}))
-            # Only one journey uses it: both see the same game process.
-            shutil.copytree(packs / "broken", packs / "broken_resident")
-            (packs / "broken_resident/resident.txt").write_text("in-game code 3", encoding="utf-8")
-            variant("broken_resident", source("broken_resident", "3.2.0", {'"Add Gold"': '"Add More Gold"'}))
+            # Only one journey uses these: both see the same game process.
+            for name, version in (("broken_resident", "3.2.0"), ("broken_again", "3.3.0")):
+                shutil.copytree(packs / "broken", packs / name)
+                (packs / name / "resident.txt").write_text("in-game code 3", encoding="utf-8")
+                variant(name, source(name, version, {'"Add Gold"': '"Add More Gold"'}))
             variant("redeclared", source("redeclared", "2.0.1", {}))
             # Takes a while to fail, so another pack can arrive during its trial. Its texts have another prefix.
             (packs / "moved/worker/reference_pack-worker").write_text("#!/bin/sh\nsleep 1\nexit 1\n", encoding="utf-8")

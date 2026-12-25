@@ -860,6 +860,8 @@ package enum TrainerGameChangeRefusal: Equatable {
     case targetRestartRequired
     /// The player kept a tool window that has unsaved work.
     case toolWindowKept
+    /// The caller could not record the change.
+    case notRecorded
 }
 
 /// Why a game's module cannot change right now. It never names another game.
@@ -941,12 +943,14 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     }
 
     /// Stop the installed version as quitting would, then open the new one in its place.
-    package func replaceGame(with game: TrainerModuleVersion, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
-        changeGame(game.id, to: game, completion: completion)
+    /// `record` runs once, when nothing else can refuse the change. If it returns false, the installed version stays.
+    package func replaceGame(with game: TrainerModuleVersion, record: @escaping () -> Bool = { true },
+                             completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
+        changeGame(game.id, to: game, record: record, completion: completion)
     }
 
     package func removeGame(id: String, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
-        changeGame(id, to: nil, completion: completion)
+        changeGame(id, to: nil, record: { true }, completion: completion)
     }
 
     /// Whether a change may happen without asking the player anything. An open
@@ -993,7 +997,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         return context
     }
 
-    private func changeGame(_ id: String, to game: TrainerModuleVersion?,
+    private func changeGame(_ id: String, to game: TrainerModuleVersion?, record: @escaping () -> Bool,
                             completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
         if let refusal = changeRefusal { completion(refusal); return }
         guard let old = contexts.first(where: { $0.id == id }) else { completion(.notInstalled); return }
@@ -1018,6 +1022,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         approveClosingToolWindows(of: [old]) { [self] approved in
             // The game stayed usable while a window asked the player.
             if let refusal = approved ? stopRefusal() : .toolWindowKept { finish(refusal); return }
+            guard record() else { finish(.notRecorded); return }
             stoppingGameID = id
             GlobalHotkeys.retire(gameID: id)
             stop([old]) { [self] in

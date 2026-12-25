@@ -52,8 +52,6 @@ package final class TrainerPackLibrary: ObservableObject {
         /// The version to return to. A first installation has none.
         var previous: TrainerPackStore.Version?
         let deadline: Date
-        /// The App was restarted during the trial, so a game may hold its code.
-        let resumed: Bool
         var phase = Phase.starting
     }
     private var trials: [String: Trial] = [:]
@@ -176,7 +174,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
                 do { guard try open(version, pack(version)) else { continue } }
                 catch { fail(version.fingerprint, version.item, error); continue }
-                if last.onTrial { tryOut(id, returningTo: last.previous, resumed: true) }
+                if last.onTrial { tryOut(id, returningTo: last.previous) }
                 else { store.discardCopies(id: id, keeping: version) }
             } else {
                 store.discardCopies(id: id)
@@ -298,23 +296,24 @@ package final class TrainerPackLibrary: ObservableObject {
         let previous = trials[id]?.phase == .failed ? trials[id]!.previous : current
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
-            // From here on the new version may reach the game.
-            try store.recordTrial(next, previous: previous)
-            change(id, to: pack, "updated from \(current.name) to \(next.name)") { [self] in
+            change(id, to: pack, "updated from \(current.name) to \(next.name)", record: { [self] in
+                do { try store.recordTrial(next, previous: previous); return true }
+                catch { fail(candidate.fingerprint, candidate.item, error); return false }
+            }) { [self] in
                 active[id] = next
                 tryOut(id, returningTo: previous)
             }
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
-    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, completion: @escaping () -> Void) {
+    /// The new version may reach the game as soon as it opens, so `record` comes first.
+    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, record: @escaping () -> Bool,
+                        completion: @escaping () -> Void) {
         changing = true
-        application.replaceGame(with: TrainerModuleVersion(pack)) { [self] refusal in
+        application.replaceGame(with: TrainerModuleVersion(pack), record: record) { [self] refusal in
             changing = false
             if let refusal {
-                // `hold` and the prefix were checked in this same turn.
-                log("Game pack \(id) not \(done): \(refusal).")
-                do { try record(id) } catch { log("Game pack \(id): \(error)") }
+                if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
                 return
             }
             log("Game pack \(id) \(done).")
@@ -322,8 +321,8 @@ package final class TrainerPackLibrary: ObservableObject {
         }
     }
 
-    private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?, resumed: Bool = false) {
-        trials[id] = Trial(previous: previous, deadline: Date().addingTimeInterval(trialSeconds), resumed: resumed)
+    private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?) {
+        trials[id] = Trial(previous: previous, deadline: Date().addingTimeInterval(trialSeconds))
         application.context(id: id)?.startBackendIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + trialSeconds + 0.1) { [weak self] in self?.reconcile() }
         DispatchQueue.main.async { [weak self] in self?.reconcile() }
@@ -348,7 +347,9 @@ package final class TrainerPackLibrary: ObservableObject {
             }
             guard let previous = trial.previous else { continue }
             guard application.hold(on: id) == nil else { recheckSoon(); continue }
-            if trial.resumed, current.manifest.changesResidentCode(to: previous.manifest), application.targetIsRunning(id) { continue }
+            // A version that did not start may still have been in the game before: during
+            // an earlier run of the App, or as another version with the same code.
+            if current.manifest.changesResidentCode(to: previous.manifest), application.targetIsRunning(id) { continue }
             goBack(id, to: previous)
         }
     }
@@ -376,8 +377,9 @@ package final class TrainerPackLibrary: ObservableObject {
             trials[id]!.previous = nil
             return
         }
-        do { try store.recordActive(previous) } catch { wait(error.localizedDescription); return }
-        change(id, to: pack, "returned to \(previous.name)") { [self] in
+        change(id, to: pack, "returned to \(previous.name)", record: { [self] in
+            do { try store.recordActive(previous); return true } catch { wait(error.localizedDescription); return false }
+        }) { [self] in
             active[id] = previous
             trials[id] = nil
             store.discardCopies(id: id, keeping: previous)
