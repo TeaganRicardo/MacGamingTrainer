@@ -242,6 +242,8 @@ for line in sys.stdin:
             assert (home / "release-disable").exists(), "disable"
             if mode == "disconnect-eof":
                 os._exit(17)
+    elif command == "core.runtime.recover_outcome":
+        out = reply(req_id, result={"requestId": params["requestId"], "settled": False})
     elif command == "live_add_scroll":
         scroll_count += 1
         with (home / "scroll-requests.jsonl").open("a", encoding="ascii") as stream:

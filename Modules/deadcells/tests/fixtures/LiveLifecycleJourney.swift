@@ -568,17 +568,24 @@ import SwiftUI
             monitor.refresh()
             precondition(model.live == nil && !model.connected && model.statusTitle.key == "deadcells.status.disconnectPending")
             try Data().write(to: home.appendingPathComponent("release-disable"))
-            if mode == "disconnect-eof" {
-                wait("the worker must restart after losing the disconnect reply") {
-                    session.lifecycleID != before && model.hostActionsEnabled
+            if mode == "disconnect-eof" || mode == "disconnect-unknown" {
+                // The launch report named the process already running, so the lost reply locks it.
+                wait("a lost disconnect must lock the running game") {
+                    !model.busy && model.hostActionsEnabled && model.backendStatus.requiresTargetRestart
                 }
-                precondition(model.live == nil && !model.connected && model.connectionDetailText.key == "host.backend.error.targetOutcomeUnknown",
-                             "lost disconnect did not remain unknown across worker replacement")
+                precondition((session.lifecycleID != before) == (mode == "disconnect-eof"))
                 let retired = requests()
+                precondition(retired.last == "live_disable", "a lost disconnect was followed by another request")
                 model.refreshFromHost()
-                wait("the replacement may refresh without adopting the retired owner") { !model.busy }
-                precondition(requests() == retired && requests().last == "live_disable")
-                precondition(model.hostCurrentIssues.first?.text.key == "host.backend.error.targetOutcomeUnknown")
+                wait("a locked game may still be read") { !model.busy }
+                model.connectFromHost(reason: .manual)
+                model.performRunShortcut("addScroll")
+                precondition(!model.busy && requests().dropFirst(retired.count).allSatisfy { $0 == "live_observe" },
+                             "a request reached the game after its lost disconnect")
+                precondition(model.live == nil && !model.connected && !model.canPerformRunAction("addScroll")
+                    && model.connectionDetailText.key == "host.backend.admission.targetRestartRequired"
+                    && model.hostCurrentIssues.first?.text.key == "host.backend.admission.targetRestartRequired",
+                             "a lost disconnect did not ask for a game restart")
             } else {
                 wait("owner recheck after a delayed disconnect") {
                     !model.busy && requests().last == "live_state:readOnly"
@@ -602,18 +609,6 @@ import SwiftUI
                     try FileManager.default.removeItem(at: home.appendingPathComponent("native.pid"))
                     monitor.refresh()
                     waitForLaunchAdmission()
-                } else {
-                    precondition(!model.connected && !model.canPerformRunAction("addScroll"))
-                    precondition(model.live == nil && model.connectionDetailText.key == "host.backend.error.targetOutcomeUnknown")
-                    precondition(model.hostCurrentIssues.first?.text.key == "host.backend.error.targetOutcomeUnknown")
-                    model.connectFromHost(reason: .manual)
-                    model.performRunShortcut("addScroll")
-                    precondition(!model.busy && requests() == checked)
-                    context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
-                    wait("unknown reset still permits read-only refresh") {
-                        !model.busy && requests() == checked + ["live_state:readOnly"]
-                    }
-                    precondition(!model.connected && model.connectionDetailText.key == "host.backend.error.targetOutcomeUnknown")
                 }
             }
         } else if mode != "unknown" {
