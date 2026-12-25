@@ -18,6 +18,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from module_inventory import discover_module_manifests
+from build_support_fixture import compile_build_tool
 
 # Cover every discovered owner without coupling the Core test to game IDs.
 MODULE_DIRS = {game_id: manifest.parent for game_id, manifest in discover_module_manifests(ROOT).items()}
@@ -49,14 +50,7 @@ class PackManifestContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="mgt-pack-contract-")
-        cls.build_tool = Path(cls._tmpdir.name) / "mgt-build-tool"
-        subprocess.run(
-            ["bash", str(ROOT / "Tools/BuildSupport/compile.sh"), str(cls.build_tool)],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        cls.build_tool = compile_build_tool(Path(cls._tmpdir.name) / "mgt-build-tool")
 
     @classmethod
     def tearDownClass(cls) -> None:
