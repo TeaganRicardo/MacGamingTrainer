@@ -38,8 +38,9 @@ let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argum
 let session = TrainerBackendSession(client: BackendClient(process: process))
 var backendExits: [Double] = []
 try session.start(
-    descriptor: GameModuleDescriptor(id: "hades2", expectedHostProtocolVersion: Int(args[5])!,
-                                     expectedModuleProtocolVersion: Int(args[6])!),
+    descriptor: GameModuleDescriptor(id: "hades2", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                     expectedHostProtocolVersion: Int(args[5])!,
+                                     expectedModuleProtocolVersion: Int(args[6])!, supportsSaveManagement: false),
     backendScriptURL: URL(fileURLWithPath: args[4]),
     applyPayload: { _ in },
     resetGameState: {},

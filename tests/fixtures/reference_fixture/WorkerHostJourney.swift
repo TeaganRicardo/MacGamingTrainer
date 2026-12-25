@@ -122,8 +122,9 @@ func exercise(_ executable: String, _ entry: String) throws {
     // the already queued write, but status must still observe the first effect.
     let session = TrainerBackendSession(client: BackendClient(process: a.worker))
     let descriptor = GameModuleDescriptor(id: "reference_fixture",
+        displayName: "", targetProcessName: "", targetBundleIdentifier: "",
         expectedHostProtocolVersion: m[0]["protocolVersion"] as! Int,
-        expectedModuleProtocolVersion: m[0]["moduleProtocolVersion"] as! Int)
+        expectedModuleProtocolVersion: m[0]["moduleProtocolVersion"] as! Int, supportsSaveManagement: false)
     try session.start(descriptor: descriptor, backendScriptURL: a.entry, applyPayload: { _ in },
                       resetGameState: {}, log: { _ in }, targetPresence: { (true, 42) })
     var outcomes: [Bool] = []

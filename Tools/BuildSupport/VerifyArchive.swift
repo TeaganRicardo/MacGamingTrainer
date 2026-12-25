@@ -184,6 +184,19 @@ enum BuildVerify {
         }
         try buildVersion(executable, frontend["architectures"] as? [String] ?? [], minimum: try string(frontend["minimumMacOS"]), sdk: sdk)
         let id = try string(selection["id"]), ids = selection["moduleIDs"] as? [String] ?? []
+        if id == "core-only" {
+            let arches = try MGTBuildManifest.arches(frontend["architectures"], "core-only architectures", nonempty: true)
+            let actual = String(decoding: try runTool(["xcrun", "lipo", "-archs", executable.path]).0, as: UTF8.self)
+                .split(whereSeparator: \.isWhitespace).map(String.init)
+            try check(Set(actual) == Set(arches), "Core-only Host architectures differ from selection")
+            // Verify the sealed App, not an isolated copy of its main
+            // executable. Per-architecture display still checks main-code entitlements.
+            _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", app.path])
+            for arch in arches {
+                let (out, _) = try runTool(["codesign", "--display", "--architecture", arch, "--entitlements", "-", "--xml", app.path])
+                try check(try entitlements(out).count == 0, "Core-only Host must not have entitlements: \(arch)")
+            }
+        }
         try check(try String(contentsOf: resources.appendingPathComponent("ACTIVE_GAME_ID"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == id, "Selection marker mismatch")
         if ["all", "core-only"].contains(id) { try check(try JSONSerialization.jsonObject(with: Data(contentsOf: resources.appendingPathComponent("GAME_MODULES.json"))) as? [String] == ids, "Packaged module set mismatch") }
         let modulesDir = resources.appendingPathComponent("Modules"), helpers = contents.appendingPathComponent("Helpers")
@@ -352,8 +365,32 @@ enum BuildVerify {
         try check(archive != nil || (!probe && !hostSelection), "Archive required for worker probe or Host selection verification")
         if let sdk { try check(try !matches(sdk, #"^[0-9]+(?:\.[0-9]+){1,2}$"#).isEmpty, "Invalid linked SDK") }
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? fm.currentDirectoryPath).standardizedFileURL
-        let selection = try manifest.map { try json(URL(fileURLWithPath: $0)) } ?? MGTBuildManifest.normalizedSelection(root: root, selection: selectionID, swiftWorker: worker)
-        try check(selection["id"] as? String == selectionID && (selection["pythonModuleIDs"] as? [String] ?? []).isEmpty, "Selection mismatch or Python module remains")
+        // The build selector (:core) and packaged identity (core-only) designate
+        // the same explicit empty product. Never treat either as a module ID.
+        let selectionInput = selectionID == "core-only" ? ":core" : selectionID
+        let expectedID = selectionInput == ":core" ? "core-only" : selectionID
+        let selection = try manifest.map { try json(URL(fileURLWithPath: $0)) } ?? MGTBuildManifest.normalizedSelection(root: root, selection: selectionInput, swiftWorker: worker)
+        try check(selection["id"] as? String == expectedID && (selection["pythonModuleIDs"] as? [String] ?? []).isEmpty, "Selection mismatch or Python module remains")
+        if expectedID == "core-only" {
+            // An explicit normalized manifest must actually declare the empty
+            // product; absent or nonempty inventories cannot stand in for it.
+            try check(worker == nil, "A core-only product has no Swift worker")
+            for key in ["moduleIDs", "swiftWorkerIDs", "pythonModuleIDs", "modules", "appResources"] {
+                try check((selection[key] as? [Any])?.isEmpty == true, "Invalid core-only inventory: \(key)")
+            }
+            let requirements = try dictionary(selection["buildRequirements"])
+            let timeWarp = try MGTBuildManifest.bool(requirements["processTimeWarp"], true, "processTimeWarp")
+            let debugger = try MGTBuildManifest.bool(requirements["debuggerEntitlement"], true, "debuggerEntitlement")
+            try check(!timeWarp && !debugger && (requirements["entitlements"] as? [String])?.isEmpty == true, "Invalid core-only build requirements")
+            let frontend = try dictionary(selection["frontend"]), swift = try dictionary(frontend["swift"])
+            _ = try MGTBuildManifest.arches(frontend["architectures"], "core-only architectures", nonempty: true)
+            let layout = swift["modules"] as? [[String: Any]] ?? []
+            let roles: [String] = layout.compactMap { module in
+                guard let role = module["role"] as? String, let name = module["name"] as? String else { return nil }
+                return "\(role):\(name)"
+            }
+            try check(layout.count == 2 && Set(roles) == Set(["core:TrainerCore", "app:TrainerApp"]), "Invalid core-only frontend layout")
+        }
         let appSpec = try dictionary(selection["app"])
         let appName = try string(appSpec["displayName"]) + ".app"
         let app = URL(fileURLWithPath: dist).standardizedFileURL.appendingPathComponent(appName)

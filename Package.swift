@@ -30,7 +30,12 @@ func read<T: Decodable>(_ path: String) throws -> T {
 }
 let config: ProductConfig = try read("app.json")
 let environment = ProcessInfo.processInfo.environment
+// The packaging wrapper deliberately serializes the explicit --core-only
+// selection as the empty string. An absent variable is different: it selects
+// the configured product, which must not silently become a Core-only build.
 let selection = environment["MGT_SWIFTPM_MODULES"].map { $0.isEmpty ? [] : $0.components(separatedBy: ",") }
+precondition(selection != nil || !config.modules.isEmpty,
+             "The configured product requires at least one module; use an explicit Core-only selection.")
 // An indexed packaging selection names an installed module. The same ID without
 // packaging inputs still selects the built-in portable Reference test slice.
 let portableReference = selection == ["reference_fixture"] && environment["MGT_SWIFTPM_SOURCES"] == nil

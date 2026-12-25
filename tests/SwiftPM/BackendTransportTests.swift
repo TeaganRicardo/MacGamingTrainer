@@ -564,8 +564,9 @@ final class BackendTransportTests: XCTestCase {
         do {
             let descriptor = GameModuleDescriptor(
                 id: "module-v2-range-v7",
+                displayName: "", targetProcessName: "", targetBundleIdentifier: "",
                 expectedHostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 7),
-                expectedModuleProtocolVersion: nil
+                expectedModuleProtocolVersion: nil, supportsSaveManagement: false
             )
             let probe = try Probe(worker: worker, game: descriptor.id, requirement: descriptor.protocolRequirement)
             var replyModule: Int?
@@ -586,8 +587,9 @@ final class BackendTransportTests: XCTestCase {
         do {
             let descriptor = GameModuleDescriptor(
                 id: "module-v2-drift",
+                displayName: "", targetProcessName: "", targetBundleIdentifier: "",
                 expectedHostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 7),
-                expectedModuleProtocolVersion: nil
+                expectedModuleProtocolVersion: nil, supportsSaveManagement: false
             )
             let probe = try Probe(worker: worker, game: descriptor.id, requirement: descriptor.protocolRequirement)
             var completed: Bool?
@@ -604,8 +606,9 @@ final class BackendTransportTests: XCTestCase {
         do {
             let descriptor = GameModuleDescriptor(
                 id: "module-zero",
+                displayName: "", targetProcessName: "", targetBundleIdentifier: "",
                 expectedHostProtocolRange: BackendHostProtocolRange(exact: 6),
-                expectedModuleProtocolVersion: nil
+                expectedModuleProtocolVersion: nil, supportsSaveManagement: false
             )
             let probe = try Probe(worker: worker, game: descriptor.id, requirement: descriptor.protocolRequirement)
             var started = false

@@ -43,7 +43,7 @@ private final class SetModel: TrainerHostModel {
 private enum SetModule<Spec: GameSpec>: TrainerGameModule {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(id: Spec.id, displayName: Spec.id, targetProcessName: Spec.id,
-            targetBundleIdentifier: "test." + Spec.id, expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1)
+            targetBundleIdentifier: "test." + Spec.id, expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1, supportsSaveManagement: false)
     }
     static var presentation: TrainerGamePresentation { TrainerGamePresentation() }
     static var presentationKeyPrefix: String { Spec.prefix }

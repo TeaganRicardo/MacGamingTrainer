@@ -555,16 +555,18 @@ def main(argv=None):
         parser.error('--probe-local-swift-workers requires --archive')
     if args.linked_sdk is not None and not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,2}', args.linked_sdk):
         parser.error('--linked-sdk must be a macOS SDK version, such as 27.2')
+    # Accept the canonical packaged identity as well as the build selector.
+    selection = ':core' if args.game_id == 'core-only' else args.game_id
     try:
         if args.archive:
-            app, _manifest = expected_app_path(args.game_id, args.dist_dir, swift_worker=args.swift_worker)
+            app, _manifest = expected_app_path(selection, args.dist_dir, swift_worker=args.swift_worker)
             # Keep the previous artifact intact until fresh-extraction verification
             # succeeds. Stage beside it so publishing is a same-filesystem rename.
             _archive_destination_permissions(args.archive)
             with tempfile.TemporaryDirectory(prefix='.mgt-archive-', dir=args.archive.parent) as staging:
                 candidate = Path(staging) / args.archive.name
                 write_archive(app, candidate)
-                verify_archive(args.game_id, candidate, linked_sdk=args.linked_sdk,
+                verify_archive(selection, candidate, linked_sdk=args.linked_sdk,
                                probe_local_workers=args.probe_local_workers,
                                probe_local_swift_workers=args.probe_local_swift_workers, swift_worker=args.swift_worker,
                                require_python_free=args.require_python_free, require_lldb_free=args.require_lldb_free,
@@ -575,7 +577,7 @@ def main(argv=None):
                 candidate.replace(args.archive)
             verified = args.archive
         else:
-            verified = verify_module_build(args.game_id, args.dist_dir, linked_sdk=args.linked_sdk,
+            verified = verify_module_build(selection, args.dist_dir, linked_sdk=args.linked_sdk,
                                            swift_worker=args.swift_worker,
                                            require_python_free=args.require_python_free,
                                            require_lldb_free=args.require_lldb_free)

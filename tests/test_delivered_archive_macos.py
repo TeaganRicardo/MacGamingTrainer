@@ -110,6 +110,50 @@ def compile_executable(executable, selection, sdk_path, minimum):
         target.unlink()
 
 
+def verify_real_core_only_build(root, build_tool):
+    """Build the actual empty Host once; do not discover or compile any game."""
+    source, dist = root / "core-source", root / "core-dist"
+    source.mkdir()
+    # Standalone exported Core: retain product metadata (which names games),
+    # but deliberately provide neither Modules nor ContractFixtures.
+    for name in ("Sources", "Tools", "Native", "Resources", "Plugins"):
+        shutil.copytree(ROOT / name, source / name, symlinks=True,
+                        ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
+    for name in ("Package.swift", "app.json", "Info.plist", "build.sh", "AppIcon.icns"):
+        shutil.copy2(ROOT / name, source / name)
+    env = dict(os.environ, MGT_BUILD_ROOT=str(source), MGT_BUILD_TOOL=str(build_tool),
+               MGT_BUILD_OUTPUT_DIR=str(dist), MGT_SWIFTPM_BATCH_SCRATCH_DIR=str(root / "core-objects"),
+               PYTHONDONTWRITEBYTECODE="1")
+    subprocess.run(["bash", "./build.sh", "--core-only"], cwd=source, env=env, check=True)
+    plan = json.loads(subprocess.check_output([build_tool, "product-selection", ":core"], cwd=source, env=env))
+    assert plan["id"] == "core-only" and plan["moduleIDs"] == plan["swiftWorkerIDs"] == plan["modules"] == []
+    app = dist / f'{plan["app"]["displayName"]}.app'
+    contents, resources = app / "Contents", app / "Contents/Resources"
+    assert (contents / "MacOS" / plan["app"]["executable"]).is_file()
+    assert (resources / "ACTIVE_GAME_ID").read_text().strip() == "core-only"
+    assert json.loads((resources / "GAME_MODULES.json").read_text()) == []
+    for empty in (resources / "Modules", contents / "Helpers"):
+        assert empty.is_dir() and not empty.is_symlink() and not list(empty.iterdir()), empty
+    assert not (resources / "Backend").exists()
+    identity = plistlib.loads((contents / "Info.plist").read_bytes())["MGTBuildIdentity"]
+    assert identity["productSelection"] == "core-only" and identity["moduleIDs"] == []
+
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
+    args = ["core-only", "--dist-dir", str(dist), "--linked-sdk", sdk, "--require-python-free", "--require-lldb-free",
+            "--verify-host-selection", "--probe-local-swift-workers"]
+    # No --manifest: the native tool must resolve the packaged core-only
+    # identity directly. Verify a fresh extraction, signature, no game binding
+    # symbols and the zero-Worker inventory; no App or game is launched.
+    native_zip = root / "core-only.zip"
+    subprocess.run([build_tool, "verify-module-build", *args, "--archive", str(native_zip)], cwd=source, env=env, check=True)
+    assert native_zip.is_file()
+    python_zip = root / "core-only-python.zip"
+    subprocess.run([sys.executable, source / "Tools/verify_module_build.py", *args, "--archive", str(python_zip)],
+                   cwd=source, env=env, check=True)
+    assert python_zip.is_file()
+    print("core_only_build_and_archive_ok")
+
+
 def test_delivered_archive_rejects_bad_content_and_signatures():
     with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary, patch.object(
         verify_module_build, "_verify_shipped_runtime"
@@ -221,6 +265,7 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
             assert status == 2 and f"minimum macOS is {higher_minimum}" in diagnostic, diagnostic
         finally:
             module_support.ROOT, product_support.ROOT, verify_module_build.ROOT = orig_roots
+        verify_real_core_only_build(root, build_tool)
 
 
 def test_unchanged_game_libraries_keep_their_identity():

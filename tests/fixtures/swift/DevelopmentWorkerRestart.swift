@@ -16,8 +16,9 @@ enum DevelopmentWorkerRestart {
         let worker = URL(fileURLWithPath: args[1])
         let manifest = URL(fileURLWithPath: args[2])
         let home = worker.deletingLastPathComponent()
-        let descriptor = GameModuleDescriptor(id: args[3], expectedHostProtocolVersion: Int(args[4])!,
-                                              expectedModuleProtocolVersion: Int(args[5])!)
+        let descriptor = GameModuleDescriptor(id: args[3], displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                              expectedHostProtocolVersion: Int(args[4])!,
+                                              expectedModuleProtocolVersion: Int(args[5])!, supportsSaveManagement: false)
         func start(_ process: BackendProcess) throws -> TrainerBackendSession {
             let session = TrainerBackendSession(client: BackendClient(process: process))
             try session.start(descriptor: descriptor, backendScriptURL: manifest, applyPayload: { _ in },

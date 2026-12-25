@@ -38,8 +38,9 @@ private func checkReplyCallbacks(args: [String]) throws {
     let session = TrainerBackendSession(client: BackendClient(process: process))
     let descriptor = GameModuleDescriptor(
         id: "test",
+        displayName: "", targetProcessName: "", targetBundleIdentifier: "",
         expectedHostProtocolVersion: 6,
-        expectedModuleProtocolVersion: 5
+        expectedModuleProtocolVersion: 5, supportsSaveManagement: false
     )
 
     var applied: [[String: Any]] = []
@@ -281,7 +282,9 @@ private func checkSessionRecovery(args: [String]) throws {
     }
     if args.count != 2 { fail("expected worker path") }
     let worker = args[1]
-    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let descriptor = GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                          expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
+                                          supportsSaveManagement: false)
     let backendProcess = BackendProcess(
         executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
         argumentsPrefix: ["-u"],
@@ -374,8 +377,9 @@ private func checkSessionRecovery(args: [String]) throws {
         let fixture = TrainerBackendSession(client: client)
         var history: [TrainerBackendStatus] = []
         var applied = 0
-        try fixture.start(descriptor: GameModuleDescriptor(id: game, expectedHostProtocolVersion: 6,
-            expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: worker),
+        try fixture.start(descriptor: GameModuleDescriptor(id: game, displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+            expectedHostProtocolVersion: 6,
+            expectedModuleProtocolVersion: 5, supportsSaveManagement: false), backendScriptURL: URL(fileURLWithPath: worker),
             applyPayload: { _ in applied += 1 }, resetGameState: {}, log: { _ in })
         fixture.observeStatus { _, status in history.append(status) }
         var started = false
@@ -408,8 +412,9 @@ private func checkSessionRecovery(args: [String]) throws {
         let contents = URL(fileURLWithPath: worker).deletingLastPathComponent().appendingPathComponent("测试 App/Contents")
         let helper = contents.appendingPathComponent("Helpers/test-worker")
         let manifest = contents.appendingPathComponent("Resources/Modules/test/module.json")
-        let native = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
-                                          expectedModuleProtocolVersion: 5, swiftWorker: true)
+        let native = GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                          expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
+                                          swiftWorker: true, supportsSaveManagement: false)
         let fm = FileManager.default
         try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -490,8 +495,9 @@ private func checkSessionRecovery(args: [String]) throws {
         let sibling = TrainerBackendSession(client: BackendClient(process: BackendProcess(
             executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
             argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
-        let siblingDescriptor = GameModuleDescriptor(id: "sibling", expectedHostProtocolVersion: 6,
-                                                    expectedModuleProtocolVersion: 5)
+        let siblingDescriptor = GameModuleDescriptor(id: "sibling", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                                    expectedHostProtocolVersion: 6,
+                                                    expectedModuleProtocolVersion: 5, supportsSaveManagement: false)
         var siblingResets = 0
         try sibling.start(descriptor: siblingDescriptor, backendScriptURL: URL(fileURLWithPath: worker),
                           applyPayload: { _ in }, resetGameState: { siblingResets += 1 }, log: { _ in })
@@ -933,7 +939,9 @@ private func checkOutcomeRecovery(args: [String]) throws {
     if args.count != 3 { fail("expected worker and scratch paths") }
     let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
     let mode = scratch.appendingPathComponent("mode")
-    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let descriptor = GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                          expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
+                                          supportsSaveManagement: false)
     let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
         executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
         argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
@@ -1041,7 +1049,9 @@ private func checkOutcomeRecoveryUnsupported(args: [String]) throws {
     let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
     // The worker would settle the request if it were asked.
     try Data("settle".utf8).write(to: scratch.appendingPathComponent("mode"))
-    let descriptor = GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5)
+    let descriptor = GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                          expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
+                                          supportsSaveManagement: false)
     let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
         executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
         argumentsPrefix: ["-u"], forceKillDelay: 0.10)))
@@ -1096,8 +1106,9 @@ private func checkLifecycleEvents(args: [String]) throws {
         if signal == .runtimeReady { newSignalWhileBusy = session.currentStatus.busy }
     }
     source.targetLifetimeChanged(running: true, pid: 42)
-    try session.start(descriptor: GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
-        expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: args[2]),
+    try session.start(descriptor: GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+        expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5, supportsSaveManagement: false), backendScriptURL: URL(fileURLWithPath: args[2]),
         applyPayload: { applied.append($0) }, resetGameState: {}, log: { _ in })
     var heldDone: Bool?
     session.send("held", operation: "held", requiresTrustedTarget: false, completion: { heldDone = $0 })
@@ -1140,8 +1151,9 @@ private func checkLifecycleEvents(args: [String]) throws {
 
     let unsubscribed = TrainerBackendSession(client: BackendClient(process: BackendProcess(
         executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.1)))
-    try unsubscribed.start(descriptor: GameModuleDescriptor(id: "test", expectedHostProtocolVersion: 6,
-        expectedModuleProtocolVersion: 5), backendScriptURL: URL(fileURLWithPath: args[2]),
+    try unsubscribed.start(descriptor: GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+        expectedHostProtocolVersion: 6,
+        expectedModuleProtocolVersion: 5, supportsSaveManagement: false), backendScriptURL: URL(fileURLWithPath: args[2]),
         applyPayload: { _ in }, resetGameState: {}, log: { _ in })
     unsubscribed.send("crash", operation: "crash", requiresTrustedTarget: false)
     guard waitUntil(waitBudget, { unsubscribed.currentStatus.notice == "host.backend.notice.recovered" }) else {
@@ -1224,8 +1236,9 @@ private func checkCommandAdmission(args: [String]) throws {
     let session = TrainerBackendSession(client: BackendClient(process: process))
     let descriptor = GameModuleDescriptor(
         id: "test",
+        displayName: "", targetProcessName: "", targetBundleIdentifier: "",
         expectedHostProtocolVersion: 6,
-        expectedModuleProtocolVersion: 5
+        expectedModuleProtocolVersion: 5, supportsSaveManagement: false
     )
     try session.start(
         descriptor: descriptor,
