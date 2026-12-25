@@ -20,7 +20,7 @@ from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from hades_native_lua_fixture import NATIVE  # noqa: E402
 from lua_native_prerequisites import require_lua52_native  # noqa: E402
 from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
-from macos_fixture_policy import read_fixture_line  # noqa: E402
+from direct_peer_session import OwnedDirectSession, send_direct_request, read_direct_reply  # noqa: E402
 
 WORLD_PRESENTATION_FIELDS = frozenset(("names", "group", "section", "sectionNames"))
 
@@ -104,60 +104,17 @@ time.sleep(60)
 """
 
 
-class Session:
-    """One owned Intel process and the workers that connect to it."""
-
+class Session(OwnedDirectSession):
     def __init__(self, root, target):
-        self.root, self.target = root, target
-        self.env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
-                        MGT_MAILBOX_RENDEZVOUS_DIR=str(root), MGT_JSONL_SESSION_V1=str(root))
-        (root / "session.json").write_text(json.dumps({"hostPID": os.getpid(), "version": 1, "inlineBytes": 1048576}))
-        self.marker = root / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
-
-    def __enter__(self):
-        self.peer = subprocess.Popen([self.target], stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
-        assert self.line() == "started"
-        return self
-
-    def __exit__(self, *_):
-        # While attached, the process is debugserver's child, and Popen would take it for exited.
-        if self.peer.returncode is None:
-            os.kill(self.peer.pid, signal.SIGKILL)
-        self.peer.wait()
-        self.peer.stdout.close()
-
-    def line(self):
-        return read_fixture_line(self.peer.stdout, deadline=time.monotonic() + 5, description="Hades Intel peer")
-
-    def traced(self):
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(self.peer.pid)], capture_output=True, text=True)
-        return "X" in state.stdout
-
-    def wait(self, condition, description, seconds=10):
-        deadline = time.monotonic() + seconds
-        while not condition():
-            assert time.monotonic() < deadline, description
-            time.sleep(0.005)
-
-    def assert_running(self):
-        """The game was let go and its threads make progress again."""
-        assert not self.traced() and self.peer.poll() is None
-        beat = self.root / "beat"
-        before = beat.stat().st_mtime_ns
-        self.wait(lambda: beat.stat().st_mtime_ns > before, "the released process does not run")
-
-    def start(self, binary):
-        return subprocess.Popen([binary, self.root / "module.json", "--game", "hades"], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, cwd=self.root, env=self.env, bufsize=0)
+        super().__init__(root, target, "hades", "runtime-request.json", peer_description="Hades Intel peer")
 
     def send(self, worker, command, name, *, params=None):
-        worker.stdin.write(json.dumps(dict(command=command, id=name, params=params or {})).encode() + b"\n")
+        send_direct_request(worker, dict(command=command, id=name, params=params or {}))
 
     def request(self, worker, command, name, *, params=None):
         stamp = time.monotonic()
         self.send(worker, command, name, params=params)
-        row = json.loads(worker.stdout.readline())
-        assert row["id"] == name
+        row = read_direct_reply(worker, name)
         return row, elapsed(stamp)
 
     def connect_once(self, binary, name):

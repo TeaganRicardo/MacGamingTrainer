@@ -6,39 +6,50 @@ import TrainerCore
 final class DaveTheDiverModel: TrainerHostModel {
     private(set) var connected = false
     private(set) var liveAvailable = false
-    private(set) var active: Set<String> = []
-    private(set) var available: Set<String> = []
-    let switches = Dictionary(uniqueKeysWithValues: DaveTheDiverCheats.toggles.map { ($0.id, DaveSwitch()) })
-    private(set) var locked: Set<DaveValue> = []
-    private(set) var readOnly: Set<DaveValue> = []
-    private var acknowledgedSpeed: Double = 1
-    private var pendingSpeed: TrainerDesiredIntents<Double>?
-    var desiredSpeed: Double { pendingSpeed?.visible ?? acknowledgedSpeed }
-    private(set) var acknowledgedRates: [DaveGain: Double] = [:]
-    private var pendingRates: [DaveGain: TrainerDesiredIntents<Double>] = [:]
-    private(set) var settingsAvailable = true
+    let metrics = DaveTheDiverNumericState()
+    let features = DaveTheDiverFeatureState()
+    let inventory = DaveTheDiverInventoryState()
+    let management = DaveTheDiverManagementState()
+
+    // Read-only projections used by command admission and existing model
+    // consumers. All mutation of the corresponding state stays in its owner.
+    var active: Set<String> { features.active }
+    var available: Set<String> { features.available }
+    var switches: [String: DaveSwitch] { features.switches }
+    var locked: Set<DaveValue> { metrics.locked }
+    var readOnly: Set<DaveValue> { metrics.readOnly }
+    var desiredSpeed: Double { features.desiredSpeed }
+    var acknowledgedRates: [DaveGain: Double] { features.acknowledgedRates }
+    var settingsAvailable: Bool { features.settingsAvailable }
+    var values: [DaveValue: Double] { metrics.readings }
+    var maxWasabi: Double { metrics.maxWasabi }
+    var baseRounds: Double { metrics.baseRounds }
+    var numericControlsExpanded: Bool {
+        get { metrics.expanded }
+        set { metrics.expanded = newValue }
+    }
+    var actions: Set<String> { inventory.actions }
+    var itemCounts: [String: [String: Int]] { inventory.counts }
+    var itemSearch: String {
+        get { inventory.search }
+        set { inventory.search = newValue }
+    }
+    var showShortcuts: Bool {
+        get { management.showShortcuts }
+        set { management.showShortcuts = newValue }
+    }
+    var showDiagnostics: Bool {
+        get { management.showDiagnostics }
+        set { management.showDiagnostics = newValue }
+    }
+    var diagnosticsBusy: Bool { management.diagnosticsBusy }
+    var diagnosticsError: TrainerTextToken? { management.diagnosticsError }
+    var sources: [TrainerDiagnosticCheck] { management.sources }
+
     @ObservationIgnored private var runtimeLog = DaveRuntimeLog()
-    var numericControlsExpanded = false
-    private(set) var values: [DaveValue: Double] = [:]
-    private(set) var maxWasabi = 0.0
-    private(set) var baseRounds: Double = 0
     private(set) var editGeneration: UInt64 = 0
     @ObservationIgnored private var scene: DaveScene?
     @ObservationIgnored private var sceneProbe: Task<Void, Never>?
-    /// What the loaded save accepts now, and the owned items of each store. A
-    /// store that the game has not loaded is absent, which differs from empty.
-    private(set) var actions: Set<String> = []
-    private(set) var itemCounts: [String: [String: Int]] = [:]
-    /// The scene the counts were read in. An edit names it, so the worker can
-    /// refuse a count that belongs to an earlier save.
-    @ObservationIgnored private var itemScene: UInt32?
-    @ObservationIgnored private var itemsStale = true
-    @ObservationIgnored private var readingItems = false
-    var itemSearch = ""
-    var showShortcuts = false
-    var showDiagnostics = false
-    private(set) var diagnosticsBusy = false
-    private(set) var diagnosticsError: TrainerTextToken?
     var shortcuts = DaveTheDiverShortcutStore.make()
     var registrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] failure in
@@ -46,13 +57,16 @@ final class DaveTheDiverModel: TrainerHostModel {
     }) { [weak self] action in
         self?.performShortcut(action)
     }
-    private var restartRequired = false
+    private(set) var restartRequired = false
     private var directState = "absent"
     private var targetIssue: TrainerTextToken?
     @ObservationIgnored private var terminationTarget: TrainerTargetObservation?
 
-    var confirmSetup: DaveTheDiverCommand?
-    private var preparation = "missing"
+    var confirmSetup: DaveTheDiverCommand? {
+        get { management.confirmSetup }
+        set { management.confirmSetup = newValue }
+    }
+    private(set) var preparation = "missing"
     private var canLaunch = false
     private var launching: Bool { services.launch.isPending }
     @ObservationIgnored private var startupProbe: Task<Void, Never>?
@@ -99,7 +113,6 @@ final class DaveTheDiverModel: TrainerHostModel {
         return .init(key: gameRunning ? "daveTheDiver.status.missing" : "daveTheDiver.status.offline")
     }
     var searchQuery = ""
-    private(set) var sources: [TrainerDiagnosticCheck] = []
     @ObservationIgnored private(set) var backendStatus: TrainerBackendStatus
     private(set) var admission: TrainerBackendAdmission
     private var barrier = false
@@ -150,20 +163,11 @@ final class DaveTheDiverModel: TrainerHostModel {
         liveAvailable = false
         directState = "absent"
         targetIssue = nil
-        available = []
-        active = []
-        values.removeAll()
-        locked = []
-        readOnly = []
-        for control in switches.values { control.observe(desired: nil, available: false, active: false) }
+        features.retireObservation()
+        metrics.retireObservation()
+        inventory.retireObservation()
         runtimeLog = DaveRuntimeLog()
-        maxWasabi = 0
-        baseRounds = 0
         scene = nil
-        actions = []
-        itemCounts = [:]
-        itemScene = nil
-        itemsStale = true
         editGeneration &+= 1
     }
 
@@ -279,11 +283,9 @@ final class DaveTheDiverModel: TrainerHostModel {
     func backendDidStop() {
         stopWaiting()
         refreshing = nil
-        sources = []
+        management.setChecks([])
         canLaunch = false
-        pendingSpeed = nil
-        pendingRates = [:]
-        for control in switches.values { control.discardPending() }
+        features.discardPending()
         clearLive()
     }
 
@@ -350,7 +352,7 @@ final class DaveTheDiverModel: TrainerHostModel {
             receipt?(nil)
             return
         }
-        let id = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledgedSpeed)
+        let id = features.enqueueSpeed(value)
         let generation = editGeneration
         var confirmed: Double?
         send(.setGameSpeed, operation: DaveValue.gameSpeed.definition.label.rawKey, params: ["value": value],
@@ -360,7 +362,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                        Float(target) == Float(value) else { return }
                  confirmed = target
              }, completion: { [weak self] success in
-                 if let self { TrainerDesiredIntents.settle(id, in: &pendingSpeed) }
+                 if let self { features.settleSpeed(id) }
                  receipt?(success && self?.editGeneration == generation ? confirmed : nil)
              })
     }
@@ -387,21 +389,21 @@ final class DaveTheDiverModel: TrainerHostModel {
     }
 
     func rate(_ gain: DaveGain) -> Double {
-        pendingRates[gain]?.visible ?? acknowledgedRates[gain] ?? 2
+        features.rate(gain)
     }
 
     func setRate(_ gain: DaveGain, _ value: Double) {
         guard featureReason(gain.rawValue) == nil, Float(rate(gain)) != Float(value) else { return }
-        let id = TrainerDesiredIntents.enqueue(value, in: &pendingRates[gain], acknowledged: rate(gain))
+        let id = features.enqueueRate(gain, value)
         send(.setMultiplier, operation: gain.rate.label.rawKey,
              params: ["feature": gain.rawValue, "value": value], completion: { [weak self] _ in
             guard let self else { return }
-            TrainerDesiredIntents.settle(id, in: &pendingRates[gain])
+            features.settleRate(gain, id: id)
         })
     }
 
     func setItem(_ item: DaveItem, count: Int) {
-        guard itemReason(item) == nil, let itemScene, DaveItem.counts.contains(count),
+        guard itemReason(item) == nil, let itemScene = inventory.itemScene, DaveItem.counts.contains(count),
               count != itemCount(item) else { return }
         send(.setItemCount, operation: "daveTheDiver.metric.ownedItems",
              params: ["store": item.store, "item": item.itemID, "count": count, "generation": itemScene])
@@ -419,10 +421,9 @@ final class DaveTheDiverModel: TrainerHostModel {
     // Read after a connection, a scene change, a return to the trainer or a
     // manual refresh. Item counts are never polled.
     private func readItems() {
-        guard connected, itemsStale, !readingItems, terminationTarget == nil,
+        guard connected, inventory.stale, !inventory.reading, terminationTarget == nil,
               unavailableReason(.observeItems) == nil else { return }
-        itemsStale = false
-        readingItems = true
+        inventory.beginRead()
         let generation = scene?.generation
         services.session.send(
             DaveTheDiverCommand.observeItems, connected: true, operation: "host.refreshStatus", interaction: .observation,
@@ -431,15 +432,15 @@ final class DaveTheDiverModel: TrainerHostModel {
                 guard let self, reply.success else { return }
                 // A loading game may not start the read. Ask again after the
                 // next scene read, whether or not the game answers that one.
-                if reply.result?["items"] != nil { itemScene = generation } else { itemsStale = true }
+                inventory.acknowledgeRead(hasItems: reply.result?["items"] != nil, generation: generation)
             }, completion: { [weak self] success in
                 guard let self else { return }
-                readingItems = false
+                inventory.finishRead()
                 if success { return }
                 // Read the status once. Only a new connection, a new scene or
                 // the player may ask for the items again.
                 refreshFromHost()
-                itemsStale = false
+                inventory.suppressRetry()
             })
     }
 
@@ -473,13 +474,6 @@ final class DaveTheDiverModel: TrainerHostModel {
         })
     }
 
-    var hostCurrentIssues: [TrainerCurrentIssue] {
-        // A Worker can require restart for a known receipt or incompatible
-        // session too. Only the Core fence asserts an earlier unknown result.
-        guard restartRequired, !admission.requiresTargetRestart else { return [] }
-        return [.init(id: "worker-restart", text: .init(key: "host.status.restartRequired"))]
-    }
-
     func unavailableReason(_ command: DaveTheDiverCommand) -> TrainerTextToken? {
         if let issue = admission.issue(for: command, connected: connected) { return issue }
         if restartRequired && command.requiresTrustedTarget(connected: connected) {
@@ -495,7 +489,7 @@ final class DaveTheDiverModel: TrainerHostModel {
         guard refreshing?.target != target else { return }
         let id = UUID()
         refreshing = (id, target)
-        itemsStale = true
+        inventory.markStale()
         services.session.send(
             DaveTheDiverCommand.status, connected: connected, operation: "host.refreshStatus", interaction: .observation,
             coalesceKey: DaveTheDiverCommand.status.rawValue, announceSuccess: false,
@@ -503,7 +497,7 @@ final class DaveTheDiverModel: TrainerHostModel {
                 guard let self, refreshing?.id == id else { return }
                 refreshing = nil
                 guard services.targetObservation == target else { return }
-                if !success { sources = [] }
+                if !success { management.setChecks([]) }
             }
         )
     }
@@ -522,8 +516,7 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     private func requestDiagnostics(export: Bool, saveHandler: TrainerDiagnosticsService.ExportSaveHandler?) {
         guard !diagnosticsBusy, unavailableReason(.diagnostics) == nil else { return }
-        diagnosticsBusy = true
-        diagnosticsError = nil
+        management.beginDiagnostics()
         let target = services.targetObservation
         services.session.send(
             DaveTheDiverCommand.diagnostics, connected: connected,
@@ -533,12 +526,12 @@ final class DaveTheDiverModel: TrainerHostModel {
                 self.services.exportDiagnosticReply(reply, saveHandler: saveHandler)
             }, completion: { [weak self] success in
                 guard let self else { return }
-                diagnosticsBusy = false
-                if target != services.targetObservation {
-                    diagnosticsError = .init(key: "host.diagnostics.targetChanged")
+                let error: TrainerTextToken? = if target != services.targetObservation {
+                    .init(key: "host.diagnostics.targetChanged")
                 } else if !success, !backendStatus.error.isEmpty {
-                    diagnosticsError = backendStatus.errorText
-                }
+                    backendStatus.errorText
+                } else { nil }
+                management.finishDiagnostics(error: error)
             }
         )
     }
@@ -557,24 +550,8 @@ final class DaveTheDiverModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], diagnosticSummary: BackendDiagnosticSummary?) {
         if let pid = payload["pid"] as? Int, pid != services.targetObservation.processIdentifier.map(Int.init) { return }
-        let desired = (payload["desired"] as? [String]).map(Set.init)
-        if let enabled = payload["settingsAvailable"] as? Bool, settingsAvailable != enabled { settingsAvailable = enabled }
-        if let raw = payload["desiredSpeed"] as? NSNumber, let rate = DaveWorkbenchPercent.reading(raw),
-           bounds(.gameSpeed).contains(rate), rate != acknowledgedSpeed {
-            acknowledgedSpeed = rate
-            pendingSpeed?.acknowledged = rate
-        }
-        for (name, raw) in payload["desiredRates"] as? [String: NSNumber] ?? [:] {
-            guard let gain = DaveGain(rawValue: name), let rate = DaveWorkbenchPercent.reading(raw),
-                  rate != acknowledgedRates[gain] else { continue }
-            acknowledgedRates[gain] = rate
-            pendingRates[gain]?.acknowledged = rate
-        }
-        if let items = payload["items"] as? [String: [String: Int]], itemCounts != items { itemCounts = items }
-        if let update = payload["itemUpdate"] as? [String: Any], let store = update["store"] as? String,
-           let item = update["item"] as? Int, let count = update["count"] as? Int {
-            itemCounts[store]?[String(item)] = count
-        }
+        features.applyDesired(payload)
+        inventory.applyCounts(payload)
         if let present = payload["liveAvailable"] as? Bool,
            let attached = payload["connected"] as? Bool {
             if present || payload["pid"] != nil {
@@ -604,18 +581,8 @@ final class DaveTheDiverModel: TrainerHostModel {
                 editGeneration &+= 1
             }
             let ready = nextScene?.ready == true
-            let reported = connected ? Set(payload["available"] as? [String] ?? []) : []
-            let capabilities = ready ? reported : reported.intersection(DaveTheDiverCheats.everywhere)
-            let running = Set(payload["active"] as? [String] ?? []).intersection(capabilities)
-            let controlsChanged = capabilities != available || running != active
-            if capabilities != available { available = capabilities }
-            if running != active { active = running }
-            let work = connected ? Set(payload["actions"] as? [String] ?? []) : []
-            if actions != work { actions = work }
-            if changed || !work.contains("storage") { itemsStale = true }
-            if !work.contains("storage") {
-                if !itemCounts.isEmpty { itemCounts = [:] }
-            } else if itemsStale {
+            let controlsChanged = features.applyObservation(payload, connected: connected, ready: ready)
+            if inventory.applyObservation(payload, connected: connected, sceneChanged: changed) {
                 Task { @MainActor [weak self] in self?.readItems() }
             }
             if let line = runtimeLog.observation(payload) {
@@ -623,37 +590,15 @@ final class DaveTheDiverModel: TrainerHostModel {
                     gameVersion: nil, runtimeRevision: (payload["runtimeRevision"] as? Int).map(String.init))
                 services.logSink.append(line, source: "RUNTIME")
             }
-            let wasabi = ready ? (payload["maxWasabi"] as? NSNumber)?.doubleValue ?? 0 : 0
-            let rounds = ready ? (payload["baseRounds"] as? NSNumber)?.doubleValue ?? 0 : 0
-            if maxWasabi != wasabi { maxWasabi = wasabi }
-            if baseRounds != rounds { baseRounds = rounds }
-            var next = [DaveValue: Double]()
-            if ready, let readings = payload["values"] as? [String: NSNumber] {
-                for (name, raw) in readings {
-                    guard let key = DaveValue(rawValue: name), raw.doubleValue.isFinite else { continue }
-                    next[key] = key.usesIntegers ? raw.doubleValue : DaveWorkbenchPercent.reading(raw)
-                }
-            }
-            if values != next { values = next }
-            func fields(_ key: String) -> Set<DaveValue> {
-                Set((payload[key] as? [String] ?? []).compactMap(DaveValue.init(rawValue:))).intersection(next.keys)
-            }
-            let protected = fields("readOnly")
-            let locks = fields("locks").subtracting(protected)
-            if locked != locks { locked = locks }
-            if readOnly != protected { readOnly = protected }
+            metrics.applyObservation(payload, ready: ready)
             observeScenes(changed: changed || controlsChanged)
         }
-        if desired != nil || payload["connected"] != nil {
-            for (id, control) in switches {
-                control.observe(desired: desired?.contains(id), available: available.contains(id), active: active.contains(id))
-            }
-        }
+        features.observeSwitches(payload)
         let diagnostics = payload["diagnostics"] as? [String: Any]
         if let diagnosticSummary, payload["saveSources"] == nil {
-            sources = diagnosticSummary.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+            management.setChecks(diagnosticSummary.checks.compactMap(TrainerDiagnosticCheck.init(wire:)))
         } else if let rows = (payload["saveSources"] ?? diagnostics?["checks"]) as? [[String: Any]] {
-            sources = rows.compactMap(TrainerDiagnosticCheck.decode)
+            management.setChecks(rows.compactMap(TrainerDiagnosticCheck.decode))
         }
     }
 }

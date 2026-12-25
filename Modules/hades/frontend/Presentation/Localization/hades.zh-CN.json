@@ -276,7 +276,6 @@
     "hades.error.profileReadFailed": "无法读取此 Hades 功能配置；请检查文件或选择其他配置。",
     "hades.error.profileWriteFailed": "无法保存或删除功能配置；请检查储存空间与访问权限。",
     "hades.error.profileNewerFormat": "此功能配置使用了更新的数据格式，原文件保持不变；请更新修改器后再使用或覆盖。",
-    "hades.error.profileShortcutLayoutUnsupported": "此 Profile 使用了不受支持的快捷键布局版本 {0}。其他设置已载入，现有快捷键保持不变。",
     "hades.diagnostics.explanation": "显示当前连接与角色观察、目标设置及支持的游戏镜像。导出包含本次观察和修改器当前日志。",
     "hades.diagnostics.backend": "后台运行环境",
     "hades.diagnostics.protocol": "模块协议",

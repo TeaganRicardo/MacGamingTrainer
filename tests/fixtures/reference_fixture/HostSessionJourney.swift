@@ -16,6 +16,41 @@ if !descriptor.supportsSaveManagement || ReferenceFixtureGameModule.managedBacku
     fail("The reference module must expose both save management and its backup editor")
 }
 
+// The copyable template must demonstrate real, independently observable
+// section owners rather than merely gathering all state in its coordinator.
+do {
+    @MainActor final class Invalidation { var occurred = false }
+    func track<Value>(_ read: () -> Value) -> Invalidation {
+        let probe = Invalidation()
+        _ = withObservationTracking(read) {
+            MainActor.assumeIsolated { probe.occurred = true }
+        }
+        return probe
+    }
+    let values = ReferenceFixtureValues()
+    let feature = ReferenceFixtureFeatureState()
+    let management = ReferenceFixtureManagementState()
+    let numeric = track { values.gold }
+    let desired = track { feature.visible }
+    let profiles = track { management.profiles }
+    feature.observe(true)
+    guard desired.occurred, !numeric.occurred, !profiles.occurred else {
+        fail("Reference desired intent invalidated independent owners")
+    }
+    values.applyObservation(["gold": 12], connected: true)
+    guard numeric.occurred, !profiles.occurred, values.gold == 12 else {
+        fail("Reference observation did not reach only its numeric owner")
+    }
+    management.setProfiles([.init(id: "one", name: "One", updatedAt: "")])
+    let generation = values.editGeneration
+    values.retireObservation()
+    guard profiles.occurred, values.editGeneration != generation, values.gold == nil,
+          management.profiles.map(\.id) == ["one"], feature.visible else {
+        fail("Reference retired observation erased durable/management state")
+    }
+    print("reference_section_ownership_ok")
+}
+
 // Exercise the actual connection card's callbacks without launching a game.
 // The Host chooses placement and state; an optional module launch action is
 // used only when the target is absent and the backend is available.
@@ -579,7 +614,7 @@ do {
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     defer { window.close() }
-    let host = NSHostingView(rootView: ReferenceFixtureContent(model: model)
+    let host = NSHostingView(rootView: ReferenceFixtureView(model: model)
         .environmentObject(localization).trainerTheme(.standard))
     window.contentView = host
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
@@ -823,6 +858,12 @@ guard model.shortcutEditingUnavailableKey == "host.hotkeys.layoutUnavailable",
       model.shortcutText(.toggleFeature) == defaultChord
 else { fail("Reference accepted an unreadable local layout") }
 localizationDefaults.set(1, forKey: versionKey)
+model.applyBackendPayload(["shortcuts": ["_layoutVersion": 99, "toggleFeature": customChord.payload]])
+guard model.profileShortcutWarning == TrainerTextToken(key: "host.hotkeys.profileLayoutUnsupported", arguments: ["99"]),
+      model.shortcutText(.toggleFeature) == defaultChord else { fail("Reference accepted a newer shortcut layout or did not use the Host warning") }
+model.applyBackendPayload(["shortcuts": ["_layoutVersion": "invalid", "toggleFeature": customChord.payload]])
+guard model.profileShortcutWarning?.key == "host.hotkeys.profileLayoutInvalid",
+      model.shortcutText(.toggleFeature) == defaultChord else { fail("Reference accepted invalid shortcut layout") }
 model.clearProfileShortcutWarning()
 if model.setShortcut(.toggleFeature, chord: customChord) != .applied
     || model.shortcutText(.toggleFeature) != "⌃⌥5"

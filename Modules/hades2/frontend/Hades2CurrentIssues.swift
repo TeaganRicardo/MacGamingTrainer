@@ -1,7 +1,7 @@
 import Foundation
 import TrainerCore
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     var hostCurrentIssues: [TrainerCurrentIssue] {
         var issues: [TrainerCurrentIssue] = []
         func append(_ id: String, _ text: TrainerTextToken, title: TrainerTextToken? = nil) {

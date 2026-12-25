@@ -52,8 +52,8 @@ struct ReferenceFixtureCommonControlsSection: View {
                 title: TrainerPopupLabel(primary: model.gold.map(String.init) ?? "—"),
                 entries: amounts.map { amount in
                     let current = model.gold == amount
-                    let suffix = current ? [" · " + localization.string("referenceFixture.feature.current")] : []
-                    return .item(id: String(amount), label: TrainerPopupLabel(primary: String(amount), mutedSuffixes: suffix),
+                    let suffix = current ? [localization.string("referenceFixture.feature.current")] : []
+                    return .item(id: String(amount), label: TrainerPopupLabel(primary: String(amount), metadata: suffix),
                                  enabled: reason == nil && !current, selected: current)
                 },
                 menuTitle: title, accessibilityIdentifier: "referenceFixture.goldPreset"

@@ -1,8 +1,8 @@
 import SwiftUI
 import TrainerCore
 
-struct Hades2TrainerView: View {
-    let model: Hades2TrainerModel
+struct Hades2View: View {
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
@@ -28,14 +28,6 @@ struct Hades2TrainerView: View {
             )
         }
         .sheet(isPresented: Bindable(model.management).diagnosticsPresented) { Hades2DiagnosticsView(model: model, isPresented: Bindable(model.management).diagnosticsPresented) }
-        .background {
-            TrainerGamePageVisibilityObserver { visible in
-                if !visible {
-                    if model.management.shortcutSettingsPresented { model.management.shortcutSettingsPresented = false }
-                    if profiles.isPresented { profiles.isPresented = false }
-                    if model.management.diagnosticsPresented { model.management.diagnosticsPresented = false }
-                }
-            }
-        }
+        .trainerDismissOnPageHidden([Bindable(model.management).shortcutSettingsPresented, $profiles.isPresented, Bindable(model.management).diagnosticsPresented])
     }
 }

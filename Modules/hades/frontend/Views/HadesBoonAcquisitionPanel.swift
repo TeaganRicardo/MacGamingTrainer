@@ -154,10 +154,10 @@ struct HadesBoonAcquisitionPanel: View {
             groups: [.init(options: entries.map { entry in
                 let title = entry.name(language: language)
                 let suffixes = entry.bouldyVariantKey.flatMap { key in
-                    titleCounts[title, default: 0] > 1 ? [" · " + text(key)] : nil
+                    titleCounts[title, default: 0] > 1 ? [text(key)] : nil
                 } ?? []
                 return .init(
-                    id: entry.id, label: TrainerPopupLabel(primary: title, mutedSuffixes: suffixes),
+                    id: entry.id, label: TrainerPopupLabel(primary: title, metadata: suffixes),
                     description: HadesDescription.tooltip(entry.descriptions, using: localization)
                 )
             })],

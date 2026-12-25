@@ -27,7 +27,7 @@ private func commands(at url: URL) -> [[String: Any]] {
 
 @MainActor
 private struct ForegroundActionProbe: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     let reward: String
     let mounted: (UUID) -> Void
     @State private var identity = UUID()
@@ -261,7 +261,7 @@ struct Main {
         check(commands(at: commandLog).isEmpty, "diagnostic compatibility probe issued a game command")
 
         func withModel(
-            expectedNewCommands: Int, targetOccupied: Bool = false, _ body: (Hades2TrainerModel) -> Void
+            expectedNewCommands: Int, targetOccupied: Bool = false, _ body: (Hades2Model) -> Void
         ) throws {
             let ready = worker.deletingPathExtension().appendingPathExtension("ready")
             try? FileManager.default.removeItem(at: ready)
@@ -285,7 +285,7 @@ struct Main {
             waitForWorkerReady(ready)
             let model = makeFixtureModel(Hades2GameModule.self, session: session,
                 logSink: TrainerLogSink(url: worker.deletingLastPathComponent().appendingPathComponent("model.log"))) {
-                Hades2TrainerModel(services: $0, shortcutDefaults: InMemoryDefaults())
+                Hades2Model(services: $0, shortcutDefaults: InMemoryDefaults())
             }
             model.connected = true
             model.status = "ready"
@@ -762,7 +762,7 @@ struct Main {
         var target = TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 4141)
         let monitor = TrainerTargetProcessMonitor(snapshot: { target })
         let detached = makeFixtureModel(Hades2GameModule.self, session: observedSession, logSink: logSink) {
-            Hades2TrainerModel(services: $0,
+            Hades2Model(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         detached.hostTargetLifetimeChanged(observation: target)
@@ -794,7 +794,7 @@ struct Main {
         try Data("seed\n".utf8).write(to: runLog)
         let context = TrainerGameContext<Hades2GameModule>(session: observedSession,
             backendScriptURL: worker, logSink: logSink, targetMonitor: monitor) {
-            Hades2TrainerModel(services: $0, lifecycleSource: FixtureHades2Lifecycle(directory: runLogFolder),
+            Hades2Model(services: $0, lifecycleSource: FixtureHades2Lifecycle(directory: runLogFolder),
                 shortcutDefaults: InMemoryDefaults())
         }
         let observedModel = context.model
@@ -1324,7 +1324,7 @@ struct Main {
         let discoveryContext = TrainerGameContext<Hades2GameModule>(session: discoverySession, backendScriptURL: discoveryWorker,
             logSink: discoveryLogSink,
             targetMonitor: discoveryMonitor) {
-            Hades2TrainerModel(services: $0, lifecycleSource: FixtureHades2Lifecycle(directory: runLogFolder), shortcutDefaults: InMemoryDefaults())
+            Hades2Model(services: $0, lifecycleSource: FixtureHades2Lifecycle(directory: runLogFolder), shortcutDefaults: InMemoryDefaults())
         }
         let discoveryModel = discoveryContext.model
         waitFor("detached discovery fixture did not complete startup") {
@@ -1536,7 +1536,7 @@ struct Main {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("feedback-trainer.log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0,
+            Hades2Model(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         func waitFeedback(_ msg: String, timeout: TimeInterval = 4.0, _ cond: () -> Bool) {
@@ -1744,7 +1744,7 @@ struct Main {
         let faultModel = makeFixtureModel(Hades2GameModule.self, session: faultSession,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("fault.log")),
             backendScriptURL: faultWorker) {
-            Hades2TrainerModel(services: $0,
+            Hades2Model(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         var faultEvents: [String] = []
@@ -1768,7 +1768,7 @@ struct Main {
             let ackModel = makeFixtureModel(Hades2GameModule.self, session: ackSession,
                 logSink: TrainerLogSink(url: folder.appendingPathComponent("ack-\(outcome).log")),
                 backendScriptURL: ackWorker) {
-                Hades2TrainerModel(services: $0,
+                Hades2Model(services: $0,
                     shortcutDefaults: InMemoryDefaults())
             }
             waitFeedback("ack model ready") { ackModel.backendAvailable && !ackModel.busy }
@@ -1810,7 +1810,7 @@ struct Main {
         let obsModel = makeFixtureModel(Hades2GameModule.self, session: obsSession,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("obs-failure.log")),
             backendScriptURL: obsWorker) {
-            Hades2TrainerModel(services: $0,
+            Hades2Model(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         waitFeedback("obs model ready") { obsModel.backendAvailable && !obsModel.busy }
@@ -1856,7 +1856,7 @@ struct Main {
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("edit-trainer.log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0,
+            Hades2Model(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         func waitEdit(_ msg: String, _ cond: () -> Bool) {

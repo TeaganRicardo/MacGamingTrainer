@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2GatheringPanel: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedFamily: Hades2GatheringFamily?
     @State private var percentages: [Hades2GatheringFamily: String] = [:]

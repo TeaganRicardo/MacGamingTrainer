@@ -11,7 +11,6 @@
     "referenceFixture.error.profileWriteFailed": "写入配置失败。",
     "referenceFixture.error.profileNotFound": "未找到对应配置。",
     "referenceFixture.error.profileNewerFormat": "该配置由更新版本生成，当前版本拒绝读取。",
-    "referenceFixture.error.profileShortcutLayoutUnsupported": "配置中的快捷键方案版本（v{0}）不被当前版本支持，已跳过快捷键导入。",
     "referenceFixture.error.outcomeUnknown": "命令结果未知；它可能已执行，且未自动重试。请重启目标后再连接。",
     "referenceFixture.error.restartRequired": "上一条命令的结果未知。请重启目标后再连接。",
     "referenceFixture.error.notConnected": "目标未连接。",

@@ -206,11 +206,11 @@ private struct DeadCellsRuneGrantRow: View {
         let primary = rune.choice.map(choiceTitle) ?? "—"
         var suffixes: [String] = []
         if rune.owned {
-            suffixes.append(" · " + localization.string("deadcells.feature.unlockRune.owned"))
+            suffixes.append(localization.string("deadcells.feature.unlockRune.owned"))
         } else if !rune.available {
-            suffixes.append(" · " + localization.string("deadcells.feature.unlockRune.unavailable"))
+            suffixes.append(localization.string("deadcells.feature.unlockRune.unavailable"))
         }
-        return TrainerPopupLabel(primary: primary, mutedSuffixes: suffixes)
+        return TrainerPopupLabel(primary: primary, metadata: suffixes)
     }
 
     private func choiceTitle(_ choice: DeadCellsLiveChoice) -> String {

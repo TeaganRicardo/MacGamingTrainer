@@ -19,7 +19,7 @@ import SwiftUI
         let model = makeFixtureModel(Hades2GameModule.self, session: session,
             logSink: TrainerLogSink(url: folder.appendingPathComponent("percent-trainer.log")),
             backendScriptURL: worker) {
-            Hades2TrainerModel(services: $0,
+            Hades2Model(services: $0,
                 shortcutDefaults: InMemoryDefaults())
         }
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())

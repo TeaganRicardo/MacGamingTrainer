@@ -105,7 +105,7 @@ final class Hades2RoomSelection {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     private var worldActionsSupported: Bool {
         connected && capabilities["worldActions"] == true && !exiting && protocolCompatible
     }

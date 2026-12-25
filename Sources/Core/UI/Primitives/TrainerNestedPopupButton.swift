@@ -5,11 +5,26 @@ import SwiftUI
 /// (such as native eligibility warnings or disabled refusal reasons).
 package struct TrainerPopupLabel: Equatable {
     package let primary: String
-    package let mutedSuffixes: [String]
+    private let metadata: [String]
+    private let warnings: [String]
+    private let multiplicity: Int?
 
-    package init(primary: String, mutedSuffixes: [String] = []) {
+    /// Modules supply content; Core owns separator, warning glyph and repeated-item copy.
+    package init(primary: String, metadata: [String] = [], warnings: [String] = [], multiplicity: Int? = nil) {
         self.primary = primary
-        self.mutedSuffixes = mutedSuffixes.filter { !$0.isEmpty }
+        self.metadata = metadata.filter { !$0.isEmpty }
+        self.warnings = warnings.filter { !$0.isEmpty }
+        self.multiplicity = multiplicity.flatMap { $0 > 1 ? $0 : nil }
+    }
+
+    package func prependingMetadata(_ values: [String]) -> Self {
+        Self(primary: primary, metadata: values + metadata, warnings: warnings, multiplicity: multiplicity)
+    }
+
+    private var mutedSuffixes: [String] {
+        (multiplicity.map { [" ×\($0)"] } ?? [])
+            + metadata.map { " · " + $0 }
+            + warnings.map { " · ⚠︎ " + $0 }
     }
 
     package var plainText: String {

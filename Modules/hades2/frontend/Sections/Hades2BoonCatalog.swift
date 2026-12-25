@@ -33,7 +33,7 @@ final class Hades2BoonCatalog {
     var acquisitionLevel = "1"
     fileprivate(set) var acquisitionTarget: Hades2AcquisitionTarget = .exact
     fileprivate(set) var acquisitionRarityAdjustment: TrainerOrderedOptionResolution.Adjustment = .none
-    fileprivate(set) var acquisitionReviewAction: Hades2TrainerModel.AcquisitionAction?
+    fileprivate(set) var acquisitionReviewAction: Hades2Model.AcquisitionAction?
     fileprivate(set) var nativeRarityOrder: [String] = []
     @ObservationIgnored fileprivate var resolvedAcquisitionSignature: String?
     @ObservationIgnored fileprivate var acquisitionLevelIdentity: String?
@@ -77,7 +77,7 @@ final class Hades2BoonCatalog {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     var canSpawnReward: Bool { canSpawnReward(for: .admission) }
     func canSpawnReward(for use: Availability) -> Bool {
         connected && capabilities["spawnReward"] == true && permitsAction(use, repeatable: true) && !exiting

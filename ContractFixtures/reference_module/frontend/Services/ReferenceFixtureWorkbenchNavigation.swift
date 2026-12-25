@@ -1,0 +1,65 @@
+import Foundation
+import SwiftUI
+import TrainerCore
+
+@MainActor
+extension ReferenceFixtureGameModule {
+    static func workbenchSections(model: ReferenceFixtureModel) -> [TrainerWorkbenchSectionItem] {
+        ReferenceFixtureWorkbenchSection.allCases.map(\.item)
+    }
+
+    static func workbenchSearch(model: ReferenceFixtureModel) -> TrainerWorkbenchSearchCatalog? {
+        let queryBinding = Binding(
+            get: { model.searchQuery },
+            set: { model.searchQuery = $0 }
+        )
+        return TrainerWorkbenchSearchCatalog(
+            query: queryBinding,
+            management: .init(sectionID: ReferenceFixtureWorkbenchSection.management.id,
+                titleKey: ReferenceFixtureWorkbenchSection.management.titleKey,
+                resultIDPrefix: presentationKeyPrefix + "search.manage.",
+                existingResultIDs: ["saveEditor": presentationKeyPrefix + "search.saveEditor",
+                    "diagnostics": presentationKeyPrefix + "search.diagnostics"])
+        ) { query, localization in
+            let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let featureUnavailableReason = model.featureUnavailableReason
+            let values = ReferenceFixtureWorkbenchSection.values
+            let common = ReferenceFixtureWorkbenchSection.common
+            // Search destinations share availability with their controls and retain
+            // their source keys for matching every supported presentation language.
+            var searchKeys: [String: [String]] = [:]
+            @MainActor func entry(_ id: String, _ title: String, _ section: ReferenceFixtureWorkbenchSection,
+                                  _ icon: TrainerSemanticIcon, reason: String? = nil) -> TrainerWorkbenchSearchCatalog.Result {
+                let result = TrainerWorkbenchSearchCatalog.Result(
+                    id: "referenceFixture.search." + id, title: localization.string(title), detail: localization.string(section.titleKey),
+                    icon: icon, sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
+                    unavailableReason: reason, onNavigate: {})
+                searchKeys[result.id] = [title, section.titleKey]
+                return result
+            }
+            let goldReason = model.goldUnavailableReason.map { localization.string($0) }
+            let valueResults = [
+                entry(ReferenceFixtureCheats.gold.id, ReferenceFixtureCheats.gold.label.rawKey, values,
+                      ReferenceFixtureCheats.gold.icon, reason: goldReason),
+                entry("profiles", "referenceFixture.metric.profiles", values, TrainerSemanticIcon.Tool.profiles),
+            ]
+            let cheatResults = ReferenceFixtureCheats.catalog.definitions(ofKind: .toggle).map { cheat in
+                entry(cheat.id, cheat.label.rawKey, common, cheat.icon,
+                      reason: featureUnavailableReason.map { localization.string($0) })
+            }
+            let preset = entry("goldPreset", "referenceFixture.feature.goldPreset", common,
+                               ReferenceFixtureCheats.gold.icon, reason: goldReason)
+            let percentages = ReferencePercent.allCases.map { field in
+                entry(field.definition.id, field.definition.label.rawKey, values, field.definition.icon,
+                      reason: model.percentUnavailableReason(field).map { localization.string($0) })
+            }
+            let results = valueResults + percentages + cheatResults + [preset]
+            guard !normalized.isEmpty else { return results }
+            return TrainerWorkbenchSearch.matches(normalized, entries: results) { result in
+                (searchKeys[result.id] ?? []).flatMap { key in
+                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                }
+            }
+        }
+    }
+}

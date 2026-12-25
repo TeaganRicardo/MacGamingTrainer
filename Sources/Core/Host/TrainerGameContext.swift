@@ -68,6 +68,25 @@ package struct TrainerGamePageVisibilityObserver: View {
     }
 }
 
+extension View {
+    /// Retained workbench pages dismiss their own presented actions when the
+    /// Host hides the page. Observe only the visibility gate, not the page tree.
+    /// Separate alert owners can retire their optional payload with `additional`.
+    package func trainerDismissOnPageHidden(
+        _ presentations: [Binding<Bool>], additional: @escaping () -> Void = {}
+    ) -> some View {
+        background {
+            TrainerGamePageVisibilityObserver { visible in
+                guard !visible else { return }
+                for presentation in presentations where presentation.wrappedValue {
+                    presentation.wrappedValue = false
+                }
+                additional()
+            }
+        }
+    }
+}
+
 @MainActor
 package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObject {
     package let model: Module.Model

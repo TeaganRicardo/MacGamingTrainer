@@ -22,7 +22,7 @@ struct ReferenceFixtureShortcutSettingsView: View {
 
     var body: some View {
         TrainerShortcutSettingsView(
-            isPresented: $model.shortcutSettingsPresented,
+            isPresented: Bindable(model.management).shortcutSettingsPresented,
             entries: ReferenceFixtureShortcutStore.orderedActions.map { action in
                 TrainerShortcutSettingsEntry(
                     id: action.rawValue,
@@ -32,7 +32,7 @@ struct ReferenceFixtureShortcutSettingsView: View {
                     isEditable: action.isEditable
                 )
             },
-            registrationFailure: model.shortcutRegistrationFailure,
+            registrationFailure: model.management.shortcutRegistrationFailure,
             editingUnavailableReason: model.shortcutEditingUnavailableKey.map { localization.localized($0) },
             resetTitle: localization.localized("host.hotkeys.resetDefaults"),
             onReset: model.resetShortcuts,
@@ -60,18 +60,18 @@ struct ReferenceFixtureProfileManagerView: View {
     var body: some View {
         TrainerProfileManagerView(
             labels: .init(localization: localization, explanation: text("referenceFixture.profile.explanation")),
-            entries: model.profiles,
+            entries: model.management.profiles,
             busy: model.busy,
             enabled: model.canUseBackend && model.canAcceptRuntimeAction,
             loadEnabled: model.unavailableReason(.loadProfile) == nil,
-            warning: model.profileShortcutWarning.map { localization.string($0) } ?? "",
+            warning: model.management.profileShortcutWarning.map { localization.string($0) } ?? "",
             error: errorText,
             actions: .init(
                 refresh: model.listProfiles,
                 save: { name, completion in model.saveProfile(name, completion: completion) },
                 load: model.loadProfile,
                 delete: model.deleteProfile,
-                dismiss: { model.profilesPresented = false }
+                dismiss: { model.management.profilesPresented = false }
             )
         )
         .onDisappear { model.clearProfileShortcutWarning() }
@@ -92,7 +92,7 @@ struct ReferenceFixtureDiagnosticsView: View {
     var body: some View {
         TrainerDiagnosticsView(
             labels: .init(localization: localization, explanation: text("referenceFixture.diagnostics.explanation")),
-            checks: model.diagnostics.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
+            checks: model.management.diagnostics.map { TrainerDiagnosticEntry(check: $0, localization: localization) },
             busy: model.busy,
             canRefresh: model.hostActionsEnabled,
             canExport: model.hostActionsEnabled,
@@ -100,7 +100,7 @@ struct ReferenceFixtureDiagnosticsView: View {
             actions: .init(
                 refresh: model.runDiagnostics,
                 export: { model.exportDiagnostics() },
-                dismiss: { model.diagnosticsPresented = false }
+                dismiss: { model.management.diagnosticsPresented = false }
             )
         )
     }

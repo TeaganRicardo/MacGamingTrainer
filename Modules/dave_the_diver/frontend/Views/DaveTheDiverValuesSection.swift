@@ -12,7 +12,7 @@ struct DaveTheDiverValuesSection: View {
         let section = DaveTheDiverGameModule.values
         TrainerSection(title: localization.string(section.titleKey), icon: section.icon) {
             TrainerDisclosureButton(
-                isExpanded: Bindable(model).numericControlsExpanded)
+                isExpanded: Bindable(model.metrics).expanded)
                 .accessibilityIdentifier("daveTheDiver.numericDisclosure")
         } content: {
             VStack(spacing: 0) {
@@ -22,7 +22,7 @@ struct DaveTheDiverValuesSection: View {
                     metric(.carryCapacity, theme.metricTint(.capacity))
                     metric(.gold, theme.metricTint(.currency))
                 }
-                TrainerDisclosure(isExpanded: model.numericControlsExpanded) {
+                TrainerDisclosure(isExpanded: model.metrics.expanded) {
                     TrainerMetricGrid {
                         metric(.bei, theme.metricTint(.currency))
                         metric(.chefFlame, theme.metricTint(.impact))
@@ -90,7 +90,7 @@ struct DaveTheDiverValuesSection: View {
             currentField: key, onCurrentCommit: completion(key), onMaximumCommit: completion(max), maximumField: max,
             editable: model.valueReason(key) == nil, maximumFieldEnabled: model.valueReason(max) == nil,
             feature: featureControl(action),
-            currentObserved: model.values[key] != nil, maximumObserved: model.values[max] != nil)
+            currentObserved: model.metrics.readings[key] != nil, maximumObserved: model.metrics.readings[max] != nil)
         .environment(\.trainerUnavailableFieldHelp, model.valueReason(key).map { localization.string($0) })
     }
 
@@ -98,7 +98,7 @@ struct DaveTheDiverValuesSection: View {
         let generation = model.editGeneration
         let title = key.definition.label.resolve(using: localization)
         let issue = model.valueReason(key)
-        let observed = model.values[key] != nil
+        let observed = model.metrics.readings[key] != nil
         let enabled = model.lockReason == nil
         let onLock = {
             guard generation == model.editGeneration else { return }
@@ -110,7 +110,7 @@ struct DaveTheDiverValuesSection: View {
                     title: title, icon: key.icon, tint: tint,
                     text: observed ? draft(key) : .constant(""), focus: $focused, focusValue: key, unit: .percent(field),
                     accessibilityIdentifier: key.definition.label.rawKey,
-                    locked: model.locked.contains(key), supported: true, available: observed, editable: issue == nil,
+                    locked: model.metrics.locked.contains(key), supported: true, available: observed, editable: issue == nil,
                     lockEnabled: enabled, feature: action.map(featureControl), observed: observed,
                     onLock: action == nil ? onLock : nil, onCommit: completion(key))
             } else if let action {
@@ -121,7 +121,7 @@ struct DaveTheDiverValuesSection: View {
             } else {
                 TrainerAmountMetricCard(
                     title: title, icon: key.icon, tint: tint,
-                    text: draft(key), focus: $focused, focusValue: key, locked: model.locked.contains(key),
+                    text: draft(key), focus: $focused, focusValue: key, locked: model.metrics.locked.contains(key),
                     editable: issue == nil, lockEnabled: enabled, observed: observed,
                     onLock: onLock, onCommit: completion(key))
             }

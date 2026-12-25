@@ -17,7 +17,7 @@ final class Hades2Management {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     func applyManagementPatch(_ patch: Hades2StatePatch) {
         if let value = patch.profiles { profileSection.applyEntries(value) }
         if let shortcuts = patch.shortcuts { applyProfileShortcuts(shortcuts) }

@@ -16,12 +16,12 @@ struct ReferenceFixtureValuesSection: View {
 
     var body: some View {
         let section = ReferenceFixtureWorkbenchSection.values
-        let generation = model.editGeneration
+        let generation = model.values.editGeneration
         let reason = model.goldUnavailableReason
-        let observed = model.gold.map(String.init) ?? ""
+        let observed = model.values.gold.map(String.init) ?? ""
         let values = Dictionary(uniqueKeysWithValues: ReferencePercent.allCases.map { field in
-            (MetricField.percent(field), model.percentObservations[field].map(field.field.editable) ?? "")
-        }).merging([.gold: observed, .profileCount: String(model.profiles.count)]) { first, _ in first }
+            (MetricField.percent(field), model.values.percentObservations[field].map(field.field.editable) ?? "")
+        }).merging([.gold: observed, .profileCount: String(model.management.profiles.count)]) { first, _ in first }
         TrainerSection(title: localization.string(section.titleKey), icon: section.item.icon) {
             TrainerMetricGrid {
                 TrainerCounterMetricCard(
@@ -30,8 +30,8 @@ struct ReferenceFixtureValuesSection: View {
                     text: $metricDrafts.binding(.gold, default: observed),
                     focus: $focusedMetric, focusValue: .gold, detail: nil,
                     onCommit: { input in
-                        let current = model.gold.map(String.init) ?? ""
-                        guard input.changed, generation == model.editGeneration else { return current }
+                        let current = model.values.gold.map(String.init) ?? ""
+                        guard input.changed, generation == model.values.editGeneration else { return current }
                         let bounds = ReferenceFixtureCommand.Gold.bounds
                         guard let value = TrainerCountField.integer(input.text, bounds: bounds) else {
                             return input.rejected(message: localization.string(TrainerCountField.rejection(bounds)), restoring: current)
@@ -40,7 +40,7 @@ struct ReferenceFixtureValuesSection: View {
                         return current
                     },
                     editable: reason == nil || (focusedMetric == .gold && model.canKeepGoldDraft),
-                    observed: model.gold != nil
+                    observed: model.values.gold != nil
                 )
                 .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
                 ForEach(ReferencePercent.allCases, id: \.self) { field in
@@ -51,8 +51,8 @@ struct ReferenceFixtureValuesSection: View {
                         focus: $focusedMetric, focusValue: key, field: field.field,
                         editable: unavailable == nil || (focusedMetric == key && model.canKeepPercentDraft(field)),
                         onCommit: { input in
-                            let restored = model.percentObservations[field].map(field.field.editable) ?? ""
-                            guard input.changed, generation == model.editGeneration else { return restored }
+                            let restored = model.values.percentObservations[field].map(field.field.editable) ?? ""
+                            guard input.changed, generation == model.values.editGeneration else { return restored }
                             do {
                                 let encoded = try field.field.parse(input.text)
                                 model.editPercent(field, encoded: encoded, generation: generation)

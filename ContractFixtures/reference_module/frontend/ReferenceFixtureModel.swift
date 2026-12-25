@@ -8,11 +8,14 @@ import TrainerCore
 @Observable
 final class ReferenceFixtureModel: TrainerHostModel {
     private(set) var connected = false
-    /// What the backend last reported.
-    private(set) var enabled = false
-    private(set) var active = false
-    private(set) var percentObservations: [ReferencePercent: Double] = [:]
-    private(set) var gold: Int?
+    let values = ReferenceFixtureValues()
+    let feature = ReferenceFixtureFeatureState()
+    let management = ReferenceFixtureManagementState()
+
+    var enabled: Bool { feature.enabled }
+    var active: Bool { feature.active }
+    var percentObservations: [ReferencePercent: Double] { values.percentObservations }
+    var gold: Int? { values.gold }
 
     func percentUnavailableReason(_ field: ReferencePercent) -> TrainerTextToken? {
         guard percentObservations[field] != nil else {
@@ -21,10 +24,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         return unavailableReason(field.command)
     }
 
-    private enum MetricEdit {
-        case gold(Int)
-        case percent(ReferencePercent, Double)
-    }
+    private typealias MetricEdit = ReferenceFixtureValues.MetricEdit
 
     func canKeepPercentDraft(_ field: ReferencePercent) -> Bool {
         metricRefresh != nil && percentObservations[field] != nil
@@ -45,22 +45,35 @@ final class ReferenceFixtureModel: TrainerHostModel {
         send(.percent(field, encoded), operation: field.definition.label.rawKey, announceSuccess: false)
     }
 
-    private var metricRefresh: TrainerRefreshEdit<MetricEdit>?
-    private(set) var editGeneration: UInt64 = 0
-    /// Queued toggles; each request settles only its own entry.
-    private var pendingFeature: TrainerDesiredIntents<Bool>?
-    private(set) var profiles: [TrainerProfileEntry] = []
-    private(set) var diagnostics: [TrainerDiagnosticCheck] = []
-    private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
-    private(set) var profileShortcutWarning: TrainerTextToken?
+    private var metricRefresh: TrainerRefreshEdit<MetricEdit>? {
+        get { values.metricRefresh }
+        set { values.metricRefresh = newValue }
+    }
+    var editGeneration: UInt64 { values.editGeneration }
+    var profiles: [TrainerProfileEntry] { management.profiles }
+    var diagnostics: [TrainerDiagnosticCheck] { management.diagnostics }
+    var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure? {
+        get { management.shortcutRegistrationFailure }
+        set { management.shortcutRegistrationFailure = newValue }
+    }
+    var profileShortcutWarning: TrainerTextToken? { management.profileShortcutWarning }
     private(set) var sampleIssueArgument: String?
     /// The session's status, copied so that only views showing busy state or
     /// errors redraw when it changes.
     private(set) var backendStatus: TrainerBackendStatus
     var searchQuery = ""
-    var shortcutSettingsPresented = false
-    var profilesPresented = false
-    var diagnosticsPresented = false
+    var shortcutSettingsPresented: Bool {
+        get { management.shortcutSettingsPresented }
+        set { management.shortcutSettingsPresented = newValue }
+    }
+    var profilesPresented: Bool {
+        get { management.profilesPresented }
+        set { management.profilesPresented = newValue }
+    }
+    var diagnosticsPresented: Bool {
+        get { management.diagnosticsPresented }
+        set { management.diagnosticsPresented = newValue }
+    }
 
     private let saveRecovery = TrainerSaveRecoveryState()
     private let services: TrainerModuleServices
@@ -122,17 +135,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     /// The newest queued value, else what the backend reported.
-    var featureEnabled: Bool { pendingFeature?.visible ?? enabled }
-
-    var hostCurrentIssues: [TrainerCurrentIssue] {
-        guard let sampleIssueArgument else { return [] }
-        return [
-            TrainerCurrentIssue(
-                id: "referenceFixture.sampleIssue",
-                text: TrainerTextToken(key: "referenceFixture.issue.sample", arguments: [sampleIssueArgument])
-            ),
-        ]
-    }
+    var featureEnabled: Bool { feature.visible }
 
     init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
         self.services = services
@@ -217,14 +220,14 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func setEnabled(_ value: Bool, completion: ((Bool) -> Void)? = nil) {
         // Queue first: a request refused before it is sent settles here too.
-        let id = TrainerDesiredIntents.enqueue(value, in: &pendingFeature, acknowledged: enabled)
+        let id = feature.enqueue(value)
         send(
             .setEnabled(value),
             operation: value ? "host.feature.enable" : "host.feature.disable",
             completion: { [weak self] success in
                 defer { completion?(success) }
                 // The reply has been applied; only this request's entry retires.
-                if let self { TrainerDesiredIntents.settle(id, in: &self.pendingFeature) }
+                if let self { self.feature.settle(id) }
             }
         )
     }
@@ -234,7 +237,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
         let supported = cheat.id == ReferenceFixtureCheats.sampleFeature.id
         return TrainerFeaturePresentation(
             acknowledged: enabled,
-            pending: pendingFeature,
+            pending: feature.pending,
             supported: supported,
             connected: connected,
             observedActive: active,
@@ -269,8 +272,8 @@ final class ReferenceFixtureModel: TrainerHostModel {
 
     func loadProfile(_ name: String) {
         guard unavailableReason(.loadProfile) == nil else { return }
-        profileShortcutWarning = nil
-        editGeneration &+= 1
+        management.profileShortcutWarning = nil
+        values.advanceEditGeneration()
         send(.loadProfile(name: name), operation: "host.profile.load")
     }
 
@@ -279,7 +282,7 @@ final class ReferenceFixtureModel: TrainerHostModel {
     }
 
     func clearProfileShortcutWarning() {
-        profileShortcutWarning = nil
+        management.profileShortcutWarning = nil
     }
 
     func runDiagnostics() {
@@ -400,15 +403,15 @@ final class ReferenceFixtureModel: TrainerHostModel {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile:
             guard let profile = reply.decodeManagementResult(BackendProfileInventory.self) else { return false }
             // Inventory/shortcuts survive a stale target observation.
-            profiles = profile.profiles.map {
+            management.setProfiles(profile.profiles.map {
                 TrainerProfileEntry(id: $0.id.isEmpty ? $0.name : $0.id, name: $0.name, updatedAt: $0.updatedAt,
                                     newerSchemaVersion: $0.newerSchemaVersion, newerPayloadVersion: $0.newerPayloadVersion)
-            }
+            })
             applyProfileShortcuts(payload)
         case .diagnostics:
             guard let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) else { return false }
             if reply.isForCurrentTarget {
-                diagnostics = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+                management.setDiagnostics(report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:)))
             }
         }
         if reply.isForCurrentTarget { applyBackendObservation(payload) }
@@ -421,27 +424,16 @@ final class ReferenceFixtureModel: TrainerHostModel {
            let data = try? JSONSerialization.data(withJSONObject: rows),
            let decoded = try? JSONDecoder().decode([TrainerProfileEntry].self, from: data)
         {
-            profiles = decoded
+            management.setProfiles(decoded)
         }
         applyProfileShortcuts(payload)
     }
 
     private func applyProfileShortcuts(_ payload: [String: Any]) {
         if let profileShortcuts = payload["shortcuts"] as? [String: Any] {
-            switch shortcuts.applyProfile(profileShortcuts) {
-            case .applied:
-                profileShortcutWarning = nil
-                installShortcuts()
-            case .unsupportedLayoutVersion(let version):
-                profileShortcutWarning = TrainerTextToken(
-                    key: "referenceFixture.error.profileShortcutLayoutUnsupported",
-                    arguments: [String(version)]
-                )
-            case .invalidLayoutVersion:
-                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.profileLayoutInvalid")
-            case .storageUnavailable:
-                profileShortcutWarning = TrainerTextToken(key: "host.hotkeys.layoutUnavailable")
-            }
+            let result = shortcuts.applyProfile(profileShortcuts)
+            management.profileShortcutWarning = result.warningToken
+            if result == .applied { installShortcuts() }
         }
     }
 
@@ -450,47 +442,30 @@ final class ReferenceFixtureModel: TrainerHostModel {
         if let report = payload["diagnostics"] as? [String: Any],
            let checks = report["checks"] as? [[String: Any]]
         {
-            diagnostics = checks.compactMap(TrainerDiagnosticCheck.decode)
+            management.setDiagnostics(checks.compactMap(TrainerDiagnosticCheck.decode))
         }
         applyBackendObservation(payload)
     }
 
     private func applyBackendObservation(_ payload: [String: Any]) {
         if let connected = payload["connected"] as? Bool {
-            if connected != self.connected {
-                percentObservations.removeAll()
-                editGeneration &+= 1
-                gold = nil
-            }
+            if connected != self.connected { values.retireObservation() }
             self.connected = connected
         }
-        for field in ReferencePercent.allCases {
-            if let value = payload[field.definition.id] as? Double { percentObservations[field] = value }
-        }
-        if connected, let gold = payload["gold"] as? Int { self.gold = gold }
-        if let active = payload["active"] as? Bool { self.active = connected && active }
-        if !connected { active = false }
-        if let enabled = payload["enabled"] as? Bool {
-            self.enabled = enabled
-        }
+        values.applyObservation(payload, connected: connected)
+        feature.applyObservation(payload, connected: connected)
     }
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
-        percentObservations.removeAll()
-        editGeneration &+= 1
-        gold = nil
-        diagnostics = []
+        values.retireObservation()
+        management.setDiagnostics([])
     }
 
     func backendDidStop() {
-        percentObservations.removeAll()
-        editGeneration &+= 1
-        gold = nil
-        diagnostics = []
+        values.retireObservation()
+        management.setDiagnostics([])
         connected = false
-        enabled = false
-        active = false
         // The requests the stopped backend held are gone.
-        pendingFeature = nil
+        feature.backendStopped()
     }
 }

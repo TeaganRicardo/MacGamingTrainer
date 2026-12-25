@@ -99,9 +99,9 @@ struct HadesResourcesSection: View {
                 },
                 itemLabel: { $0.name(language: localization.language.rawValue) },
                 popupItemLabel: { resource in
-                    let countText = model.balances.resources[resource.id].map { " · \(HadesModel.displayText($0))" } ?? ""
-                    let lockText = observedLocks[resource.id] != nil ? " · " + text("hades.vital.lockedSuffix") : ""
-                    return TrainerPopupLabel(primary: resource.name(language: localization.language.rawValue), mutedSuffixes: [countText, lockText])
+                    let countText = model.balances.resources[resource.id].map { HadesModel.displayText($0) } ?? ""
+                    let lockText = observedLocks[resource.id] != nil ? text("hades.vital.lockedSuffix") : ""
+                    return TrainerPopupLabel(primary: resource.name(language: localization.language.rawValue), metadata: [countText, lockText])
                 },
                 itemDescription: { HadesDescription.tooltip($0.descriptions, using: localization) },
                 onEditingChanged: TrainerTextField.editingTracker(

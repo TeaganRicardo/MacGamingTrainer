@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftUI
 
 @MainActor
@@ -24,6 +25,8 @@ struct DaveWorkbenchFixture {
             DaveTheDiverGameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         precondition(registered && game.displayName == "DAVE THE DIVER")
+        verifySectionOwnership(model, strings)
+
         precondition(model.editorText(.gameSpeed) == "100" && model.observedText(.gameSpeed).isEmpty && model.observedText(.gold).isEmpty)
         var refused: Bool?
         let blocked = model.valueReason(.gameSpeed)
@@ -168,6 +171,78 @@ struct DaveWorkbenchFixture {
     static func inputs(_ view: NSView) -> [NSTextField] {
         if let field = view as? NSTextField { return [field] }
         return view.subviews.flatMap { inputs($0) }
+    }
+
+    /// The section stores have independent observation lifetimes. Actual
+    /// page visibility dismisses only presentations, without sending setup.
+    static func verifySectionOwnership(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore) {
+        @MainActor final class Invalidation { var occurred = false }
+        func track<Value>(_ read: () -> Value) -> Invalidation {
+            let probe = Invalidation()
+            _ = withObservationTracking(read) {
+                MainActor.assumeIsolated { probe.occurred = true }
+            }
+            return probe
+        }
+
+        let numeric = track { model.metrics.readings }
+        let feature = track { model.features.settingsAvailable }
+        let management = track { model.management.sources }
+        model.applyBackendPayload(["settingsAvailable": false])
+        precondition(feature.occurred && !numeric.occurred && !management.occurred,
+                     "settings observation invalidated unrelated numeric/management owners")
+        precondition(model.hostCurrentIssues.map(\.id) == ["daveTheDiver.settingsUnavailable"])
+        model.applyBackendPayload(["settingsAvailable": true])
+        precondition(model.hostCurrentIssues.isEmpty)
+
+        let issues = track { model.hostCurrentIssues }
+        model.applyBackendPayload([
+            "liveAvailable": false, "connected": false, "liveRestartRequired": true, "preparation": "repair",
+        ])
+        precondition(issues.occurred && Set(model.hostCurrentIssues.map(\.id)) ==
+            ["daveTheDiver.restartRequired", "daveTheDiver.preparation"])
+        model.applyBackendPayload([
+            "liveAvailable": false, "connected": false, "liveRestartRequired": false, "preparation": "newer",
+        ])
+        precondition(model.hostCurrentIssues.map(\.text.key) == ["daveTheDiver.status.newerBackupRecord"])
+        model.applyBackendPayload(["liveAvailable": false, "connected": false, "preparation": "missing"])
+        precondition(model.hostCurrentIssues.isEmpty, "resolved blocker retained a current issue")
+
+        model.metrics.applyObservation(["values": ["gold": NSNumber(value: 17)]], ready: true)
+        precondition(numeric.occurred && !management.occurred)
+        precondition(model.values[.gold] == 17)
+        model.metrics.retireObservation()
+        precondition(model.values.isEmpty)
+
+        let pageVisibility = TrainerGamePageVisibility()
+        let view = NSHostingView(rootView: DaveTheDiverView(model: model)
+            .frame(width: 704).trainerTheme(.standard).environmentObject(strings)
+            .environment(\.trainerGamePageVisibility, pageVisibility))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.contentView = nil; window.close() }
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        // Retire each page-owned presentation using the actual SwiftUI observer.
+        for action in ["diagnostics", "shortcuts", "confirm"] {
+            pageVisibility.setVisible(true)
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            switch action {
+            case "diagnostics": model.management.showDiagnostics = true
+            case "shortcuts": model.management.showShortcuts = true
+            default: model.management.confirmSetup = .prepare
+            }
+            precondition(model.showDiagnostics || model.showShortcuts || model.confirmSetup != nil)
+            pageVisibility.setVisible(false)
+            wait("hidden Dave page retained " + action) {
+                view.layoutSubtreeIfNeeded()
+                return !model.showDiagnostics && !model.showShortcuts && model.confirmSetup == nil
+            }
+        }
+        print("dave_section_ownership_and_hidden_page_ok")
     }
 
     static func mountedValues(_ model: DaveTheDiverModel, _ strings: TrainerLocalizationStore,

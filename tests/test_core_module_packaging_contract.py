@@ -65,6 +65,10 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
                 "source": "Modules/reference_fixture/commands.json",
                 "destination": "commands.json",
             },
+            {
+                "source": "Modules/reference_fixture/frontend/Presentation/SidebarIcon.icns",
+                "destination": "SidebarIcon.icns",
+            },
         ]
         assert normalized["commandContract"] == {
             "metadata": "commands.json",
@@ -111,7 +115,9 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
 
         resources = Path(td) / "Reference.app/Contents/Resources"
         assert not stage_project(project, resources).exists()
-        assert (resources / "Modules" / MODULE_ID / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
+        staged_module = resources / "Modules" / MODULE_ID
+        assert (staged_module / "SidebarIcon.icns").read_bytes() == (frontend / "Presentation/SidebarIcon.icns").read_bytes()
+        assert (staged_module / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
         assert not (resources / "Modules" / MODULE_ID / "backend").exists()
 
         original_manifest = manifest_path.read_text()

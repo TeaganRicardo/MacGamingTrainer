@@ -65,7 +65,7 @@ final class Hades2Feedback {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     /// Host-owned feedback and diagnostics state forwarded from `TrainerModuleServices`.
     var feedbackCenter: TrainerFeedbackCenter { services.feedback }
     var diagnosticsService: TrainerDiagnosticsService { services.diagnostics }

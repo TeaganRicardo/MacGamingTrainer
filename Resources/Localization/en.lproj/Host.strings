@@ -204,6 +204,7 @@
 "host.hotkeys.increaseGameSpeed" = "Increase Game Speed";
 "host.hotkeys.speedTarget" = "Game speed target: {0}";
 "host.hotkeys.layoutUnavailable" = "Shortcut editing is unavailable because the saved settings are unreadable or use a newer format.";
+"host.hotkeys.profileLayoutUnsupported" = "This Profile uses unsupported shortcut layout version {0}. Other settings were loaded; your current shortcuts are unchanged.";
 "host.hotkeys.profileLayoutInvalid" = "This Profile’s shortcut layout is unreadable. Other settings were loaded; your current shortcuts are unchanged.";
 "host.timeWarp.error.disconnected" = "The game closed or the connection was lost. Reconnect to the game.";
 "host.timeWarp.error.unsupportedImports" = "This game version does not support changing game speed.";

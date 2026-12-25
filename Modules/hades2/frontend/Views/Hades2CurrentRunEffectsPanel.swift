@@ -6,7 +6,7 @@ struct Hades2CurrentRunEffectsPanel: View {
         case traitLevel(String), traitRarity(String)
     }
 
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var focusedField: EditField?
@@ -115,15 +115,15 @@ struct Hades2CurrentRunEffectsPanel: View {
     }
 
     private func currentRunTraitPickerLabel(_ trait: CurrentRunTrait, disambiguator: String?) -> TrainerPopupLabel {
-        var suffixes = disambiguator.map { [" · " + $0] } ?? []
-        suffixes.append(" · " + text("hades2.traits.level", arguments: [String(trait.level)]))
+        var suffixes = disambiguator.map { [$0] } ?? []
+        suffixes.append(text("hades2.traits.level", arguments: [String(trait.level)]))
         if !trait.rarity.isEmpty {
-            suffixes.append(" · " + Hades2Presentation.traitRarity(trait.rarity, using: localization))
+            suffixes.append(Hades2Presentation.traitRarity(trait.rarity, using: localization))
         }
         if trait.sameNameCount > 1 {
-            suffixes.append(" · " + text("hades2.traits.instances", arguments: [String(trait.sameNameCount)]))
+            suffixes.append(text("hades2.traits.instances", arguments: [String(trait.sameNameCount)]))
         }
-        return TrainerPopupLabel(primary: currentRunTraitName(trait), mutedSuffixes: suffixes)
+        return TrainerPopupLabel(primary: currentRunTraitName(trait), metadata: suffixes)
     }
 
     private func repairManagedTraitSelection() {

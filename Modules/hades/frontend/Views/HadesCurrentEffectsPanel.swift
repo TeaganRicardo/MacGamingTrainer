@@ -47,9 +47,9 @@ struct HadesCurrentEffectsPanel: View {
     }
 
     private func pickerLabel(_ trait: HadesCurrentTrait) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language), mutedSuffixes: [
-            " · " + text("hades.level") + " " + String(trait.level),
-            " · " + text("hades.rarity.\(trait.rarity)"),
+        TrainerPopupLabel(primary: model.workbenchDisplay.traitName(trait.name, catalog: model.boons.catalog, language: localization.language), metadata: [
+            text("hades.level") + " " + String(trait.level),
+            text("hades.rarity.\(trait.rarity)"),
         ])
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2CommonControlsSection: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
@@ -40,7 +40,7 @@ struct Hades2CommonControlsSection: View {
 }
 
 struct Hades2GameSpeedPanel: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {

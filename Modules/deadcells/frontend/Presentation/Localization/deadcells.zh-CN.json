@@ -32,7 +32,6 @@
     "deadcells.error.profileWriteFailed": "写入配置失败。",
     "deadcells.error.profileNotFound": "未找到对应配置。",
     "deadcells.error.profileNewerFormat": "该配置由更新版本生成，当前版本拒绝读取。",
-    "deadcells.error.profileShortcutLayoutUnsupported": "配置中的快捷键方案版本（v{0}）不被当前版本支持，已跳过快捷键导入。",
     "deadcells.section.runActions": "局内操作",
     "deadcells.metric.flasks": "生命药瓶",
     "deadcells.stat.brutality": "暴虐",

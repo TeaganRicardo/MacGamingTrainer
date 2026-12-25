@@ -158,7 +158,7 @@ final class Hades2Values {
     }
 }
 
-extension Hades2TrainerModel {
+extension Hades2Model {
     private struct StatRule {
         let min: Double
         let max: Double

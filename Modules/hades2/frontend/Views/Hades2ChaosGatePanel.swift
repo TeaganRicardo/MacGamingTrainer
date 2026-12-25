@@ -2,7 +2,7 @@ import SwiftUI
 import TrainerCore
 
 struct Hades2ChaosGatePanel: View {
-    let model: Hades2TrainerModel
+    let model: Hades2Model
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var editing = false
     @State private var percentage = ""

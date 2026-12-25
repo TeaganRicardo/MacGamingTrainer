@@ -1,4 +1,0 @@
-import TrainerCore
-
-typealias HadesRunLogRefreshGate = TrainerDeferredRefreshGate
-typealias HadesLaunchAttachGate = TrainerLaunchReadinessGate
