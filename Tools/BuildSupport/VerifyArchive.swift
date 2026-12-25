@@ -139,16 +139,16 @@ enum BuildVerify {
     }
     static func verifyWorker(_ file: URL, module: [String: Any], selection: [String: Any], root: URL, sdk: String?) throws {
         try regular(file); try check(fm.isExecutableFile(atPath: file.path), "Worker is not executable: \(file.path)")
-        let frontend = try dictionary(selection["frontend"]), app = try dictionary(selection["app"])
+        let frontend = try dictionary(selection["frontend"])
         let arches = frontend["architectures"] as? [String] ?? []
         try architectures(file, arches)
         _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", file.path])
         let requirements = try dictionary(module["buildRequirements"])
         let entitlementPath = requirements["entitlements"] as? String ?? ""
         let expected: NSDictionary = entitlementPath.isEmpty ? [:] : try plist(root.appendingPathComponent(entitlementPath))
+        let identifier = "Identifier=\(try BuildSigning.workerIdentifier(module))"
         for arch in arches {
             let (out, err) = try runTool(["codesign", "--display", "--verbose=2", "--architecture", arch, "--entitlements", "-", "--xml", file.path])
-            let identifier = "Identifier=\(try string(app["bundleIdentifier"])).\(file.lastPathComponent)"
             try check(String(decoding: err, as: UTF8.self).split(separator: "\n").contains(Substring(identifier)), "Worker signature identity mismatch: \(file.path)")
             let actual = try entitlements(out)
             try check(actual == expected, "Worker entitlement mismatch: \(file.path)")

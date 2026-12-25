@@ -44,7 +44,8 @@ def test_native_library_requires_every_declared_architecture():
 
 
 def test_swift_worker_requires_selected_helper_and_never_falls_back():
-    module = SimpleNamespace(id="fixture", requirements=SimpleNamespace(entitlements="", process_time_warp=False))
+    module = SimpleNamespace(id="fixture", requirements=SimpleNamespace(entitlements="", process_time_warp=False),
+                             app=SimpleNamespace(bundle_identifier="org.example.game"))
     selection = SimpleNamespace(modules=(module,), swift_ids=(module.id,), python_ids=(),
                                 app=SimpleNamespace(bundle_identifier="org.example"), architectures=("arm64",))
     with tempfile.TemporaryDirectory(prefix="mgt-worker-verifier-") as temporary:
@@ -73,7 +74,7 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
                 assert "--strict" in argv and "--all-architectures" in argv
                 return subprocess.CompletedProcess(argv, 0, "", "")
             assert argv[1] == "--display" and "arm64" in argv
-            return subprocess.CompletedProcess(argv, 0, b"", b"Identifier=org.example.fixture-worker")
+            return subprocess.CompletedProcess(argv, 0, b"", b"Identifier=org.example.game.fixture-worker")
 
         with patch.object(verify_module_build, "_verify_native_library_architectures") as slices, \
              patch.object(verify_module_build.subprocess, "run", side_effect=codesign):
@@ -107,9 +108,9 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
         valid = subprocess.CompletedProcess([], 0, "", "")
         bad_signatures = [
             ([subprocess.CompletedProcess([], 1, "", "damaged")], "signature verification"),
-            ([valid, subprocess.CompletedProcess([], 0, b"", b"Identifier=org.example.other-worker")], "identity mismatch"),
+            ([valid, subprocess.CompletedProcess([], 0, b"", b"Identifier=org.example.fixture-worker")], "identity mismatch"),
             ([valid, subprocess.CompletedProcess([], 0, plistlib.dumps({"wrong": True}),
-                                                 b"Identifier=org.example.fixture-worker")], "entitlements mismatch"),
+                                                 b"Identifier=org.example.game.fixture-worker")], "entitlements mismatch"),
         ]
         for replies, reason in bad_signatures:
             with patch.object(verify_module_build.subprocess, "run", side_effect=replies):

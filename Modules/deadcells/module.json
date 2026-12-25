@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "id": "deadcells",
   "displayName": "Dead Cells",
+  "packVersion": "1.0.0",
   "protocolVersion": 3,
   "commandContract": {
     "metadata": "commands.json",

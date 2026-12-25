@@ -32,6 +32,7 @@ def test_per_module_app_resource_namespacing() -> None:
                         "schemaVersion": 1,
                         "id": mod_id,
                         "displayName": mod_id.capitalize(),
+                        "packVersion": "1.0.0",
                         "protocolVersion": 1,
                         "buildRequirements": {"swiftWorker": True},
                         "frontend": {
