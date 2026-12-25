@@ -1175,7 +1175,7 @@ private func checkCommandAdmission(args: [String]) throws {
             name: "offline_intent",
             timeoutSeconds: 6.0,
             requiresTrustedTarget: true,
-            requiresTargetOwnership: false,
+            requiresTargetOwnership: true,
             supportsOfflineIntent: true
         ),
     ])
@@ -1198,6 +1198,7 @@ private func checkCommandAdmission(args: [String]) throws {
         targetOwnershipIssue: ownershipIssue
     )
     guard occupiedAdmission.issue(forCommandName: "trusted_owned", using: table, connected: false) == ownershipIssue,
+          occupiedAdmission.issue(forCommandName: "offline_intent", using: table, connected: false) == ownershipIssue,
           occupiedAdmission.issue(forCommandName: "ping", using: table, connected: false) == nil else {
         fail("TrainerBackendAdmission did not enforce targetOwnershipIssue selectively")
     }
@@ -1265,6 +1266,19 @@ private func checkCommandAdmission(args: [String]) throws {
         fail("undeclared command was not rejected fail-closed before dispatch: \(String(describing: undeclaredFailure))")
     }
 
+    // The raw internal transport boundary must also refuse unsafe timeouts
+    // rather than trap or silently substitute a different deadline.
+    for invalidTimeout in [0.0, 1e-12, 86_400.1, 1e30, Double.nan, Double.infinity] {
+        var started = false
+        var done: Bool?
+        var failure: BackendFailure?
+        session.send("bad_timeout", operation: "unsafe timeout", timeout: invalidTimeout,
+                     requiresTrustedTarget: false, started: { started = true },
+                     failed: { failure = $0 }, completion: { done = $0 })
+        guard done == false, !started, failure?.code == "invalid_request", failure?.outcomeUnknown == false else {
+            fail("unsafe timeout was not refused before dispatch")
+        }
+    }
     session.requireTargetRestart()
     guard session.currentStatus.requiresTargetRestart,
           session.currentStatus.admissionIssue(forCommandName: "trusted_owned", using: table, connected: false)?.key
@@ -1303,6 +1317,30 @@ private func checkCommandAdmission(args: [String]) throws {
         fail("offline_intent command did not execute while disconnected")
     }
 
+    // A live second Host cannot submit the same otherwise valid offline
+    // intent while ownership is occupied. The Python fixture also checks the
+    // complete business-command log, so a false completion cannot hide dispatch.
+    let nonOwner = TrainerBackendSession(client: BackendClient(process: BackendProcess(
+        executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u", args[2]], forceKillDelay: 0.10)),
+        acquireTargetOwnership: { .occupied(ownerPID: nil) })
+    try nonOwner.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[3]),
+                       applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+    guard waitUntil(waitBudget, { nonOwner.currentStatus.backendAvailable }),
+          nonOwner.currentStatus.targetOwnershipIssue?.key == "host.liveSession.occupied",
+          nonOwner.currentStatus.admissionIssue(forCommandName: "offline_intent", using: table, connected: false) == nonOwner.currentStatus.targetOwnershipIssue else {
+        fail("occupied Host was offered offline intent")
+    }
+    var occupiedStarted = false
+    var occupiedDone: Bool?
+    var occupiedFailure: BackendFailure?
+    nonOwner.send(commandName: "offline_intent", using: table, connected: false, operation: "occupied offline intent",
+                  started: { occupiedStarted = true }, failed: { occupiedFailure = $0 }, completion: { occupiedDone = $0 })
+    guard occupiedDone == false, !occupiedStarted, occupiedFailure?.code == "target_ownership_unavailable",
+          occupiedFailure?.outcomeUnknown == false else {
+        fail("occupied Host dispatched offline intent")
+    }
+    nonOwner.stop()
+    _ = waitUntil(2.0) { !nonOwner.isStarted }
     session.stop()
     _ = waitUntil(2.0) { !session.isStarted }
     print("backend_command_admission_ok")

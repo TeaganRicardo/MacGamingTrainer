@@ -589,10 +589,10 @@ public enum GamePackValidator {
         guard normalized == path else {
             throw GamePackValidationError.invalidField("\(field) must use canonical relative spelling: \(path)")
         }
-        guard folded(normalized) != folded(GamePackManifest.fileName) else {
-            throw GamePackValidationError.invalidField("\(field) cannot reference \(GamePackManifest.fileName).")
-        }
         let parts = normalized.split(separator: "/").map(String.init)
+        guard let first = parts.first, folded(first) != folded(GamePackManifest.fileName) else {
+            throw GamePackValidationError.invalidField("\(field) cannot reference \(GamePackManifest.fileName) or its aliases.")
+        }
         for part in parts {
             let lowered = folded(part)
             if lowered == "__pycache__" || lowered == ".git" || lowered == ".ds_store" {
@@ -604,6 +604,19 @@ public enum GamePackValidator {
 
     private static func folded(_ value: String) -> String {
         value.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    // Compare actual on-disk entries too: Swift String equality is Unicode
+    // canonical, while case-sensitive filesystems can store both spellings.
+    // Check before either walker records files or descends into directories.
+    static func recordObservedPath(_ path: String, seen: inout Set<String>) throws {
+        let key = folded(path)
+        guard seen.insert(key).inserted else {
+            throw GamePackValidationError.invalidField("Pack contains colliding on-disk paths: \(path)")
+        }
+        if key == folded(GamePackManifest.fileName), path != GamePackManifest.fileName {
+            throw GamePackValidationError.invalidField("Pack contains a reserved manifest alias: \(path)")
+        }
     }
 
     private static func validatePathList(_ paths: [String], field: String) throws -> [String] {
@@ -830,6 +843,7 @@ public enum GamePackValidator {
     private static func walkRegularFiles(at root: URL) throws -> [String: (url: URL, bytes: Int64)] {
         let fm = FileManager.default
         var discovered: [String: (url: URL, bytes: Int64)] = [:]
+        var observedPaths = Set<String>()
         var stack: [(url: URL, prefix: String)] = [(root, "")]
         while let current = stack.popLast() {
             let names: [String]
@@ -841,6 +855,7 @@ public enum GamePackValidator {
             for name in names {
                 let childURL = current.url.appendingPathComponent(name)
                 let relPath = current.prefix.isEmpty ? name : current.prefix + "/" + name
+                try recordObservedPath(relPath, seen: &observedPaths)
                 guard let nodeType = lstatFileType(childURL.path) else {
                     throw GamePackValidationError.unreadableManifest("Cannot stat pack entry: \(relPath)")
                 }

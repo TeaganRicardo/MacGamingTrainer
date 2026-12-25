@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import sys
 from pathlib import Path
 import re
 
@@ -21,8 +20,10 @@ class CommandContractSpec:
     portable_numeric_test: str | None = None
 
 
-def _positive_seconds(value):
-    return type(value) in (int, float) and 0 < value <= sys.float_info.max
+def _valid_seconds(value):
+    # Match MGTModuleManifestContract.commandTimeoutRange; nanosecond transport
+    # budgets must not round down to zero or overflow the Host deadline clock.
+    return type(value) in (int, float) and 1e-9 <= value <= 86_400
 
 
 def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
@@ -47,8 +48,8 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     if not isinstance(enum_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", enum_name):
         raise CommandMetadataError("commandContract.enumName must be a Swift type identifier.")
     timeout = raw.get("defaultTimeoutSeconds", 6.0)
-    if not _positive_seconds(timeout):
-        raise CommandMetadataError("commandContract.defaultTimeoutSeconds must be a finite positive number.")
+    if not _valid_seconds(timeout):
+        raise CommandMetadataError("commandContract.defaultTimeoutSeconds must be between 1 nanosecond and 24 hours.")
     portable_test = raw.get("portableNumericTest")
     if portable_test is not None and (
         not isinstance(portable_test, str) or not re.fullmatch(r"test_[A-Za-z0-9_]+\.py", portable_test)
@@ -90,10 +91,12 @@ def load_command_rows(manifest_path: Path) -> list[dict]:
         if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) or swift_case(name) in seen:
             raise CommandMetadataError(f"{path}: invalid or duplicate Swift command name: {name!r}.")
         seen.add(swift_case(name))
-        if not _positive_seconds(row["timeoutSeconds"]):
+        if not _valid_seconds(row["timeoutSeconds"]):
             raise CommandMetadataError(f"{path}: {name} has invalid timeoutSeconds.")
         if any(type(row[flag]) is not bool for flag in flags):
             raise CommandMetadataError(f"{path}: {name} requires boolean admission flags.")
         if row["supportsOfflineIntent"] and not row["requiresTrustedTarget"]:
             raise CommandMetadataError(f"{path}: {name} supports offline intent but does not require a trusted target.")
+        if row["supportsOfflineIntent"] and not row["requiresTargetOwnership"]:
+            raise CommandMetadataError(f"{path}: {name} supports offline intent but does not require target ownership.")
     return rows

@@ -3,24 +3,24 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "Tools"))
+from module_inventory import discover_module_manifests
 
-MODULE_DIRS: dict[str, Path] = {
-    "deadcells": ROOT / "Modules/deadcells",
-    "dave_the_diver": ROOT / "Modules/dave_the_diver",
-    "hades": ROOT / "Modules/hades",
-    "hades2": ROOT / "Modules/hades2",
-    "reference_fixture": ROOT / "ContractFixtures/reference_module",
-}
+# Cover every discovered owner without coupling the Core test to game IDs.
+MODULE_DIRS = {game_id: manifest.parent for game_id, manifest in discover_module_manifests(ROOT).items()}
+MODULE_DIRS["reference_fixture"] = ROOT / "ContractFixtures/reference_module"
 
 FORBIDDEN_TOP_LEVEL_KEYS = {
     "frontend",
@@ -243,6 +243,105 @@ class PackManifestContractTests(unittest.TestCase):
             self.assertEqual(emitted_defaults["saveManagement"]["hotBackup"], True)
             self.assertEqual(emitted_defaults["saveManagement"]["restorePolicy"], "hotPreferred")
             self.assertEqual(emitted_defaults["saveManagement"]["stagedRestore"], False)
+
+    def test_pack_command_bounds_and_observed_path_collisions(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-admission-") as td:
+            base = Path(td)
+            module = base / "source"
+            shutil.copytree(MODULE_DIRS["reference_fixture"], module)
+            pack = base / "pack"
+            manifest_path = self.stage_pack_tree("reference_fixture", module, pack)
+            source_manifest = module / "module.json"
+            commands_path = module / "commands.json"
+            original_manifest, original_commands = source_manifest.read_bytes(), commands_path.read_bytes()
+            original_pack = manifest_path.read_bytes()
+
+            def emit(directory=pack):
+                return self.run_tool("emit-pack-manifest", "--manifest", source_manifest, "--pack-dir", directory,
+                                     "--worker", "worker/reference_fixture-worker", check=False)
+
+            # Verify external manifest rules and enforce the same bounds on the
+            # generator's source rules/defaults before replacing an old pack.json.
+            for timeout in (1e-12, 86_400.1, 1e30):
+                plan = json.loads(original_pack)
+                plan["commands"][0]["timeoutSeconds"] = timeout
+                manifest_path.write_text(json.dumps(plan), encoding="utf-8")
+                refused = self.run_tool("verify-pack", pack, check=False)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("timeoutSeconds", refused.stderr)
+                manifest_path.write_bytes(original_pack)
+                rows = json.loads(original_commands)
+                rows[0]["timeoutSeconds"] = timeout
+                commands_path.write_text(json.dumps(rows), encoding="utf-8")
+                refused = emit()
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertEqual(manifest_path.read_bytes(), original_pack)
+                commands_path.write_bytes(original_commands)
+                source = json.loads(original_manifest)
+                source["commandContract"]["defaultTimeoutSeconds"] = timeout
+                source_manifest.write_text(json.dumps(source), encoding="utf-8")
+                refused = emit()
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertEqual(manifest_path.read_bytes(), original_pack)
+                source_manifest.write_bytes(original_manifest)
+
+            for timeout in (1e-9, 12.5, 86_400):
+                plan = json.loads(original_pack)
+                plan["commands"][0]["timeoutSeconds"] = timeout
+                manifest_path.write_text(json.dumps(plan), encoding="utf-8")
+                self.run_tool("verify-pack", pack)
+            plan = json.loads(original_pack)
+            plan["commands"][0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
+            manifest_path.write_text(json.dumps(plan), encoding="utf-8")
+            refused = self.run_tool("verify-pack", pack, check=False)
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertIn("target ownership", refused.stderr)
+            manifest_path.write_bytes(original_pack)
+            rows = json.loads(original_commands)
+            rows[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
+            commands_path.write_text(json.dumps(rows), encoding="utf-8")
+            refused = emit()
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertEqual(manifest_path.read_bytes(), original_pack)
+            commands_path.write_bytes(original_commands)
+
+            # A declared path cannot use the manifest's name as a directory
+            # even under case-variant spelling, independent of filesystem.
+            for alias in ("PACK.JSON", "PACK.JSON/nested", "pack.json/nested"):
+                plan = json.loads(original_pack)
+                plan["resources"].append(alias)
+                manifest_path.write_text(json.dumps(plan), encoding="utf-8")
+                refused = self.run_tool("verify-pack", pack, check=False)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("cannot reference pack.json", refused.stderr)
+            manifest_path.write_bytes(original_pack)
+
+            # Distinct actual paths may coexist on a case-sensitive/normalization-
+            # sensitive filesystem. Make contents identical so a String-keyed
+            # dictionary overwrite used to hide the undeclared canonical alias.
+            for index, (first, second) in enumerate((("Case.txt", "case.txt"), ("caf\u00e9.txt", "cafe\u0301.txt"))):
+                collision = base / f"collision-{index}"
+                shutil.copytree(pack, collision)
+                payload = b"same contents"
+                (collision / first).write_bytes(payload)
+                try:
+                    with (collision / second).open("xb") as duplicate:
+                        duplicate.write(payload)
+                except FileExistsError:
+                    # APFS may already prevent the two spellings coexisting.
+                    continue
+                plan = json.loads(original_pack)
+                plan["files"].append({"path": first, "sha256": hashlib.sha256(payload).hexdigest(), "bytes": len(payload)})
+                collision_manifest = collision / "pack.json"
+                collision_manifest.write_text(json.dumps(plan), encoding="utf-8")
+                before = collision_manifest.read_bytes()
+                refused = self.run_tool("verify-pack", collision, check=False)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("colliding on-disk paths", refused.stderr)
+                refused = emit(collision)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("colliding on-disk paths", refused.stderr)
+                self.assertEqual(collision_manifest.read_bytes(), before)
 
     def test_host_capabilities_match_frontend_game_modules(self) -> None:
         for game_id, module_dir in MODULE_DIRS.items():

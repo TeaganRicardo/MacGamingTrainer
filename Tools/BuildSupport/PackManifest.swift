@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -62,6 +63,14 @@ enum BuildPackManifest {
             sidebarIconResource: rawCapabilities["sidebarIconResource"] as? String
         )
 
+        if let contract = raw["commandContract"] {
+            let fields = try MGTModuleManifestContract.object(contract, "commandContract")
+            let timeout = fields["defaultTimeoutSeconds"] ?? 6.0
+            guard let seconds = timeout as? NSNumber, CFGetTypeID(seconds) != CFBooleanGetTypeID(),
+                  MGTModuleManifestContract.isValidCommandTimeout(seconds.doubleValue) else {
+                throw BuildToolError("Invalid commandContract.defaultTimeoutSeconds; expected 1 nanosecond through 24 hours.")
+            }
+        }
         let commandsURL = manifestURL.deletingLastPathComponent().appendingPathComponent("commands.json")
         guard let decodedCommands = try MGTMetadataJSON.decode(Data(contentsOf: commandsURL)) as? [[String: Any]] else {
             throw BuildToolError("commands.json must be a JSON array: \(commandsURL.path)")
@@ -212,12 +221,14 @@ enum BuildPackManifest {
 
     private static func collectFiles(in root: URL) throws -> [GamePackManifest.FileEntry] {
         var entries: [GamePackManifest.FileEntry] = []
+        var observedPaths = Set<String>()
         var stack: [(url: URL, prefix: String)] = [(root, "")]
         while let current = stack.popLast() {
             let names = try fm.contentsOfDirectory(atPath: current.url.path).sorted()
             for name in names {
                 let child = current.url.appendingPathComponent(name)
                 let rel = current.prefix.isEmpty ? name : current.prefix + "/" + name
+                try GamePackValidator.recordObservedPath(rel, seen: &observedPaths)
                 guard let kind = statKind(child.path) else {
                     throw BuildToolError("Cannot stat staged pack file: \(rel)")
                 }

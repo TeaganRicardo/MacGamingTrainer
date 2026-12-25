@@ -88,6 +88,13 @@ def run_context_journey(*, state_only=True):
                 for language in ("zh-CN", "en")
             ]
             manifest["appResources"].append(commands)
+            # These disposable clones stage text and commands, not the source
+            # fixture's sidebar icon; keep the new pack metadata consistent
+            # with their renamed namespace and declared quit-reset settings.
+            capabilities = manifest["hostCapabilities"]
+            capabilities["presentationKeyPrefix"] = localization_prefix
+            capabilities["quitResetSettingsPaths"] = [f"{name}/preferences.json"]
+            capabilities.pop("sidebarIconResource", None)
             manifest.pop("app", None)
             (module / "module.json").write_text(json.dumps(manifest))
             frontend_dir = module / "frontend"

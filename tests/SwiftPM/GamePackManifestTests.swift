@@ -288,7 +288,8 @@ final class GamePackManifestTests: XCTestCase {
         XCTAssertThrowsError(try TrainerCommandAdmissionTable(packCommands: [makeRule("ping"), makeRule("ping")])) { error in
             XCTAssertEqual(error as? TrainerCommandAdmissionError, .duplicateCommand("ping"))
         }
-        for badTimeout in [0.0, -5.0, Double.nan, Double.infinity] {
+        for badTimeout in [0.0, -5.0, Double.nan, Double.infinity, 1e-12, 86_400.1, 1e30] {
+            XCTAssertFalse(makeRule("ping", timeout: badTimeout).isValid)
             XCTAssertThrowsError(
                 try TrainerCommandAdmissionTable(packCommands: [makeRule("ping", timeout: badTimeout)]),
                 "\(badTimeout)"
@@ -300,6 +301,18 @@ final class GamePackManifestTests: XCTestCase {
             try TrainerCommandAdmissionTable(packCommands: [makeRule("offline_bad", trusted: false, offline: true)])
         ) { error in
             XCTAssertEqual(error as? TrainerCommandAdmissionError, .offlineIntentRequiresTrustedTarget("offline_bad"))
+        }
+
+        for allowedTimeout in [1e-9, 12.5, 86_400] {
+            let rule = makeRule("ping", timeout: allowedTimeout)
+            XCTAssertTrue(rule.isValid)
+            let table = try TrainerCommandAdmissionTable(packCommands: [rule])
+            XCTAssertEqual(table.rule(for: "ping")?.timeoutSeconds, allowedTimeout)
+        }
+        let unownedOffline = makeRule("offline_unowned", trusted: true, ownership: false, offline: true)
+        XCTAssertFalse(unownedOffline.isValid)
+        XCTAssertThrowsError(try TrainerCommandAdmissionTable(packCommands: [unownedOffline])) { error in
+            XCTAssertEqual(error as? TrainerCommandAdmissionError, .offlineIntentRequiresTargetOwnership("offline_unowned"))
         }
 
         // Offline intent relaxes trust only while disconnected.
@@ -407,10 +420,12 @@ final class GamePackManifestTests: XCTestCase {
         }
 
         // Case-variant PACK.JSON inside resources/files is refused at manifest validation.
-        var badResourceCase = rawJSON
-        badResourceCase["resources"] = ["PACK.JSON"]
-        assertValidationError(try GamePackValidator.validateManifestData(try JSONSerialization.data(withJSONObject: badResourceCase))) { error in
-            guard case .invalidField = error else { return XCTFail("Expected .invalidField, got \(error)") }
+        for alias in ["PACK.JSON", "PACK.JSON/nested", "pack.json/nested"] {
+            var badResourceCase = rawJSON
+            badResourceCase["resources"] = [alias]
+            assertValidationError(try GamePackValidator.validateManifestData(try JSONSerialization.data(withJSONObject: badResourceCase))) { error in
+                guard case .invalidField = error else { return XCTFail("Expected .invalidField, got \(error)") }
+            }
         }
 
         // packSchemaVersion 0 refuses with .unsupportedSchemaVersion(0).

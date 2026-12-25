@@ -32,9 +32,8 @@ public struct TrainerCommandRule: TrainerCommandContract, Codable, Hashable, Sen
 
     public var isValid: Bool {
         Self.isValidCommandName(name)
-            && timeoutSeconds.isFinite
-            && timeoutSeconds > 0
-            && (!supportsOfflineIntent || requiresTrustedTarget)
+            && MGTModuleManifestContract.isValidCommandTimeout(timeoutSeconds)
+            && (!supportsOfflineIntent || (requiresTrustedTarget && requiresTargetOwnership))
     }
 
     public static func isValidCommandName(_ name: String) -> Bool {
@@ -99,6 +98,7 @@ public enum TrainerCommandAdmissionError: Error, Equatable, CustomStringConverti
     case duplicateCommand(String)
     case invalidTimeout(String)
     case offlineIntentRequiresTrustedTarget(String)
+    case offlineIntentRequiresTargetOwnership(String)
 
     public var description: String {
         switch self {
@@ -109,9 +109,11 @@ public enum TrainerCommandAdmissionError: Error, Equatable, CustomStringConverti
         case .duplicateCommand(let name):
             return "Duplicate command declaration: \(name)"
         case .invalidTimeout(let name):
-            return "Command timeoutSeconds must be finite and positive: \(name)"
+            return "Command timeoutSeconds must be between 1 nanosecond and 24 hours: \(name)"
         case .offlineIntentRequiresTrustedTarget(let name):
             return "Command supporting offline intent must require a trusted target: \(name)"
+        case .offlineIntentRequiresTargetOwnership(let name):
+            return "Command supporting offline intent must require target ownership: \(name)"
         }
     }
 }
@@ -235,11 +237,14 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
             guard seenPack.insert(rule.name).inserted else {
                 throw TrainerCommandAdmissionError.duplicateCommand(rule.name)
             }
-            guard rule.timeoutSeconds.isFinite && rule.timeoutSeconds > 0 else {
+            guard MGTModuleManifestContract.isValidCommandTimeout(rule.timeoutSeconds) else {
                 throw TrainerCommandAdmissionError.invalidTimeout(rule.name)
             }
             guard !rule.supportsOfflineIntent || rule.requiresTrustedTarget else {
                 throw TrainerCommandAdmissionError.offlineIntentRequiresTrustedTarget(rule.name)
+            }
+            guard !rule.supportsOfflineIntent || rule.requiresTargetOwnership else {
+                throw TrainerCommandAdmissionError.offlineIntentRequiresTargetOwnership(rule.name)
             }
             merged[rule.name] = rule
             validatedPack.append(rule)

@@ -187,7 +187,7 @@ extension MGTModuleManifestContract {
             try check(Set(c.keys).isSubset(of: ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory"]) && c["metadata"] as? String == "commands.json", "Invalid commandContract fields.")
             let e = try string(c["enumName"] ?? swift + "Command", "enumName")
             let n = c["defaultTimeoutSeconds"] as? NSNumber ?? (c["defaultTimeoutSeconds"] == nil ? NSNumber(value: 6.0) : NSNumber(value: Double.nan))
-            try check(matches(e, swiftPattern) && CFGetTypeID(n) != CFBooleanGetTypeID() && n.doubleValue.isFinite && n.doubleValue > 0, "Invalid commandContract enum or timeout.")
+            try check(matches(e, swiftPattern) && CFGetTypeID(n) != CFBooleanGetTypeID() && isValidCommandTimeout(n.doubleValue), "Invalid commandContract enum or timeout.")
             if let p = c["portableNumericTest"], !(p is NSNull) { try check(matches(try string(p, "portableNumericTest"), "test_[A-Za-z0-9_]+\\.py"), "Invalid portableNumericTest.") }
             result["commandContract"] = ["metadata": "commands.json", "enumName": e, "defaultTimeoutSeconds": n.doubleValue]
         }

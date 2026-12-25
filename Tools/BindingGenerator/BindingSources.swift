@@ -178,17 +178,20 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
     let enumName = try text(spec["enumName"] ?? swiftModule + "Command", "enumName")
     guard matches(enumName, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else { throw GenerationError("Invalid command enum") }
     let timeout = try number(spec["defaultTimeoutSeconds"] ?? 6.0, "defaultTimeoutSeconds").doubleValue
-    guard timeout > 0 else { throw GenerationError("Invalid default timeout") }
+    guard MGTModuleManifestContract.isValidCommandTimeout(timeout) else { throw GenerationError("Invalid default timeout: expected 1 nanosecond through 24 hours") }
     var names: [String] = [], seen = Set<String>()
     for row in rows {
         let required: Set<String> = ["name", "timeoutSeconds", "requiresTrustedTarget", "requiresTargetOwnership", "supportsOfflineIntent"]
         guard Set(row.keys).isSuperset(of: required), Set(row.keys).isSubset(of: required.union(["controls"])) else { throw GenerationError("Invalid command fields") }
         let name = try text(row["name"], "name"), key = swiftCase(name)
         guard matches(name, #"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z"#), seen.insert(key).inserted,
-              try number(row["timeoutSeconds"], "timeoutSeconds").doubleValue > 0 else { throw GenerationError("Invalid command: \(name)") }
+              try MGTModuleManifestContract.isValidCommandTimeout(number(row["timeoutSeconds"], "timeoutSeconds").doubleValue) else { throw GenerationError("Invalid command: \(name)") }
         for flag in ["requiresTrustedTarget", "requiresTargetOwnership", "supportsOfflineIntent"] { _ = try bool(row[flag], flag) }
         if try bool(row["supportsOfflineIntent"], "supportsOfflineIntent") && !bool(row["requiresTrustedTarget"], "requiresTrustedTarget") {
             throw GenerationError("Offline intent requires trusted target")
+        }
+        if try bool(row["supportsOfflineIntent"], "supportsOfflineIntent") && !bool(row["requiresTargetOwnership"], "requiresTargetOwnership") {
+            throw GenerationError("Offline intent requires target ownership")
         }
         names.append(key)
     }

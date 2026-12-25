@@ -17,6 +17,13 @@ enum MGTModuleManifestContract {
     /// The game's own release number, independent of the App's product version.
     static let packVersionPattern = "(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}"
 
+    // Host request deadlines use integral nanoseconds. Keep every declared
+    // budget nonzero and safely representable by the Host's transport clock.
+    static let commandTimeoutRange: ClosedRange<Double> = 1e-9...86_400
+    static func isValidCommandTimeout(_ seconds: Double) -> Bool {
+        seconds.isFinite && commandTimeoutRange.contains(seconds)
+    }
+
     static func isValidPresentationPrefix(_ prefix: String) -> Bool {
         matches(prefix, presentationPrefixPattern)
             && !prefix.hasPrefix("host.")

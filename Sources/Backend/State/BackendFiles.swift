@@ -134,8 +134,15 @@ extension BackendFiles {
             // Worker mode is authoritative even if the declaration disappears
             // after startup. A corrupt pack must never select fixture authority.
             let manifestURL = URL(fileURLWithPath: args[1])
-            guard let bytes = try? Data(contentsOf: manifestURL), let manifest = try? BackendFiles.json(bytes)
-            else { preconditionFailure("Missing or malformed Worker localization manifest") }
+            guard let bytes = try? Data(contentsOf: manifestURL), let manifest = try? BackendFiles.json(bytes) else {
+                // No decoded schema is available when the declaration vanished.
+                // Preserve the legacy module diagnostic and the same fail-closed
+                // authority; the runtime pack has its distinct resource field.
+                if manifestURL.lastPathComponent == "pack.json" {
+                    preconditionFailure("Missing or malformed Worker localization manifest")
+                }
+                preconditionFailure("Missing or malformed Worker localization manifest/appResources")
+            }
             let root = manifestURL.deletingLastPathComponent()
             let resourcePaths: [String]
             if manifest["packSchemaVersion"] != nil {
