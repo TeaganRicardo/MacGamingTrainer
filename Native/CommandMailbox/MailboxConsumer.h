@@ -183,15 +183,25 @@ static _Atomic int mgt_rdv_pending;
 static void mgtRdvDrainMainThread(void);
 #endif
 
-static void mgtMailboxSignalWake(void) {
+enum {
+    MGT_MAILBOX_WAKE_COMMAND = 1,
+    MGT_MAILBOX_WAKE_RUNTIME_READY = 2
+};
+
+static void mgtMailboxSignalEvent(uint8_t code) {
 #if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
-    if (active_wake_fd < 0) return;
-    const uint8_t byte = 1;
+    if (active_wake_fd < 0 || code == 0) return;
     ssize_t sent;
     do {
-        sent = send(active_wake_fd, &byte, sizeof(byte), MSG_DONTWAIT);
+        sent = send(active_wake_fd, &code, sizeof(code), MSG_DONTWAIT);
     } while (sent < 0 && errno == EINTR);
+#else
+    (void)code;
 #endif
+}
+
+static void mgtMailboxSignalWake(void) {
+    mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_COMMAND);
 }
 
 static int failure(char *output, size_t capacity, int status, const char *message) {

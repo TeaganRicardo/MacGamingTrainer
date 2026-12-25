@@ -50,9 +50,9 @@ final class CommandMailbox {
     private(set) var receiptPending: Bool
     private let generation: (UInt64, UInt64)
 
-    init(_ endpoint: MailboxEndpoint) throws {
+    init(_ endpoint: MailboxEndpoint, onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
         self.endpoint = endpoint
-        let slot = try MailboxSlot(endpoint)
+        let slot = try MailboxSlot(endpoint, onWakeEvent: onWakeEvent)
         self.slot = slot
         generation = (slot.hi, slot.lo)
         receiptPending = slot.receiptPending
@@ -257,16 +257,20 @@ final class CommandMailbox {
 
 /// The file is unlinked before SCM_RIGHTS transfer. Only the two mappings
 /// survive installation; the wake socket exists only for this generation.
-private final class MailboxSlot {
+private final class MailboxSlot: @unchecked Sendable {
     let memory: UnsafeMutablePointer<MGTMailboxSlot>
     let output: UnsafeMutableRawPointer
     let hi = UInt64.random(in: 0 ... .max)
     let lo = UInt64.random(in: 1 ... .max)
     private(set) var receiptPending = false
+    private let wakeLock = NSLock()
     private var wake: Int32 = -1
+    private var wakeSource: DispatchSourceRead?
+    private let wakeQueue = DispatchQueue(label: "MacGamingTrainer.MailboxWake")
+    private let commandWake = DispatchSemaphore(value: 0)
     private static let size = MemoryLayout<MGTMailboxSlot>.size
 
-    init(_ endpoint: MailboxEndpoint) throws {
+    init(_ endpoint: MailboxEndpoint, onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
         var template = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-slot-XXXXXX").path.utf8CString
         let fd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         guard fd >= 0 else { throw MailboxFailure.notSent(errno) }
@@ -284,15 +288,63 @@ private final class MailboxSlot {
         guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else { throw MailboxFailure.notSent(errno) }
         wake = pair[0]
         defer { Darwin.close(pair[1]) }
-        guard fcntl(wake, F_SETFD, FD_CLOEXEC) == 0, fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0 else {
+        let flags = fcntl(wake, F_GETFL)
+        guard flags >= 0, fcntl(wake, F_SETFL, flags | O_NONBLOCK) == 0,
+              fcntl(wake, F_SETFD, FD_CLOEXEC) == 0, fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0 else {
             throw MailboxFailure.notSent(errno)
         }
         receiptPending = try endpoint.install(generation: (hi, lo), slot: fd, wake: pair[1]).receiptPending
+        let readFD = wake
+        wake = -1
+        let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: wakeQueue)
+        let semaphore = commandWake
+        source.setEventHandler { [weak self] in
+            var byte: UInt8 = 0
+            while true {
+                let received = recv(readFD, &byte, 1, MSG_DONTWAIT)
+                if received > 0 {
+                    if byte == 1 {
+                        semaphore.signal()
+                    } else if byte >= 2 {
+                        onWakeEvent?(byte)
+                    }
+                    continue
+                }
+                if received < 0 && errno == EINTR { continue }
+                if received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { break }
+                self?.cancelWakeSource()
+                break
+            }
+        }
+        source.setCancelHandler { Darwin.close(readFD) }
+        wakeSource = source
+        source.resume()
     }
 
     private var closed = false
 
+    private func cancelWakeSource() {
+        let source: DispatchSourceRead?
+        let rawFD: Int32
+        wakeLock.lock()
+        source = wakeSource
+        wakeSource = nil
+        rawFD = wake
+        wake = -1
+        wakeLock.unlock()
+        source?.cancel()
+        if rawFD >= 0 { Darwin.close(rawFD) }
+    }
+
+    private var hasWakeSource: Bool {
+        wakeLock.lock()
+        let active = wakeSource != nil
+        wakeLock.unlock()
+        return active
+    }
+
     func close() throws {
+        cancelWakeSource()
         let status = mgt_mailbox_close(memory, hi, lo)
         guard status == MGT_MAILBOX_OK else {
             throw MailboxFailure.rejected(Int32(status.rawValue), "Mailbox close failed")
@@ -301,25 +353,19 @@ private final class MailboxSlot {
     }
 
     deinit {
+        cancelWakeSource()
         if !closed { mgt_mailbox_close(memory, hi, lo) }
-        if wake >= 0 { Darwin.close(wake) }
         munmap(memory, Self.size)
         output.deallocate()
     }
 
     func wait(nanoseconds: UInt64) {
-        guard wake >= 0 else {
+        guard hasWakeSource else {
             usleep(UInt32(min(nanoseconds / 1_000, 1_000)))
             return
         }
-        var descriptor = pollfd(fd: wake, events: Int16(POLLIN), revents: 0)
-        let result = poll(&descriptor, 1, Int32((nanoseconds + 999_999) / 1_000_000))
-        if result == 0 || (result < 0 && errno == EINTR) { return }
-        var byte: UInt8 = 0
-        if result < 0 || recv(wake, &byte, 1, MSG_DONTWAIT) <= 0 {
-            Darwin.close(wake)
-            wake = -1
-        }
+        let clamped = Int(min(nanoseconds, UInt64(Int.max)))
+        _ = commandWake.wait(timeout: .now() + .nanoseconds(clamped))
     }
 }
 #endif

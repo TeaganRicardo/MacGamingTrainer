@@ -242,6 +242,20 @@ static DCSwapWindowFn original_swap_window;
 static uintptr_t hook_slots[DC_MAX_IMPORT_SLOTS];
 static int hook_slot_count;
 static _Atomic int hook_installed;
+
+/* Lightweight run-readiness watcher: armed only after Boot.update reports
+ * DC_RESP_WAITING, and sends a single 1-byte wake event once pr.$Game.ME
+ * and game.hero are both non-NULL (with a 500 ms monotonic cooldown). */
+#define DC_RUN_READY_COOLDOWN_NS UINT64_C(500000000)
+typedef struct {
+    int waiting_for_run;
+    uint64_t last_signal_ns;
+    int game_cls_resolved;
+    int game_cls_global;
+    int me_offset;
+    int hero_offset;
+} DCRunReadyProbe;
+static DCRunReadyProbe run_ready_probe = { 0, 0, 0, -1, -1, -1 };
 /* Private C-owned request copy handed to Boot.update via DC_GLOBAL_REQ_BYTES,
  * keeping it immutable even if the producer mutates shared memory after post. */
 static uint8_t bridge_request_buffer[MGT_MAILBOX_SOURCE_CAPACITY];
@@ -877,6 +891,8 @@ static int dcRevertOverlay(const DCRuntime *rt) {
     }
     dcFlushAllProtos(rt);
     overlay.patched = 0;
+    run_ready_probe.waiting_for_run = 0;
+    run_ready_probe.last_signal_ns = 0;
     return overlay.count;
 }
 
@@ -1408,11 +1424,14 @@ static void dcBridgePollInFlight(void) {
                                in_flight.started_ns);
                 return;
             }
+            run_ready_probe.waiting_for_run = 0;
             finishRequest(&in_flight.lease, &req, MGT_MAILBOX_SUCCESS, 0, bridge_receipt_buffer, receipt_len,
                           in_flight.started_ns);
             return;
         }
         if (resp_status == DC_RESP_WAITING) {
+            run_ready_probe.waiting_for_run = 1;
+            run_ready_probe.last_signal_ns = 0;
             dcRefuse(&in_flight.lease, &req, DC_NOT_IN_RUN, "Dead Cells is not in a run", in_flight.started_ns);
             return;
         }
@@ -1512,11 +1531,88 @@ static int dcSlotsHold(const uintptr_t *slots, int count, uintptr_t value) {
     return 1;
 }
 
+static int dcFindObjFieldOffset(const hl_type *type, const char *field_name, int *out_offset) {
+    for (int depth = 0; type != NULL && depth < 16; ++depth) {
+        hl_type t_copy;
+        if (!dcRead((uintptr_t)type, &t_copy, sizeof(t_copy))) return 0;
+        if ((t_copy.kind != HL_HOBJ && t_copy.kind != HL_HSTRUCT) || t_copy.obj == NULL) return 0;
+        hl_type_obj obj;
+        if (!dcRead((uintptr_t)t_copy.obj, &obj, sizeof(obj))) return 0;
+        if (obj.rt == NULL) return 0;
+        hl_runtime_obj rt;
+        if (!dcRead((uintptr_t)obj.rt, &rt, sizeof(rt))) return 0;
+        if (rt.fields_indexes != NULL && obj.fields != NULL && obj.nfields > 0 && rt.nfields >= obj.nfields) {
+            int base_index = rt.nfields - obj.nfields;
+            for (int i = 0; i < obj.nfields; ++i) {
+                hl_obj_field field;
+                if (!dcRead((uintptr_t)(obj.fields + i), &field, sizeof(field))) return 0;
+                if (field.name == NULL || !dcNameEquals(field.name, field_name)) continue;
+                int offset = 0;
+                if (!dcRead((uintptr_t)(rt.fields_indexes + base_index + i), &offset, sizeof(offset)) || offset <= 0)
+                    return 0;
+                *out_offset = offset;
+                return 1;
+            }
+        }
+        type = obj.super;
+    }
+    return 0;
+}
+
+static int dcIsRunReady(void) {
+    hl_module *m1 = runtime.m1;
+    if (m1 == NULL || m1->code == NULL || m1->globals_data == NULL || m1->globals_indexes == NULL) return 0;
+    hl_code *c1 = m1->code;
+    if (!run_ready_probe.game_cls_resolved) {
+        run_ready_probe.game_cls_resolved = 1;
+        run_ready_probe.game_cls_global = -1;
+        for (int i = 0; i < c1->nglobals; ++i) {
+            if (dcClassNamed(c1->globals[i], "pr.$Game")) {
+                run_ready_probe.game_cls_global = i;
+                break;
+            }
+        }
+    }
+    int g = run_ready_probe.game_cls_global;
+    if (g < 0 || g >= c1->nglobals) return 0;
+    void *game_cls = NULL;
+    if (!dcRead((uintptr_t)(m1->globals_data + m1->globals_indexes[g]), &game_cls, sizeof(game_cls))
+        || game_cls == NULL)
+        return 0;
+    if (run_ready_probe.me_offset <= 0) {
+        if (!dcFindObjFieldOffset(c1->globals[g], "ME", &run_ready_probe.me_offset)) return 0;
+    }
+    void *game = NULL;
+    if (!dcRead((uintptr_t)game_cls + (uintptr_t)run_ready_probe.me_offset, &game, sizeof(game)) || game == NULL)
+        return 0;
+    if (run_ready_probe.hero_offset <= 0) {
+        hl_type *game_type = NULL;
+        if (!dcRead((uintptr_t)game, &game_type, sizeof(game_type)) || game_type == NULL) return 0;
+        if (!dcFindObjFieldOffset(game_type, "hero", &run_ready_probe.hero_offset)) return 0;
+    }
+    void *hero = NULL;
+    if (!dcRead((uintptr_t)game + (uintptr_t)run_ready_probe.hero_offset, &hero, sizeof(hero)) || hero == NULL)
+        return 0;
+    return 1;
+}
+
 static void dcSwapWindowHook(void *window) {
     if (pthread_main_np() && !installing) {
         dcBridgePollInFlight();
     }
     mgtCommandMailboxPump();
+    if (pthread_main_np() && !installing && run_ready_probe.waiting_for_run && !in_flight.active
+        && active_lease.slot != NULL && !process_tainted && overlay.patched) {
+        uint64_t now = mgt_mailbox_monotonic_ns();
+        if (run_ready_probe.last_signal_ns == 0 || (now > run_ready_probe.last_signal_ns
+            && now - run_ready_probe.last_signal_ns >= DC_RUN_READY_COOLDOWN_NS)) {
+            if (dcIsRunReady()) {
+                run_ready_probe.waiting_for_run = 0;
+                run_ready_probe.last_signal_ns = now;
+                mgtMailboxSignalEvent(MGT_MAILBOX_WAKE_RUNTIME_READY);
+            }
+        }
+    }
     DCSwapWindowFn original = original_swap_window;
     if (original != NULL) original(window);
 }
@@ -1627,6 +1723,8 @@ static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi
     if (result != 0) goto close_fds;
     MailboxLease candidate = { slot, hi, lo };
     installing = 1;
+    run_ready_probe.waiting_for_run = 0;
+    run_ready_probe.last_signal_ns = 0;
     if (mgt_mailbox_monotonic_ns() == 0)
         result = failure(output, capacity, INSTALL_FAILURE, "Cannot read mailbox monotonic clock");
     return mgtMailboxFinishRendezvousInstall(&candidate, wake_fd, result, producer_pid);

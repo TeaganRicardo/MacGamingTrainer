@@ -11,7 +11,7 @@ final class DeadCellsWorker: WorkerAdapter {
     private let archive: () -> URL
     private var preferences = DeadCellsPreferences()
     private var hasPolledLiveState = false
-    private let live: (any DeadCellsLiveRoute)?
+    let live: (any DeadCellsLiveRoute)?
     private let controller: DeadCellsLiveController?
 
     convenience init(dataDirectory: URL) throws {

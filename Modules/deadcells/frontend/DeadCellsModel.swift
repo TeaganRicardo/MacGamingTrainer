@@ -27,9 +27,8 @@ final class DeadCellsModel: TrainerHostModel {
     @ObservationIgnored private var connectionChange: ConnectionChange?
     private var terminationTarget: TrainerTargetObservation?
     private(set) var runtimeIssue: TrainerTextToken?
-    @ObservationIgnored private var runProbe: Task<Void, Never>?
-    /// How long a wait for a run is polled quickly, for a game that is just starting.
-    @ObservationIgnored var quickRunProbe: Duration = .seconds(20)
+    @ObservationIgnored private let lifecycleSource: any TrainerLifecycleSource
+    @ObservationIgnored private var presenceWatch: Task<Void, Never>?
 
     private(set) var runGeneration: UInt64 = 0 {
         didSet { settings.retireRun() }
@@ -136,14 +135,22 @@ final class DeadCellsModel: TrainerHostModel {
             ?? (backendStatus.blocksFollowingAction ? TrainerTextToken(key: "deadcells.status.backendBusy") : nil)
     }
 
-    init(services: TrainerModuleServices, defaults: UserDefaults = .standard) {
+    init(
+        services: TrainerModuleServices,
+        defaults: UserDefaults = .standard,
+        lifecycleSource: (any TrainerLifecycleSource)? = nil
+    ) {
         self.services = services
+        self.lifecycleSource = lifecycleSource ?? TrainerWorkerLifecycleSource(session: services.session)
         self.shortcuts = DeadCellsShortcutStore(defaults: defaults)
         target = services.targetObservation
         let status = services.backendStatus
         backendStatus = status
         admission = status.admission
         profileSection = DeadCellsProfileSection(status: status)
+        self.lifecycleSource.onEvent = { [weak self] event in
+            self?.handleLifecycleEvent(event)
+        }
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             let speedWasAdmitted = self.admitsHeldSpeedShortcut
@@ -160,11 +167,13 @@ final class DeadCellsModel: TrainerHostModel {
                 self.send(.restoreDesired(settings), operation: "host.refreshStatus", announceSuccess: false)
             }
         }
+        self.lifecycleSource.targetLifetimeChanged(running: target.isRunning, pid: target.processIdentifier)
         installShortcuts()
     }
 
     isolated deinit {
-        runProbe?.cancel()
+        presenceWatch?.cancel()
+        lifecycleSource.stop()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
@@ -209,7 +218,8 @@ final class DeadCellsModel: TrainerHostModel {
 
     func beginTerminationFromHost() {
         terminationTarget = services.targetObservation
-        stopRunProbe()
+        stopPresenceWatch()
+        lifecycleSource.stop()
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
@@ -282,42 +292,53 @@ final class DeadCellsModel: TrainerHostModel {
         if !detached, sessionPID != nil { refreshStatus(interaction: .observation) }
     }
 
-    /// Keep reading a game that is outside a run until a run starts. Settings
-    /// chosen beforehand are applied then, and the player is in the game, not
-    /// in this window, so nothing else would notice the run.
-    private func startRunProbe() {
-        guard runProbe == nil, terminationTarget == nil, !detached else { return }
-        let quickUntil = ContinuousClock.now.advanced(by: quickRunProbe)
-        runProbe = Task { @MainActor [weak self] in
+    private func handleLifecycleEvent(_ event: BackendLifecycleSignal) {
+        guard event == .runtimeReady, terminationTarget == nil, !detached,
+              live?.phase == .waiting, let pid = live?.pid else { return }
+        if target.processIdentifier != pid { services.refreshTargetPresence() }
+        guard live?.pid == pid, target.processIdentifier == pid, !admission.requiresTargetRestart else { return }
+        refreshWaitingRun()
+    }
+
+    private func refreshWaitingRun() {
+        guard unavailableReason(.liveState) == nil else { return }
+        send(.liveState, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, reply: { [weak self] in
+            // The worker refuses this process until the game restarts.
+            guard let self, let failure = $0.failure, self.live?.phase == .waiting,
+                  failure.outcomeUnknown || failure.code == "restart_required" else { return }
+            self.clearLiveObservation()
+            // An unknown outcome raised Core's restart lock, which has its own issue.
+            guard !failure.outcomeUnknown else { return }
+            self.runtimeIssue = .init(key: failure.presentation, arguments: failure.presentationArguments)
+        })
+    }
+
+    /// A launch-owned executable need not have an NSWorkspace application
+    /// record. Refresh only Core's local process presence until that PID is
+    /// observed, never polling the worker or game.
+    private func startPresenceWatch() {
+        guard presenceWatch == nil, terminationTarget == nil, !detached,
+              live?.phase == .waiting, let pid = live?.pid,
+              target.processIdentifier != pid else { return }
+        presenceWatch = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                let interval: Duration = ContinuousClock.now < quickUntil ? .milliseconds(400) : .seconds(2)
-                do { try await Task.sleep(for: interval) } catch { break }
-                guard let self, self.live?.phase == .waiting, let pid = self.live?.pid else { break }
-                // A launch-owned executable need not have an NSWorkspace
-                // application record. Let Core's existing PID/path probe admit it.
-                if self.target.processIdentifier != pid { self.services.refreshTargetPresence() }
-                guard self.live?.pid == pid else { break }
-                // Only Core's fresh lifetime evidence, not the waiting receipt
-                // or a worker restart, can release the old process's lock.
-                guard self.target.processIdentifier == pid, !self.admission.requiresTargetRestart else { continue }
-                if self.unavailableReason(.liveState) == nil {
-                    self.send(.liveState, operation: "host.refreshStatus", announceSuccess: false, reply: { [weak self] in
-                        // The worker refuses this process until the game restarts.
-                        guard let self, let failure = $0.failure, self.live?.phase == .waiting,
-                              failure.outcomeUnknown || failure.code == "restart_required" else { return }
-                        self.clearLiveObservation()
-                        // An unknown outcome raised Core's restart lock, which has its own issue.
-                        guard !failure.outcomeUnknown else { return }
-                        self.runtimeIssue = .init(key: failure.presentation, arguments: failure.presentationArguments)
-                    })
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { break }
+                guard let self, self.live?.phase == .waiting, self.live?.pid == pid else { break }
+                self.services.refreshTargetPresence()
+                guard self.live?.phase == .waiting, self.live?.pid == pid else { break }
+                if self.target.processIdentifier == pid {
+                    self.presenceWatch = nil
+                    if !self.admission.requiresTargetRestart { self.refreshWaitingRun() }
+                    return
                 }
             }
+            self?.presenceWatch = nil
         }
     }
 
-    private func stopRunProbe() {
-        runProbe?.cancel()
-        runProbe = nil
+    private func stopPresenceWatch() {
+        presenceWatch?.cancel()
+        presenceWatch = nil
     }
 
     // MARK: Observed gameplay
@@ -447,7 +468,7 @@ final class DeadCellsModel: TrainerHostModel {
                 default: break
                 }
             }
-            if observation.phase != .waiting { stopRunProbe() }
+            if observation.phase != .waiting { stopPresenceWatch() }
             let runChanged = live?.pid != observation.pid || live?.runId != observation.runId
                 || (live?.phase == .ready) != (observation.phase == .ready)
             if runChanged {
@@ -462,7 +483,9 @@ final class DeadCellsModel: TrainerHostModel {
                 observation.retainWardrobeChoices(from: live)
             }
             if live != observation { live = observation }
-            if observation.phase == .waiting { startRunProbe() }
+            if observation.phase == .waiting, let pid = observation.pid, target.processIdentifier != pid {
+                startPresenceWatch()
+            }
             if !detached, observation.phase == .ready, runChanged || selectedLiveEquipment == nil {
                 equipment.selectedEquipmentSlot = observation.equipment?.first.flatMap { DeadCellsEquipmentSlot(rawValue: $0.slot) }
             }
@@ -492,7 +515,7 @@ final class DeadCellsModel: TrainerHostModel {
     }
 
     private func clearLiveObservation(rechecking pid: Int32? = nil, retiringWorker: Bool = false) {
-        stopRunProbe()
+        stopPresenceWatch()
         if live != nil { runGeneration &+= 1 }
         live = nil
         equipment.selectedEquipmentSlot = nil
@@ -518,7 +541,10 @@ final class DeadCellsModel: TrainerHostModel {
             // A definitive launch may follow discovery of this PID. Retire the
             // run immediately; Core's refresh can confirm the worker still owns it.
             clearLiveObservation(rechecking: live?.pid)
+        } else if observation.isRunning, live?.phase == .waiting, observation.processIdentifier == live?.pid {
+            stopPresenceWatch()
         }
+        lifecycleSource.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
     }
 
     func backendWillRestart() { clearLiveObservation(retiringWorker: true) }

@@ -41,10 +41,21 @@ import SwiftUI
         let session = mode == "occupied"
             ? TrainerBackendSession(client: client, acquireTargetOwnership: { .occupied(ownerPID: nil) })
             : TrainerBackendSession(client: client)
+        @MainActor final class FixtureLifecycleSource: TrainerLifecycleSource {
+            var canObserveLifecycle: Bool? = true
+            var onEvent: ((BackendLifecycleSignal) -> Void)?
+            var onAvailability: ((Bool?) -> Void)?
+            func targetLifetimeChanged(running: Bool, pid: Int32?) {}
+            func start() {}
+            func stop() {}
+            func emit(_ signal: BackendLifecycleSignal) { onEvent?(signal) }
+        }
+        let lifecycle = mode.hasPrefix("title-screen") ? FixtureLifecycleSource() : nil
         let context = TrainerGameContext<DeadCellsGameModule>(
             session: session, backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
             logSink: TrainerLogSink(url: home.appendingPathComponent("host.log")),
-            targetMonitor: monitor, makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults()) }
+            targetMonitor: monitor,
+            makeModel: { DeadCellsModel(services: $0, defaults: InMemoryDefaults(), lifecycleSource: lifecycle) }
         )
         let model = context.model
         func waitForLaunchAdmission() {
@@ -360,20 +371,23 @@ import SwiftUI
         if mode.hasPrefix("title-screen") {
             let title = home.appendingPathComponent("title-screen")
             try Data().write(to: title)
-            model.quickRunProbe = .zero // The player stays on the title screen past the quick phase.
             context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
-            wait("a game on the title screen is read again") { requests().last == "live_state" && !model.busy }
+            wait("a game on the title screen enters waiting") { requests().last == "live_state" && !model.busy }
             precondition(model.live?.phase == .waiting && !model.liveReady)
+            let waitingRequests = requests()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            precondition(requests() == waitingRequests, "waiting on title screen must not poll live_state")
             try FileManager.default.removeItem(at: title)
-            wait("a run that starts later is noticed without a refresh") { model.liveReady && !model.busy }
+            lifecycle?.emit(.runtimeReady)
+            wait("a run that starts later is noticed via runtimeReady without polling") { model.liveReady && !model.busy }
 
             // The player leaves that run and starts another one.
-            model.quickRunProbe = .seconds(20)
             try Data().write(to: title)
             model.refreshFromHost()
             wait("the ended run is waiting again") { model.live?.phase == .waiting && !model.busy }
             try FileManager.default.removeItem(at: title)
-            wait("the next run is noticed without a refresh") { model.liveReady && !model.busy }
+            lifecycle?.emit(.runtimeReady)
+            wait("the next run is noticed via runtimeReady without polling") { model.liveReady && !model.busy }
 
             // Nothing but a game restart can help now, so stop asking and say so.
             try Data().write(to: title)
@@ -384,6 +398,7 @@ import SwiftUI
             let refusal = #"{"code": "\#(unknown ? "outcome_unknown" : "restart_required")", "#
                 + #""presentation": "\#(unknown ? "host.backend.error.targetOutcomeUnknown" : "host.backend.error.sessionRestartRequired")", "earlierAction": \#(unknown)}"#
             try Data(refusal.utf8).write(to: home.appendingPathComponent("refusal"), options: .atomic)
+            lifecycle?.emit(.runtimeReady)
             wait("the refusal replaces the waiting status") {
                 !model.busy && !context.feedback.currentIssues.isEmpty && model.live == nil
             }
