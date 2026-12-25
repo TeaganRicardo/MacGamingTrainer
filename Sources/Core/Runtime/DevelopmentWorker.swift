@@ -60,9 +60,7 @@ final class DevelopmentWorker {
         let ok: Bool = try await withCheckedThrowingContinuation { continuation in
             var accepted = false
             do {
-                try probe.start(scriptURL: manifest, expectation: BackendProtocolExpectation(
-                    gameID: descriptor.id, hostProtocolVersion: descriptor.expectedHostProtocolVersion,
-                    moduleProtocolVersion: descriptor.expectedModuleProtocolVersion),
+                try probe.start(scriptURL: manifest, requirement: descriptor.protocolRequirement,
                     onRequestStarted: { _, _ in }, onReply: { _ in }, onProtocolMismatch: { _ in },
                     onStderr: { _ in }, onLog: { _ in },
                     onTermination: { _, _ in continuation.resume(returning: accepted) },

@@ -54,11 +54,13 @@ if Path(__file__).name in invalid_replies:
     sys.stdin.read()
     raise SystemExit(0)
 
-# Verify the independent v1 reader still sees exactly the original wire record.
+# Verify the independent v1 reader sees the session record with negotiated range & capabilities.
 config = json.loads((directory / "session.json").read_bytes())
-assert set(config) == {"version", "inlineBytes", "hostPID"}
-assert all(type(value) is int for value in config.values())
+assert set(config) == {"version", "inlineBytes", "hostPID", "hostProtocolRange", "capabilities"}
+assert type(config["version"]) is int and type(config["inlineBytes"]) is int and type(config["hostPID"]) is int
 assert config["version"] == 1 and config["hostPID"] == os.getppid()
+assert config["hostProtocolRange"] == {"minimum": 6, "maximum": 6}
+assert isinstance(config["capabilities"], list) and "file_channel_v1" in config["capabilities"]
 inline_bytes = config["inlineBytes"]
 assert 4096 <= inline_bytes <= 1_048_576
 

@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 
 from build_inputs import runtime_source_files
-from manifest_contract import GameModuleManifest
-from module_support import HOST_PROTOCOL_VERSION, ROOT, swift_string
+from manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION, GameModuleManifest
+from module_support import ROOT, swift_string
 
 
 def shared_worker_sources(source_files=runtime_source_files) -> list[Path]:
@@ -27,7 +27,8 @@ enum WorkerConfiguration {{
     static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
     static let identity = BackendProtocolExpectation(
         gameID: {swift_string(manifest.id)}, hostProtocolVersion: {HOST_PROTOCOL_VERSION},
-        moduleProtocolVersion: {manifest.module_protocol_version})
+        moduleProtocolVersion: {manifest.module_protocol_version},
+        hostProtocolRange: BackendHostProtocolRange(minimum: {MINIMUM_HOST_PROTOCOL_VERSION}, maximum: {HOST_PROTOCOL_VERSION}))
     static let backendVersion = {swift_string(manifest.pack_version)}
     static let gameJSON = {swift_string(metadata)}
     static let displayName = {swift_string(manifest.display_name)}

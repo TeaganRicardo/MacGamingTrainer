@@ -46,6 +46,17 @@ enum WorkerMain {
         guard config.matches(parentPID: getppid()) else {
             throw WorkerFailure.invalid("Invalid private JSONL session configuration.")
         }
+        guard let negotiatedHostVersion = config.negotiatedHostProtocolVersion(
+            workerRange: identity.hostProtocolRange
+        ) else {
+            throw WorkerFailure.invalid("Host protocol range is incompatible with this worker.")
+        }
+        let sessionIdentity = BackendProtocolExpectation(
+            gameID: identity.gameID,
+            hostProtocolVersion: negotiatedHostVersion,
+            moduleProtocolVersion: identity.moduleProtocolVersion,
+            hostProtocolRange: identity.hostProtocolRange
+        )
         let channel = try BackendFileChannel(directory: root, inlineBytes: config.inlineBytes)
         defer {
             if getppid() != config.hostPID, root.lastPathComponent.hasPrefix("mgt-ipc-") {
@@ -62,8 +73,8 @@ enum WorkerMain {
             guard !stopping.load(ordering: .relaxed) else { return }
             try FileHandle.standardOutput.write(contentsOf: channel.frame(data, id: id))
         }
-        let router = try WorkerRouter(adapter: adapter, emitLifecycle: { subscription, sequence, signal in
-            let event = BackendLifecycleEvent(identity: identity, subscription: subscription, sequence: sequence, signal: signal)
+        let router = try WorkerRouter(adapter: adapter, identity: sessionIdentity, emitLifecycle: { subscription, sequence, signal in
+            let event = BackendLifecycleEvent(identity: sessionIdentity, subscription: subscription, sequence: sequence, signal: signal)
             do { try write(JSONEncoder().encode(event), id: nil) }
             catch { /* The pipe owner will retire the Worker on transport loss. */ }
         })

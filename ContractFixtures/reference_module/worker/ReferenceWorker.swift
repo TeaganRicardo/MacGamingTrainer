@@ -195,6 +195,10 @@ final class ReferenceWorker: WorkerAdapter {
         }
     }
 
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+        diagnosticReporter.configure(identity: identity)
+    }
+
     func close() {
         saves.editor.close()
         connected = false

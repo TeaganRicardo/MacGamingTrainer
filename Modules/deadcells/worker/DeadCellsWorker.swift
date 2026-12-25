@@ -247,6 +247,10 @@ final class DeadCellsWorker: WorkerAdapter {
         return try live.recoverOutcome(requestID: requestID)
     }
 
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+        diagnosticReport.configure(identity: identity)
+    }
+
     func close() {
         if let controller {
             controller.close()

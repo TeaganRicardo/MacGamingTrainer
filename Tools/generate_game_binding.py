@@ -10,6 +10,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from manifest_contract import MINIMUM_HOST_PROTOCOL_VERSION
 from module_inventory import ModuleInventoryError
 from module_support import (
     HOST_PROTOCOL_VERSION,
@@ -39,7 +40,7 @@ def descriptor_source(manifest, *, swift_worker=False):
         f'        targetProcessName: {swift_string(manifest.runtime.process_name)},\n'
         f'        targetBundleIdentifier: {swift_string(manifest.runtime.bundle_identifier)},\n'
         f'        targetExecutablePathSuffix: {swift_string(manifest.runtime.executable_path_suffix)},\n'
-        f'        expectedHostProtocolVersion: {HOST_PROTOCOL_VERSION},\n'
+        f'        expectedHostProtocolRange: BackendHostProtocolRange(minimum: {MINIMUM_HOST_PROTOCOL_VERSION}, maximum: {HOST_PROTOCOL_VERSION}),\n'
         f'        expectedModuleProtocolVersion: {manifest.module_protocol_version},\n'
         f'        swiftWorker: {str(swift_worker).lower()},\n'
         f'        supportsSaveManagement: {str(manifest.runtime.save_management is not None).lower()}\n'

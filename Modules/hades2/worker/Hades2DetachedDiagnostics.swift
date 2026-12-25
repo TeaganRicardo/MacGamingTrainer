@@ -8,7 +8,7 @@ extension Hades2DetachedScan {
         service: CoreSaveService,
         liveRefresh: (() throws -> [String: Any])? = nil
     ) -> WorkerReply {
-        let identity = WorkerConfiguration.identity
+        let identity = diagnosticReport.identity
         let unavailable = "host.diagnostics.detail.unavailable"
         var checks = [[String: Any]]()
         func add(_ id: String, _ detail: String, ok: Bool = false, status: String? = nil,
