@@ -110,6 +110,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     int status = luaL_loadbufferx(state, (const char *)request->source, request->length, "owned", "t");
     if (!status) status = lua_pcall(state, 0, 1, 0);
     if (!status && luaL_dostring(state, "assert(MacGamingTrainerHades.worldDefinitionsIdentity==expectedIdentity)")) status = 1;
+    /* Assert effects in the resident itself, before releasing a Disconnect.
+     * The Host's detached projection is not evidence that the game reset. */
+    if (!status && memmem(request->source, request->length, "runtime.disable_all(", sizeof("runtime.disable_all(") - 1) &&
+        luaL_dostring(state, "local s=MacGamingTrainerHades.status(); "
+            "assert(not s.invincible and not s.healthLocked and not s.moneyLocked and not s.rerollsLocked); "
+            "assert(next(s.resourceLocks)==nil and not s.features.invincibility and s.features.damageMultiplier==1)")) status = 1;
     if (access("stale", F_OK) == 0)
         luaL_dostring(state, "local m=MacGamingTrainerHades; m.revision=m.saved");
     size_t length = 0;

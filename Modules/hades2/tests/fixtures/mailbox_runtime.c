@@ -56,6 +56,7 @@ static void freshProcess(void) {
     memset(&retained_receipt, 0, sizeof(retained_receipt));
     memset(&completed_receipt, 0, sizeof(completed_receipt));
     in_pump = installing = fail_growth = query_status = 0;
+    cached_query_installer = queryInstaller;
     fixture_main_thread = 1;
     fixture_state = lua_newstate(allocateLua, NULL);
     assert(fixture_state);
@@ -72,7 +73,7 @@ static void freshProcess(void) {
     MGTMailboxSlot *slot = calloc(1, sizeof(*slot));
     assert(slot && mgt_mailbox_init(slot, 0x1234, ++generation,
                                     (uint32_t)getpid(), (uint32_t)getpid()) == MGT_MAILBOX_OK);
-    active_lease = (MailboxLease){ slot, fixture_state, 0x1234, generation, queryInstaller };
+    active_lease = (MailboxLease){ slot, fixture_state, 0x1234, generation };
     lua_pushliteral(fixture_state, "stack sentinel");
     assert(bindGeneration(&active_lease) == LUA_OK);
     assert(generationMatches(&active_lease));
@@ -184,7 +185,7 @@ static void testGeneration(void) {
     lua_pushnil(fixture_state); lua_rawset(fixture_state, LUA_REGISTRYINDEX);
     submit("marker = 1; return 'must not execute'");
     mgtCommandMailboxPump();
-    receipt(MGT_MAILBOX_ERROR, GENERATION_CHANGED, output, sizeof(output));
+    receipt(MGT_MAILBOX_ERROR, MGT_LUA_GENERATION_CHANGED, output, sizeof(output));
     assert(query_calls == 0 && mgt_mailbox_flags(active_lease.slot) == MGT_MAILBOX_CLOSED_FLAG);
     assert(!process_tainted);
     /* The rejected source never ran; a dead/recovering producer need not ACK. */
@@ -198,8 +199,35 @@ static void testGeneration(void) {
     mgtCommandMailboxPump();
     assert(query_calls == 0 && gettop_calls == 0 && lua_gettop(fixture_state) == 0);
     lua_close(fixture_state); fixture_state = original;
-    receipt(MGT_MAILBOX_ERROR, GENERATION_CHANGED, output, sizeof(output));
+    receipt(MGT_MAILBOX_ERROR, MGT_LUA_GENERATION_CHANGED, output, sizeof(output));
     acknowledge();
+}
+
+static int noStack(lua_State *state, int extra) { (void)state; (void)extra; return 0; }
+
+/* A request refused for lack of Lua stack never ran, so losing its worker
+ * leaves nothing unknown. The Lua state is unchanged and the lease stays open. */
+static void testStackUnavailable(void) {
+    char output[256];
+    freshProcess();
+    lua.checkstack = noStack;
+    submit("marker = 1; return 'must not execute'");
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_ERROR, MGT_LUA_STACK_UNAVAILABLE, output, sizeof(output));
+    assert(query_calls == 0 && !process_tainted && mgt_mailbox_flags(active_lease.slot) == 0);
+    lua.checkstack = lua_checkstack;
+    lua_getglobal(fixture_state, "marker"); assert(lua_isnil(fixture_state, -1)); lua_pop(fixture_state, 1);
+    acknowledge();
+    submit("return 'the lease still works'");
+    mgtCommandMailboxPump();
+    receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
+    acknowledge();
+
+    lua.checkstack = noStack;
+    submit("return 'must not execute'");
+    mgtCommandMailboxPump();
+    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && !receipt_pending);
 }
 
 static void testErrorsAndBounds(void) {
@@ -292,7 +320,7 @@ static void installLease(void) {
     assert(slot && mgt_mailbox_init(slot, 0x1234, ++generation,
                                     (uint32_t)getpid(), (uint32_t)getpid()) == MGT_MAILBOX_OK);
     free(active_lease.slot);
-    active_lease = (MailboxLease){ slot, fixture_state, 0x1234, generation, queryInstaller };
+    active_lease = (MailboxLease){ slot, fixture_state, 0x1234, generation };
     assert(bindGeneration(&active_lease) == LUA_OK);
     query_calls = 0;
 }
@@ -608,6 +636,7 @@ int main(void) {
     testIdleAndMainThread();
     testQueueAndExecutionTiming();
     testGeneration();
+    testStackUnavailable();
     testErrorsAndBounds();
     testLeaseRecovery();
     testRetainedReceipt();

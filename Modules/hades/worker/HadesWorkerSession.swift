@@ -196,6 +196,27 @@ final class HadesWorkerSession {
         return WorkerReply(state, target: reply.target)
     }
 
+    /// Explicit Disconnect differs from transport retirement: disable the
+    /// resident plan, but leave its durable preferences for the next Connect.
+    /// The existing journal admits this write and fences every uncertain result.
+    func disconnect() throws {
+        pendingPreferences = nil
+        do {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+            _ = try connection.applyResidentPreferences(.disableAll, desired: HadesPreferences.defaults,
+                                                        deadline: deadline, current: current) { id, method, values in
+                try self.mailbox.send(id, method: method, values: values, deadline: deadline)
+            }
+        } catch {
+            // Closing the lease is still necessary. Never follow a failed
+            // resident reset with a new speed write, even on a definite refusal.
+            connection.detach()
+            try? mailbox.close()
+            throw error
+        }
+        try close()
+    }
+
     func close() throws {
         defer { connection.detach() }
         if resetSpeedOnClose && current() != nil {

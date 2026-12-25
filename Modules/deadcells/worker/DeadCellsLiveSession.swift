@@ -4,13 +4,13 @@ import Foundation
 import MGTMailboxClient
 
 /// The Direct route: the one running Dead Cells that module.json describes,
-/// and at most one session bound to it, plus bounded Steam URL launch.
+/// and at most one session bound to it.
 final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private struct Unsupported: Error {}
 
     private let probe: BackendTargetProbe
     private let game: UUID
-    private let steamAppID: String
+    private let steamLaunch: WorkerSteamLaunch
     private let helper: URL
     private let journal: RuntimeRecoveryJournal
     private var session: DeadCellsLiveSession?
@@ -33,20 +33,14 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
         probe = try BackendTargetProbe(targetApplication: target)
         game = uuid
-        steamAppID = (fields["steamAppId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "588650"
+        steamLaunch = WorkerSteamLaunch(manifest: fields, probe: probe)
         helper = manifest.deletingLastPathComponent().appendingPathComponent(DeadCellsDirect.helper)
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("direct-request.json"),
                                          codec: DeadCellsRecoveryJournal.format)
     }
 
-    /// Opens the game unless it already runs. Only `observe` connects to it.
-    func launch() throws {
-        guard try running() == nil else { return }
-        guard let url = URL(string: "steam://rungameid/\(steamAppID)") else {
-            throw WorkerFailure("operation_failed", "deadcells.live.ioError")
-        }
-        try WorkerSteamLaunch.open(url)
-    }
+    /// Launch never connects. Only `observe` does.
+    func launch() throws { try steamLaunch.open() }
 
     func observe(attaching: Bool) throws -> DeadCellsLiveRead {
         if let session {
@@ -132,8 +126,8 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
             }
         } catch is Unsupported {
             throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
-        } catch BackendTargetError.ambiguous {
-            throw WorkerFailure("ambiguous_target", "deadcells.live.ioError")
+        } catch let error as BackendTargetError {
+            throw error.workerFailure
         } catch {
             throw WorkerFailure("not_connected", "deadcells.live.ioError", diagnostic: String(describing: error))
         }

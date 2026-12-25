@@ -152,29 +152,19 @@ EXPORT int MGTDaveUnityStart(const char *path, char *diagnostic, size_t size) {
 }
 
 #if defined(__APPLE__) && defined(__aarch64__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
-enum { INSTALL_NOT_READY = -4 };
+#include "Arm64BootstrapArgs.h"
 
 #ifdef MGT_DAVE_DIRECT_FIXTURE
 extern int fixtureDirectStart(const char *path, char *diagnostic, size_t size);
 #endif
 
 typedef struct {
-    uint32_t version;
-    _Atomic uint32_t done;
-    int32_t status;
-    uint32_t reserved;
-    uint64_t image_base;
-    uint64_t deadline_ns;
-    uint8_t expected_mailbox_uuid[16];
-    char socket_path[256];
-    char output[4096];
+    MGTArm64BootstrapHeader header;
+    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
+    char output[MGT_ARM64_BOOTSTRAP_OUTPUT_CAPACITY];
 } MGTDirectBootstrapArgs;
 
-_Static_assert(offsetof(MGTDirectBootstrapArgs, done) == 4, "done offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, status) == 8, "status offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, image_base) == 16, "image_base offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, deadline_ns) == 24, "deadline_ns offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, expected_mailbox_uuid) == 32, "mailbox uuid offset mismatch");
+/* DaveDirectBootstrap.swift writes this layout for Core's Arm64MachBootstrap. */
 _Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 48, "socket_path offset mismatch");
 _Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 304, "output offset mismatch");
 _Static_assert(sizeof(MGTDirectBootstrapArgs) == 4400, "MGTDirectBootstrapArgs size mismatch");
@@ -185,7 +175,7 @@ typedef struct {
     int state; /* 0 = pending, 1 = running, 2 = done, 3 = cancelled */
     bool abandoned;
     int status;
-    char socket_path[256];
+    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
     char diag[512];
 } DaveDirectStartRequest;
 
@@ -245,9 +235,9 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
     if (args->socket_path[0] != '/' || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
         return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
     if (!mgtRdvEnsureUuids()
-        || memcmp(mgt_rdv_self_uuid, args->expected_mailbox_uuid, sizeof(mgt_rdv_self_uuid)) != 0)
+        || memcmp(mgt_rdv_self_uuid, args->header.expected_mailbox_uuid, sizeof(mgt_rdv_self_uuid)) != 0)
         return failure(output, capacity, INSTALL_FAILURE, "Loaded mailbox library UUID does not match the package");
-    int verified = mgtMailboxVerifyImage((uintptr_t)args->image_base, CPU_TYPE_ARM64, 0, mgt_rdv_game_uuid,
+    int verified = mgtMailboxVerifyImage((uintptr_t)args->header.image_base, CPU_TYPE_ARM64, 0, mgt_rdv_game_uuid,
                                          MGT_SUPPORTED_GAME_DESCRIPTION, output, capacity);
     if (verified != 0) return verified;
 
@@ -270,8 +260,8 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
     pthread_mutex_lock(&req->lock);
     while (req->state != 2) {
         uint64_t now = mgt_mailbox_monotonic_ns();
-        if (now >= args->deadline_ns) break;
-        uint64_t wait_ns = args->deadline_ns - now;
+        if (now >= args->header.deadline_ns) break;
+        uint64_t wait_ns = args->header.deadline_ns - now;
         if (wait_ns > 25000000ULL) wait_ns = 25000000ULL;
         struct timeval tv;
         gettimeofday(&tv, NULL);
@@ -302,9 +292,9 @@ EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
     MGTDirectBootstrapArgs *args = (MGTDirectBootstrapArgs *)raw_arg;
     (void)pthread_detach(pthread_self());
     if (args == NULL) return NULL;
-    args->status = args->version == 1u
+    args->header.status = args->header.version == MGT_ARM64_BOOTSTRAP_VERSION
         ? directBootstrap(args, args->output, sizeof(args->output)) : INSTALL_FAILURE;
-    atomic_store_explicit(&args->done, 1u, memory_order_release);
+    atomic_store_explicit(&args->header.done, 1u, memory_order_release);
     return NULL;
 }
 #endif
@@ -316,10 +306,12 @@ static void startPlayer(void *unused) {
     (void)unused;
     if (!playerLoaded) return;
     static unsigned attempts;
-    char path[PATH_MAX], directory[PATH_MAX], detail[256] = {0};
+    char path[PATH_MAX], directory[PATH_MAX], name[64], detail[256] = {0};
     size_t count = confstr(_CS_DARWIN_USER_TEMP_DIR, directory, sizeof(directory));
     if (!count || count > sizeof(directory) || verifyGame(detail, sizeof(detail))) return;
-    int length = snprintf(path, sizeof(path), "%smgt-r-dave-%d.sock", directory, getpid());
+    // Tagged as DaveDirect.swift tags its endpoint.
+    mgtRdvSocketName(name, sizeof(name), "dave", getpid());
+    int length = snprintf(path, sizeof(path), "%s%s", directory, name);
     if (length < 1 || (size_t)length >= sizeof(path)) return;
     if (!MGTDaveUnityStart(path, detail, sizeof(detail))) return;
     if (++attempts < 60 && !runtime.read)

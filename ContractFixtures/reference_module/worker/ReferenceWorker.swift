@@ -5,7 +5,10 @@ typealias SelectedWorkerAdapter = ReferenceWorker
 final class ReferenceWorker: WorkerAdapter {
     private var connected = false
     private var gold = SelectedWorkerCommand.Gold.defaultValue
+    // Desired intent is independent of the synthetic resident effect. A
+    // Disconnect clears the latter; reconnect reapplies the retained choice.
     private var enabled = SelectedWorkerCommand.SampleFeature.defaultValue
+    private var active: Bool { connected && enabled }
 
     private var sampleScale = SelectedWorkerCommand.SampleScale.defaultValue
     private var sampleChance = SelectedWorkerCommand.SampleChance.defaultValue
@@ -27,6 +30,7 @@ final class ReferenceWorker: WorkerAdapter {
         var state = extra
         state["connected"] = connected
         state["enabled"] = enabled
+        state["active"] = active
         state["sampleScale"] = sampleScale
         state["sampleChance"] = sampleChance
         state["sampleOutput"] = 80 * sampleScale
@@ -37,12 +41,14 @@ final class ReferenceWorker: WorkerAdapter {
     private struct Observation: Codable {
         let connected: Bool
         let enabled: Bool
+        let active: Bool
         let gold: Int?
     }
 
     private struct SessionObservation: Codable {
         let connected: Bool
         let enabled: Bool
+        let active: Bool
         let sampleScale: Double
         let sampleChance: Double
         let sampleOutput: Double
@@ -50,7 +56,7 @@ final class ReferenceWorker: WorkerAdapter {
     }
 
     private var sessionObservation: SessionObservation {
-        SessionObservation(connected: connected, enabled: enabled, sampleScale: sampleScale,
+        SessionObservation(connected: connected, enabled: enabled, active: active, sampleScale: sampleScale,
                            sampleChance: sampleChance, sampleOutput: 80 * sampleScale, gold: connected ? gold : nil)
     }
 
@@ -128,7 +134,7 @@ final class ReferenceWorker: WorkerAdapter {
         guard request.command == SelectedWorkerCommand.Gold.command.rawValue,
               let connected = reply.payload["connected"] as? Bool, let enabled = reply.payload["enabled"] as? Bool,
               let gold = reply.payload["gold"] as? Int else { return reply.wireResponse }
-        return TypedWorkerReply(body: Observation(connected: connected, enabled: enabled, gold: gold),
+        return TypedWorkerReply(body: Observation(connected: connected, enabled: enabled, active: active, gold: gold),
                                 target: .observation)
     }
 

@@ -560,6 +560,12 @@ import SwiftUI
         }
         if mode.hasPrefix("disconnect-") {
             let before = session.lifecycleID
+            // The module supplies the label/gate, not a custom closure: Core
+            // must record explicit-disconnect suppression before dispatch.
+            guard case .action(_, true, _, let perform) = model.primaryConnectionAction else {
+                fatalError("missing enabled disconnect action")
+            }
+            precondition(perform == nil, "Disconnect bypassed Core's lifetime suppression")
             context.connectionStatusCard(onLaunch: model.launchActionFromHost).performPrimaryAction()
             wait("hold the explicit disconnect receipt") {
                 model.busy && FileManager.default.fileExists(atPath: home.appendingPathComponent("held-disable").path)

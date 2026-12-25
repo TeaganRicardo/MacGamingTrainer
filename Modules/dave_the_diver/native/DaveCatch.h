@@ -60,9 +60,7 @@ static void bindRuleSection(const struct mach_header_64 *h) {
 static bool commitRuleGroup(unsigned first, unsigned end, bool enable);
 #else
 #include <mach-o/dyld.h>
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
-#include <libkern/OSCacheControl.h>
+#include "MailboxPatch.h"
 
 static const struct mach_header_64 *gameAssembly(void) {
     static const uint8_t uuid[] = {0x4a,0x8f,0x68,0x5d,0x78,0xed,0x3f,0x9f,0x9d,0x02,0xca,0x6f,0x98,0x23,0xa2,0xac};
@@ -94,32 +92,14 @@ static void bindGameRules(void) {
 }
 
 // Only the fixed, contiguous game calculations above, on Unity's main queue.
-// Keep writes private and never request simultaneous write and execute.
 static bool commitRuleGroup(unsigned first, unsigned end, bool enable) {
-    mach_vm_address_t page = (uintptr_t)ruleWords[first] & ~(mach_vm_address_t)(vm_page_size - 1);
-    if (!pthread_main_np() || (uintptr_t)ruleWords[end - 1] + 4 > page + vm_page_size) return false;
-    vm_region_basic_info_data_64_t info;
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t object = MACH_PORT_NULL;
-    mach_vm_address_t base = page;
-    mach_vm_size_t bytes = 0;
-    kern_return_t kr = mach_vm_region(mach_task_self(), &base, &bytes, VM_REGION_BASIC_INFO_64,
-                                     (vm_region_info_t)&info, &count, &object);
-    if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-    if (kr != KERN_SUCCESS || base > page || page - base + vm_page_size > bytes ||
-        info.protection != (VM_PROT_READ | VM_PROT_EXECUTE)) return false;
-    if (mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE,
-                        VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) return false;
-    for (unsigned i = first; i < end; ++i)
-        *ruleWords[i] = enable ? rules[i].enabled : rules[i].original;
-    sys_icache_invalidate(ruleWords[first], (end - first) * 4);
-    if (mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection) == KERN_SUCCESS)
-        return true;
-    // Do not leave the new calculation in a page we could not restore.
-    for (unsigned i = first; i < end; ++i) *ruleWords[i] = rules[i].original;
-    sys_icache_invalidate(ruleWords[first], (end - first) * 4);
-    (void)mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection);
-    return false;
+    if (!pthread_main_np()) return false;
+    uint32_t code[RULE_COUNT], original[RULE_COUNT];
+    for (unsigned i = first; i < end; ++i) {
+        original[i - first] = rules[i].original;
+        code[i - first] = enable ? rules[i].enabled : rules[i].original;
+    }
+    return !mgtPatchCode((uintptr_t)ruleWords[first], code, original, (end - first) * sizeof(*code));
 }
 #endif
 

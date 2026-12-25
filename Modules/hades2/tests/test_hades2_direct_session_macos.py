@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, wait
+import fcntl
 import hashlib
 import json
 import os
@@ -438,6 +440,20 @@ class TargetAppRun:
         self.stop()
 
 
+def _call_behind_lock(client: WorkerClient, command: str, lock: Path, exe_path: Path) -> dict[str, Any]:
+    """Hold the setup lock as another Worker would, and check that the command waits for it."""
+    installed = exe_path.read_bytes()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with lock.open("ab") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            reply = pool.submit(client.call, command)
+            done, _ = wait([reply], timeout=2)
+            assert not done, f"{command} did not wait for the setup lock: {reply}"
+            assert exe_path.read_bytes() == installed
+        row, _ = reply.result()
+    return row
+
+
 def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     check_worker_lifecycle(Path(cfg["worker"]), Path(cfg["manifest"]), "hades2", root,
         LifecycleScenario(directory="Library/Application Support/Supergiant Games/Hades II", log_name="Hades II.log",
@@ -459,7 +475,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     # 1. Missing steamAppId -> launch fails cleanly at its source without running /usr/bin/open.
     with WorkerClient(worker, no_app_id_manifest, home, rdv_dir, root / "ipc-noapp") as client:
         row, _ = client.call("launch")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.steamLaunchUnavailable", row
+        assert row["ok"] is False and "steamAppId" in row["error"]["diagnostic"], row
 
     original_bytes = exe_path.read_bytes()
 
@@ -503,7 +519,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         record_file.write_bytes(newer)
         for command in ("prepare", "restore"):
             row, _ = client.call(command)
-            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+            assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
             assert record_file.read_bytes() == newer and exe_path.read_bytes() == prepared_bytes
 
         # Unknown or invalid version metadata is never legacy 1. Check raw
@@ -523,7 +539,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             original_files = {path.name: path.read_bytes() for path in backup_dir.iterdir()}
             for command in ("prepare", "restore"):
                 row, _ = client.call(command)
-                assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", (opaque, command, row)
+                assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", (opaque, command, row)
                 assert record_file.read_bytes() == opaque and exe_path.read_bytes() == prepared_bytes
                 assert set(backup_dir.parent.iterdir()) == backup_entries
                 assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == original_files
@@ -537,7 +553,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             try:
                 for command in ("prepare", "restore"):
                     row, _ = client.call(command)
-                    assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+                    assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
             finally:
                 blocked.chmod(previous_mode)
             assert record_file.read_bytes() == newer and exe_path.read_bytes() == prepared_bytes
@@ -555,13 +571,15 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         (leftover / exe_path.name).write_bytes(original_bytes)
         (leftover / "manifest.json").symlink_to("absent")
         row, _ = client.call("restore")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         (leftover / "manifest.json").unlink()
 
-        row, _ = client.call("prepare")
+        # Each waits for another Worker that is changing the same setup.
+        setup_lock = backup_dir.parents[1] / "setup.lock"
+        row = _call_behind_lock(client, "prepare", setup_lock, exe_path)
         assert row["ok"] is True and row["result"]["operation"]["already_prepared"] is True, row
 
-        row, _ = client.call("restore")
+        row = _call_behind_lock(client, "restore", setup_lock, exe_path)
         assert row["ok"] is True and row["result"]["operation"]["restored"] is True, row
         assert row["result"]["operation"]["already_restored"] is False, row
         assert exe_path.read_bytes() == original_bytes
@@ -576,7 +594,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         record_file.write_bytes(newer)
         kept = {path.name: path.read_bytes() for path in backup_dir.iterdir()}
         row, _ = client.call("restore")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         assert exe_path.read_bytes() == original_bytes
         row, _ = client.call("prepare")
         assert row["ok"] is True, row
@@ -614,7 +632,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         os.replace(replacement, exe_path)
         for command in ("prepare", "restore"):
             row, _ = client.call(command)
-            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+            assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
             assert exe_path.read_bytes() == prepared_bytes
         assert {path.name: path.read_bytes() for path in backup_dir.iterdir()} == kept
         exe_path.write_bytes(original_bytes)  # Restore disposable fixture for the next case.
@@ -643,9 +661,9 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         later_record.write_text(json.dumps({**json.loads(later_record.read_text()), "schemaVersion": 2}))
         kept_backups = backups()
         row, _ = client.call("restore")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         row, _ = client.call("prepare")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         assert backups() == kept_backups and exe_path.read_bytes() == prepared_bytes
 
         # An authored but damaged v1 record naming the opaque installed
@@ -658,7 +676,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         (false_original / exe_path.name).write_bytes(b"not the original")
         false_kept = backups()
         row, _ = client.call("restore")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         assert exe_path.read_bytes() == prepared_bytes and backups() == false_kept
         shutil.rmtree(false_original)
 
@@ -671,12 +689,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             later = later.rename(later.with_name(name))
             os.utime(later / "manifest.json", (changed, changed))
             row, _ = client.call("restore")
-            assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", (name, row)
+            assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", (name, row)
             assert exe_path.read_bytes() == prepared_bytes
         # Its manifest can also be lost. The debug entitlements show that this folder got far enough to install.
         (later / "manifest.json").unlink()
         row, _ = client.call("restore")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         assert exe_path.read_bytes() == prepared_bytes
         shutil.rmtree(later)  # Only the synthetic unknown record is removed by the test.
         row, _ = client.call("restore")
@@ -712,11 +730,11 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         )
         # Without matching backup record SHA -> refuses with noMatchingBackup
         row, _ = client.call("prepare")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.noMatchingBackup", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.noMatchingBackup", row
 
         # Restore fails when file doesn't match any known backup SHA
         row, _ = client.call("restore")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.noOriginalBackup", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.noOriginalBackup", row
 
         # Update manifest's prepared_sha256 to simulate older prepared install -> prepare upgrades cleanly
         manifest_file = backup_dir / "manifest.json"
@@ -731,7 +749,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         (later / "manifest.json").write_text(json.dumps({**saved_manifest, "schemaVersion": 2}))
         kept_backups, old_prepared = backups(), exe_path.read_bytes()
         row, _ = client.call("prepare")
-        assert row["ok"] is False and row["error"]["presentation"] == "hades2.error.newerBackupRecord", row
+        assert row["ok"] is False and row["error"]["presentation"] == "host.preparation.error.newerRecord", row
         assert backups() == kept_backups and exe_path.read_bytes() == old_prepared
         shutil.rmtree(later)
 

@@ -282,7 +282,9 @@ def refusals(session, worker):
     with session.start(worker) as first:
         # Losing a launch or observe reply raises no restart lock, so neither may touch the game.
         # The game runs, so a launch opens nothing.
-        for command, params in (("live_launch", {}), ("live_observe", {}), ("live_state", {"readOnly": True})):
+        running = session.failure(first, "live_launch", "game_running")
+        assert running["error"]["presentation"] == "host.backend.error.gameRunning", running
+        for command, params in (("live_observe", {}), ("live_state", {"readOnly": True})):
             apart = session.request(first, command, **params)
             assert apart["ok"] and apart["result"]["live"] == {"phase": "stopped", "rows": []}, apart
             assert not session.traced() and not session.marker.exists()
@@ -447,9 +449,9 @@ def journey(session, worker, report):
         # Never replayed, and nothing else is sent to this process.
         session.earlier_unknown(warm, "live_state")
     with session.start(worker) as later:
-        for command, params in (("live_state", {}), ("live_state", {"readOnly": True}), ("live_observe", {}),
-                                ("live_launch", {})):
+        for command, params in (("live_state", {}), ("live_state", {"readOnly": True}), ("live_observe", {})):
             session.earlier_unknown(later, command, **params)
+        session.failure(later, "live_launch", "game_running")
         # A fresh worker has observed no run yet; the write refuses before any packet.
         session.failure(later, "live_set", "runtime_not_ready", field="money", value=1)
         assert session.marker.read_bytes() == pending

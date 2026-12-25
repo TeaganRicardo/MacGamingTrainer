@@ -78,10 +78,8 @@ final class Hades2Presence {
     func observedApplication() throws -> (lifetime: ProcessLifetime, bundle: URL?)? {
         let name = WorkerConfiguration.displayName
         do { return try probe.observedApplication() }
-        catch BackendTargetError.ambiguous {
-            throw WorkerFailure("invalid_request", "hades2.error.multipleProcesses",
-                                diagnostic: "More than one running instance of \(name) was found.", arguments: [name])
-        } catch {
+        catch let error as BackendTargetError { throw error.workerFailure }
+        catch {
             let cause = error as NSError
             let code = cause.domain == NSPOSIXErrorDomain ? String(cause.code) : "error"
             throw WorkerFailure("invalid_request", "hades2.error.processQueryFailed",

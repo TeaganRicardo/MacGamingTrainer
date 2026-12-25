@@ -37,7 +37,6 @@
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST))
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <dlfcn.h>
-#include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
@@ -54,6 +53,9 @@ typedef struct {
 /* A successful Bridge receipt can be proven by a new worker's journal. */
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
+#if !defined(MGT_MAILBOX_RUNTIME_TEST)
+#include "MailboxPatch.h"
+#endif
 
 #if !defined(MAP_ANON) && defined(MAP_ANONYMOUS)
 #define MAP_ANON MAP_ANONYMOUS
@@ -363,34 +365,7 @@ static void *dcPlatformExport(uintptr_t image, const char *symbol) {
 /* Replace one import pointer in non-executable data memory. Only the game
  * main thread, which runs this, calls through sdl.hdll's pointer. */
 static int dcPlatformWriteSlot(uintptr_t slot, uintptr_t expected, uintptr_t value) {
-    if ((slot % sizeof(uintptr_t)) != 0) return INSTALL_FAILURE;
-    mach_vm_address_t region = slot;
-    mach_vm_size_t region_size = 0;
-    vm_region_basic_info_data_64_t info;
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t object = MACH_PORT_NULL;
-    kern_return_t result = mach_vm_region(mach_task_self(), &region, &region_size,
-        VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object);
-    if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-    if (result != KERN_SUCCESS || region > slot || region_size < sizeof(uintptr_t)
-        || slot - region > region_size - sizeof(uintptr_t) || (info.protection & VM_PROT_EXECUTE))
-        return INSTALL_FAILURE;
-    mach_vm_address_t page = slot & ~((mach_vm_address_t)vm_page_size - 1);
-    if (slot + sizeof(uintptr_t) > page + vm_page_size) return INSTALL_FAILURE;
-    int changed_protection = 0;
-    if (!(info.protection & VM_PROT_WRITE)) {
-        if (mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection | VM_PROT_WRITE)
-            != KERN_SUCCESS)
-            return INSTALL_FAILURE;
-        changed_protection = 1;
-    }
-    uintptr_t current = expected;
-    int swapped = atomic_compare_exchange_strong_explicit((_Atomic uintptr_t *)slot, &current, value,
-                                                          memory_order_acq_rel, memory_order_acquire);
-    if (changed_protection
-        && mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE, info.protection) != KERN_SUCCESS)
-        return INSTALL_RESTART_REQUIRED;
-    return swapped ? 0 : INSTALL_RESTART_REQUIRED;
+    return mgtPatchDataSlot(slot, expected, value);
 }
 
 /* #1719 Variant B: Rosetta 2 instruction-cache invalidation for 12-byte entry

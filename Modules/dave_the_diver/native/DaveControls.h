@@ -23,14 +23,14 @@ static DaveRuntime runtime;
 static DaveFlags active, requested;
 static float requestedRate = 1, moneyRate = 1, itemRate = 1;
 static bool deferredSpeedRelease;
-static uint32_t locked, lockedReport, releases;
-static float targetValue[METRIC_COUNT];
+static uint32_t locked, lockedReport, releases, requestedLocks, pausedLocks;
+static float targetValue[METRIC_COUNT], requestedLockValue[METRIC_COUNT];
 // Reasons accumulated between observations. Do not expose profile or equipment identities.
 enum {
     LOST_SCENE = 1, LOST_OWNER = 2, LOST_PROTECTION = 4, LOST_WEAPON = 8, LOST_TOOL = 16,
     LOST_SPEED = 32, LOST_BUFFS = 64, LOST_CONTROL = 128, LOST_REPORT = 256
 };
-static bool hasSettings(void) { return active || requested || locked || requestedRate != 1 || deferredSpeedRelease; }
+static bool hasSettings(void) { return active || requested || locked || requestedLocks || requestedRate != 1 || deferredSpeedRelease; }
 static uint64_t actor, weapon, accessory;
 static DaveRegion region;
 static uint32_t ownerProfile, buffs;
@@ -126,6 +126,7 @@ static bool releaseCurrent(void) {
     }
     active = 0;
     locked = 0;
+    pausedLocks = 0;
     extraUse = false;
     observed = (DaveFrame){0};
     return ok;
@@ -133,6 +134,8 @@ static bool releaseCurrent(void) {
 
 static bool reset(void) {
     requested = 0;
+    requestedLocks = 0;
+    pausedLocks = 0;
     wasabiService = 0;
     requestedRate = 1;
     releases = 0;
@@ -261,7 +264,7 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
 }
 
 // Supply and vital cards share their gameplay toggle. Other numeric locks
-// are explicit, local to the observed scene and never part of preferences.
+// follow the same saved-plan contract as switches and game speed.
 static bool canLock(DaveMetric key) {
     if (key == WASABI || key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE) return false;
     for (size_t i = 0; i < SUPPLY_COUNT; ++i)
@@ -269,11 +272,52 @@ static bool canLock(DaveMetric key) {
     return true;
 }
 
+static bool validLockValue(DaveMetric key, float value) {
+    if (!canLock(key) || !isfinite(value)) return false;
+    bool whole = truncf(value) == value;
+    switch (key) {
+        case SWIM: return value >= 0.1f && value <= 5;
+        case POWER: return value >= 0.1f && value <= 100;
+        case DEPTH: return value >= 0 && value <= 1000;
+        case HIT_GRACE: return value >= 0 && value <= 60;
+        case BREATH_TIME: case LOOT_PRICE: case CARGO_PRICE: return value >= 0.1f && value <= 10;
+        case LOAD_LIMIT: case SERVING: return value >= 1 && value <= 9999;
+        case CHARM: return whole && value >= 0 && value <= 9999;
+        case GOLD: case BEI: case FOLLOWERS: case TIPS: case OTHER_SALES:
+            return whole && value >= 0 && value <= 9999999;
+        case FLAME: case RESEARCH: case TRUST: case LIKES:
+            return whole && value >= 0 && value <= 999999;
+        default: return false;
+    }
+}
+
+static bool canApplyLock(DaveFrame f, DaveMetric key, float value) {
+    uint32_t bit = 1u << key;
+    if (!validLockValue(key, value) || !(metrics(f) & bit) || (f.readOnly & bit)) return false;
+    if (key == LOAD_LIMIT && (active & DAVE_WEIGHT)) return false;
+    if (key == POWER && !f.buffs) return false;
+    if ((key == TIPS || key == OTHER_SALES) && !f.report) return false;
+    return true;
+}
+
+static bool pendingLockReady(DaveFrame f) {
+    uint32_t pending = requestedLocks & ~locked & ~pausedLocks;
+    for (DaveMetric key = 0; key < METRIC_COUNT && pending; ++key) {
+        uint32_t bit = 1u << key;
+        if (!(pending & bit)) continue;
+        pending &= ~bit;
+        if (canApplyLock(f, key, requestedLockValue[key])) return true;
+    }
+    return false;
+}
+
 static bool lockField(DaveFrame f, DaveMetric key, bool enable) {
     uint32_t bit = 1u << key;
     if (!canLock(key) || !sameScene(f, observed) || !sameSource(key, f, observed)) return false;
     if (!enable) {
         locked &= ~bit;
+        requestedLocks &= ~bit;
+        pausedLocks &= ~bit;
         return true;
     }
     if (!canEdit(f, key, f.value[key]) || !matches(key, observed.value[key], f.value[key])) return false;
@@ -281,6 +325,9 @@ static bool lockField(DaveFrame f, DaveMetric key, bool enable) {
     if (key == TIPS || key == OTHER_SALES) lockedReport = f.report;
     if (key == POWER) buffs = f.buffs;
     targetValue[key] = f.value[key];
+    requestedLockValue[key] = f.value[key];
+    requestedLocks |= bit;
+    pausedLocks &= ~bit;
     locked |= bit;
     return true;
 }
@@ -291,12 +338,14 @@ static bool keepValues(DaveFrame f) {
         if (!(locked & bit)) continue;
         if ((key == TIPS || key == OTHER_SALES) && f.report != lockedReport) {
             locked &= ~bit;
+            pausedLocks |= bit;
             releases |= LOST_REPORT;
             continue;
         }
         if (!(f.metrics & bit) || (f.readOnly & bit) || (key == LOAD_LIMIT && (active & DAVE_WEIGHT)) ||
             (key == POWER && f.buffs != buffs)) {
             locked &= ~bit;
+            pausedLocks |= bit;
             releases |= LOST_CONTROL;
             continue;
         }
@@ -310,33 +359,62 @@ static bool keepValues(DaveFrame f) {
     return true;
 }
 
-// Only switches and Time Warp may be armed before their owner exists. Never
-// retain an earlier scene's numeric inputs, equipment floors or report totals.
+// Switches, Time Warp and saved numeric locks reapply whenever their owner is ready.
 static bool applyPlan(DaveFrame f) {
     if (!ready(f)) return true;
     DaveFlags changes = (active & SCENE_TOGGLES) ^ (requested & sceneControls(f));
-    if (changes & requested & DAVE_WEIGHT) locked &= ~(1u << LOAD_LIMIT);
+    if (changes & requested & DAVE_WEIGHT) {
+        locked &= ~(1u << LOAD_LIMIT);
+        pausedLocks |= 1u << LOAD_LIMIT;
+    }
     while (changes) {
         DaveFlags bit = changes & (0u - changes);
         changes &= ~bit;
         if (!toggle(bit, (requested & bit) != 0, f)) return false;
     }
     if (!f.speedBlocked && (metrics(f) & (1u << SPEED)) && f.value[SPEED] != requestedRate &&
-        (requestedRate != 1 || (active & DAVE_SPEED))) return edit(f, SPEED, requestedRate);
+        (requestedRate != 1 || (active & DAVE_SPEED))) {
+        if (!edit(f, SPEED, requestedRate)) return false;
+    }
+    for (DaveMetric key = 0; key < METRIC_COUNT && (requestedLocks & ~locked & ~pausedLocks); ++key) {
+        uint32_t bit = 1u << key;
+        if (!(requestedLocks & bit) || (locked & bit) || (pausedLocks & bit) ||
+            !canApplyLock(f, key, requestedLockValue[key])) continue;
+        if (!active && !locked) own(f);
+        float wanted = requestedLockValue[key];
+        bool changed = !matches(key, f.value[key], wanted);
+        if (!edit(f, key, wanted)) return false;
+        if (changed) {
+            DaveFrame after = runtime.read(0);
+            if (!sameScene(after, f) || !sameSource(key, after, f) ||
+                !(after.metrics & bit) || !matches(key, after.value[key], wanted)) return false;
+            f = after;
+        } else if (key == POWER) {
+            buffs = f.buffs;
+            if (wanted != 1) {
+                active |= DAVE_POWER;
+                ownedPower = wanted;
+            }
+        }
+        if (key == TIPS || key == OTHER_SALES) lockedReport = f.report;
+        if (key == POWER) buffs = f.buffs;
+        targetValue[key] = wanted;
+        locked |= bit;
+    }
     return true;
 }
 
 static bool maintain(void) {
-    if (!active && !locked && !(requested & SCENE_TOGGLES) && requestedRate == 1 && !deferredSpeedRelease) return true;
+    if (!active && !locked && !(requested & SCENE_TOGGLES) && !requestedLocks && requestedRate == 1 && !deferredSpeedRelease) return true;
     DaveFlags watch = active | (requested & SCENE_TOGGLES) | (requestedRate != 1 || deferredSpeedRelease ? DAVE_SPEED : 0);
-    DaveFrame f = runtime.read(locked ? 0 : watch);
+    DaveFrame f = runtime.read((locked || requestedLocks) ? 0 : watch);
     // A story lock can outlast the session. Only release a controller that
     // is still ours, and never retry a removal with an unknown result.
     if (deferredSpeedRelease && !f.speedBlocked) {
         deferredSpeedRelease = false;
         if (f.value[SPEED] == ownedRate && !runtime.scale(1)) return false;
         if (!hasSettings()) return true;
-        f = runtime.read(locked ? 0 : watch);
+        f = runtime.read((locked || requestedLocks) ? 0 : watch);
     }
     if ((active || locked) && (f.region != region || f.actor != actor || !ready(f) || f.profile != ownerProfile)) {
         releases |= !ready(f) || f.region != region ? LOST_SCENE : LOST_OWNER;
@@ -344,7 +422,7 @@ static bool maintain(void) {
         // Two valid owners can follow each other without an empty frame.
         // Re-read after release: the old guards, clock and supply floors no
         // longer describe this scene. applyPlan still checks entry protection.
-        if (!(requested & SCENE_TOGGLES) && requestedRate == 1) return true;
+        if (!(requested & SCENE_TOGGLES) && requestedRate == 1 && !requestedLocks) return true;
         return applyPlan(runtime.read(0));
     }
     if (!ready(f)) return true;
@@ -355,6 +433,7 @@ static bool maintain(void) {
     if ((active & DAVE_POWER) && (f.buffs != buffs || f.value[POWER] != ownedPower)) {
         if (f.buffs == buffs && !runtime.edit(f, POWER, 1)) return false;
         active &= ~DAVE_POWER;
+        if (locked & (1u << POWER)) pausedLocks |= 1u << POWER;
         locked &= ~(1u << POWER);
         releases |= LOST_BUFFS;
     }
@@ -392,7 +471,7 @@ static bool maintain(void) {
     if (!keepValues(f)) return false;
     if ((active & DAVE_SPEED) && f.renewSpeed && requestedRate == ownedRate && !runtime.scale(ownedRate)) return false;
     if ((requested & mask & ~active) || (requestedRate != 1 && !(active & DAVE_SPEED)) ||
-        ((active & DAVE_SPEED) && requestedRate != ownedRate)) return applyPlan(f);
+        ((active & DAVE_SPEED) && requestedRate != ownedRate) || pendingLockReady(f)) return applyPlan(f);
     return true;
 }
 
@@ -434,7 +513,8 @@ static bool validPacket(const uint8_t *packet, size_t size) {
 static bool validRate(float value) { return value >= 1 && value <= 100; }
 
 static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY_BYTES], size_t *written) {
-    if (!validPacket(packet, size)) return INVALID_PACKET;
+    if (size < DAVE_PACKET_BYTES || packet[0] != DAVE_PACKET_TAG || packet[1] > 1 || packet[2] || packet[3])
+        return INVALID_PACKET;
     bool enable = packet[1];
     DaveFlags action = word(packet, 1);
     float value = fromBits(word(packet, 2));
@@ -442,14 +522,39 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     bool numeric = (action & DAVE_EDIT) != 0, locking = (action & DAVE_LOCK) != 0;
     bool plan = (action & DAVE_PLAN) != 0, running = (action & DAVE_RUN) != 0, stocking = (action & DAVE_STOCK) != 0;
     if (numeric + locking + plan + running + stocking > 1) return INVALID_PACKET;
+    if (!plan && size != DAVE_PACKET_BYTES) return INVALID_PACKET;
     DaveMetric key = (DaveMetric)(action & ~(DAVE_EDIT | DAVE_LOCK));
     DaveRun job = (DaveRun)(action & ~DAVE_RUN);
     DaveStock wanted = {action & ~DAVE_STOCK, (int32_t)first, (int32_t)second};
     if (!plan && !stocking && (first || second)) return INVALID_PACKET;
     if (enable && !locking) return INVALID_PACKET;
+    uint32_t planLocks = 0;
+    float planLockValues[METRIC_COUNT] = {0};
     if (plan) {
         if ((action & ~(DAVE_PLAN | TOGGLES)) || !(value >= 0.1f && value <= 5) ||
             !validRate(fromBits(first)) || !validRate(fromBits(second))) return INVALID_PACKET;
+        if (size != DAVE_PACKET_BYTES) {
+            if (size < DAVE_PACKET_BYTES + 4) return INVALID_PACKET;
+            planLocks = word(packet, 5);
+            uint32_t remaining = planLocks;
+            size_t count = 0;
+            for (DaveMetric lockKey = 0; lockKey < METRIC_COUNT; ++lockKey) {
+                uint32_t bit = 1u << lockKey;
+                if (!(planLocks & bit)) continue;
+                if (!canLock(lockKey)) return INVALID_PACKET;
+                remaining &= ~bit;
+                ++count;
+            }
+            if (remaining != 0 || size != DAVE_PACKET_BYTES + 4 + 4 * count) return INVALID_PACKET;
+            size_t index = 0;
+            for (DaveMetric lockKey = 0; lockKey < METRIC_COUNT; ++lockKey) {
+                if (!(planLocks & (1u << lockKey))) continue;
+                float lockValue = fromBits(word(packet, 6 + (unsigned)index));
+                if (!validLockValue(lockKey, lockValue)) return INVALID_PACKET;
+                planLockValues[lockKey] = lockValue;
+                ++index;
+            }
+        }
     } else if (numeric || locking) {
         if (key >= METRIC_COUNT || key == SPEED || (numeric && !isfinite(value)) ||
             (locking && (!canLock(key) || bits(value)))) return INVALID_PACKET;
@@ -469,7 +574,10 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         accepted = canEdit(frame, key, value);
         if (accepted) {
             ok = edit(frame, key, value);
-            if (ok && (locked & (1u << key))) targetValue[key] = value;
+            if (ok && (locked & (1u << key))) {
+                targetValue[key] = value;
+                requestedLockValue[key] = value;
+            }
         }
     } else if (locking) {
         accepted = lockField(frame, key, enable);
@@ -493,6 +601,18 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         requestedRate = value;
         moneyRate = fromBits(first);
         itemRate = fromBits(second);
+        requestedLocks = planLocks;
+        pausedLocks = 0;
+        for (DaveMetric lockKey = 0; lockKey < METRIC_COUNT; ++lockKey) {
+            uint32_t bit = 1u << lockKey;
+            if (planLocks & bit) {
+                if ((locked & bit) && !matches(lockKey, targetValue[lockKey], planLockValues[lockKey]))
+                    locked &= ~bit;
+                requestedLockValue[lockKey] = planLockValues[lockKey];
+            } else {
+                locked &= ~bit;
+            }
+        }
         if (runtime.share) runtime.share(requested & SHARED, moneyRate, itemRate);
         ok = applyPlan(frame);
     }

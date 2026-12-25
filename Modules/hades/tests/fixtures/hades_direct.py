@@ -327,18 +327,20 @@ def journey(session, binary, report, reads):
         assert observe("connect", "first")[0] == hero
         check_speed(request("observe_status", "passive")[0]["result"], sampled=False)
         check_speed(request("disconnect", "bye")[0]["result"], sampled=False)
+        assert line() == "delivered 2"  # Journaled resident reset, then native speed reset.
         # The mailbox stays in the process. Reconnecting never attaches again.
         (root / "refuse").touch()
         same, report["rejoin_ms"] = observe("connect", "again")
-        assert same == hero and line() == "delivered 2"
+        assert same == hero and line() == "delivered 3"
         assert request("disconnect", "close")[0]["ok"]
+        assert line() == "delivered 4"
     with session.start(binary) as worker:
         assert request("hello", "hello")[0]["ok"]
         same, report["worker_rejoin_ms"] = observe("connect", "warm")
-        assert same == hero and line() == "delivered 3"
+        assert same == hero and line() == "delivered 5"
         for i in range(reads):
             current, duration = observe("status", str(i))
-            assert current == hero and line() == f"delivered {i + 4}"
+            assert current == hero and line() == f"delivered {i + 6}"
             report["read_ms"].append(duration)
         for i, (mode, code) in enumerate((("generation", -1000), ("stack", -1001))):
             (root / mode).touch()
@@ -349,28 +351,28 @@ def journey(session, binary, report, reads):
             assert failed["error"]["code"] == "runtime_not_ready" and not marker.exists(), failed
             (root / mode).unlink()
             assert observe("connect", "resume-" + mode)[0] == hero
-            assert line() == f"delivered {reads + 4 + i}"
+            assert line() == f"delivered {reads + 6 + i}"
         (root / "stale").touch()
         stale, _ = request("status", "stale")
         assert stale["error"]["code"] == "restart_required" and not marker.exists(), stale
-        assert line() == f"delivered {reads + 6}"
+        assert line() == f"delivered {reads + 8}"
         (root / "stale").unlink()
-        assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 7}"
+        assert observe("connect", "matching")[0] == hero and line() == f"delivered {reads + 9}"
         for i, (mode, code) in enumerate((("clock-wait", "runtime_not_ready"),
                                           ("clock-invalid", "debugger_protocol"),
                                           ("clock-code", "debugger_protocol"))):
             (root / mode).touch()
             failure, _ = request("status", mode)
             assert failure["error"]["code"] == code and not marker.exists(), failure
-            assert line() == f"delivered {reads + 8 + 2 * i}"
+            assert line() == f"delivered {reads + 10 + 2 * i}"
             check_speed(failure["state"], sampled=False)
             (root / mode).unlink()
             assert observe("connect", "recover-" + mode)[0] == hero
-            assert line() == f"delivered {reads + 9 + 2 * i}"
-        assert observe("diagnostics", "clock")[0] == hero and line() == f"delivered {reads + 14}"
+            assert line() == f"delivered {reads + 11 + 2 * i}"
+        assert observe("diagnostics", "clock")[0] == hero and line() == f"delivered {reads + 16}"
         (root / "clock-verify").touch()
         warning, _ = request("diagnostics", "clock-warning")
-        assert line() == f"delivered {reads + 15}" and warning["ok"] and not marker.exists(), warning
+        assert line() == f"delivered {reads + 17}" and warning["ok"] and not marker.exists(), warning
         state = warning["result"]
         assert state["connected"] and state["heroReady"] and state["target"]["heroId"] == hero, state
         check_speed(state, sampled=False)
@@ -382,12 +384,12 @@ def journey(session, binary, report, reads):
         assert check["detailArguments"] == speed["errorArguments"], check
         (root / "clock-verify").unlink()
         # A plain Status on this lease must recover, without another Connect.
-        assert observe("status", "clock-recovered")[0] == hero and line() == f"delivered {reads + 16}"
+        assert observe("status", "clock-recovered")[0] == hero and line() == f"delivered {reads + 18}"
         (root / "lose").touch()
         lost, _ = request("status", "lost")
         assert lost["error"]["code"] == "outcome_unknown", lost
         check_speed(lost["state"], sampled=False)
-        assert line() == f"delivered {reads + 17}"
+        assert line() == f"delivered {reads + 19}"
         pending = marker.read_bytes()
         assert json.loads(pending).get("outcome", "unknown") == "unknown"
     refused = session.connect_once(binary, "retry")
@@ -395,7 +397,7 @@ def journey(session, binary, report, reads):
     assert marker.read_bytes() == pending
     (root / "done").touch()
     assert line() == f"clock {reads + 15}"
-    assert line() == f"done {reads + 17}" and session.peer.wait(5) == 0
+    assert line() == f"done {reads + 19}" and session.peer.wait(5) == 0
     for name in ("refuse", "lose", "done"):
         (root / name).unlink()
 
@@ -442,8 +444,20 @@ def live_changes(session, binary, *, loading=False):
         assert send("set_chaos_gate_chance", chance=None)["chaosGateChance"] is None
         assert not send("disable_all")["features"]["invincibility"]
         assert send("load_profile", name="Direct")["features"]["invincibility"]
+        send("set_feature", feature="damageMultiplier", value=2)
+        send("lock_vital", target=target, vital="health", locked=True)
+        send("lock_resource", target=target, resource="Money", locked=True)
+        send("lock_rerolls", target=target, locked=True)
+        send("lock_resource", resource="MetaPoints", locked=True)
+        preferences = session.root / "Library/Application Support/MacGamingTrainer/hades/preferences.json"
+        kept = preferences.read_bytes()
         send("disconnect")
-        assert send("connect")["features"]["gameSpeed"]["actual"] == 2.5
+        assert preferences.read_bytes() == kept
+        resumed = send("connect")
+        assert resumed["features"]["gameSpeed"]["actual"] == 2.5
+        assert resumed["features"]["invincibility"] and resumed["features"]["damageMultiplier"] == 2
+        assert resumed["healthLocked"] and resumed["moneyLocked"] and resumed["rerollsLocked"]
+        assert resumed["resourceLocks"]["MetaPoints"] == 310
         send("disable_all")
         send("disconnect")
         session.assert_running()

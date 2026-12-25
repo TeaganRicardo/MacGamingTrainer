@@ -56,7 +56,10 @@ package final class TrainerModuleServices: ObservableObject {
     package let diagnostics: TrainerDiagnosticsService
     /// Take one observation through the Host's process monitor on demand.
     package let refreshTargetPresence: @MainActor () -> Void
-    @Published package internal(set) var targetObservation: TrainerTargetObservation
+    package let launch: TrainerGameLaunch
+    @Published package internal(set) var targetObservation: TrainerTargetObservation {
+        didSet { if targetObservation.isRunning { launch.gameAppeared() } }
+    }
     @Published package private(set) var backendStatus: TrainerBackendStatus
     package let backendStatusTransitions = PassthroughSubject<
         (previous: TrainerBackendStatus, current: TrainerBackendStatus), Never
@@ -78,6 +81,7 @@ package final class TrainerModuleServices: ObservableObject {
         self.feedback = resolvedFeedback
         self.diagnostics = resolvedDiagnostics
         self.refreshTargetPresence = refreshTargetPresence
+        launch = TrainerGameLaunch(expired: refreshTargetPresence)
         self.targetObservation = targetObservation
         self._backendStatus = Published(initialValue: session.currentStatus)
         self.statusObserver = session.observeStatus { [weak self] previous, current in
@@ -90,6 +94,14 @@ package final class TrainerModuleServices: ObservableObject {
 
     isolated deinit {
         if let statusObserver { session.removeStatusObserver(statusObserver) }
+    }
+
+    /// Let `send` open the game once. It must report the request's result.
+    /// Nothing is sent while the game runs or an earlier launch is pending.
+    package func launchGame(_ send: (_ completion: @escaping (Bool) -> Void) -> Void) {
+        refreshTargetPresence()
+        guard !targetObservation.isRunning, launch.begin() else { return }
+        send { [launch] success in launch.finish(success: success) }
     }
 
     package func exportDiagnosticReply(

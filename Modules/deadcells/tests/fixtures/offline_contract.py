@@ -499,6 +499,17 @@ def check_data_descriptions(exchange, home):
     restored, = exchange(request("descriptions-restored", "item_description_catalog"))
     assert result(restored) == result(valid) and archive.read_bytes() == raw
 
+    # Steam can keep the game in another library, for example on an external drive.
+    external = home / "External/steamapps/common/Dead Cells/res.pak"
+    external.parent.mkdir(parents=True)
+    archive.rename(external)
+    libraries = home / "Library/Application Support/Steam/steamapps/libraryfolders.vdf"
+    libraries.write_text(f'"libraryfolders" {{ "1" {{ "path" "{home / "External"}" "apps" {{ "588650" "1" }} }} }}')
+    moved, = exchange(request("descriptions-moved", "item_description_catalog"))
+    assert result(moved) == result(valid), moved
+    libraries.unlink()
+    external.rename(archive)
+
 
 def check_backup_members(exchange, roots, app_id):
     # Only live slots, presets and options of this app in numeric Steam

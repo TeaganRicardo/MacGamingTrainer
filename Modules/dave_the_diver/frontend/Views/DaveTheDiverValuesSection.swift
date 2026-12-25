@@ -99,7 +99,7 @@ struct DaveTheDiverValuesSection: View {
         let title = key.definition.label.resolve(using: localization)
         let issue = model.valueReason(key)
         let observed = model.values[key] != nil
-        let enabled = model.unavailableReason(.setLock) == nil
+        let enabled = model.lockReason == nil
         let onLock = {
             guard generation == model.editGeneration else { return }
             model.toggleLock(key)

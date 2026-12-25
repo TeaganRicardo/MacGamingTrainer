@@ -21,7 +21,7 @@ final class FixtureContracts: XCTestCase {
             let url = URL(fileURLWithPath: path)
             let legacy = VersionedDocumentStore(path: url, versions: 1...1)
             let previous = VersionedDocumentStore(path: url, versions: 1...2)
-            let store = VersionedDocumentStore(path: url, versions: 1...3)
+            let store = VersionedDocumentStore(path: url, versions: 1...4)
             let empty = DavePreferences()
             let oldNames = ["ammo", "autoHarpoon", "damage", "freezeFish", "infiniteBattery", "infiniteDrones",
                             "infiniteItems", "infiniteTraps", "oxygen", "perfectCatch", "stealth", "weightless"]
@@ -30,15 +30,25 @@ final class FixtureContracts: XCTestCase {
             let first = try DavePreferences.load(store, trainer: "first")
             let untouched = try Data(contentsOf: url)
             XCTAssertTrue(first == empty && original == untouched)
-            // The previous version had an owner but no gain rates. Keep its settings, and
-            // write nothing until the next change.
+            // Earlier versions had no locks (or gain rates). Keep their settings,
+            // and write nothing until the next change.
             try previous.save(["trainer": "first", "desired": ["ammo", "weightless"], "desiredSpeed": Float(1.6)])
             let second = try Data(contentsOf: url)
             let migrated = try DavePreferences.load(store, trainer: "first")
             XCTAssertTrue(migrated.switches == ["ammo", "weightless"] && migrated.speed == Float(1.6))
-            XCTAssertTrue(migrated.rates == ["moneyMultiplier": 2, "itemMultiplier": 2])
+            XCTAssertTrue(migrated.rates == ["moneyMultiplier": 2, "itemMultiplier": 2] && migrated.locks.isEmpty)
             let unread = try Data(contentsOf: url)
             XCTAssertTrue(unread == second)
+            let v3 = VersionedDocumentStore(path: url, versions: 1...3)
+            try v3.save([
+                "trainer": "first", "desired": ["ammo"], "desiredSpeed": Float(1.5),
+                "desiredRates": ["moneyMultiplier": Float(3), "itemMultiplier": Float(2)],
+            ])
+            let third = try Data(contentsOf: url)
+            let migratedV3 = try DavePreferences.load(store, trainer: "first")
+            XCTAssertTrue(migratedV3.switches == ["ammo"] && migratedV3.speed == Float(1.5))
+            XCTAssertTrue(migratedV3.rates == ["moneyMultiplier": 3, "itemMultiplier": 2] && migratedV3.locks.isEmpty)
+            XCTAssertTrue(try Data(contentsOf: url) == third)
             let stranger = try DavePreferences.load(store, trainer: "second")
             XCTAssertTrue(stranger == empty)
             let armed = try first.setting(.setFeature, ["feature": "perfectCatch", "enabled": true])!
@@ -73,13 +83,37 @@ final class FixtureContracts: XCTestCase {
             let afterQuit = try DavePreferences.load(store, trainer: "first")
             XCTAssertTrue(afterQuit == empty)
 
-            let future = VersionedDocumentStore(path: url, versions: 1...4)
+            // Version 4 persists numeric locks, validates bounds/integer fields, and clears on Disable All.
+            let withLocks = try speed.withLock("gold", value: 4305).withLock("swimSpeed", value: 2.5)
+            let editedLock = try XCTUnwrap(withLocks.updatingLockedValue("gold", value: 9000))
+            XCTAssertTrue(editedLock.locks == ["gold": 9000, "swimSpeed": 2.5])
+            try editedLock.save(store, trainer: "first")
+            let loadedLocks = try DavePreferences.load(store, trainer: "first")
+            XCTAssertTrue(loadedLocks == editedLock)
+            let unlocked = try editedLock.withLock("swimSpeed", value: nil)
+            XCTAssertTrue(unlocked.locks == ["gold": 9000])
+            XCTAssertTrue((try unlocked.setting(.disableAll, [:])?.locks ?? ["bad": 1]).isEmpty)
+            let v4Doc = try XCTUnwrap(store.load()).document
+            for badLocks: Any in [
+                ["oxygenLevel": 40], ["gold": 1.5], ["gold": 10_000_000], ["swimSpeed": 0.05],
+                ["gold": true], ["gold": "5"], 42,
+            ] {
+                var damaged = v4Doc
+                damaged["desiredLocks"] = badLocks
+                try store.save(damaged)
+                XCTAssertTrue((try? DavePreferences.load(store, trainer: "first")) == nil)
+            }
+            let lockPacket = DaveLive.settingsPacket(editedLock)
+            XCTAssertTrue(lockPacket.frame.count == 20 + 4 + 2 * 4)
+            XCTAssertTrue(lockPacket.extra.first == ((1 << 6) | (1 << 12)))
+
+            let future = VersionedDocumentStore(path: url, versions: 1...5)
             try future.save(["desired": oldNames, "desiredSpeed": Float(2)])
             let before = try Data(contentsOf: url)
             do { _ = try DavePreferences.load(store, trainer: "first"); XCTFail("accepted future version") }
-            catch BackendStorageError.unsupportedVersion(4) {}
+            catch BackendStorageError.unsupportedVersion(5) {}
             do { try empty.save(store, trainer: "second"); XCTFail("overwrote future version") }
-            catch BackendStorageError.unsupportedVersion(4) {}
+            catch BackendStorageError.unsupportedVersion(5) {}
             let after = try Data(contentsOf: url)
             XCTAssertTrue(after == before)
 

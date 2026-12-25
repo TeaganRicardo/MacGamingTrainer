@@ -75,7 +75,7 @@ def check(root, worker, manifest):
     assert rows[6]["error"]["code"] == "duplicate_conflict"
     assert all(row["error"]["code"] == "invalid_request" for row in rows[7:11])
     assert [row["id"] for row in rows[7:11]] == [None, None, None, "10"]
-    assert rows[11]["result"] == {"connected": True, "enabled": False, "gold": 0, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
+    assert rows[11]["result"] == {"connected": True, "enabled": False, "active": False, "gold": 0, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
     assert [row["result"]["gold"] for row in rows[12:19]] == [0, 17, 0, 42, 0, 0, 42]
     assert [row["error"]["code"] for row in rows[19:]] == ["invalid_value", "duplicate_conflict"]
     assert rows[12] == rows[16] and rows[14] == rows[17]
@@ -207,7 +207,7 @@ def check_error_presentations(root, worker, manifest, keys):
     assert [reply["error"]["code"] for reply in replies if not reply["ok"]] == [
         "invalid_request", "invalid_request", "duplicate_conflict", "invalid_request",
     ], replies
-    assert replies[2]["result"] == {"connected": False, "enabled": False, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
+    assert replies[2]["result"] == {"connected": False, "enabled": False, "active": False, "sampleScale": 1, "sampleChance": 25, "sampleOutput": 80}
     for reply in replies:
         if not reply["ok"]:
             assert reply["error"]["presentation"] in keys and reply["error"].get("diagnostic"), reply

@@ -359,7 +359,9 @@ final class Hades2TrainerModel: TrainerHostModel {
              })
     }
 
-    func launchGame() { send(.launch, title: "host.launchGame") }
+    func launchGame() {
+        services.launchGame { send(.launch, title: "host.launchGame", completion: $0) }
+    }
     func prepareDebugging() { send(.prepare, title: "hades2.manage.prepareSigning") }
     func restoreOriginalSignature() { send(.restore, title: "hades2.manage.restoreSigning") }
     var canDisableAll: Bool {

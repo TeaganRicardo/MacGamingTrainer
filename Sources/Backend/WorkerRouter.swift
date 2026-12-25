@@ -107,6 +107,8 @@ final class WorkerRouter {
             reply = try result.encode(id: id, identity: identity)
         } catch let failure as WorkerFailure {
             reply = try errorReply(id, failure, state: adapter.stateForError())
+        } catch let error as BackendTargetError where !dispatched {
+            reply = try errorReply(id, error.workerFailure, state: adapter.stateForError())
         } catch where dispatched {
             reply = try errorReply(id, WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown",
                 diagnostic: "Backend returned a non-JSON-safe result."), state: adapter.stateForError(), terminal: true)
@@ -118,5 +120,22 @@ final class WorkerRouter {
         order.append(key)
         if order.count > 256 { receipts.removeValue(forKey: order.removeFirst()) }
         return reply
+    }
+}
+
+extension BackendTargetError {
+    /// The one explanation of a game process that no Worker may choose.
+    var workerFailure: WorkerFailure {
+        switch self {
+        case .invalidManifest:
+            return WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                 diagnostic: "module.json does not describe a usable game.")
+        case .ambiguous:
+            return WorkerFailure("ambiguous_target", "host.backend.error.multipleGameProcesses",
+                                 arguments: [WorkerConfiguration.displayName])
+        case .identityUnavailable, .replaced:
+            return WorkerFailure("target_unidentified", "host.backend.error.gameProcessUnidentified",
+                                 diagnostic: String(describing: self), arguments: [WorkerConfiguration.displayName])
+        }
     }
 }

@@ -219,7 +219,6 @@
     "hades.invincibility": "Invincibility",
     "hades.invincibilityHelp": "Keeps protection across rooms and preserves native protection.",
     "hades.error.notRunning": "Launch Hades first.",
-    "hades.error.ambiguousTarget": "Multiple Hades processes found. Keep one running and retry.",
     "hades.error.directLibraryMissing": "The Hades mailbox library is missing. Reinstall this build and try again.",
     "hades.error.directUnavailable": "Unable to start the Rosetta component that connects to Hades. Reinstall Rosetta, then connect again.",
     "hades.error.notConnected": "Hades is disconnected. Connect again.",

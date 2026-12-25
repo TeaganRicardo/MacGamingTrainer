@@ -8,7 +8,7 @@ final class DeadCellsWorker: WorkerAdapter {
     private let saves: WorkerSave<DeadCellsEditor>
     private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
-    private let archive: URL
+    private let archive: () -> URL
     private var preferences = DeadCellsPreferences()
     private var hasPolledLiveState = false
     private let live: (any DeadCellsLiveRoute)?
@@ -25,10 +25,13 @@ final class DeadCellsWorker: WorkerAdapter {
     init(dataDirectory: URL, live: (any DeadCellsLiveRoute)?) throws {
         self.live = live
         let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!, isDirectory: true)
-        let pak = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/res.pak")
-        archive = pak
+        let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        let appID = manifest["steamAppId"] as? String ?? ""
+        // The player can install or move the game while the worker runs.
+        let archive = { SteamBundleInstall.file("res.pak", home: home, appID: appID, directory: "Dead Cells") }
+        self.archive = archive
         controller = live.map { route in
-            DeadCellsLiveController(route: route) { try DeadCellsLiveCatalog.read(pak) }
+            DeadCellsLiveController(route: route) { try DeadCellsLiveCatalog.read(archive()) }
         }
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let editor = try DeadCellsEditor(directory: module.appendingPathComponent("data/editor"))
@@ -142,7 +145,7 @@ final class DeadCellsWorker: WorkerAdapter {
             return try profileCommand(action, params)
         case .itemDescriptionCatalog:
             guard params.isEmpty else { throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand") }
-            return WorkerReply(["itemDescriptions": try DeadCellsDescriptions.read(archive)])
+            return WorkerReply(["itemDescriptions": try DeadCellsDescriptions.read(archive())])
         case .workshopCatalog: return try workshop.catalog(params)
         case .exportWorkshop: return try workshop.export(params)
         default:

@@ -201,11 +201,12 @@ Rules are tagged by how they are enforced:
 
 9. **Disconnect Turns Cheats Off; Settings Come Back at the Next Connect (owner decision, `#2119`)** `[Hard review rule]`
    - **Disconnect button (the game keeps running):** before closing the session, turn off every active cheat in the game: toggles, locks, multipliers and game speed. Keep the player's desired settings. The same rule applies to every module.
+   - A runtime write lock or unknown earlier outcome still takes precedence (guarantee 1): do not send a reset or any other write to that process. Release the local session without claiming its effects were turned off; retain the restart-required state.
    - **Game closed (the process exits):** keep the player's desired settings as they were.
    - **Next connect, in both cases:** reapply the kept settings automatically, including locks and game speed, once runtime readiness is verified (§6.1, guarantee 1). The player does not switch them on again.
    - An explicit Disconnect still suppresses automatic reconnection for that game lifetime ([`TrainerConnectionPolicy.swift`](../../Sources/Core/Host/TrainerConnectionPolicy.swift)), so the reapply happens when the player connects again or the game restarts.
    - While disconnected the module shows the detached state: live values cleared to `—`, desired settings kept, and no control shown as active without a fresh observation (§6.2).
-   - Quitting the App is different: the quit path still resets effects as it does today.
+   - Quitting the App is different: the quit path still resets effects as it does today, and in Hades I, Hades II and DAVE THE DIVER it also clears desired settings.
 
 ---
 
@@ -214,6 +215,8 @@ Rules are tagged by how they are enforced:
 1. **Process Discovery & Ownership (`TrainerTargetProcessMonitor.swift`, `TrainerTargetOwnership.swift`)**
    - Discover processes solely via `module.json` `targetApplication` rules and verify binary ownership via [`BackendTargetProbe.swift`](../../Sources/Backend/State/BackendTargetProbe.swift).
    - Coordinate multi-module / multi-instance ownership strictly through [`TrainerTargetOwnership.swift`](../../Sources/Core/Host/TrainerTargetOwnership.swift) so modules never attach to a sibling game or wrong launch instance.
+   - Open the game only through [`WorkerSteamLaunch`](../../Sources/Backend/WorkerSteamLaunch.swift) in the worker and `TrainerModuleServices.launchGame` in the model. The worker refuses while the game runs and does not check its build; the Host sends one launch until the game appears.
+   - Let `BackendTargetError` reach the router, or use its `workerFailure`: two running copies read the same in every module.
 
 2. **Asynchronous Game Log Watching (`BackendLogTail.swift`)** `[Regression-tested]`
    - Tail game logs exclusively through [`BackendLogTail`](../../Sources/Backend/State/BackendLogTail.swift) rather than re-implementing file polling or ad-hoc offset readers in modules.

@@ -50,6 +50,22 @@ final class Hades2SnapshotReader {
         return try source.setSpeed(speed, requestID: requestID)
     }
 
+    /// Clear the resident effects only for an explicit Disconnect. This does
+    /// not edit profiles or shortcuts, and never bypasses the recovery journal.
+    func disconnect() throws {
+        if connectionError != nil || source.tainted { try close(); return }
+        do {
+            _ = try mutate(command: "disable_all", params: [:], requestID: nil, strictReceipt: false)
+        } catch {
+            // A failed reset cannot authorize any following write. Release the
+            // lease without the normal speed reset and keep the original error.
+            try? source.close(allowSpeedReset: false)
+            releaseOwner?()
+            throw error
+        }
+        try close()
+    }
+
     func close() throws {
         // An accepted result with a lost ACK is terminal even when the source
         // has not marked its own transport tainted.

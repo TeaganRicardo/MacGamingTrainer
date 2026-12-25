@@ -311,11 +311,11 @@ guard waitUntil(2.0, { model.enabled && !model.busy }) else {
 }
 // Nothing stays queued: the toggle follows the next observed value, then the
 // fixture is put back to what the backend holds.
-model.applyBackendPayload(["enabled": false])
+model.applyBackendPayload(["enabled": false, "active": false])
 if toggleState().isOn || model.featureEnabled {
     fail("a settled request stayed queued over the observed value")
 }
-model.applyBackendPayload(["enabled": true])
+model.applyBackendPayload(["enabled": true, "active": model.connected])
 
 let protocolBeforeLanguageChange = model.backendStatus.backendProtocolVersion
 let localizationContractPassed = MainActor.assumeIsolated {

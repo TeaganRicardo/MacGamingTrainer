@@ -8,8 +8,4 @@ enum HadesWorkerRuntime {
             try HadesDirect.handoff($0, target: target)
         }
     }
-
-    static func launch(_ url: URL) throws {
-        try WorkerSteamLaunch.open(url)
-    }
 }

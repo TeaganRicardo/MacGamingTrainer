@@ -9,6 +9,7 @@ enum WorkerConfiguration {
         hostProtocolVersion: hello["hostVersion"] as! Int, moduleProtocolVersion: hello["moduleVersion"] as! Int)
     static let backendVersion = "save-journey-fixture"
     static let gameJSON = hello["gameJSON"] as! String
+    static let displayName = "Hades II"
 }
 
 /// Faults are armed only by the disposable Save transaction tests; ordinary journeys use the real provider.

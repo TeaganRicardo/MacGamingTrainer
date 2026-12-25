@@ -3,6 +3,7 @@
 #define MGT_MAILBOX_CLIENT_H
 #include "../MailboxRendezvousProtocol.h"
 #include "../MailboxImageUUID.h"
+#include "../LuaMailboxStatus.h"
 #include <sys/socket.h>
 
 enum {
