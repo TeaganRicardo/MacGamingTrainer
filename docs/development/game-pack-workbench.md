@@ -9,7 +9,7 @@ A game pack carries no Swift UI. It declares its workbench as data, its Worker r
 | Rendering, focus, unsubmitted text, search, requests in flight | Core | [`Sources/Core/Pack`](../../Sources/Core/Pack) |
 | Timeout, target trust and ownership of each command | Pack: `commands.json`, enforced by Core | [`TrainerCommandAdmission`](../../Sources/Core/Runtime/TrainerCommandAdmission.swift) |
 
-Version 1 is still being built out and has not shipped in a released pack. Stage 4 of #2077 extends it with what Dead Cells needs (pickers, percentages, game speed, shortcuts, profiles). It is frozen when the first pack is released; from then on, a change that an older Core cannot show needs a new `workbenchVersion`.
+Version 1 is still being built out and has not shipped in a released pack. Stage 4 of #2077 extends it with what Dead Cells still needs (profiles, diagnostics, Save Editor windows, launching the game). It is frozen when the first pack is released; from then on, a change that an older Core cannot show needs a new `workbenchVersion`.
 
 ## Declare a workbench
 
@@ -22,9 +22,28 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 `workbench.json` has a `session` and `sections`:
 
 - `session.refresh` is required. `connect` and `disconnect` come together; without them the pack is offline only. `disableAll` is optional. Core sends `quit` before the App quits, so the Worker can release what must not outlive it; a pack that declares `quitResetSettingsPaths` needs it.
-- A section has an `id`, a `title` key, an `icon` and `groups`. A group is `metrics` (number cards; `collapsed` ones appear when the player expands the section), `rows` (`toggle` or `action`) or `management`, which appears exactly once.
-- An `action` names a command from `commands.json`, optional fixed `params`, and a `valueParam` when the control has a value to send.
+- A section has an `id`, a `title` key, an `icon` and `groups`. A group is `metrics` (number cards; `collapsed` ones appear when the player expands the section), `rows`, `acquisition` or `management`, which appears exactly once.
+- An `action` names a command from `commands.json`, optional fixed `params`, and a `valueParam` when the control has a value to send. Its optional `offline` is sent instead while the state is not `connected`; a `command`, `params` or `valueParam` that `offline` leaves out is the same as when connected.
 - Titles and help are keys of the pack's own tables. The only Host texts a pack may name are the three standard section titles (`GamePackWorkbench.hostTexts`). Icons are `TrainerSemanticIcon` names and tints are `TrainerMetricTint` names.
+
+| Metric `style` | Shows |
+| --- | --- |
+| `count` (default) | A number, with an optional capacity from the state. `edit.count` sets its bounds. |
+| `vital` | The current value and its maximum. `edit.count` changes the current value. |
+| `percent` | A multiplier. It needs `edit.percent` and may have `help`. |
+
+| Row `kind` | Does |
+| --- | --- |
+| `toggle` | Switches a feature. |
+| `action` | Sends one request with a `button`. It may take one input, or two choices. |
+| `select` | Sends a choice as soon as it is picked. |
+| `percent` | Replaces the game's own percentage. Clearing it sends `reset`. |
+| `speed` | Sets the game speed from 25% to 300%, as a factor. It is alone in its group and appears once. |
+
+- `percent` declares `minimum`, `maximum` and `step` (default 1) as the player reads them. With `"factor": true` the command and the state carry 1.5 for 150%. `reset` is what an emptied field sends, in the unit of the command.
+- An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is.
+- An `acquisition` group holds one `action` as its `row` and shows a panel with a search field. The last input is the searched item; up to two before it are settings, which stay set after the action.
+- `"shortcut": true` gives a toggle or an action a global shortcut. Core assigns the defaults in page order, stores changes under the game ID and the control ID, and shows them in Shortcut Settings. Game speed and `session.disableAll` always have their dedicated keys. Keep control IDs stable, or the player loses changed shortcuts.
 
 There are no conditions or expressions. If what a control may do depends on the game, the Worker decides and reports it.
 
@@ -41,15 +60,25 @@ A reply that observes the game carries the complete state, never a patch:
   "controls": {
     "enabled": {"value": true, "active": false},
     "gold": {"value": 125},
-    "addGold": {"issue": {"key": "referencePack.issue.full", "arguments": ["9999"]}, "binding": {"expectedGold": 125}}
+    "addGold": {"issue": {"key": "referencePack.issue.full", "arguments": ["9999"]}, "binding": {"expectedGold": 125}},
+    "arrows": {"value": 5, "capacity": 20},
+    "setQuality": {"binding": {"slot": "main"}},
+    "quality": {"value": "plain", "list": "qualities"}
+  },
+  "lists": {
+    "qualities": [{"id": "plain", "title": {"key": "referencePack.quality.plain"}}, ...]
   }
 }
 ```
 
 - `value` is what the game or the Worker last confirmed. Leave it out when there is no reading; Core shows `—` and never assumes a default. A requested value is not a reading. Core shows exact signed and unsigned integers and round-trippable real text; a metric the current count editor cannot represent without loss stays visible but unavailable for editing.
 - `active` says whether the game reports a switch's effect. `value` alone is only the player's choice, so a switch that is on without `active` shows as waiting.
-- `issue` is why the control cannot be used now. The control, its lock button and its search result all show this reason. A control the Worker leaves out is unavailable.
-- `binding` returns unread with the control's next action. Put the run, item or profile the control describes in it, and refuse an action whose binding no longer matches. A binding cannot use a name already supplied by the declaration or its value parameter. A changed binding retires that control's unfinished draft; it cannot be committed to the new identity.
+- `issue` is why the control cannot be used now. The control, its lock button, its shortcut and its search result all give this reason. A control the Worker leaves out is unavailable.
+- `binding` returns unread with the control's next action. Put the run, item or profile the control describes in it, and refuse an action whose binding no longer matches. A binding cannot use a name already supplied by the declaration, an input or its value parameter. A changed binding retires what the player had typed or picked for that control; it cannot be sent to the new identity.
+- `maximum` belongs to a vital. `capacity` is shown behind a count and limits what Core accepts for it.
+- `choices` are the options of a `select` row or a choice input, in the order to show them. Send options that several controls share once, under `lists`, and name them with `list`. A choice has an `id` and either `names` by language, for text from the game, or a `title`. Optional are `detail` (short muted notes), `help` by language, `enabled: false` (shown but refused) and `group`: the choice shows only while the choice input before it has that option.
+
+An input reports its own state under its own ID; its `issue` also blocks the action, and only the `binding` of the row is sent. Its `value` is the reading that the action would change, so the action stays off until the player changes one. If there is nothing to change, report what to start with as `selected`, such as the nearest exit or a level of 1. Core keeps a pick until its action is sent or its option disappears.
 
 Give the reply the target scope of what it describes: `process` or `observation` for a reading of the game, `independent` for settings that hold without it. Core drops a reply about an earlier game process and asks once more through `session.refresh`.
 

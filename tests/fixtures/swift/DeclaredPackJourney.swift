@@ -23,14 +23,15 @@ private func wait(_ message: String, _ ready: () -> Bool) {
 @main
 struct DeclaredPackJourney {
     @MainActor
-    static func main() {
+    static func main() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
-        let localization = TrainerLocalizationStore(defaultLanguage: .en)
+        let defaults = InMemoryDefaults()
+        let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
         var log: [String] = []
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        let library = TrainerPackLibrary(application: application) { log.append($0) }
+        let library = TrainerPackLibrary(application: application, defaults: defaults) { log.append($0) }
         library.start()
         guard application.contexts.map(\.id) == ["reference_pack"], application.contexts[0].moduleVersion.hasPrefix("1.0.0-"),
               application.selectedGameID == "reference_pack" else {
@@ -62,8 +63,33 @@ struct DeclaredPackJourney {
             guard let target = control(id), target.enabled, target.press() else { fail("Could not press \(id)") }
         }
         func field(_ id: String, in view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
+            // The shared search field has only its placeholder.
+            if let field = view as? NSTextField, field.accessibilityIdentifier() == id || field.placeholderString == id { return field }
             return view.subviews.lazy.compactMap { field(id, in: $0) }.first
+        }
+        func popup(_ id: String, in view: NSView) -> NSPopUpButton? {
+            if let popup = view as? NSPopUpButton, popup.accessibilityIdentifier() == id { return popup }
+            return view.subviews.lazy.compactMap { popup(id, in: $0) }.first
+        }
+        func options(_ id: String) -> [NSMenuItem] { popup(id, in: host)?.itemArray.filter { $0.representedObject != nil } ?? [] }
+        /// What the closed picker shows.
+        func picked(_ id: String) -> String? { (popup(id, in: host)?.cell as? NSPopUpButtonCell)?.menuItem?.title }
+        func pick(_ option: String, _ id: String) {
+            wait("the picker \(id)") { popup(id, in: host)?.isEnabled == true }
+            guard let item = options(id).first(where: { $0.representedObject as? String == option }), item.isEnabled,
+                  NSApp.sendAction(item.action!, to: item.target, from: item) else { fail("Could not pick \(option) in \(id)") }
+        }
+        /// Type into the mounted field and leave it, as a click elsewhere does.
+        func type(_ text: String, _ id: String) {
+            wait("the field \(id)") { field(id, in: host)?.isEnabled == true }
+            let target = field(id, in: host)!
+            guard window.makeFirstResponder(target), let editor = target.currentEditor() as? NSTextView else { fail("Could not edit \(id)") }
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            guard window.makeFirstResponder(nil) else { fail("Could not leave \(id)") }
+        }
+        func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
+        func reason(_ id: String) -> String? {
+            TrainerPackGame.workbenchSearch(model: model)!.search("", localization).first { $0.id == "control." + id }?.unavailableReason
         }
         func shows(gold: String, gifts: String) -> Bool {
             field("Gold", in: host)?.stringValue == gold && field("Gifts Received", in: host)?.stringValue == gifts
@@ -77,7 +103,8 @@ struct DeclaredPackJourney {
             fail("The declared page was not rendered")
         }
 
-        // An action goes to the Worker, and only its report changes the page.
+        // An action goes to the Worker, and only its report changes the page. The Worker
+        // refuses the live request of this switch, so this one was the offline request.
         press("trainer.toggle.enabled")
         guard model.state?.controls["enabled"]?.value == .bool(false) else { fail("A request became a reading") }
         wait("the switch report") { model.state?.controls["enabled"]?.value == .bool(true) }
@@ -199,6 +226,48 @@ struct DeclaredPackJourney {
         guard !context.session.currentStatus.busy else { fail("An inexact numeric edit was dispatched") }
         apply(observed)
 
+        // The same rules hold for a row and its inputs. A pick belongs to the item it was made for.
+        func row(_ id: String) -> GamePackWorkbench.Row { model.workbench.rows.first { $0.id == id }! }
+        let quality = row("setQuality"), takeItem = row("takeItem")
+        func pickFine(_ generation: UInt64) { model.choose("fine", for: quality.inputs[0], in: quality, generation: generation) }
+        let drawn = model.controlGeneration(quality.id)
+        pickFine(drawn)
+        guard model.drafts == ["quality": "fine"] else { fail("A pick was lost") }
+        var otherItem = observed
+        otherItem.controls["setQuality"]?.binding = ["slot": .string("side")]
+        apply(otherItem)
+        apply(observed)
+        guard model.drafts.isEmpty else { fail("A returned binding kept a pick") }
+        pickFine(drawn)
+        guard model.drafts.isEmpty else { fail("A pick for the earlier item was accepted") }
+        pickFine(model.controlGeneration(quality.id))
+        model.perform(quality, generation: drawn)
+        guard model.drafts == ["quality": "fine"], !context.session.currentStatus.busy else { fail("A stale button was dispatched") }
+        var collidingInput = observed
+        collidingInput.controls["setQuality"]?.binding?["quality"] = .string("plain")
+        apply(collidingInput)
+        guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
+        var wideRows = observed
+        wideRows.controls["luck"]?.value = .integer(9_007_199_254_740_993)
+        wideRows.controls["takeLevel"]?.selected = .integer(9_007_199_254_740_993)
+        apply(wideRows)
+        guard unavailable("luck", reason: "host.workbench.precision"),
+              model.startText(takeItem.inputs[0]) == "9007199254740993",
+              model.value(of: takeItem.inputs[0], in: takeItem) == .integer(9_007_199_254_740_993) else {
+            fail("A row rounded a wide integer")
+        }
+        // A report can change only what a control shows beside its value.
+        var beside = observed
+        beside.controls["arrows"]?.capacity = 30
+        beside.controls["health"]?.maximum = 120
+        beside.controls["item"]?.choices?.removeLast()
+        beside.controls["takeQuality"]?.selected = .string("rare")
+        apply(beside)
+        guard model.state?.controls["arrows"]?.capacity == 30, model.state?.controls["health"]?.maximum == 120,
+              model.choices("item").count == 2,
+              model.value(of: takeItem.inputs[1], in: takeItem) == .string("rare") else { fail("A changed report was not shown") }
+        apply(observed)
+
         let enabled = model.workbench.toggles[0]
         for wrong in [nil, .string("not a reading")] as [BackendValue?] {
             var report = observed
@@ -236,8 +305,127 @@ struct DeclaredPackJourney {
             fail("Search and its control disagree: \(results)")
         }
 
+        // This program has no Host string table, so Host texts show as their keys.
+        // Every number goes through its own card or row, in the unit the pack declared.
+        type("50", "Health.current")
+        wait("the health report") { value("health") == .integer(50) && field("Health.current", in: host)?.stringValue == "50" }
+        guard text("100"), text("/ 20") else { fail("A maximum or a capacity is missing") }
+        type("21", "Arrows")
+        guard value("arrows") == .integer(5), field("Arrows", in: host)?.toolTip == "host.count.range" else {
+            fail("More than the capacity was accepted")
+        }
+        type("150%", "trainer.metric.power")
+        wait("the factor") { value("power") == .real(1.5) && field("trainer.metric.power", in: host)?.stringValue == "150" }
+        type("", "trainer.metric.power")
+        wait("the reset multiplier") { value("power") == .integer(1) && field("trainer.metric.power", in: host)?.stringValue == "100" }
+        guard field("trainer.percent.luck.field", in: host)?.stringValue == "", control("host.percent.restoreNative") == nil else {
+            fail("The game's own percentage was shown as the player's")
+        }
+        type("40", "trainer.percent.luck.field")
+        wait("the percentage") { value("luck") == .integer(40) && control("host.percent.restoreNative")?.enabled == true }
+        press("host.percent.restoreNative")
+        wait("the game's own percentage") { value("luck") == .integer(-1) && field("trainer.percent.luck.field", in: host)?.stringValue == "" }
+        type("50", "trainer.speed.speed.field")
+        wait("the game speed") { value("speed") == .real(0.5) && field("trainer.speed.speed.field", in: host)?.stringValue == "50" }
+
+        // An input shows the reading and sends nothing until its action is pressed.
+        guard field("trainer.input.level", in: host)?.stringValue == "1", control("trainer.action.setLevel")?.enabled == false,
+              control("trainer.action.setLevel")?.help == reason("setLevel"), reason("setLevel") == "host.workbench.unchanged" else {
+            fail("An unchanged level can be applied")
+        }
+        type("7", "trainer.input.level")
+        guard value("level") == .integer(1) else { fail("A draft became a reading") }
+        wait("the changed level") { control("trainer.action.setLevel")?.enabled == true && reason("setLevel") == nil }
+        press("trainer.action.setLevel")
+        wait("the new level") { value("level") == .integer(7) && model.drafts.isEmpty && picked("trainer.select.slot") == "Sword · Level 7 · Plain" }
+
+        // A pick for one item is never applied to another.
+        pick("fine", "trainer.input.quality")
+        wait("the quality pick") { picked("trainer.input.quality") == "Fine" && control("trainer.action.setQuality")?.enabled == true }
+        pick("side", "trainer.select.slot")
+        guard value("slot") == .string("main") else { fail("A requested item became a reading") }
+        wait("the other item") { value("slot") == .string("side") && picked("trainer.input.quality") == "Plain" }
+        guard model.drafts.isEmpty, control("trainer.action.setQuality")?.enabled == false else { fail("A pick moved to another item") }
+        pick("rare", "trainer.input.quality")
+        wait("the second quality pick") { control("trainer.action.setQuality")?.enabled == true }
+        press("trainer.action.setQuality")
+        wait("the new quality") { value("quality") == .string("rare") && picked("trainer.select.slot") == "Bow · Level 1 · Rare" }
+
+        // The second of two choices follows the first, and an option that is gone is not sent.
+        guard options("trainer.input.skill").map(\.title) == ["Heavy Strike", "Volley"], reason("learnSkill") == "host.workbench.chooseFirst" else {
+            fail("Wrong skills: \(options("trainer.input.skill").map(\.title))")
+        }
+        pick("strike", "trainer.input.skill")
+        pick("defense", "trainer.input.skillGroup")
+        wait("the other group") { options("trainer.input.skill").map(\.title) == ["Block"] }
+        guard model.drafts["skill"] == nil else { fail("A hidden skill stayed picked") }
+        pick("block", "trainer.input.skill")
+        wait("the picked skill") { control("trainer.action.learnSkill")?.enabled == true }
+        press("trainer.action.learnSkill")
+        wait("the learned skill") { model.state?.choices("skill").last?.enabled == false && model.drafts.isEmpty }
+        pick("defense", "trainer.input.skillGroup")
+        wait("the learned skill's note") {
+            options("trainer.input.skill").map(\.title) == ["Block · Learned"] && options("trainer.input.skill")[0].isEnabled == false
+        }
+
+        // A panel filters by either language, sends its settings and stays ready for the next item.
+        guard options("trainer.input.item").map(\.title) == ["Sword", "Bow", "Bomb"] else { fail("Core reordered the items") }
+        type("9", "trainer.input.takeLevel")
+        pick("fine", "trainer.input.takeQuality")
+        type("炸", "host.workbench.searchChoices")
+        wait("the found item") { options("trainer.input.item").map(\.title) == ["Bomb"] }
+        pick("bomb", "trainer.input.item")
+        wait("the picked item") { control("trainer.action.takeItem")?.enabled == true }
+        press("trainer.action.takeItem")
+        wait("the new item") { picked("trainer.select.slot") == "Bomb · Level 9 · Fine" }
+        guard ["takeLevel": "9", "takeQuality": "fine", "item": "bomb"].allSatisfy({ model.drafts[$0] == $1 }) else { fail("The panel lost its settings: \(model.drafts)") }
+        type("sword", "host.workbench.searchChoices")
+        wait("the hidden item") { model.drafts["item"] == nil && control("trainer.action.takeItem")?.enabled == false }
+
+        // Shortcuts follow the page order, keep their own store and give the control's reason.
+        guard text("⌃⌥1"), text("⌃⌥2"), text("⌃⌥−"), text("⌃⌥+"), model.shortcutText("disableAll") == "⌃⌥⌫" else {
+            fail("The default shortcuts are not shown")
+        }
+        model.performShortcut("addGold")
+        guard context.services.feedback.notice?.text.key == model.state?.controls["addGold"]?.issue?.key else {
+            fail("A shortcut and its control disagree")
+        }
+        model.performShortcut("increaseGameSpeed")
+        wait("the faster game") { value("speed") == .real(0.6) }
+        guard model.setShortcut("addGold", chord: .controlOptionDigit(1)!) == .conflict(actionID: "enabled"),
+              model.setShortcut("addGold", chord: .controlOptionDigit(9)!) == .applied,
+              TrainerPackShortcuts(model.workbench, gameID: "reference_pack", defaults: defaults).store.overrides.map(\.key.rawValue) == ["addGold"] else {
+            fail("A changed shortcut was not stored")
+        }
+        wait("the changed shortcut") { text("⌃⌥9") && !text("⌃⌥2") }
+        press("trainer.management.shortcuts")
+        wait("the shortcut settings") { window.attachedSheet != nil }
+        model.performShortcut("disableAll")
+        guard value("speed") == .real(0.6), !context.session.currentStatus.busy else { fail("A shortcut acted behind its settings") }
+        model.shortcutSettingsPresented = false
+        wait("the closed settings") { window.attachedSheet == nil }
+        model.performShortcut("disableAll")
+        wait("Disable All") { value("speed") == .integer(1) && value("enabled") == .bool(false) }
+
+        // While the game is connected the switch sends its live request, and no earlier pick is sent.
+        model.drafts["quality"] = "plain"
+        var live = model.state!
+        live.connected = true
+        model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
+        guard model.connected, model.drafts.isEmpty else { fail("A pick outlived its connection") }
+        var toggled: Bool?
+        model.toggle(enabled, generation: model.controlGeneration(enabled.id)) { toggled = $0 }
+        wait("the refused live request") { toggled != nil }
+        guard toggled == false, context.session.currentStatus.error == "referencePack.error.notRunning" else {
+            fail("The connected switch sent its offline request: \(context.session.currentStatus.error)")
+        }
+        model.refreshFromHost()
+        wait("the offline report") { !model.connected && value("enabled") == .bool(false) }
+
         // A report Core cannot read is an issue of this game, never a crash or an old value.
-        for unreadable: Any in [NSNull(), "text", 7, [1], ["connected": "yes"]] {
+        for unreadable: Any in [NSNull(), "text", 7, [1], ["connected": "yes"],
+                                ["connected": false, "controls": ["quality": ["list": "missing"]]],
+                                ["connected": false, "controls": ["item": ["choices": [["id": "bow"], ["id": "bow"]]]]]] {
             model.applyBackendPayload(["workbench": unreadable])
             guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"],
                   !model.togglePresentation(model.workbench.toggles[0]).supported else {
@@ -262,7 +450,7 @@ struct DeclaredPackJourney {
 
         // Another language needs no new report.
         localization.language = .zhCN
-        wait("the Chinese page") { text("示例开关") }
+        wait("the Chinese page") { text("示例开关") && picked("trainer.select.slot") == "炸弹 · 等级 9 · 优良" }
 
         // A lost Worker takes its readings with it; the next one reports its own.
         let before = model.generation

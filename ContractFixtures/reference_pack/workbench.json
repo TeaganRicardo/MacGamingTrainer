@@ -24,7 +24,40 @@
                 "action": {"command": "set_gold", "valueParam": "value"}
               }
             },
-            {"id": "gifts", "title": "referencePack.gifts", "icon": "gift"}
+            {"id": "gifts", "title": "referencePack.gifts", "icon": "gift"},
+            {
+              "id": "health",
+              "style": "vital",
+              "title": "referencePack.health",
+              "icon": "heart",
+              "tint": "vitality",
+              "edit": {
+                "count": {"minimum": 1, "maximum": 100},
+                "action": {"command": "set_value", "params": {"field": "health"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "arrows",
+              "title": "referencePack.arrows",
+              "icon": "charges",
+              "tint": "reach",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 99},
+                "action": {"command": "set_value", "params": {"field": "arrows"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "power",
+              "style": "percent",
+              "title": "referencePack.power",
+              "help": "referencePack.power.help",
+              "icon": "hit",
+              "tint": "impact",
+              "edit": {
+                "percent": {"minimum": 25, "maximum": 300, "factor": true, "reset": 1},
+                "action": {"command": "set_value", "params": {"field": "power"}, "valueParam": "value"}
+              }
+            }
           ]
         }
       ]
@@ -43,7 +76,13 @@
               "title": "referencePack.enabled",
               "help": "referencePack.enabled.help",
               "icon": "shield",
-              "action": {"command": "set_enabled", "valueParam": "value"}
+              "shortcut": true,
+              "action": {
+                "command": "live_set",
+                "params": {"field": "enabled"},
+                "valueParam": "value",
+                "offline": {"command": "set_enabled", "params": {}}
+              }
             },
             {
               "kind": "action",
@@ -52,9 +91,106 @@
               "help": "referencePack.addGold.help",
               "icon": "addCrystal",
               "button": "referencePack.addGold.button",
+              "shortcut": true,
               "action": {"command": "add_gold", "params": {"amount": 25}}
             }
           ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "speed",
+              "id": "speed",
+              "title": "referencePack.speed",
+              "icon": "speedometer",
+              "action": {"command": "set_value", "params": {"field": "speed"}, "valueParam": "value"}
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "percent",
+              "id": "luck",
+              "title": "referencePack.luck",
+              "help": "referencePack.luck.help",
+              "icon": "dice",
+              "percent": {"minimum": 0, "maximum": 100, "reset": -1},
+              "action": {"command": "set_value", "params": {"field": "luck"}, "valueParam": "value"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "equipment",
+      "title": "referencePack.section.equipment",
+      "icon": "armor",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "select",
+              "id": "slot",
+              "title": "referencePack.slot",
+              "icon": "armor",
+              "action": {"command": "select_slot", "valueParam": "slot"}
+            },
+            {
+              "kind": "action",
+              "id": "setLevel",
+              "title": "referencePack.setLevel",
+              "icon": "level",
+              "button": "referencePack.apply",
+              "inputs": [
+                {"kind": "number", "id": "level", "title": "referencePack.level", "param": "level", "count": {"minimum": 1, "maximum": 50}}
+              ],
+              "action": {"command": "set_level"}
+            },
+            {
+              "kind": "action",
+              "id": "setQuality",
+              "title": "referencePack.setQuality",
+              "icon": "gem",
+              "button": "referencePack.apply",
+              "inputs": [
+                {"kind": "choice", "id": "quality", "title": "referencePack.quality", "param": "quality"}
+              ],
+              "action": {"command": "set_quality"}
+            },
+            {
+              "kind": "action",
+              "id": "learnSkill",
+              "title": "referencePack.learnSkill",
+              "icon": "book",
+              "button": "referencePack.learnSkill.button",
+              "inputs": [
+                {"kind": "choice", "id": "skillGroup", "title": "referencePack.skillGroup", "param": "group"},
+                {"kind": "choice", "id": "skill", "title": "referencePack.skill", "param": "skill"}
+              ],
+              "action": {"command": "learn_skill"}
+            }
+          ]
+        },
+        {
+          "kind": "acquisition",
+          "row": {
+            "kind": "action",
+            "id": "takeItem",
+            "title": "referencePack.takeItem",
+            "help": "referencePack.takeItem.help",
+            "icon": "chest",
+            "button": "referencePack.takeItem.button",
+            "inputs": [
+              {"kind": "number", "id": "takeLevel", "title": "referencePack.level", "param": "level", "count": {"minimum": 1, "maximum": 50}},
+              {"kind": "choice", "id": "takeQuality", "title": "referencePack.quality", "param": "quality"},
+              {"kind": "choice", "id": "item", "title": "referencePack.item", "param": "item"}
+            ],
+            "action": {"command": "take_item"}
+          }
         }
       ]
     },

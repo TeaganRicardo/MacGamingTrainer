@@ -10,6 +10,8 @@ struct TrainerPackView: View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ForEach(model.workbench.sections) { TrainerPackSection(model: model, section: $0) }
         }
+        .sheet(isPresented: Bindable(model).shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }
+        .trainerDismissOnPageHidden([Bindable(model).shortcutSettingsPresented])
     }
 }
 
@@ -38,10 +40,17 @@ private struct TrainerPackSection: View {
                         TrainerPackMetrics(model: model, metrics: metrics)
                     }
                 case .rows(let rows):
-                    VStack(spacing: 1) {
-                        ForEach(rows) { TrainerPackRow(model: model, row: $0) }
+                    if let speed = rows.first, speed.kind == .speed {
+                        // This row draws its own card.
+                        TrainerPackSpeedRow(model: model, row: speed)
+                    } else {
+                        VStack(spacing: 1) {
+                            ForEach(rows) { TrainerPackRow(model: model, row: $0) }
+                        }
+                        .trainerShortcutBadgeLane(rows.map { model.shortcutText($0.id) })
+                        .trainerGroupedRows()
                     }
-                    .trainerGroupedRows()
+                case .acquisition(let row): TrainerPackAcquisition(model: model, row: row)
                 case .management:
                     TrainerManagementGroups(groups: managementGroups).trainerPanel()
                 }
@@ -73,23 +82,54 @@ private struct TrainerPackMetrics: View {
     }
 
     private func card(_ metric: GamePackWorkbench.Metric) -> some View {
-        let reason = model.unavailableReason(metric)
+        let reason = model.unavailableReason(metric).map { localization.string($0) }
         let generation = model.controlGeneration(metric.id)
-        return TrainerCounterMetricCard(
-            title: localization.string(metric.title),
-            icon: .declared(metric.icon),
-            tint: metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent,
-            text: $drafts.binding(metric.id, default: text(metric)),
-            focus: $focused,
-            focusValue: metric.id,
-            detail: nil,
-            feature: feature(metric),
-            onCommit: { commit($0, metric, generation: generation) },
-            editable: metric.edit != nil && reason == nil && model.reading(metric) != nil,
-            observed: model.reading(metric) != nil
-        )
-        .environment(\.trainerDraftGeneration, generation)
-        .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
+        return card(metric, generation: generation, editable: metric.edit != nil && reason == nil)
+            .environment(\.trainerDraftGeneration, generation)
+            .environment(\.trainerUnavailableFieldHelp, reason)
+    }
+
+    @ViewBuilder
+    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool) -> some View {
+        let control = model.state?.controls[metric.id], observed = model.reading(metric) != nil
+        let title = localization.string(metric.title), icon = TrainerSemanticIcon.declared(metric.icon)
+        let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
+        let draft = observed ? $drafts.binding(metric.id, default: text(metric)) : .constant("")
+        let commit = { commit($0, metric, generation: generation) }
+        switch metric.style {
+        case .vital:
+            TrainerVitalMetricCard(
+                title: title, icon: icon, tint: tint, current: draft,
+                maximum: .constant(control?.maximum.map(TrainerJSONNumericInput.plainNumberText) ?? ""),
+                focus: $focused, currentField: metric.id, onCurrentCommit: commit, maximumField: metric.id + ".maximum",
+                editable: editable, maximumEditable: false, feature: feature(metric), currentObserved: observed
+            )
+        case .percent:
+            if case .percent(let percent)? = metric.edit?.bounds {
+                let help = metric.help.map { localization.string($0) }
+                TrainerCheatMultiplierCard(
+                    definition: .init(id: "trainer.metric." + metric.id, kind: .value, label: .key(metric.title), icon: icon,
+                                      action: .init(command: "")),
+                    tint: tint, text: draft, focus: $focused, focusValue: metric.id, field: percent.field, editable: editable,
+                    placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
+                    fieldHelp: help, onCommit: commit
+                )
+                .help(help ?? "")
+            }
+        case .count:
+            if let capacity = control?.capacity {
+                TrainerStatMetricCard(
+                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    unit: .capacity(capacity), supported: true, available: observed, editable: editable,
+                    feature: feature(metric), observed: observed, onCommit: commit
+                )
+            } else {
+                TrainerCounterMetricCard(
+                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id, detail: nil,
+                    feature: feature(metric), onCommit: commit, editable: editable, observed: observed
+                )
+            }
+        }
     }
 
     private func feature(_ metric: GamePackWorkbench.Metric) -> TrainerMetricFeatureLock? {
@@ -103,51 +143,35 @@ private struct TrainerPackMetrics: View {
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
-        model.readingText(metric) ?? ""
+        guard case .percent(let percent)? = metric.edit?.bounds else { return model.readingText(metric) ?? "" }
+        return model.number(metric.id).map(percent.field.editable) ?? ""
     }
 
-    /// Only a new report from the Worker changes the shown value.
     private func commit(_ input: TrainerTextField.Completion, _ metric: GamePackWorkbench.Metric, generation: UInt64) -> String {
-        guard input.changed else { return input.text }
-        guard generation == model.controlGeneration(metric.id), let count = metric.edit?.count else { return text(metric) }
-        let bounds = count.minimum ... count.maximum
-        guard let value = TrainerCountField.number(input.text, bounds: bounds, whole: count.whole) else {
-            return input.rejected(message: localization.string(TrainerCountField.rejection(bounds, whole: count.whole)))
+        guard !input.changed || generation == model.controlGeneration(metric.id), let edit = metric.edit else {
+            return text(metric)
         }
-        model.set(metric, to: value, generation: generation)
-        return text(metric)
+        return input.finished(showing: text(metric), localization: localization, parse: {
+            switch edit.bounds {
+            case .count(let count): try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity)
+            case .percent(let percent): try percent.parse($0)
+            }
+        }) { model.set(metric, to: $0, generation: generation) }
     }
 }
 
-private struct TrainerPackRow: View {
-    let model: TrainerPackModel
-    let row: GamePackWorkbench.Row
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerTheme) private var theme
-
-    var body: some View {
-        let title = localization.string(row.title)
-        let help = row.help.map { localization.string($0) } ?? ""
-        let generation = model.controlGeneration(row.id)
-        switch row.kind {
-        case .toggle:
-            TrainerFeatureToggleRow(
-                title: title, icon: .declared(row.icon),
-                state: model.togglePresentation(row).trainerControlState(using: theme, localization: localization),
-                helpText: help, shortcutText: nil, toggleID: row.id
-            ) { model.toggle(row, generation: generation) }
-        case .action(let button):
-            let reason = model.unavailableReason(row)
-            let hint = reason.map { localization.string($0) } ?? help
-            TrainerLabeledControlRow(title: title, icon: .declared(row.icon),
-                                     tint: reason == nil ? theme.accent : theme.inactive,
-                                     emphasized: false, helpText: hint) {
-                TrainerSecondaryActionButton(title: localization.string(button), enabled: reason == nil, helpText: hint) {
-                    model.perform(row, generation: generation)
-                }
-                .accessibilityIdentifier("trainer.action.\(row.id)")
-            }
+extension TrainerTextField.Completion {
+    /// Send a changed number and show the reading again: only a new report from
+    /// the Worker changes it. What cannot be sent stays in the field with the reason.
+    @MainActor
+    func finished(showing reading: String, localization: TrainerLocalizationStore,
+                  parse: (String) throws -> Double, send: (Double) -> Void) -> String {
+        guard changed else { return text }
+        do { send(try parse(text)) } catch {
+            let reason = (error as? TrainerPackRejection)?.reason ?? TrainerTextToken(key: "host.percent.invalid")
+            return rejected(message: localization.string(reason))
         }
+        return reading
     }
 }
 

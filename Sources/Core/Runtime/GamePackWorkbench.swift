@@ -20,19 +20,47 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
-    public struct Action: Decodable, Hashable, Sendable {
+    public struct Request: Hashable, Sendable {
         public let command: String
         public let params: [String: Constant]
         /// Where the control's own value goes. A plain action has none.
         public let valueParam: String?
+    }
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case command, params, valueParam }
+    public struct Action: Decodable, Hashable, Sendable {
+        public let live: Request
+        /// Sent instead of `live` while the game is not connected.
+        public let offline: Request?
+
+        public func request(connected: Bool) -> Request { connected ? live : offline ?? live }
+
+        private enum CodingKeys: String, CodingKey, CaseIterable { case command, params, valueParam, offline }
+
+        private struct Offline: Decodable {
+            let command: String?
+            let params: [String: Constant]?
+            let valueParam: String?
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case command, params, valueParam }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                command = try fields.decodeStrictOptional(String.self, forKey: .command)
+                params = try fields.decodeStrictOptional([String: Constant].self, forKey: .params)
+                valueParam = try fields.decodeStrictOptional(String.self, forKey: .valueParam)
+            }
+        }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
-            command = try fields.decode(String.self, forKey: .command)
-            params = try fields.decodeStrictOptional([String: Constant].self, forKey: .params) ?? [:]
-            valueParam = try fields.decodeStrictOptional(String.self, forKey: .valueParam)
+            let live = Request(command: try fields.decode(String.self, forKey: .command),
+                               params: try fields.decodeStrictOptional([String: Constant].self, forKey: .params) ?? [:],
+                               valueParam: try fields.decodeStrictOptional(String.self, forKey: .valueParam))
+            self.live = live
+            offline = try fields.decodeStrictOptional(Offline.self, forKey: .offline).map {
+                Request(command: $0.command ?? live.command, params: $0.params ?? live.params,
+                        valueParam: $0.valueParam ?? live.valueParam)
+            }
         }
     }
 
@@ -74,35 +102,77 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
+    /// The percentages an editor accepts, as the player reads them.
+    public struct Percent: Decodable, Hashable, Sendable {
+        public let minimum: Double
+        public let maximum: Double
+        public let step: Double
+        /// The command and the state carry 1.5 for 150%, not 150.
+        public let factor: Bool
+        /// What an emptied field sends, in the unit of the command.
+        public let reset: Double?
+
+        private enum CodingKeys: String, CodingKey, CaseIterable { case minimum, maximum, step, factor, reset }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            minimum = try fields.decode(Double.self, forKey: .minimum)
+            maximum = try fields.decode(Double.self, forKey: .maximum)
+            step = try fields.decodeStrictOptional(Double.self, forKey: .step) ?? 1
+            factor = try fields.decodeStrictOptional(Bool.self, forKey: .factor) ?? false
+            reset = try fields.decodeStrictOptional(Double.self, forKey: .reset)
+        }
+    }
+
     /// A number card. Without `edit` it only shows a reading.
     public struct Metric: Decodable, Hashable, Sendable, Identifiable {
+        public enum Style: String, Decodable, Sendable {
+            case count
+            /// A current value and its maximum. `edit` changes the current value.
+            case vital
+            /// A multiplier, always with an `edit`.
+            case percent
+        }
+
         public struct Edit: Decodable, Hashable, Sendable {
-            public let count: Count
+            public enum Bounds: Hashable, Sendable { case count(Count), percent(Percent) }
+
+            public let bounds: Bounds
             public let action: Action
 
-            private enum CodingKeys: String, CodingKey, CaseIterable { case count, action }
+            private enum CodingKeys: String, CodingKey, CaseIterable { case count, percent, action }
 
             public init(from decoder: Decoder) throws {
                 let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
-                count = try fields.decode(Count.self, forKey: .count)
+                if let percent = try fields.decodeStrictOptional(Percent.self, forKey: .percent) {
+                    guard !fields.contains(.count) else { throw unknown("count next to percent", in: decoder) }
+                    bounds = .percent(percent)
+                } else {
+                    bounds = .count(try fields.decode(Count.self, forKey: .count))
+                }
                 action = try fields.decode(Action.self, forKey: .action)
             }
         }
 
         public let id: String
+        public let style: Style
         public let title: String
+        /// Only for the percent style: the lock button of another card has its own help.
+        public let help: String?
         public let icon: String
         public let tint: String?
         public let edit: Edit?
         /// The switch this card's lock button repeats.
         public let feature: String?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, tint, edit, feature }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try fields.decode(String.self, forKey: .id)
+            style = try fields.decodeStrictOptional(Style.self, forKey: .style) ?? .count
             title = try fields.decode(String.self, forKey: .title)
+            help = try fields.decodeStrictOptional(String.self, forKey: .help)
             icon = try fields.decode(String.self, forKey: .icon)
             tint = try fields.decodeStrictOptional(String.self, forKey: .tint)
             edit = try fields.decodeStrictOptional(Edit.self, forKey: .edit)
@@ -110,11 +180,44 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
+    /// What the player sets before an action is sent. It is a control of its
+    /// own: the Worker reports its choices or its number under its ID.
+    public struct Input: Decodable, Hashable, Sendable, Identifiable {
+        public enum Kind: Hashable, Sendable { case choice, number(Count) }
+
+        public let kind: Kind
+        public let id: String
+        public let title: String
+        public let param: String
+
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            id = try fields.decode(String.self, forKey: .id)
+            title = try fields.decode(String.self, forKey: .title)
+            param = try fields.decode(String.self, forKey: .param)
+            switch try fields.decode(String.self, forKey: .kind) {
+            case "choice":
+                guard !fields.contains(.count) else { throw unknown("count for choice", in: decoder) }
+                kind = .choice
+            case "number": kind = .number(try fields.decode(Count.self, forKey: .count))
+            case let other: throw unknown("input kind \(other)", in: decoder)
+            }
+        }
+    }
+
     public struct Row: Decodable, Hashable, Sendable, Identifiable {
         public enum Kind: Hashable, Sendable {
             case toggle
             /// One request, with the title of its button.
-            case action(button: String)
+            case action(button: String, inputs: [Input])
+            /// A choice that is sent as soon as it is picked.
+            case select
+            /// A percentage that replaces the game's own until it is cleared.
+            case percent(Percent)
+            /// The game's speed, as a factor.
+            case speed
         }
 
         public let kind: Kind
@@ -123,8 +226,12 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let help: String?
         public let icon: String
         public let action: Action
+        /// Core assigns a global shortcut, which the player can change.
+        public let shortcut: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, help, icon, button, action }
+        private enum CodingKeys: String, CodingKey, CaseIterable {
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut
+        }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -133,24 +240,48 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             help = try fields.decodeStrictOptional(String.self, forKey: .help)
             icon = try fields.decode(String.self, forKey: .icon)
             action = try fields.decode(Action.self, forKey: .action)
-            switch try fields.decode(String.self, forKey: .kind) {
+            shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
+            let name = try fields.decode(String.self, forKey: .kind)
+            let own: Set<CodingKeys>
+            switch name {
             case "toggle":
-                guard !fields.contains(.button) else { throw unknown("button for a toggle", in: decoder) }
+                own = [.shortcut]
                 kind = .toggle
-            case "action": kind = .action(button: try fields.decode(String.self, forKey: .button))
-            case let other: throw unknown("row kind \(other)", in: decoder)
+            case "action":
+                own = [.button, .inputs, .shortcut]
+                kind = .action(button: try fields.decode(String.self, forKey: .button),
+                               inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
+            case "select":
+                own = []
+                kind = .select
+            case "percent":
+                own = [.percent]
+                kind = .percent(try fields.decode(Percent.self, forKey: .percent))
+            case "speed":
+                own = []
+                kind = .speed
+            default: throw unknown("row kind \(name)", in: decoder)
+            }
+            let allowed = own.union([.kind, .id, .title, .help, .icon, .action])
+            if let extra = fields.allKeys.first(where: { !allowed.contains($0) }) {
+                throw unknown("\(extra.rawValue) for \(name)", in: decoder)
             }
         }
+
+        public var inputs: [Input] { if case .action(_, let inputs) = kind { inputs } else { [] } }
     }
 
     public enum Group: Decodable, Hashable, Sendable {
         /// `collapsed` cards appear when the player expands their section.
         case metrics([Metric], collapsed: Bool)
         case rows([Row])
+        /// A panel with a search field for one action. The last input is the
+        /// searched item; the inputs before it are settings.
+        case acquisition(Row)
         /// The Host's own management actions for this game.
         case management
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -164,6 +295,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             case "rows":
                 allowed = [.kind, .rows]
                 self = .rows(try fields.decode([Row].self, forKey: .rows))
+            case "acquisition":
+                allowed = [.kind, .row]
+                self = .acquisition(try fields.decode(Row.self, forKey: .row))
             case "management":
                 allowed = [.kind]
                 self = .management
@@ -212,12 +346,28 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         sections = try fields.decode([Section].self, forKey: .sections)
     }
 
-    public var toggles: [Row] {
+    /// Every row in the order the player sees them, an acquisition's too.
+    public var rows: [Row] {
         sections.flatMap(\.groups).flatMap { group -> [Row] in
-            guard case .rows(let rows) = group else { return [] }
-            return rows.filter { $0.kind == .toggle }
+            switch group {
+            case .rows(let rows): rows
+            case .acquisition(let row): [row]
+            case .metrics, .management: []
+            }
         }
     }
+
+    public var toggles: [Row] { rows.filter { $0.kind == .toggle } }
+    public var speed: Row? { rows.first { $0.kind == .speed } }
+
+    /// Core's own shortcuts, stored next to those of the rows, and the version of that storage.
+    public enum ReservedShortcut: String, CaseIterable, Sendable {
+        case decreaseGameSpeed, increaseGameSpeed, disableAll, layoutVersion
+    }
+}
+
+extension GamePackWorkbench.Row.Kind {
+    fileprivate var sendsValue: Bool { if case .action = self { false } else { true } }
 }
 
 private func unknown(_ what: String, in decoder: Decoder) -> DecodingError {
@@ -311,13 +461,25 @@ extension GamePackWorkbench {
         func icon(_ name: String) throws {
             try require(TrainerSemanticIcon(rawValue: name) != nil, "unknown icon \(name).")
         }
-        func action(_ action: Action, for id: String, hasValue: Bool) throws {
-            try require(commands.contains(action.command), "\(id) uses the undeclared command \(action.command).")
-            try require((action.valueParam != nil) == hasValue,
-                        hasValue ? "\(id) needs a valueParam." : "\(id) has no value to send.")
-            if let value = action.valueParam {
-                try require(!value.isEmpty && action.params[value] == nil, "\(id) sends \(value) twice.")
+        func action(_ action: Action, for id: String, hasValue: Bool, inputs: [Input] = []) throws {
+            for request in [action.live, action.offline].compactMap({ $0 }) {
+                try require(commands.contains(request.command), "\(id) uses the undeclared command \(request.command).")
+                try require((request.valueParam != nil) == hasValue,
+                            hasValue ? "\(id) needs a valueParam." : "\(id) has no value to send.")
+                var sent = Set(request.params.keys)
+                for name in inputs.map(\.param) + [request.valueParam].compactMap({ $0 }) {
+                    try require(!name.isEmpty && sent.insert(name).inserted, "\(id) sends \(name) twice.")
+                }
             }
+            try require(action.offline != action.live, "\(id) sends the same request offline.")
+        }
+        func bounds(_ minimum: Double, _ maximum: Double, for id: String) throws {
+            try require(minimum.isFinite && maximum.isFinite && minimum <= maximum, "\(id) has invalid bounds.")
+        }
+        func percent(_ percent: Percent, for id: String) throws {
+            try bounds(percent.minimum, percent.maximum, for: id)
+            try require(percent.step.isFinite && percent.step > 0, "\(id) has an invalid step.")
+            try require(percent.reset?.isFinite != false, "\(id) has an invalid reset value.")
         }
         for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("disableAll", session.disableAll),
@@ -330,10 +492,31 @@ extension GamePackWorkbench {
         let identifier = "[A-Za-z][A-Za-z0-9_]{0,63}"
         var sectionIDs = Set<String>(), controlIDs = Set<String>()
         let toggleIDs = Set(toggles.map(\.id))
-        var management = 0
+        var management = 0, speeds = 0, shortcuts = 0
         func control(_ id: String) throws {
             try require(MGTModuleManifestContract.matches(id, identifier), "invalid control ID \(id).")
             try require(controlIDs.insert(id).inserted, "duplicate control ID \(id).")
+        }
+        func row(_ row: Row) throws {
+            try control(row.id)
+            try text(row.title)
+            try text(row.help)
+            try icon(row.icon)
+            try action(row.action, for: row.id, hasValue: row.kind.sendsValue, inputs: row.inputs)
+            if case .action(let button, _) = row.kind { try text(button) }
+            if case .percent(let declared) = row.kind {
+                try percent(declared, for: row.id)
+                try require(declared.reset != nil, "\(row.id) needs a reset value.")
+            }
+            for input in row.inputs {
+                try control(input.id)
+                try text(input.title)
+                if case .number(let count) = input.kind { try bounds(count.minimum, count.maximum, for: input.id) }
+            }
+            if row.shortcut {
+                shortcuts += 1
+                try require(ReservedShortcut(rawValue: row.id) == nil, "\(row.id) is the name of a shortcut of Core.")
+            }
         }
         for section in sections {
             try require(MGTModuleManifestContract.matches(section.id, identifier), "invalid section ID \(section.id).")
@@ -349,36 +532,52 @@ extension GamePackWorkbench {
                     for metric in metrics {
                         try control(metric.id)
                         try text(metric.title)
+                        try text(metric.help)
                         try icon(metric.icon)
                         if let tint = metric.tint {
                             try require(TrainerMetricTint(rawValue: tint) != nil, "unknown tint \(tint).")
                         }
                         if let feature = metric.feature {
                             try require(toggleIDs.contains(feature), "\(metric.id) names the unknown switch \(feature).")
+                            try require(metric.style != .percent, "\(metric.id) has no place for a switch.")
                         }
+                        try require(metric.help == nil || metric.style == .percent, "\(metric.id) has no place for help.")
+                        var isPercent = false
                         if let edit = metric.edit {
-                            try require(edit.count.minimum.isFinite && edit.count.maximum.isFinite
-                                        && edit.count.minimum <= edit.count.maximum, "\(metric.id) has invalid bounds.")
+                            switch edit.bounds {
+                            case .count(let count): try bounds(count.minimum, count.maximum, for: metric.id)
+                            case .percent(let declared):
+                                isPercent = true
+                                try percent(declared, for: metric.id)
+                            }
                             try action(edit.action, for: metric.id, hasValue: true)
                         }
+                        try require(isPercent == (metric.style == .percent),
+                                    "\(metric.id) must use the percent style and percent bounds together.")
                     }
                 case .rows(let rows):
                     try require(!rows.isEmpty, "section \(section.id) has an empty group.")
-                    for row in rows {
-                        try control(row.id)
-                        try text(row.title)
-                        try text(row.help)
-                        try icon(row.icon)
-                        switch row.kind {
-                        case .toggle: try action(row.action, for: row.id, hasValue: true)
-                        case .action(let button):
-                            try text(button)
-                            try action(row.action, for: row.id, hasValue: false)
+                    for entry in rows {
+                        try row(entry)
+                        let choices = entry.inputs.filter { $0.kind == .choice }
+                        try require(entry.inputs.count < 2 || entry.inputs.count == 2 && choices.count == 2,
+                                    "\(entry.id) may have one input or two choices.")
+                        if entry.kind == .speed {
+                            speeds += 1
+                            try require(rows.count == 1, "\(entry.id) needs a group of its own.")
                         }
                     }
+                case .acquisition(let entry):
+                    try row(entry)
+                    try require((1...3).contains(entry.inputs.count) && entry.inputs.last?.kind == .choice,
+                                "\(entry.id) needs up to two settings and then the item as a choice.")
+                    try require(!entry.shortcut, "\(entry.id) cannot have a shortcut.")
                 }
             }
         }
+        try require(speeds <= 1, "declare game speed once.")
+        // Core has 144 key combinations to assign.
+        try require(shortcuts <= 100, "declare at most 100 shortcuts.")
         try require(management == 1, "declare the management group once.")
     }
 }
