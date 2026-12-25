@@ -8,6 +8,7 @@ import Foundation
 
 package enum BackendStorageError: Error, Equatable {
     case malformed
+    case invalidPayload
     case unsupportedVersion(Int)
     case oversizedVersion
     case fileChanged
@@ -94,6 +95,13 @@ package enum BackendFiles {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         guard !isFloat(number) else { return nil }
         return Int(exactly: number)
+    }
+
+    package static func number(_ value: Any?, in bounds: ClosedRange<Double>? = nil) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite else { return nil }
+        if let bounds, !bounds.contains(number.doubleValue) { return nil }
+        return number.doubleValue
     }
 
     package static func schemaVersion(_ document: [String: Any], missing: Int = 0) throws -> Int {

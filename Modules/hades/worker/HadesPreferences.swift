@@ -121,10 +121,10 @@ enum HadesPreferences {
     }
 
     static func number(_ value: Any?, _ range: ClosedRange<Double>, integral: Bool = false) throws -> Double {
-        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-              range.contains(n.doubleValue), !integral || n.doubleValue.rounded() == n.doubleValue
+        guard let number = BackendFiles.number(value, in: range),
+              !integral || number.rounded() == number
         else { throw BackendStorageError.malformed }
-        return n.doubleValue
+        return number
     }
 
     static func resourceLocks(_ raw: Any?) throws -> [String: Int] {

@@ -461,7 +461,57 @@ import SwiftUI
         wait("typed profile delete was not applied") {
             !model.busy && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"]
         }
-        guard Set(model.testDecodedProfiles).isSuperset(of: ["list_profiles", "save_profile", "load_profile", "delete_profile"]) else {
+
+        let newerID = "future-newer"
+        let newerURL = profileRoot.appendingPathComponent(newerID + ".json")
+        let newerPayload: [String: Any] = [
+            "name": "Future",
+            "schemaVersion": 9,
+            "gameID": "deadcells",
+            "updatedAt": "2026-01-01T00:00:00+00:00",
+            "features": [String: Any](),
+        ]
+        try JSONSerialization.data(withJSONObject: newerPayload, options: [.sortedKeys]).write(to: newerURL)
+        defer { try? FileManager.default.removeItem(at: newerURL) }
+        model.listProfiles()
+        wait("newer profile did not appear in list") {
+            !model.busy && model.profileSection.entries.contains { $0.id == newerID && $0.newerSchemaVersion == "9" }
+        }
+        var exportedBytes: String?
+        var exportOK: Bool?
+        model.manageNewerProfile(.export, newerID, nil) { bytes, ok in
+            exportedBytes = bytes
+            exportOK = ok
+        }
+        wait("newer profile export did not finish") { !model.busy && exportOK != nil }
+        guard exportOK == true, let exportedBytes,
+              let decodedExport = Data(base64Encoded: exportedBytes),
+              decodedExport == (try Data(contentsOf: newerURL)) else {
+            fail("newer profile export did not return exact file bytes")
+        }
+        var copyOK: Bool?
+        model.manageNewerProfile(.copy, newerID, "Future Copy") { _, ok in copyOK = ok }
+        wait("newer profile copy did not finish") {
+            !model.busy && copyOK == true && model.profileSection.entries.contains {
+                $0.name == "Future Copy" && $0.newerSchemaVersion == "9"
+            }
+        }
+        let copyID = model.profileSection.entries.first { $0.name == "Future Copy" }!.id
+        var duplicateCopyOK: Bool?
+        model.manageNewerProfile(.copy, newerID, "Future Copy") { _, ok in duplicateCopyOK = ok }
+        wait("duplicate newer profile copy did not fail") { !model.busy && duplicateCopyOK == false }
+        var deleteCopyOK: Bool?
+        model.manageNewerProfile(.delete, copyID, nil) { _, ok in deleteCopyOK = ok }
+        wait("newer profile copy delete did not finish") {
+            !model.busy && deleteCopyOK == true && !model.profileSection.entries.contains { $0.id == copyID }
+        }
+        var deleteNewerOK: Bool?
+        model.manageNewerProfile(.delete, newerID, nil) { _, ok in deleteNewerOK = ok }
+        wait("newer profile delete did not finish") {
+            !model.busy && deleteNewerOK == true && Set(model.profileSection.entries.map(\.name)) == ["Speedrun", "Stock"]
+        }
+
+        guard Set(model.testDecodedProfiles).isSuperset(of: ["list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"]) else {
             fail("offline Profile replies did not reach the typed Host application path: \(model.testDecodedProfiles)")
         }
 

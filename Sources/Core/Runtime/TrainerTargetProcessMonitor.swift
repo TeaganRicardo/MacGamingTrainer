@@ -10,11 +10,19 @@ package struct TrainerTargetObservation: Equatable {
     package let isRunning: Bool
     let launchGeneration: UInt
     package let processIdentifier: pid_t?
+    package let runningProcessIdentifiers: Set<pid_t>
 
-    init(isRunning: Bool, launchGeneration: UInt, processIdentifier: pid_t? = nil) {
+    init(
+        isRunning: Bool,
+        launchGeneration: UInt,
+        processIdentifier: pid_t? = nil,
+        runningProcessIdentifiers: Set<pid_t>? = nil
+    ) {
         self.isRunning = isRunning
         self.launchGeneration = launchGeneration
         self.processIdentifier = processIdentifier
+        self.runningProcessIdentifiers = runningProcessIdentifiers
+            ?? (processIdentifier.map { [$0] } ?? [])
     }
 }
 
@@ -50,11 +58,12 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         self.executablePathSuffix = executablePathSuffix
         self.workspace = workspace
         snapshot = nil
-        let currentPID = currentTargetProcessIdentifier()
+        let currentPIDs = currentTargetProcessIdentifiers()
         targetObservation = TrainerTargetObservation(
-            isRunning: currentPID != nil,
+            isRunning: !currentPIDs.isEmpty,
             launchGeneration: 0,
-            processIdentifier: currentPID
+            processIdentifier: currentPIDs.first,
+            runningProcessIdentifiers: Set(currentPIDs)
         )
 
         let center = workspace.notificationCenter
@@ -68,10 +77,13 @@ final class TrainerTargetProcessMonitor: ObservableObject {
                 guard let self,
                       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       self.matches(app) else { return }
+                var running = Set(self.currentTargetProcessIdentifiers())
+                running.insert(app.processIdentifier)
                 self.targetObservation = TrainerTargetObservation(
                     isRunning: true,
                     launchGeneration: self.launchGeneration &+ 1,
-                    processIdentifier: app.processIdentifier
+                    processIdentifier: app.processIdentifier,
+                    runningProcessIdentifiers: running
                 )
             }
         })
@@ -99,7 +111,12 @@ final class TrainerTargetProcessMonitor: ObservableObject {
                 guard let self,
                       let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       self.matches(app) else { return }
-                self.publishCurrentPresence()
+                var currentPIDs = self.currentTargetProcessIdentifiers()
+                currentPIDs.removeAll { $0 == app.processIdentifier }
+                self.publishPresence(
+                    processIdentifier: currentPIDs.first,
+                    runningProcessIdentifiers: Set(currentPIDs)
+                )
             }
         })
     }
@@ -128,28 +145,41 @@ final class TrainerTargetProcessMonitor: ObservableObject {
     }
 
     private func publishPresence(_ application: NSRunningApplication?) {
-        publishPresence(processIdentifier: application?.processIdentifier)
+        guard let application else {
+            publishCurrentPresence()
+            return
+        }
+        var running = Set(currentTargetProcessIdentifiers())
+        running.insert(application.processIdentifier)
+        publishPresence(processIdentifier: application.processIdentifier, runningProcessIdentifiers: running)
     }
 
     private func publishCurrentPresence() {
-        publishPresence(processIdentifier: currentTargetProcessIdentifier())
+        let currentPIDs = currentTargetProcessIdentifiers()
+        publishPresence(processIdentifier: currentPIDs.first, runningProcessIdentifiers: Set(currentPIDs))
     }
 
-    private func publishPresence(processIdentifier: pid_t?) {
+    private func publishPresence(processIdentifier: pid_t?, runningProcessIdentifiers: Set<pid_t>) {
         let next = TrainerTargetObservation(
             isRunning: processIdentifier != nil,
             launchGeneration: launchGeneration,
-            processIdentifier: processIdentifier
+            processIdentifier: processIdentifier,
+            runningProcessIdentifiers: runningProcessIdentifiers
         )
         guard next != targetObservation else { return }
         targetObservation = next
     }
 
-    private func currentTargetProcessIdentifier() -> pid_t? {
-        if let application = currentRunningApplication() {
-            return application.processIdentifier
+    private func currentTargetProcessIdentifiers() -> [pid_t] {
+        var seen = Set<pid_t>()
+        var identifiers: [pid_t] = []
+        for application in currentRunningApplications() where seen.insert(application.processIdentifier).inserted {
+            identifiers.append(application.processIdentifier)
         }
-        return currentMatchingProcessIdentifiers().first
+        for pid in currentMatchingProcessIdentifiers() where seen.insert(pid).inserted {
+            identifiers.append(pid)
+        }
+        return identifiers
     }
 
     /// Some targets may start without an NSRunningApplication record. Restrict
@@ -197,14 +227,15 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         TrainerTargetExecutable(path).matches(suffix: executablePathSuffix, bundleID: bundleIdentifier)
     }
 
-    private func currentRunningApplication() -> NSRunningApplication? {
-        if !bundleIdentifier.isEmpty,
-           let application = NSRunningApplication
-            .runningApplications(withBundleIdentifier: bundleIdentifier)
-            .first(where: matches) {
-            return application
+    private func currentRunningApplications() -> [NSRunningApplication] {
+        var applications: [NSRunningApplication] = []
+        if !bundleIdentifier.isEmpty {
+            applications.append(contentsOf: NSRunningApplication
+                .runningApplications(withBundleIdentifier: bundleIdentifier)
+                .filter(matches))
         }
-        return workspace.runningApplications.first(where: matches)
+        applications.append(contentsOf: workspace.runningApplications.filter(matches))
+        return applications
     }
 
     private func matches(_ app: NSRunningApplication) -> Bool {

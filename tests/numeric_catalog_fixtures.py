@@ -18,7 +18,8 @@ def worker_preference_sources(module: str, name: str, directory: Path) -> list[P
     core = ROOT / "Sources/Core/Runtime"
     backend = ROOT / "Sources/Backend"
     return [
-        binding, core / "BackendWire.swift", core / "TrainerJSON.swift", backend / "WorkerAdapter.swift",
+        binding, core / "BackendWire.swift", core / "TrainerJSON.swift",
+        backend / "State/BackendFiles.swift", backend / "WorkerAdapter.swift",
         ROOT / "Modules" / module / "worker" / f"{name}Preferences.swift",
     ]
 

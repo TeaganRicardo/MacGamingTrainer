@@ -67,16 +67,19 @@ package struct TrainerPercentField: Sendable {
         return raw.isEmpty ? "—" : raw + (meaning == .addedPoints ? " pp" : "%")
     }
 
+    package var encodedBounds: ClosedRange<Double> {
+        let lower = Double(Self.decimalText(unit == .factor ? bounds.lowerBound / 100 : bounds.lowerBound))!
+        let upper = Double(Self.decimalText(unit == .factor ? bounds.upperBound / 100 : bounds.upperBound))!
+        return lower...upper
+    }
+
     /// An explicit numeric factor from a backend receipt. A missing value
     /// never becomes neutral, and Foundation's Boolean bridge is not numeric.
     package func receiptFactor(_ raw: Any?) -> Double? {
         guard unit == .factor, let number = raw as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let factor = number.doubleValue
-        guard factor.isFinite,
-              let lower = Double(Self.decimalText(bounds.lowerBound / 100)),
-              let upper = Double(Self.decimalText(bounds.upperBound / 100)),
-              factor >= lower, factor <= upper else { return nil }
+        guard factor.isFinite, encodedBounds.contains(factor) else { return nil }
         return factor
     }
 
