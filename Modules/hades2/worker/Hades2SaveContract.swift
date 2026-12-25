@@ -6,6 +6,7 @@ import Foundation
 /// Core never meets a Lua type.
 extension WorkerSave where Codec == Hades2SaveCodec {
     func contractReply(_ command: String, params: SaveObject, baseline: String?) throws -> SaveObject {
+        try admitSelection(command, params)
         var input = params
         if input["language"] == nil { input["language"] = "en" }
         let language = input["language"] as? String ?? "en"
@@ -60,9 +61,14 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                 return ["row": row]
             }
         case "save_editor_stage":
-            if input["operation"] as? String == "set", let id = input["entryId"] as? String {
+            let id = input["entryId"] as? String ?? ""
+            let entry = try stageable(id, params: input, language)
+            guard let operation = input["operation"] as? String, entry.operations.contains(operation) else {
+                throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
+            }
+            if operation == "set" {
                 if Hades2SaveTypedText.owns(id) { input["value"] = try Hades2SaveTypedText.parse(input["value"]) }
-                else if try mutations(of: id, params: input, language) == ["setEnum"] { input["operation"] = "setEnum" }
+                else if entry.kinds == ["setEnum"] { input["operation"] = "setEnum" }
             }
             return try contractReview(moduleReply(command, params: input), params: input, language)
         case "save_editor_unstage", "save_editor_cancel", "save_editor_review":
@@ -72,15 +78,17 @@ extension WorkerSave where Codec == Hades2SaveCodec {
         }
     }
 
-    /// Core has one "set"; the module still tells a choice from a value.
-    private func mutations(of id: String, params: SaveObject, _ language: String) throws -> [String]? {
-        var kinds: [String]?
+    /// The operations this contract's row for `id` offers, and the module's own
+    /// name for them: Core has one "set", the module tells a choice from a value.
+    private func stageable(_ id: String, params: SaveObject, _ language: String) throws -> (operations: [String], kinds: [String]) {
+        var entry: (operations: [String], kinds: [String]) = ([], [])
         _ = try dispatch("save_editor_query", params: params) { codec, document, generation, _ in
-            let rows = try codec.stagedRows(document, entryIDs: [id], generation: generation, language: language)
-            kinds = rows.first?["mutationKinds"] as? [String]
+            guard let raw = try codec.contractEntry(id, document: document, generation: generation, language: language) else { return [:] }
+            entry.kinds = raw["mutationKinds"] as? [String] ?? []
+            entry.operations = codec.contractRow(raw, file: document.file, language: language)["operations"] as? [String] ?? []
             return [:]
         }
-        return kinds
+        return entry
     }
 
     private func contractReview(_ reply: SaveObject, params: SaveObject, _ language: String) throws -> SaveObject {

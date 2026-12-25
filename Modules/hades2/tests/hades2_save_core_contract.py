@@ -194,6 +194,39 @@ class CoreContract(SwiftSaveCase):
             assert (error["code"], error["presentation"]) == ("invalid_request", reason), (text, error)
             assert self.checked(self.review()) == kept
 
+    def test_unclear_selections_are_refused_and_change_nothing(self):
+        opened = self.open()
+        kept = self.checked(self.stage(GIFT, "set", 10))
+        mine, key, other = dict(self.own), opened["source"], dict(opened["target"], relativePath="Profile3.sav")
+        for command, params in (
+            ("open", {"source": None}), ("open", {"source": key, "target": None}),
+            ("open", {"source": key, "target": key, "snapshotId": None}),
+            ("target", {"target": None}), ("target", {"target": other, "source": None}),
+            ("target", {"target": other, "source": key}), ("target", {"target": other, "snapshotId": "earlier"}),
+        ):
+            error = self.refused(self.call, command, **({"contract": 1} if command == "open" else {}) | params)
+            assert (error["code"], error["presentation"]) == (
+                "invalid_request", "hades2.saveEditor.error.invalidQuery"), (command, params, error)
+            assert self.own == mine and self.checked(self.review()) == kept, (command, params)
+        # Only the target the workspace already had is written.
+        self.apply()
+        assert self.target.exists() and not self.path.with_name("Profile3.sav").exists()
+        assert self.path.read_bytes() == self.original
+
+    def test_only_operations_a_row_offers_are_staged(self):
+        self.open()
+        quest, raw = "quest:QuestHelpDora", self.raw("Number")["id"]
+        assert self.call("detail", entryId=quest)["row"]["operations"] == ["set"]
+        kept = self.checked(self.stage(GIFT, "set", 10))
+        for entry, operation, value in (
+            (quest, "setEnum", "Complete"), (quest, "unset", None), (GIFT, "setEnum", 11), (GIFT, "append", 11),
+            (GIFT, "setMembership", True), (raw, "append", typed("number", 1)), (GIFT, None, 11), (GIFT, 1, 11),
+            ("quest:NoSuchQuest", "set", "Complete"), ("", "set", 1),
+        ):
+            error = self.refused(self.stage, entry, operation, value)
+            assert error["code"] == "invalid_request", (entry, operation, error)
+            assert self.checked(self.review()) == kept, (entry, operation)
+
     def test_semantic_edit_reviews_its_linked_effect_and_keeps_it_across_a_new_target(self):
         opened = self.open()
         review = self.checked(self.stage(GIFT, "set", 10))
