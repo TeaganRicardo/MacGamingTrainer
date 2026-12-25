@@ -1,0 +1,103 @@
+import SwiftUI
+
+/// The page of any installed game pack. Everything that differs between packs
+/// is data in the model, never a type.
+enum TrainerPackGame: TrainerGameWorkbench {
+    static func makeContent(model: TrainerPackModel) -> TrainerPackView { TrainerPackView(model: model) }
+
+    static func workbenchSections(model: TrainerPackModel) -> [TrainerWorkbenchSectionItem] {
+        model.workbench.sections.map { section in
+            var item = TrainerWorkbenchSectionItem(id: section.id, titleKey: section.title,
+                                                   icon: .declared(section.icon), separatedFromPrevious: section.separated)
+            if section.isExpandable { item.onSelect = { _ = model.expandedSections.insert(section.id) } }
+            return item
+        }
+    }
+
+    /// Search only navigates, and gives each result the reason its control shows.
+    static func workbenchSearch(model: TrainerPackModel) -> TrainerWorkbenchSearchCatalog? {
+        let management = model.workbench.sections.first { $0.groups.contains(.management) }
+        return TrainerWorkbenchSearchCatalog(
+            query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
+            management: management.map { .init(sectionID: $0.id, titleKey: $0.title, resultIDPrefix: "management.") }
+        ) { query, localization in
+            typealias Entry = (result: TrainerWorkbenchSearchCatalog.Result, keys: [String])
+            @MainActor func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
+                                  _ icon: String, _ action: GamePackWorkbench.Action?) -> Entry {
+                let reason = model.unavailableReason(id, action)
+                return (.init(id: "control." + id, title: localization.string(title), detail: localization.string(section.title),
+                              icon: .declared(icon), sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
+                              unavailableReason: reason.map { localization.string($0) }, onNavigate: {}),
+                        [title, section.title] + (help.map { [$0] } ?? []))
+            }
+            var entries: [Entry] = []
+            for section in model.workbench.sections {
+                for group in section.groups {
+                    switch group {
+                    case .metrics(let metrics, _):
+                        entries += metrics.map { entry(section, $0.id, $0.title, nil, $0.icon, $0.edit?.action) }
+                    case .rows(let rows):
+                        entries += rows.map { entry(section, $0.id, $0.title, $0.help, $0.icon, $0.action) }
+                    case .management: break
+                    }
+                }
+            }
+            guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries.map(\.result) }
+            return TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
+                entry.keys.flatMap { key in
+                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                }
+            }.map(\.result)
+        }
+    }
+
+    static func makeManagementCatalog(
+        model: TrainerPackModel, localization: TrainerLocalizationStore, toolWindows: TrainerToolWindowActions
+    ) -> TrainerManagementCatalog? {
+        TrainerManagementCatalog(
+            refresh: .init(.refreshStatus, localization: localization,
+                           enabled: { model.hostActionsEnabled }, action: model.refreshFromHost),
+            disableAll: model.workbench.session.disableAll == nil ? nil : .init(
+                .disableAll, localization: localization, searchUnavailableReason: { model.disableAllIssue },
+                enabled: { model.disableAllIssue == nil }, action: model.disableAll)
+        )
+    }
+}
+
+/// A verified pack, with everything Core reads from it before its page opens.
+package struct TrainerGamePack {
+    let location: GamePackLocation
+    let version: String
+    let identity: TrainerGameIdentity
+    let workbench: GamePackWorkbench
+    let commands: TrainerCommandAdmissionTable
+
+    package init(verifying directory: URL) throws {
+        location = try GamePackLocation.loadStandalonePack(at: directory)
+        guard let manifest = location.manifest else {
+            throw GamePackValidationError.missingFile(GamePackManifest.fileName)
+        }
+        guard let declared = try GamePackWorkbench.load(for: manifest, resource: { [location] path in
+            guard let data = location.resourceData(relativePath: path) else { throw GamePackValidationError.missingFile(path) }
+            return data
+        }) else { throw GamePackValidationError.invalidField("Pack does not declare a workbench.") }
+        version = manifest.packVersion
+        identity = try TrainerGameIdentity(pack: location, manifest: manifest)
+        workbench = declared
+        commands = try location.makeCommandAdmissionTable()
+    }
+}
+
+extension TrainerGameContext where Module == TrainerPackGame {
+    /// Nothing of the pack's game is compiled into the App.
+    convenience init(pack: TrainerGamePack) {
+        self.init(
+            identity: pack.identity,
+            session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
+                                           admission: pack.commands,
+                                           recoversLostOutcomes: pack.identity.recoversLostOutcomes),
+            startsBackendOnDemand: true,
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0) }
+        )
+    }
+}

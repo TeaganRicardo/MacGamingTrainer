@@ -376,24 +376,13 @@ extension TrainerHostModel {
     package func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {}
 }
 
-/// Game modules supply business content and declarative catalogs. The host
-/// owns the shell, sidebar sections, header search, issues entry, Save
-/// Management, and App command menu so global chrome and wiring stay uniform.
-package protocol TrainerGameModule {
+/// How one kind of game page presents its model. The host owns the shell,
+/// sidebar sections, header search, issues entry, Save Management, and App
+/// command menu so global chrome and wiring stay uniform.
+package protocol TrainerGameWorkbench {
     associatedtype Model: TrainerHostModel
     associatedtype ContentView: View
 
-    static var descriptor: GameModuleDescriptor { get }
-    static var presentation: TrainerGamePresentation { get }
-    /// Settings paths relative to the Trainer data directory. If any exist,
-    /// the Host starts a dormant worker on quit so the module can reset them.
-    static var quitResetSettingsPaths: [String] { get }
-    /// Whether this module's worker can settle a lost worker's unknown outcome
-    /// from the game's own kept receipt (`core.runtime.recover_outcome`). The
-    /// Host asks only such modules; for the others an unknown outcome keeps
-    /// requiring a target restart, with no extra round trip.
-    static var recoversLostOutcomes: Bool { get }
-    @MainActor static func makeModel(services: TrainerModuleServices) -> Model
     @MainActor static func makeContent(model: Model) -> ContentView
     @MainActor static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem]
     @MainActor static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog?
@@ -405,6 +394,21 @@ package protocol TrainerGameModule {
 
     /// Optional game-owned workbench for a generic verified backup row.
     @MainActor static var managedBackupEditor: (@MainActor (Model, TrainerSaveSnapshot) -> TrainerToolWindowContent)? { get }
+}
+
+/// A game whose frontend is built into the App.
+package protocol TrainerGameModule: TrainerGameWorkbench {
+    static var descriptor: GameModuleDescriptor { get }
+    static var presentation: TrainerGamePresentation { get }
+    /// Settings paths relative to the Trainer data directory. If any exist,
+    /// the Host starts a dormant worker on quit so the module can reset them.
+    static var quitResetSettingsPaths: [String] { get }
+    /// Whether this module's worker can settle a lost worker's unknown outcome
+    /// from the game's own kept receipt (`core.runtime.recover_outcome`). The
+    /// Host asks only such modules; for the others an unknown outcome keeps
+    /// requiring a target restart, with no extra round trip.
+    static var recoversLostOutcomes: Bool { get }
+    @MainActor static func makeModel(services: TrainerModuleServices) -> Model
 
     /// Key namespace this module owns. Registering it lets the Host resolve the
     /// model's tokens without Core learning any module vocabulary.
@@ -419,9 +423,7 @@ package protocol TrainerGameModule {
     ) -> String
 }
 
-extension TrainerGameModule {
-    package static var quitResetSettingsPaths: [String] { [] }
-    package static var recoversLostOutcomes: Bool { false }
+extension TrainerGameWorkbench {
     @MainActor package static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem] { [] }
     @MainActor package static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog? { nil }
     @MainActor package static func makeManagementCatalog(
@@ -430,6 +432,44 @@ extension TrainerGameModule {
         toolWindows: TrainerToolWindowActions
     ) -> TrainerManagementCatalog? { nil }
     @MainActor package static var managedBackupEditor: (@MainActor (Model, TrainerSaveSnapshot) -> TrainerToolWindowContent)? { nil }
+}
+
+extension TrainerGameModule {
+    package static var quitResetSettingsPaths: [String] { [] }
+    package static var recoversLostOutcomes: Bool { false }
     /// A module without its own namespace has no module-owned text to resolve.
     package static var presentationKeyPrefix: String { "" }
+}
+
+/// Who a game is: what the Host needs besides its model and page. A game built
+/// into the App takes it from its module, an installed pack from its manifest.
+package struct TrainerGameIdentity {
+    typealias Text = (_ key: String, _ arguments: [String], _ language: TrainerPresentationLanguage) -> String
+
+    package let descriptor: GameModuleDescriptor
+    let presentation: () -> TrainerGamePresentation
+    let quitResetSettingsPaths: [String]
+    let recoversLostOutcomes: Bool
+    let presentationKeyPrefix: String
+    let presentationText: Text
+
+    package init<Module: TrainerGameModule>(_ module: Module.Type) {
+        descriptor = Module.descriptor
+        presentation = { Module.presentation }
+        quitResetSettingsPaths = Module.quitResetSettingsPaths
+        recoversLostOutcomes = Module.recoversLostOutcomes
+        presentationKeyPrefix = Module.presentationKeyPrefix
+        presentationText = { Module.presentationText(key: $0, arguments: $1, language: $2) }
+    }
+
+    init(pack: GamePackLocation, manifest: GamePackManifest) throws {
+        descriptor = try pack.makeDescriptor()
+        let icon = TrainerGamePresentation(packLocation: pack)
+        presentation = { icon }
+        quitResetSettingsPaths = manifest.capabilities.quitResetSettingsPaths
+        recoversLostOutcomes = manifest.capabilities.recoversLostOutcomes
+        presentationKeyPrefix = manifest.capabilities.presentationKeyPrefix
+        let table = TrainerModuleStringTable(packLocation: pack)
+        presentationText = { table.string($0, language: $2, arguments: $1) }
+    }
 }

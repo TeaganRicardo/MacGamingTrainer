@@ -334,6 +334,12 @@ def load_manifest(game_id: str) -> BuildManifest:
         and runtime.host_capabilities.sidebar_icon_resource not in lua_resource_sources
     ):
         raise ManifestError('hostCapabilities.sidebarIconResource must name an appResources destination.')
+    if (
+        runtime.host_capabilities is not None
+        and runtime.host_capabilities.workbench is not None
+        and runtime.host_capabilities.workbench not in lua_resource_sources
+    ):
+        raise ManifestError('hostCapabilities.workbench must name an appResources destination.')
 
     entitlement_path = None
     if entitlements:

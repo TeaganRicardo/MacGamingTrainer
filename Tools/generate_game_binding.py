@@ -62,20 +62,6 @@ def binding_declaration(manifest, *, swift_worker=False):
         + '    package static func makeContext() -> AnyTrainerGameContext {\n'
         + f'        AnyTrainerGameContext(TrainerGameContext<{module}>())\n'
         + '    }\n'
-        + '\n'
-        + '    @MainActor @CommandsBuilder\n'
-        + '    package static func makeManagementCommands(\n'
-        + '        application: TrainerApplicationCoordinator,\n'
-        + '        localization: TrainerLocalizationStore\n'
-        + '    ) -> some Commands {\n'
-        + f'        if !application.terminationRequested && application.selectedGameID == {module}.descriptor.id,\n'
-        + f'           let context = application.context(id: {module}.descriptor.id)?.typed(as: {module}.self) {{\n'
-        + '            let groups = context.managementGroups(localization: localization)\n'
-        + '            if !groups.isEmpty {\n'
-        + '                TrainerManagementCommandMenu(title: localization.localized("host.trainerMenu"), groups: groups)\n'
-        + '            }\n'
-        + '        }\n'
-        + '    }\n'
         + '}\n'
     )
 
@@ -83,21 +69,10 @@ def binding_declaration(manifest, *, swift_worker=False):
 def catalog_declaration(manifests):
     bindings = [binding_name(item) for item in manifests]
     contexts = ',\n'.join(f'            {binding}.makeContext()' for binding in bindings)
-    commands = ''.join(
-        f'        {binding}.makeManagementCommands(application: application, localization: localization)\n'
-        for binding in bindings
-    )
     return (
         '@MainActor\nenum TrainerGameCatalog {\n'
         '    static func makeContexts() -> [AnyTrainerGameContext] {\n'
         f'        [\n{contexts}\n        ]\n'
-        '    }\n'
-        '}\n'
-        'struct TrainerGameCatalogCommands: Commands {\n'
-        '    @ObservedObject var application: TrainerApplicationCoordinator\n'
-        '    @ObservedObject var localization: TrainerLocalizationStore\n'
-        '    var body: some Commands {\n'
-        f'{commands}'
         '    }\n'
         '}\n'
     )

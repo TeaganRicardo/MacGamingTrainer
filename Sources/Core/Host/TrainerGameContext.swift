@@ -88,7 +88,8 @@ extension View {
 }
 
 @MainActor
-package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObject {
+package final class TrainerGameContext<Module: TrainerGameWorkbench>: ObservableObject {
+    let identity: TrainerGameIdentity
     package let model: Module.Model
     let services: TrainerModuleServices
     let session: TrainerBackendSession
@@ -112,27 +113,18 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     private var backendStartAttempted = false
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
-    package convenience init() {
-        self.init(session: TrainerBackendSession(bundledFor: Module.descriptor, acquireTargetOwnership: {
-            try TrainerTargetOwnership.acquire(for: Module.descriptor)
-        }), startsBackendOnDemand: true)
-    }
-
-    package convenience init(localization: TrainerLocalizationStore) {
-        self.init()
-        registerPresentation(localization)
-    }
-
     init(
+        identity: TrainerGameIdentity,
         session: TrainerBackendSession,
         backendScriptURL: URL? = nil,
         logSink: TrainerLogSink? = nil,
         targetMonitor: TrainerTargetProcessMonitor? = nil,
         localization: TrainerLocalizationStore? = nil,
         startsBackendOnDemand: Bool = false,
-        makeModel: ((TrainerModuleServices) -> Module.Model)? = nil
+        makeModel: (TrainerModuleServices) -> Module.Model
     ) {
-        let descriptor = Module.descriptor
+        self.identity = identity
+        let descriptor = identity.descriptor
         self.backendScriptURL = backendScriptURL
         let monitor = targetMonitor ?? TrainerTargetProcessMonitor(
             processName: descriptor.targetProcessName,
@@ -148,7 +140,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             targetObservation: monitor.targetObservation,
             refreshTargetPresence: monitor.refresh
         )
-        model = (makeModel ?? Module.makeModel)(services)
+        model = makeModel(services)
         services.feedback.setIssueProvider(observing: model) { [weak model] in
             model?.hostCurrentIssues ?? []
         }
@@ -242,7 +234,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         do {
             try session.start(
                 descriptor: services.descriptor,
-                recoversLostOutcomes: Module.recoversLostOutcomes,
+                recoversLostOutcomes: identity.recoversLostOutcomes,
                 backendScriptURL: backendScriptURL,
                 applyPayload: { [weak model] in model?.applyBackendPayload($0) },
                 resetGameState: { [weak model, feedback = services.feedback] in
@@ -390,7 +382,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     var canOpenSaveManagementFromHost: Bool { saveManagementUnavailableReason == nil }
 
     func openSaveManagement(localization: TrainerLocalizationStore, theme: TrainerTheme) {
-        guard Module.descriptor.supportsSaveManagement, canOpenSaveManagementFromHost else { return }
+        guard identity.descriptor.supportsSaveManagement, canOpenSaveManagementFromHost else { return }
         toolWindows.open(
             id: "host-save-management",
             title: localization.localized("host.saveManagement"),
@@ -431,7 +423,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             }
             catalog.refresh?.actionPause = refresh.actionPause
         }
-        let saveManagementAction: TrainerManagementAction? = Module.descriptor.supportsSaveManagement
+        let saveManagementAction: TrainerManagementAction? = identity.descriptor.supportsSaveManagement
             ? TrainerManagementAction(
                 .saveManagement,
                 localization: localization,
@@ -465,12 +457,11 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     func registerPresentation(_ localization: TrainerLocalizationStore) {
-        guard !Module.presentationKeyPrefix.isEmpty else { return }
+        guard !identity.presentationKeyPrefix.isEmpty else { return }
         guard !registeredStores.contains(localization) else { return }
-        let registered = localization.registerModulePresentation(prefix: Module.presentationKeyPrefix) { key, arguments, language in
-            Module.presentationText(key: key, arguments: arguments, language: language)
-        }
-        precondition(registered, "Invalid or overlapping module presentation prefix: \(Module.presentationKeyPrefix)")
+        let registered = localization.registerModulePresentation(
+            prefix: identity.presentationKeyPrefix, resolver: identity.presentationText)
+        precondition(registered, "Invalid or overlapping module presentation prefix: \(identity.presentationKeyPrefix)")
         registeredStores.add(localization)
     }
 
@@ -504,7 +495,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         services.logSink.flush()
         guard registeredStores.contains(localization) else { return }
         registeredStores.remove(localization)
-        localization.unregisterModulePresentation(prefix: Module.presentationKeyPrefix)
+        localization.unregisterModulePresentation(prefix: identity.presentationKeyPrefix)
     }
 
     /// An `@Observable` model never publishes `objectWillChange`. Track only
@@ -659,7 +650,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
 
     private var hasSettingsToResetOnQuit: Bool {
         let root = BackendDataLayout.root()
-        return Module.quitResetSettingsPaths.contains {
+        return identity.quitResetSettingsPaths.contains {
             FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
         }
     }
@@ -676,6 +667,33 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         } else {
             stop()
         }
+    }
+}
+
+extension TrainerGameContext where Module: TrainerGameModule {
+    package convenience init() {
+        self.init(session: TrainerBackendSession(bundledFor: Module.descriptor, acquireTargetOwnership: {
+            try TrainerTargetOwnership.acquire(for: Module.descriptor)
+        }), startsBackendOnDemand: true)
+    }
+
+    package convenience init(localization: TrainerLocalizationStore) {
+        self.init()
+        registerPresentation(localization)
+    }
+
+    convenience init(
+        session: TrainerBackendSession,
+        backendScriptURL: URL? = nil,
+        logSink: TrainerLogSink? = nil,
+        targetMonitor: TrainerTargetProcessMonitor? = nil,
+        localization: TrainerLocalizationStore? = nil,
+        startsBackendOnDemand: Bool = false,
+        makeModel: ((TrainerModuleServices) -> Module.Model)? = nil
+    ) {
+        self.init(identity: TrainerGameIdentity(Module.self), session: session, backendScriptURL: backendScriptURL,
+                  logSink: logSink, targetMonitor: targetMonitor, localization: localization,
+                  startsBackendOnDemand: startsBackendOnDemand, makeModel: makeModel ?? Module.makeModel)
     }
 }
 
@@ -696,6 +714,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let sidebarCard: (Bool, @escaping () -> Void) -> AnyView
     private let setPageVisible: (Bool) -> Void
     private let storage: Any
+    private let managementGroupsValue: (TrainerLocalizationStore) -> [TrainerManagementGroup]
     private let connectedValue: () -> Bool
     private let canTerminateValue: () -> Bool
     private let terminate: (@escaping () -> Void) -> Void
@@ -715,10 +734,11 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private var subscription: AnyCancellable?
 
     package init<Module>(_ context: TrainerGameContext<Module>, version: String = "") {
-        descriptor = Module.descriptor
+        descriptor = context.identity.descriptor
         moduleVersion = version
-        presentationKeyPrefix = Module.presentationKeyPrefix
+        presentationKeyPrefix = context.identity.presentationKeyPrefix
         storage = context
+        managementGroupsValue = { context.managementGroups(localization: $0) }
         content = AnyView(TrainerHostView(context: context))
         sidebarCard = { selected, onSelect in
             AnyView(TrainerHostSidebarCard(context: context, selected: selected, onSelect: onSelect))
@@ -765,8 +785,11 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     }
     func pageVisibilityChanged(_ visible: Bool) { setPageVisible(visible) }
     func startBackendIfNeeded() { startBackend() }
+    func managementGroups(localization: TrainerLocalizationStore) -> [TrainerManagementGroup] {
+        managementGroupsValue(localization)
+    }
 
-    package func typed<Module: TrainerGameModule>(as module: Module.Type) -> TrainerGameContext<Module>? {
+    package func typed<Module: TrainerGameWorkbench>(as module: Module.Type) -> TrainerGameContext<Module>? {
         storage as? TrainerGameContext<Module>
     }
 
@@ -795,11 +818,19 @@ package struct TrainerModuleVersion {
     let presentationKeyPrefix: String
     let makeContext: () -> AnyTrainerGameContext
 
-    package init<Module>(_ version: String, makeContext: @escaping @MainActor () -> TrainerGameContext<Module>) {
+    package init<Module: TrainerGameModule>(_ version: String, makeContext: @escaping @MainActor () -> TrainerGameContext<Module>) {
         id = Module.descriptor.id
         self.version = version
         presentationKeyPrefix = Module.presentationKeyPrefix
         self.makeContext = { AnyTrainerGameContext(makeContext(), version: version) }
+    }
+
+    /// A pack is read and checked before this; only opening it is left.
+    init(_ pack: TrainerGamePack) {
+        id = pack.identity.descriptor.id
+        version = pack.version
+        presentationKeyPrefix = pack.identity.presentationKeyPrefix
+        makeContext = { AnyTrainerGameContext(TrainerGameContext<TrainerPackGame>(pack: pack), version: pack.version) }
     }
 }
 

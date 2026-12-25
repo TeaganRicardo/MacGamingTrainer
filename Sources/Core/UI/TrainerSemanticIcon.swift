@@ -1,6 +1,6 @@
 /// Portable identities only. Game catalogs, navigation and settings share these
 /// values without importing SwiftUI or depending on a system symbol version.
-package enum TrainerSemanticIcon: CaseIterable, Hashable, Sendable {
+package enum TrainerSemanticIcon: String, CaseIterable, Hashable, Sendable {
     case heart, enemyHeart, cappedHeart, shield, medicalShield, leafShield, inwardShield, armor
     case bolt, burst, enemyBurst, sharpStar, hit, sector, waves, dash, slashes, trails, comet
     case shoe, wingedShoe, stand, walk, dodge, jump, move, eyeOff, claws, fork
