@@ -13,6 +13,98 @@ enum BuildVerifyChecks {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: path)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
     }
+    static func checkCoreOnly(root: URL, worker: URL, arches: [String]) throws {
+        let fm = FileManager.default
+        let source = root.appendingPathComponent("core-only-source")
+        // A configured, absent game is intentional: an explicit empty
+        // selection must not discover or load any game's declarations.
+        let info: [String: Any] = ["schemaVersion": 1, "app": ["bundleIdentifier": "test.core.fixture", "displayName": "Core Fixture"], "architectures": arches, "minimumMacOS": "26.0", "modules": ["unselected"]]
+        try writeJSON(info, source.appendingPathComponent("app.json"))
+        try fm.createDirectory(at: source.appendingPathComponent("Sources/Core"), withIntermediateDirectories: true)
+        try Data().write(to: source.appendingPathComponent("Sources/App.swift"))
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Fixture"], format: .xml, options: 0).write(to: source.appendingPathComponent("Info.plist"))
+        let selection = try MGTBuildManifest.normalizedSelection(root: source, selection: ":core")
+        let plan = root.appendingPathComponent("core-only-plan.json")
+        try writeJSON(selection, plan)
+        let dist = root.appendingPathComponent("core-only-dist")
+        let app = dist.appendingPathComponent("Core Fixture.app"), c = app.appendingPathComponent("Contents"), r = c.appendingPathComponent("Resources")
+        let modules = r.appendingPathComponent("Modules"), helpers = c.appendingPathComponent("Helpers")
+        for path in [c.appendingPathComponent("MacOS"), modules, helpers] { try fm.createDirectory(at: path, withIntermediateDirectories: true) }
+        try fm.copyItem(at: worker, to: c.appendingPathComponent("MacOS/Fixture"))
+        let plist = ["CFBundleIdentifier": "test.core.fixture", "CFBundleName": "Core Fixture", "CFBundleDisplayName": "Core Fixture", "CFBundleExecutable": "Fixture"]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: c.appendingPathComponent("Info.plist"))
+        try "core-only".write(to: r.appendingPathComponent("ACTIVE_GAME_ID"), atomically: true, encoding: .utf8)
+        try writeJSON([String](), r.appendingPathComponent("GAME_MODULES.json"))
+        _ = try BuildVerify.runTool(["codesign", "--force", "--sign", "-", "--timestamp=none", app.path])
+        let previous = getenv("MGT_BUILD_ROOT").map { String(cString: $0) }; setenv("MGT_BUILD_ROOT", source.path, 1)
+        defer { if let previous { setenv("MGT_BUILD_ROOT", previous, 1) } else { unsetenv("MGT_BUILD_ROOT") } }
+        let zip = root.appendingPathComponent("core-only.zip")
+        let args = ["--dist-dir", dist.path, "--archive", zip.path, "--require-python-free", "--require-lldb-free", "--verify-host-selection", "--probe-local-swift-workers"]
+        for selectionArgs in [["core-only"], [":core"], ["core-only", "--manifest", plan.path], [":core", "--manifest", plan.path]] {
+            _ = try BuildVerify.run("verify-module-build", selectionArgs + args)
+            passed += 1; print("PASS signed extracted core-only: \(selectionArgs)")
+        }
+        let oldZip = try Data(contentsOf: zip)
+        let invalidPlan = root.appendingPathComponent("core-only-invalid.json")
+        var invalid = selection; invalid.removeValue(forKey: "moduleIDs")
+        try writeJSON(invalid, invalidPlan)
+        try expectFailure("core-only manifest omits module inventory") {
+            _ = try BuildVerify.run("verify-module-build", ["core-only", "--manifest", invalidPlan.path] + args)
+        }
+        invalid = selection; invalid["swiftWorkerIDs"] = ["unselected"]
+        try writeJSON(invalid, invalidPlan)
+        try expectFailure("core-only manifest declares Worker") {
+            _ = try BuildVerify.run("verify-module-build", [":core", "--manifest", invalidPlan.path] + args)
+        }
+        invalid = selection
+        var requirements = try BuildVerify.dictionary(selection["buildRequirements"])
+        for malformed in [0, NSNull()] as [Any] {
+            requirements["processTimeWarp"] = malformed; invalid["buildRequirements"] = requirements
+            try writeJSON(invalid, invalidPlan)
+            try expectFailure("core-only manifest has nonboolean build requirement") {
+                _ = try BuildVerify.run("verify-module-build", ["core-only", "--manifest", invalidPlan.path] + args)
+            }
+        }
+        invalid = selection
+        var frontend = try BuildVerify.dictionary(selection["frontend"])
+        var swift = try BuildVerify.dictionary(frontend["swift"])
+        var layout = swift["modules"] as! [[String: Any]]
+        layout.append(["role": "game", "name": "Unselected"])
+        swift["modules"] = layout; frontend["swift"] = swift; invalid["frontend"] = frontend
+        try writeJSON(invalid, invalidPlan)
+        try expectFailure("core-only manifest declares game frontend") {
+            _ = try BuildVerify.run("verify-module-build", ["core-only", "--manifest", invalidPlan.path] + args)
+        }
+        invalid = selection; frontend = try BuildVerify.dictionary(selection["frontend"])
+        frontend["architectures"] = arches.count == 1 ? [arches[0] == "arm64" ? "x86_64" : "arm64"] : Array(arches.prefix(1))
+        invalid["frontend"] = frontend
+        try writeJSON(invalid, invalidPlan)
+        try expectFailure("core-only Host architecture set differs from manifest") {
+            _ = try BuildVerify.run("verify-module-build", ["core-only", "--manifest", invalidPlan.path] + args)
+        }
+        invalid = selection; invalid["id"] = "all"
+        try writeJSON(invalid, invalidPlan)
+        try expectFailure("core-only manifest mismatched identity") {
+            _ = try BuildVerify.run("verify-module-build", ["core-only", "--manifest", invalidPlan.path] + args)
+        }
+        try expectFailure("core-only Worker assertion") {
+            _ = try BuildVerify.run("verify-module-build", ["core-only", "--swift-worker", "unselected"] + args)
+        }
+        let rogue = modules.appendingPathComponent("unselected")
+        try fm.createDirectory(at: rogue, withIntermediateDirectories: false)
+        try writeJSON(["id": "unselected"], rogue.appendingPathComponent("module.json"))
+        _ = try BuildVerify.runTool(["codesign", "--force", "--sign", "-", "--timestamp=none", app.path])
+        try expectFailure("core-only extra module directory") { _ = try BuildVerify.run("verify-module-build", ["core-only"] + args) }
+        try fm.removeItem(at: rogue)
+        let extraEntitlements = root.appendingPathComponent("core-only-extra-entitlements.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["com.apple.security.app-sandbox": true], format: .xml, options: 0).write(to: extraEntitlements)
+        _ = try BuildVerify.runTool(["codesign", "--force", "--sign", "-", "--entitlements", extraEntitlements.path, "--timestamp=none", app.path])
+        _ = try BuildVerify.runTool(["codesign", "--verify", "--deep", "--strict", app.path])
+        try expectFailure("validly signed core-only Host has an unexpected entitlement") {
+            _ = try BuildVerify.run("verify-module-build", ["core-only"] + args)
+        }
+        try BuildVerify.check(try Data(contentsOf: zip) == oldZip, "Rejected core-only manifest or artifact replaced prior archive")
+    }
     static func run() throws {
         try BuildVerify.check(try BuildVerify.entitlements(Data(" \n\t".utf8)) == NSDictionary(), "Blank codesign output is not empty entitlements")
         passed += 1; print("PASS blank codesign entitlement output")
@@ -104,6 +196,7 @@ enum BuildVerifyChecks {
             _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(ids[0])-worker","--timestamp=none",helper.path])
             try expectFailure("Worker signing identity taken from the App") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
         }
+        try checkCoreOnly(root: root, worker: worker, arches: arches)
         let shape = root.appendingPathComponent("bad-macho")
         try Data([0xca,0xfe,0xba,0xbe,0,0,0,1]).write(to:shape)
         try expectFailure("truncated Mach-O table") { _ = try BuildVerify.machoShape(shape) }

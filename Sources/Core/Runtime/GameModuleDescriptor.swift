@@ -22,16 +22,19 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         )
     }
 
+    /// A negotiated module revision is explicit: pass nil only when the selected
+    /// runtime is allowed to choose its own revision. Bundled generated bindings
+    /// supply their full target identity, revision and Save capability.
     package init(
         id: String,
-        displayName: String = "",
-        targetProcessName: String = "",
-        targetBundleIdentifier: String = "",
+        displayName: String,
+        targetProcessName: String,
+        targetBundleIdentifier: String,
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolRange: BackendHostProtocolRange,
-        expectedModuleProtocolVersion: Int? = nil,
+        expectedModuleProtocolVersion: Int?,
         swiftWorker: Bool = false,
-        supportsSaveManagement: Bool = false
+        supportsSaveManagement: Bool
     ) {
         self.id = id
         self.displayName = displayName
@@ -46,14 +49,14 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
 
     package init(
         id: String,
-        displayName: String = "",
-        targetProcessName: String = "",
-        targetBundleIdentifier: String = "",
+        displayName: String,
+        targetProcessName: String,
+        targetBundleIdentifier: String,
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolVersion: Int,
-        expectedModuleProtocolVersion: Int? = nil,
+        expectedModuleProtocolVersion: Int?,
         swiftWorker: Bool = false,
-        supportsSaveManagement: Bool = false
+        supportsSaveManagement: Bool
     ) {
         self.init(
             id: id,

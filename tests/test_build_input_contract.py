@@ -20,6 +20,24 @@ from verify_module_build import _verify_linked_host_modules
 
 
 
+def test_core_only_verifier_selectors():
+    # The canonical archive identity must resolve the explicit empty selection
+    # without game discovery, just as the original :core selector does.
+    import contextlib
+    import io
+    from verify_module_build import main
+
+    with TemporaryDirectory(prefix="mgt-empty-verifier-") as temporary:
+        diagnostics = []
+        for selector in ("core-only", ":core"):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                assert main([selector, "--dist-dir", temporary]) == 2
+            diagnostics.append(stderr.getvalue())
+        assert diagnostics[0] == diagnostics[1], diagnostics
+        assert "Expected built app is missing or not a real app directory" in diagnostics[0], diagnostics
+
+
 def test_mounted_core_save_group_is_private_and_complete():
     paths = tuple(mounted_save.MOUNTED_SAVE_PRODUCTS)
     products = tuple(mounted_save.MOUNTED_SAVE_PRODUCTS.values())
@@ -280,6 +298,29 @@ def test_swiftpm_manifest_standalone_and_deployment():
         defaults, minimum, _ = plan()
         assert {p for p in defaults if p.endswith("-worker")} == {"bundled-worker", "reference_fixture-worker"}
         assert minimum == "27.0", minimum
+
+        # The native packaging wrapper uses an explicitly empty env value
+        # for --core-only; unset is the configured product (including the
+        # built-in Reference test slice), not the same selection.
+        core_only, core_minimum, core_targets = plan("")
+        assert core_only == ({"TrainerApp"} if sys.platform == "darwin" else set())
+        assert core_minimum == "27.0" and "TrainerCore" in core_targets
+        assert not ({"Bundled", "BundledWorker", "StandaloneFixture", "StandaloneFixtureWorker",
+                     "ReferenceFixtureWorker", "ReferenceTests", "SaveProbe"} & core_targets.keys())
+        assert ("TrainerApp" in core_targets) == (sys.platform == "darwin")
+        for malformed in (",", "bundled,", ",bundled", "bundled,,standalone_fixture"):
+            assert plan(malformed, success=False) is None
+
+        # The product normalizers reject an emptied app.json. SwiftPM's raw
+        # default route must refuse it too, while explicit Core-only remains
+        # valid and still does not leak the built-in Reference fixture.
+        config = root / "app.json"
+        original_config = config.read_text()
+        config.write_text(json.dumps({"modules": [], "minimumMacOS": "27.0"}))
+        assert plan(success=False) is None
+        assert plan("") == (core_only, core_minimum, core_targets)
+        config.write_text(original_config)
+        assert plan()[0] == defaults
 
         installed = root / "Modules" / MODULE_ID
         shutil.copytree(root / "ContractFixtures" / "reference_module", installed)
@@ -1005,6 +1046,7 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
 
 
 if __name__ == "__main__":
+    test_core_only_verifier_selectors()
     test_native_direct_inputs_and_worker_routes()
     test_mounted_core_save_group_is_private_and_complete()
     test_linked_host_modules()
