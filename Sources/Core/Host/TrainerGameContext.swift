@@ -614,10 +614,9 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     }
 
     private var hasSettingsToResetOnQuit: Bool {
-        let dataDirectory = TrainerLogSink.moduleLogDirectory(gameID: services.descriptor.id)
-            .deletingLastPathComponent()
+        let root = BackendDataLayout.root()
         return Module.quitResetSettingsPaths.contains {
-            FileManager.default.fileExists(atPath: dataDirectory.appendingPathComponent($0).path)
+            FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
         }
     }
 
