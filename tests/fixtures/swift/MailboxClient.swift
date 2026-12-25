@@ -295,26 +295,6 @@ private func warmDispatchReadSource() throws {
     try require(cancelled.wait(timeout: .now() + .seconds(1)) == .success)
 }
 
-/// The wake descriptor now closes in the cancelled DispatchSource's handler.
-/// Give that asynchronous teardown a bounded chance to complete, but still
-/// require the exact original count: a leaked descriptor is a test failure.
-private func requireDescriptorCount(_ expected: Int, arch: String, line: Int = #line) throws {
-    let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-    let initial = try descriptorCount()
-    var actual = initial
-    while actual > expected && ContinuousClock.now < deadline {
-        usleep(1_000)
-        actual = try descriptorCount()
-    }
-    guard actual == expected else {
-        throw Failure.descriptors(line: line, expected: expected, actual: actual)
-    }
-    if initial > expected {
-        let detail = "mailbox_fixture_descriptor_drain arch=\(arch) initial=\(initial) final=\(actual) baseline=\(expected)\n"
-        FileHandle.standardError.write(Data(detail.utf8))
-    }
-}
-
 final class SelectedWorkerAdapter: WorkerAdapter {
     init(dataDirectory: URL) throws {}
     func close() {}
@@ -547,7 +527,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             }
             try connected.close()
         }
-        try requireDescriptorCount(baseline, arch: params["arch"] as! String)
+        let after = try descriptorCount()
+        guard after == baseline else {
+            throw Failure.descriptors(line: #line, expected: baseline, actual: after)
+        }
         data["idle_us"] = [UInt64(cpuUS)]
         return WorkerReply(data)
     }
