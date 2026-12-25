@@ -219,7 +219,6 @@
     "hades.invincibility": "无敌模式",
     "hades.invincibilityHelp": "跨房间保持无敌，保留游戏原有保护。",
     "hades.error.notRunning": "请先启动 Hades。",
-    "hades.error.ambiguousTarget": "发现多个 Hades 进程，请保留一个后重试。",
     "hades.error.directLibraryMissing": "缺少 Hades 通信组件，请重新安装此版本后再试。",
     "hades.error.directUnavailable": "无法启动用于连接 Hades 的 Rosetta 组件。请重新安装 Rosetta 后再连接。",
     "hades.error.notConnected": "Hades 连接已断开，请重新连接。",

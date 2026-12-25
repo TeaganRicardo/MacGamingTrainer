@@ -11,6 +11,7 @@ final class Hades2Worker: WorkerAdapter {
     private let connection: Hades2Connection?
     private let provider: (any Hades2SessionProviding)?
     private let preparation: Hades2Preparation?
+    private let steamLaunch: WorkerSteamLaunch?
     private enum Session {
         case waiting(Hades2Connection.Candidate)
         case observed(Hades2SnapshotReader)
@@ -58,10 +59,11 @@ final class Hades2Worker: WorkerAdapter {
 
     init(reader: Hades2SnapshotReader?, presence: Hades2Presence, saves: Saves? = nil, profiles: Hades2Profiles? = nil,
          connection: Hades2Connection? = nil, provider: (any Hades2SessionProviding)? = nil,
-         preparation: Hades2Preparation? = nil) {
+         preparation: Hades2Preparation? = nil, steamLaunch: WorkerSteamLaunch? = nil) {
         self.connection = connection
         self.provider = provider
         self.preparation = preparation
+        self.steamLaunch = steamLaunch
         self.presence = presence
         self.profiles = profiles
         self.saves = saves
@@ -419,12 +421,12 @@ final class Hades2Worker: WorkerAdapter {
                 throw error
             }
         case .launch:
-            guard let preparation, let profiles else {
+            guard let steamLaunch, let profiles else {
                 throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
             }
             previous = nil
             do {
-                try preparation.launch()
+                try steamLaunch.open()
                 return try publish(profiles.refresh(presence), full: true)
             } catch {
                 errorState = profiles.observation()

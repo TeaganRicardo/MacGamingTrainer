@@ -180,17 +180,7 @@ final class Hades2SessionProvider: Hades2SessionProviding {
         let located: BackendTarget?
         do {
             located = try probe.locate { _ in }
-        } catch BackendTargetError.ambiguous {
-            let name = WorkerConfiguration.displayName
-            throw WorkerFailure(
-                "invalid_request",
-                "hades2.error.multipleProcesses",
-                diagnostic: "More than one running instance of \(name) was found.",
-                arguments: [name]
-            )
-        } catch BackendTargetError.identityUnavailable, BackendTargetError.replaced {
-            throw WorkerFailure("disconnected", "hades2.error.notAttached")
-        }
+        } catch let error as BackendTargetError { throw error.workerFailure }
 
         guard let target = located else {
             let name = WorkerConfiguration.displayName

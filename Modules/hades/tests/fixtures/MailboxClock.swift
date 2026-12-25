@@ -5,6 +5,7 @@ enum WorkerConfiguration {
                                                      moduleProtocolVersion: Int(CommandLine.arguments[5])!)
     static let backendVersion = "fixture"
     static let gameJSON = "{}"
+    static let displayName = "Hades"
 }
 
 final class ClockFixture: WorkerAdapter {

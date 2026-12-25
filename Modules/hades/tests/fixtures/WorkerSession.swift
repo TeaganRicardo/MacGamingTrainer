@@ -11,8 +11,6 @@ enum HadesWorkerRuntime {
         trace.append(event)
         try Data(trace.joined(separator: "\n").utf8).write(to: home.appendingPathComponent("trace"))
     }
-
-    static func launch(_ url: URL) throws { try record(url.absoluteString) }
 }
 
 private final class OwnedMailbox: HadesDirectMailbox {

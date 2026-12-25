@@ -28,6 +28,7 @@ final class DaveDirect {
     #endif
 
     private let probe: BackendTargetProbe
+    private let steamLaunch: WorkerSteamLaunch
     private let uuid: UUID
     private let hash: String
     private let module: URL
@@ -39,6 +40,8 @@ final class DaveDirect {
     private var verified: ProcessLifetime?
     private(set) var observedPID: Int32?
     private(set) var state: State = .absent
+    /// Why the last discovery could not single out the running game.
+    private(set) var targetIssue: WorkerFailure?
     private(set) var isWarmReady = false
     #if canImport(Darwin)
     private var endpoint: MailboxEndpoint?
@@ -59,6 +62,7 @@ final class DaveDirect {
             throw BackendTargetError.invalidManifest
         }
         probe = try BackendTargetProbe(targetApplication: target)
+        steamLaunch = WorkerSteamLaunch(manifest: spec, probe: probe)
         uuid = game
         appID = id
         name = process
@@ -89,7 +93,10 @@ final class DaveDirect {
             throw DaveLive.unavailable
         }
         guard verified?.same(target.lifetime) != true else { return }
-        try verifyFiles(target.executable.url)
+        do { try verifyFiles(target.executable.url) } catch {
+            state = .incompatible
+            throw error
+        }
         #endif
     }
 
@@ -171,7 +178,7 @@ final class DaveDirect {
 
     var canLaunch: Bool {
         #if canImport(Darwin) && arch(arm64)
-        state == .absent && installation != nil
+        state == .absent && targetIssue == nil && installation != nil
         #else
         false
         #endif
@@ -179,12 +186,8 @@ final class DaveDirect {
 
     func launch() throws {
         #if canImport(Darwin) && arch(arm64)
-        guard let install = installation, try !probe.isRunning(),
-              let url = URL(string: "steam://run/\(appID)") else { throw DaveLive.unavailable }
-        do { try verifyFiles(install.executable) } catch {
-            throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
-        }
-        try WorkerSteamLaunch.open(url)
+        guard installation != nil else { throw DaveLive.unavailable }
+        try steamLaunch.open()
         #else
         throw DaveLive.unavailable
         #endif
@@ -239,9 +242,16 @@ final class DaveDirect {
     func locate(beforePing: () throws -> Void = {}) throws -> BackendTarget? {
         observedPID = nil
         isWarmReady = false
-        state = .incompatible
+        state = .absent
+        targetIssue = nil
         #if canImport(Darwin)
-        guard let target = try probe.locate(verifyBuild: verify) else { state = .absent; return nil }
+        let located: BackendTarget?
+        do { located = try probe.locate(verifyBuild: verify) }
+        catch let error as BackendTargetError {
+            targetIssue = error.workerFailure
+            throw error.workerFailure
+        }
+        guard let target = located else { return nil }
         let lifetime = target.lifetime
         verified = lifetime
         observedPID = lifetime.pid
@@ -268,7 +278,6 @@ final class DaveDirect {
         self.endpoint = nil
         return nil
         #else
-        state = .absent
         return nil
         #endif
     }

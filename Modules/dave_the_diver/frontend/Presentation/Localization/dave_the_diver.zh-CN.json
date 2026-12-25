@@ -157,7 +157,6 @@
     "daveTheDiver.status.incompatible": "当前游戏文件不受支持",
     "daveTheDiver.status.items": "请选中可用的氧气胶囊、弹药、枪械强化套件、备用氧气瓶或伪装粉。",
     "daveTheDiver.status.launchable": "可通过 Steam 启动",
-    "daveTheDiver.status.launching": "正在等待 Steam 启动游戏",
     "daveTheDiver.status.missing": "连接暂不可用",
     "daveTheDiver.status.newerBackupRecord": "签名备份记录较新或无法读取",
     "daveTheDiver.status.noSession": "已识别游戏，实时控制不可用。",

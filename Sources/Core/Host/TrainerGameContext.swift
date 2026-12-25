@@ -288,8 +288,11 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
     /// request gate governs connect/launch/refresh; restart uses Host eligibility.
     func connectionStatusCard(onLaunch: (@MainActor () -> Void)?) -> TrainerConnectionStatusCard {
         let perform: @MainActor () -> Void = { [weak self] in self?.performCardPrimaryAction(onLaunch: onLaunch) }
-        let ownershipOverride = session.targetOwnershipIssue.map {
-            TrainerHostPrimaryActionState.unavailable(title: TrainerTextToken(key: "host.liveSession.unavailable"), reason: $0)
+        var hostOverride: TrainerHostPrimaryActionState?
+        if let issue = session.targetOwnershipIssue {
+            hostOverride = .unavailable(title: TrainerTextToken(key: "host.liveSession.unavailable"), reason: issue)
+        } else if launchPending {
+            hostOverride = .action(title: TrainerTextToken(key: "host.launchingGame"), enabled: false)
         }
         return TrainerConnectionStatusCard(
             connected: model.connected,
@@ -303,13 +306,15 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
             targetRunning: services.targetObservation.isRunning,
             onLaunch: onLaunch == nil ? nil : perform,
             connectionMode: model.connectionMode,
-            primaryActionOverride: ownershipOverride ?? model.primaryConnectionAction,
+            primaryActionOverride: hostOverride ?? model.primaryConnectionAction,
             onPrimaryOverride: perform
         )
     }
 
+    private var launchPending: Bool { services.launch.isPending && !services.targetObservation.isRunning }
+
     private func performCardPrimaryAction(onLaunch: (@MainActor () -> Void)?) {
-        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
+        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled, !launchPending,
               session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
         if let override = model.primaryConnectionAction {
             guard case .action(_, true, _, let perform) = override else { return }
@@ -484,7 +489,7 @@ package final class TrainerGameContext<Module: TrainerGameModule>: ObservableObj
         withObservationTracking {
             _ = (model.connected, model.connectionStatus, model.connectionDetailText, model.hostActionsEnabled,
                  model.canRefreshFromHost, model.canAcceptManagementActionsFromHost, model.connectionMode,
-                 model.primaryConnectionAction, model.hostCurrentIssues, model.launchActionFromHost)
+                 model.primaryConnectionAction, model.hostCurrentIssues, model.launchActionFromHost, services.launch.isPending)
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

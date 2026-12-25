@@ -52,6 +52,9 @@ final class DaveLive {
         payload.merge(session.desired.payload) { _, latest in latest }
         payload["settingsAvailable"] = settingsAvailable
         if let issue { payload["statusIssue"] = issue.rawValue }
+        if let target = direct.targetIssue {
+            payload["targetIssue"] = ["key": target.presentation, "arguments": target.presentationArguments]
+        }
         if pid == nil {
             payload["preparation"] = direct.preparation.rawValue
             payload["canLaunch"] = direct.canLaunch
@@ -345,7 +348,7 @@ final class DaveLive {
         if let settings, command != .disableAll { packet = Self.settingsPacket(settings) }
         else { packet = try Self.packet(command, params, observed: session.observed) }
         guard let owner = session.binding, let target = try? direct.locate(),
-              target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
+              target.lifetime.same(owner.lifetime) else { close(); throw direct.targetIssue ?? Self.unavailable }
         if direct.state == .restart { close(); throw Self.earlierUnknown }
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
@@ -389,7 +392,7 @@ final class DaveLive {
     /// Read every owned item once. The names and groups ship with the App.
     func observeItems() throws -> WorkerReply {
         guard let owner = session.binding, let target = try? direct.locate(),
-              target.lifetime.same(owner.lifetime) else { close(); throw Self.unavailable }
+              target.lifetime.same(owner.lifetime) else { close(); throw direct.targetIssue ?? Self.unavailable }
         if direct.state == .restart { close(); throw Self.earlierUnknown }
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)

@@ -214,6 +214,8 @@ Rules are tagged by how they are enforced:
 1. **Process Discovery & Ownership (`TrainerTargetProcessMonitor.swift`, `TrainerTargetOwnership.swift`)**
    - Discover processes solely via `module.json` `targetApplication` rules and verify binary ownership via [`BackendTargetProbe.swift`](../../Sources/Backend/State/BackendTargetProbe.swift).
    - Coordinate multi-module / multi-instance ownership strictly through [`TrainerTargetOwnership.swift`](../../Sources/Core/Host/TrainerTargetOwnership.swift) so modules never attach to a sibling game or wrong launch instance.
+   - Open the game only through [`WorkerSteamLaunch`](../../Sources/Backend/WorkerSteamLaunch.swift) in the worker and `TrainerModuleServices.launchGame` in the model. The worker refuses while the game runs and does not check its build; the Host sends one launch until the game appears.
+   - Let `BackendTargetError` reach the router, or use its `workerFailure`: two running copies read the same in every module.
 
 2. **Asynchronous Game Log Watching (`BackendLogTail.swift`)** `[Regression-tested]`
    - Tail game logs exclusively through [`BackendLogTail`](../../Sources/Backend/State/BackendLogTail.swift) rather than re-implementing file polling or ad-hoc offset readers in modules.

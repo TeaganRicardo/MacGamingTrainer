@@ -1,25 +1,19 @@
 import Foundation
 
-/// Hades II debug-signature preparation, restoration and Steam launch (#1500).
+/// Hades II debug-signature preparation and restoration (#1500).
 /// Any build can be prepared. Each backup records which build it came from.
 struct Hades2Preparation {
     typealias Object = [String: Any]
-    typealias Launcher = (URL) throws -> Void
 
     private let dataDirectory: URL
     private let source: Hades2InstallSource
-    private let steamAppID: String?
     private let supportedUUID: String
     private let supportedOriginalSHA256: String
-    private let launcher: Launcher
-
-    private static let launchTimeoutSeconds: TimeInterval = 10
 
     init(
         dataDirectory: URL,
         home: URL,
-        manifest: Object,
-        launcher: @escaping Launcher = Hades2Preparation.defaultLaunch
+        manifest: Object
     ) throws {
         self.dataDirectory = dataDirectory
         source = try Hades2InstallSource(home: home, manifest: manifest)
@@ -30,36 +24,6 @@ struct Hades2Preparation {
         else { throw BackendTargetError.invalidManifest }
         supportedUUID = uuid
         supportedOriginalSHA256 = originalSHA
-        let rawAppID = (manifest["steamAppId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        steamAppID = (rawAppID?.isEmpty == false && rawAppID!.allSatisfy(\.isNumber)) ? rawAppID : nil
-        self.launcher = launcher
-    }
-
-    var steamLaunchURL: URL? {
-        guard let steamAppID else { return nil }
-        return URL(string: "steam://run/\(steamAppID)")
-    }
-
-    func launch() throws {
-        guard let url = steamLaunchURL else {
-            throw WorkerFailure(
-                "invalid_request",
-                "hades2.error.steamLaunchUnavailable",
-                diagnostic: "Hades II module manifest is missing a valid steamAppId."
-            )
-        }
-        try launcher(url)
-    }
-
-    static func defaultLaunch(_ url: URL) throws {
-        try WorkerSteamLaunch.open(url, timeout: launchTimeoutSeconds) { error in
-            WorkerFailure(
-                "invalid_request",
-                "hades2.error.commandLaunchFailed",
-                diagnostic: "Could not launch /usr/bin/open: \(BackendDiagnostic.detail(for: error))",
-                arguments: ["/usr/bin/open", String(describing: error)]
-            )
-        }
     }
 
     func prepare(presence: Hades2Presence, scan: Hades2DetachedScan) throws -> Object {

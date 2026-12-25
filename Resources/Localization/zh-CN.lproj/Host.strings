@@ -48,6 +48,9 @@
 "host.backend.error.about" = "{0}：{1}";
 "host.backend.error.notSent" = "请求尚未发送。请恢复后端连接后重试。";
 "host.backend.error.targetRestartRequired" = "此前的游戏操作结果不明，本次请求未发送。请重启游戏后再连接。";
+"host.backend.error.gameRunning" = "{0} 已在运行。";
+"host.backend.error.multipleGameProcesses" = "发现多个 {0} 进程，请保留一个后重试。";
+"host.backend.error.gameProcessUnidentified" = "无法确认正在运行的 {0} 进程，请重试。";
 "host.backend.admission.targetRestartRequired" = "此前的游戏操作结果不明。请重启游戏后再连接。";
 "host.preparation.error.newerRecord" = "此游戏的签名备份记录采用较新或无法读取的格式。请使用支持此记录格式的修改器版本，或换回受支持的原始游戏文件。未更改任何文件。";
 "host.preparation.error.installationUnverified" = "签名操作期间无法验证游戏可执行文件。原始备份已保留，请检查游戏安装后再试。";
@@ -181,6 +184,7 @@
 "host.logs.cleared" = "已清除已结束会话日志。";
 "host.logs.clearFailed" = "无法清除已结束会话日志。";
 "host.launchGame" = "启动游戏";
+"host.launchingGame" = "正在等待游戏打开…";
 "host.refreshStatus" = "刷新状态";
 "host.disableAll" = "全部关闭";
 "host.hotkeys.help" = "点击可编辑快捷键，再按下新的组合键。Esc 取消捕获；支持 Control / Option / Shift / Command 与数字、字母、方向键、F 键等组合。";
