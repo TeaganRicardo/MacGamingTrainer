@@ -23,7 +23,7 @@ from product_support import load_selection
 
 HOST_RESOURCE_ROOTS = {
     'ACTIVE_GAME_ID', 'GAME_MODULES.json', 'Assets.car', 'AppIcon.icns',
-    'Backend', 'Modules', 'en.lproj', 'zh-CN.lproj',
+    'Modules', 'en.lproj', 'zh-CN.lproj',
 }
 
 PYTHON_RUNTIME_PATH = re.compile(
@@ -119,6 +119,8 @@ def _verify_native_library_architectures(path, architectures):
 
 def _verify_module_files(module, module_dir):
     expected = {'module.json'}
+    if module.requirements.process_time_warp:
+        expected.update({'native/libMGTTimeWarp.dylib', 'native/LICENSE.fishhook'})
     expected.update(f'native/{library.filename}' for library in module.native_libraries)
     expected.update(resource.destination for resource in module.app_resources)
     actual = set()
@@ -321,19 +323,10 @@ def _verify_swift_only_host_layout(app, executable):
 
 
 def _verify_no_python_backend(resources, manifest):
-    python = resources / 'Python'
-    if python.exists() or python.is_symlink():
-        raise ValueError(f'Unexpected Python payload in Swift-only App: {python}')
-    # A shared native library still lives under Backend/core/native even
-    # when no selected module ships a Python adapter.
-    backend = resources / 'Backend'
-    allowed = set()
-    if any(module.requirements.process_time_warp for module in manifest.modules):
-        allowed = {'core', 'core/native', 'core/native/libMGTTimeWarp.dylib', 'core/native/LICENSE.fishhook'}
-    if backend.is_symlink() or (backend.exists() and (not allowed or not backend.is_dir())):
-        raise ValueError(f'Unexpected Python payload in Swift-only App: {backend}')
-    for path in backend.rglob('*'):
-        if path.is_symlink() or path.relative_to(backend).as_posix() not in allowed:
+    del manifest
+    for name in ('Python', 'Backend'):
+        path = resources / name
+        if path.exists() or path.is_symlink():
             raise ValueError(f'Unexpected Python payload in Swift-only App: {path}')
 
 
@@ -389,40 +382,40 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
         raise ValueError(f'Packaged module set differs from product: {marker}')
     expected_images = [executable, *_verify_swift_workers(contents, manifest, linked_sdk)]
     _verify_no_python_backend(resources, manifest)
-    time_warp_native = resources / 'Backend/core/native'
-    if any(module.requirements.process_time_warp for module in manifest.modules):
-        helper = time_warp_native / 'libMGTTimeWarp.dylib'
-        license_path = time_warp_native / 'LICENSE.fishhook'
-        expected_license = ROOT / 'Native/ProcessTimeWarp/vendor/fishhook/LICENSE'
-        if (
-            time_warp_native.is_symlink()
-            or not helper.is_file()
-            or helper.is_symlink()
-            or not license_path.is_file()
-            or license_path.is_symlink()
-            or license_path.read_bytes() != expected_license.read_bytes()
-        ):
-            raise ValueError(f'Packaged Process Time Warp helper is missing or unsafe: {time_warp_native}')
-        expected_arches = process_time_warp_architectures(manifest.normalized())
-        # cctools consumes the entire -verify_arch tail; LLVM consumes one arch.
-        # A leading input and one required slice per call work with both parsers.
-        for architecture in expected_arches:
-            try:
-                subprocess.run(['xcrun', 'lipo', str(helper), '-verify_arch', architecture],
-                               check=True, capture_output=True, text=True)
-            except subprocess.CalledProcessError as error:
-                detail = (error.stderr or error.stdout or str(error)).strip()
-                raise ValueError(
-                    f'Process Time Warp helper failed target-slice verification for {architecture}: {helper}\n{detail}'
-                ) from error
-        expected_images.append(helper)
-    elif any((time_warp_native / name).exists() or (time_warp_native / name).is_symlink()
-             for name in ('libMGTTimeWarp.dylib', 'LICENSE.fishhook')):
-        raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
     for module in manifest.modules:
         module_dir = modules_dir / module.id
         _verify_shipped_runtime(module, module_dir)
         _verify_module_files(module, module_dir)
+        time_warp_native = module_dir / 'native'
+        if module.requirements.process_time_warp:
+            helper = time_warp_native / 'libMGTTimeWarp.dylib'
+            license_path = time_warp_native / 'LICENSE.fishhook'
+            expected_license = ROOT / 'Native/ProcessTimeWarp/vendor/fishhook/LICENSE'
+            if (
+                time_warp_native.is_symlink()
+                or not helper.is_file()
+                or helper.is_symlink()
+                or not license_path.is_file()
+                or license_path.is_symlink()
+                or license_path.read_bytes() != expected_license.read_bytes()
+            ):
+                raise ValueError(f'Packaged Process Time Warp helper is missing or unsafe: {time_warp_native}')
+            expected_arches = process_time_warp_architectures(manifest.normalized())
+            # cctools consumes the entire -verify_arch tail; LLVM consumes one arch.
+            # A leading input and one required slice per call work with both parsers.
+            for architecture in expected_arches:
+                try:
+                    subprocess.run(['xcrun', 'lipo', str(helper), '-verify_arch', architecture],
+                                   check=True, capture_output=True, text=True)
+                except subprocess.CalledProcessError as error:
+                    detail = (error.stderr or error.stdout or str(error)).strip()
+                    raise ValueError(
+                        f'Process Time Warp helper failed target-slice verification for {architecture}: {helper}\n{detail}'
+                    ) from error
+            expected_images.append(helper)
+        elif any((time_warp_native / name).exists() or (time_warp_native / name).is_symlink()
+                 for name in ('libMGTTimeWarp.dylib', 'LICENSE.fishhook')):
+            raise ValueError(f'Unrequested Process Time Warp artifacts were packaged: {time_warp_native}')
         supported_architecture = module.raw.get('supportedBuild', {}).get('architecture')
         for library in module.native_libraries:
             native = module_dir / 'native' / library.filename
