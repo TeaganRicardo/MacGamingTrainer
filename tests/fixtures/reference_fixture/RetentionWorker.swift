@@ -42,12 +42,13 @@ final class RetentionWorker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+        try dispatch(request).wireResponse
     }
 
-    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
-        let request = ["id": requestID, "command": command, "params": params] as [String: Any]
-        try trace.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
+    private func dispatch(_ request: WorkerInvocation) throws -> WorkerReply {
+        let command = request.command, params = request.moduleParameters(), requestID = request.id
+        let wire = ["id": requestID, "command": command, "params": request.params.mapValues(\.foundation)] as [String: Any]
+        try trace.write(contentsOf: JSONSerialization.data(withJSONObject: wire) + Data([10]))
         switch command {
         case "fixture.interrupted_restore":
             let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-invalid.json")

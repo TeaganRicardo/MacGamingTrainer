@@ -211,11 +211,13 @@ final class GenericSaveEditorWorker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+        try dispatch(request).wireResponse
     }
 
-    func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
-        try log.write(contentsOf: JSONSerialization.data(withJSONObject: ["command": command, "params": params]) + Data([10]))
+    private func dispatch(_ request: WorkerInvocation) throws -> WorkerReply {
+        let command = request.command, params = request.moduleParameters()
+        try log.write(contentsOf: JSONSerialization.data(withJSONObject: [
+            "command": command, "params": request.params.mapValues(\.foundation)]) + Data([10]))
         if command == "status" { return WorkerReply(["connected": false]) }
         if command == "save_editor_open", faults.flag("fail-open") {
             throw WorkerFailure.invalid("Synthetic save_editor_open failure.")

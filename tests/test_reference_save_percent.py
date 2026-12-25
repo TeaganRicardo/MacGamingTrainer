@@ -39,6 +39,9 @@ def check_save_speed_percent(worker, manifest, home):
     with session() as w:
         ids, row = open_row(w)
         assert (row["value"], row["displayValue"], row["relativePercentBasis"]) == (1.25, "125%", "sampleSpeed")
+        bad = w.send({"id": "inexact-wide", "command": "save_editor_stage",
+                      "params": {**ids, "entryId": row["id"], "operation": "set", "value": 2**64 + 1}})
+        assert not bad["ok"] and bad["error"]["code"] == "invalid_request", bad
         review = send(w, "stage", entryId=row["id"], operation="set", value=1.5, **ids)
         (action,) = review["actions"]
         assert (action["before"], action["after"], action["value"]) == ("125%", "150%", 1.5)
