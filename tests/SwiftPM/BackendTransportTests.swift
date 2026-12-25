@@ -24,7 +24,13 @@ private final class Probe {
     var terminations: [Int32] = []
     var completions: [String: [Bool]] = [:]
 
-    init(worker: URL, game: String, maxBuffer: Int = 1_048_576, queueDepth: Int = 64) throws {
+    init(
+        worker: URL,
+        game: String,
+        maxBuffer: Int = 1_048_576,
+        queueDepth: Int = 64,
+        requirement: BackendProtocolRequirement? = nil
+    ) throws {
         let process = BackendProcess(
             executableURL: URL(fileURLWithPath: "/usr/bin/env"),
             argumentsPrefix: ["python3", "-u"],
@@ -34,7 +40,11 @@ private final class Probe {
         client = BackendClient(process: process, maxQueueDepth: queueDepth)
         try client.start(
             scriptURL: worker,
-            expectation: BackendProtocolExpectation(gameID: game, hostProtocolVersion: 6, moduleProtocolVersion: 1),
+            requirement: requirement ?? BackendProtocolRequirement(
+                gameID: game,
+                hostProtocolRange: BackendHostProtocolRange(exact: 6),
+                moduleProtocolVersion: 1
+            ),
             onRequestStarted: { _, _ in },
             onReply: { [weak self] reply in self?.replies.append(reply.command) },
             onProtocolMismatch: { [weak self] failure in self?.mismatches.append(failure) },
@@ -454,6 +464,241 @@ final class BackendTransportTests: XCTestCase {
         }
         if !sawOverflowMarker {
             XCTFail("stderr truncation was not made explicit"); return
+        }
+    }
+
+    @MainActor
+    func testHostProtocolRangeNegotiationAndCapabilities() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+
+        // Overlapping ranges (Host 6...8 vs Worker 6...7) negotiate 7 and adopt capabilities without lifecycleEventsVersion.
+        do {
+            let probe = try Probe(
+                worker: worker,
+                game: "range-v7",
+                requirement: BackendProtocolRequirement(
+                    gameID: "range-v7",
+                    hostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 8),
+                    moduleProtocolVersion: 1
+                )
+            )
+            var finished: Bool?
+            var replyHost: Int?
+            probe.client.send("ping", operation: "ping", reply: { replyHost = $0.hostProtocolVersion },
+                              completion: { finished = $0 })
+            let done = await transportWait(transportWaitBudget) { finished != nil }
+            XCTAssertTrue(done)
+            XCTAssertEqual(finished, true)
+            XCTAssertEqual(replyHost, 7)
+            XCTAssertEqual(probe.client.negotiatedHostProtocolVersion, 7)
+            XCTAssertEqual(probe.client.negotiatedModuleProtocolVersion, 1)
+            XCTAssertEqual(probe.client.supportsLifecycleEvents, true)
+            XCTAssertTrue(probe.client.capabilities.contains(BackendProtocolCapability.fileChannelV1))
+            XCTAssertTrue(probe.client.capabilities.contains("future_cap_v99"))
+            XCTAssertTrue(probe.mismatches.isEmpty)
+            await probe.stopAndWait()
+        }
+
+        // Host range accepts a legacy Worker omitting hostProtocolRange and capabilities.
+        do {
+            let probe = try Probe(
+                worker: worker,
+                game: "range-legacy-v6",
+                requirement: BackendProtocolRequirement(
+                    gameID: "range-legacy-v6",
+                    hostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 7),
+                    moduleProtocolVersion: 1
+                )
+            )
+            var finished: Bool?
+            probe.client.send("ping", operation: "ping", completion: { finished = $0 })
+            let done = await transportWait(transportWaitBudget) { finished != nil }
+            XCTAssertTrue(done)
+            XCTAssertEqual(finished, true)
+            XCTAssertEqual(probe.client.negotiatedHostProtocolVersion, 6)
+            XCTAssertEqual(probe.client.supportsLifecycleEvents, false)
+            XCTAssertTrue(probe.client.capabilities.isEmpty)
+            await probe.stopAndWait()
+        }
+
+        // Rejected negotiation cases must fail at hello with outcomeUnknown == false and never dispatch queued work.
+        let rejections: [(game: String, range: BackendHostProtocolRange, requiredCaps: Set<String>)] = [
+            ("range-disjoint", BackendHostProtocolRange(minimum: 7, maximum: 8), []),
+            ("range-nonmaximal", BackendHostProtocolRange(minimum: 6, maximum: 7), []),
+            ("range-inverted", BackendHostProtocolRange(minimum: 6, maximum: 7), []),
+            ("range-null", BackendHostProtocolRange(minimum: 6, maximum: 7), []),
+            ("range-fraction-min", BackendHostProtocolRange(minimum: 6, maximum: 7), []),
+            ("range-exponent-max", BackendHostProtocolRange(minimum: 6, maximum: 7), []),
+            ("range-missing-cap", BackendHostProtocolRange(minimum: 6, maximum: 8), ["required_cap_v1"]),
+        ]
+        for entry in rejections {
+            let probe = try Probe(
+                worker: worker,
+                game: entry.game,
+                requirement: BackendProtocolRequirement(
+                    gameID: entry.game,
+                    hostProtocolRange: entry.range,
+                    moduleProtocolVersion: 1,
+                    requiredCapabilities: entry.requiredCaps
+                )
+            )
+            var started = false
+            var completed: Bool?
+            probe.client.send("mutation", operation: "mutation",
+                              started: { started = true }, completion: { completed = $0 })
+            let done = await transportWait(transportWaitBudget) { completed != nil && !probe.terminations.isEmpty }
+            await probe.stopAndWait()
+            XCTAssertTrue(done, entry.game)
+            XCTAssertEqual(completed, false, entry.game)
+            XCTAssertFalse(started, entry.game)
+            XCTAssertEqual(probe.mismatches.count, 1, entry.game)
+            XCTAssertEqual(probe.mismatches.first?.outcomeUnknown, false, entry.game)
+        }
+    }
+
+    @MainActor
+    func testOptionalModuleProtocolVersionLocksAfterHello() async throws {
+        let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
+
+        // An unchanged Host with moduleProtocolVersion == nil accepts moduleProtocolVersion 2 from hello and locks it.
+        do {
+            let descriptor = GameModuleDescriptor(
+                id: "module-v2-range-v7",
+                expectedHostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 7),
+                expectedModuleProtocolVersion: nil
+            )
+            let probe = try Probe(worker: worker, game: descriptor.id, requirement: descriptor.protocolRequirement)
+            var replyModule: Int?
+            var completed: Bool?
+            probe.client.send("ping", operation: "ping",
+                              reply: { replyModule = $0.moduleProtocolVersion },
+                              completion: { completed = $0 })
+            let done = await transportWait(transportWaitBudget) { completed != nil }
+            XCTAssertTrue(done)
+            XCTAssertEqual(completed, true)
+            XCTAssertEqual(replyModule, 2)
+            XCTAssertEqual(probe.client.negotiatedHostProtocolVersion, 7)
+            XCTAssertEqual(probe.client.negotiatedModuleProtocolVersion, 2)
+            await probe.stopAndWait()
+        }
+
+        // Changing moduleProtocolVersion after hello must still fail with protocol_mismatch and outcomeUnknown == true.
+        do {
+            let descriptor = GameModuleDescriptor(
+                id: "module-v2-drift",
+                expectedHostProtocolRange: BackendHostProtocolRange(minimum: 6, maximum: 7),
+                expectedModuleProtocolVersion: nil
+            )
+            let probe = try Probe(worker: worker, game: descriptor.id, requirement: descriptor.protocolRequirement)
+            var completed: Bool?
+            probe.client.send("probe", operation: "probe", completion: { completed = $0 })
+            let done = await transportWait(transportWaitBudget) { completed != nil && !probe.mismatches.isEmpty }
+            await probe.stopAndWait()
+            XCTAssertTrue(done)
+            XCTAssertEqual(completed, false)
+            XCTAssertEqual(probe.mismatches.first?.code, "protocol_mismatch")
+            XCTAssertEqual(probe.mismatches.first?.outcomeUnknown, true)
+        }
+
+        // moduleProtocolVersion <= 0 is refused even when no expected version was compiled in.
+        do {
+            let descriptor = GameModuleDescriptor(
+                id: "module-zero",
+                expectedHostProtocolRange: BackendHostProtocolRange(exact: 6),
+                expectedModuleProtocolVersion: nil
+            )
+            let probe = try Probe(worker: worker, game: descriptor.id, requirement: descriptor.protocolRequirement)
+            var started = false
+            var completed: Bool?
+            probe.client.send("probe", operation: "probe",
+                              started: { started = true }, completion: { completed = $0 })
+            let done = await transportWait(transportWaitBudget) { completed != nil && !probe.terminations.isEmpty }
+            await probe.stopAndWait()
+            XCTAssertTrue(done)
+            XCTAssertEqual(completed, false)
+            XCTAssertFalse(started)
+            XCTAssertEqual(probe.mismatches.first?.outcomeUnknown, false)
+        }
+    }
+
+    @MainActor
+    func testRealReferenceWorkerRangeNegotiation() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let manifest = root.appendingPathComponent("ContractFixtures/reference_module/module.json")
+        #if os(macOS)
+        let binaries = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        #else
+        let binaries = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        #endif
+        let worker = binaries.appendingPathComponent("reference_fixture-worker")
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        // Overlapping range 5...6 with omitted moduleProtocolVersion negotiates (6, 1).
+        do {
+            let client = BackendClient(process: BackendProcess(executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+                argumentsPrefix: ["HOME=\(home.path)", "CFFIXED_USER_HOME=\(home.path)", worker.path]))
+            defer { client.stop() }
+            var finished: Bool?
+            var errors: [String] = []
+            try client.start(
+                scriptURL: manifest,
+                requirement: BackendProtocolRequirement(
+                    gameID: "reference_fixture",
+                    hostProtocolRange: BackendHostProtocolRange(minimum: 5, maximum: 6),
+                    moduleProtocolVersion: nil
+                ),
+                onRequestStarted: { _, _ in }, onReply: { _ in },
+                onProtocolMismatch: { errors.append($0.code) }, onStderr: { _ in }, onLog: { _ in },
+                onTermination: { _, _ in }, onClientError: { failure, _ in errors.append(failure.code) }
+            )
+            client.send("status", operation: "status", completion: { finished = $0 })
+            let settled = await transportWait(transportWaitBudget) { finished != nil }
+            XCTAssertTrue(settled)
+            XCTAssertEqual(finished, true)
+            XCTAssertTrue(errors.isEmpty)
+            XCTAssertEqual(client.negotiatedHostProtocolVersion, 6)
+            XCTAssertEqual(client.negotiatedModuleProtocolVersion, 1)
+            XCTAssertTrue(client.capabilities.contains(BackendProtocolCapability.fileChannelV1))
+            client.stop()
+            let stopped = await transportWait(transportWaitBudget) { !client.isStarted }
+            XCTAssertTrue(stopped)
+        }
+
+        // Disjoint range 7...8 in session.json causes the Worker itself to refuse startup cleanly.
+        do {
+            let client = BackendClient(process: BackendProcess(executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+                argumentsPrefix: ["HOME=\(home.path)", "CFFIXED_USER_HOME=\(home.path)", worker.path]))
+            defer { client.stop() }
+            var started = false
+            var failure: BackendFailure?
+            var completed: Bool?
+            var terminationStatus: Int32?
+            var stderrLines: [String] = []
+            try client.start(
+                scriptURL: manifest,
+                requirement: BackendProtocolRequirement(
+                    gameID: "reference_fixture",
+                    hostProtocolRange: BackendHostProtocolRange(minimum: 7, maximum: 8),
+                    moduleProtocolVersion: nil
+                ),
+                onRequestStarted: { _, _ in }, onReply: { _ in },
+                onProtocolMismatch: { _ in XCTFail("Worker should refuse session.json before replying") },
+                onStderr: { stderrLines.append($0) }, onLog: { _ in },
+                onTermination: { status, _ in terminationStatus = status },
+                onClientError: { _, _ in }
+            )
+            client.send("status", operation: "status", started: { started = true },
+                        failed: { failure = $0 }, completion: { completed = $0 })
+            let settled = await transportWait(transportWaitBudget) { completed != nil && terminationStatus != nil }
+            XCTAssertTrue(settled)
+            XCTAssertFalse(started)
+            XCTAssertEqual(completed, false)
+            XCTAssertEqual(failure?.outcomeUnknown, false)
+            XCTAssertNotEqual(terminationStatus, 0)
+            XCTAssertTrue(stderrLines.joined(separator: "\n").contains("Host protocol range is incompatible"))
         }
     }
 }

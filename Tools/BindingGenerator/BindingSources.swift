@@ -285,7 +285,8 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
         static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
         static let identity = BackendProtocolExpectation(
             gameID: \(quote(metadata["id"] as! String)), hostProtocolVersion: \(MGTBuildManifest.hostProtocolVersion),
-            moduleProtocolVersion: \(metadata["protocolVersion"] as! Int))
+            moduleProtocolVersion: \(metadata["protocolVersion"] as! Int),
+            hostProtocolRange: BackendHostProtocolRange(minimum: \(MGTBuildManifest.minimumHostProtocolVersion), maximum: \(MGTBuildManifest.hostProtocolVersion)))
         static let backendVersion = \(quote(metadata["packVersion"] as! String))
         static let gameJSON = \(quote(renderPublicMetadata(metadata)))
         static let displayName = \(quote(metadata["displayName"] as! String))

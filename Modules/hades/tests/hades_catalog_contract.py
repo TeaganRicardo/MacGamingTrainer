@@ -144,7 +144,7 @@ if __name__ == "__main__":
     fixtures = tests / "fixtures"
     sys.path[:0] = [str(root / "Tools"), str(fixtures)]
     from hades_storage_contract import exchange
-    from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
+    from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION
 
     host, worker, module = map(Path, sys.argv[1:4])
     label = sys.argv[4]
@@ -152,7 +152,9 @@ if __name__ == "__main__":
     identity = {"gameID": manifest.id, "protocolVersion": HOST_PROTOCOL_VERSION,
                 "moduleProtocolVersion": manifest.module_protocol_version}
     hello = {"game": manifest.public_metadata(), "backendVersion": manifest.pack_version,
-             "hostProtocolVersion": HOST_PROTOCOL_VERSION, "lifecycleEventsVersion": 1}
+             "hostProtocolVersion": HOST_PROTOCOL_VERSION, "lifecycleEventsVersion": 1,
+             "hostProtocolRange": {"minimum": MINIMUM_HOST_PROTOCOL_VERSION, "maximum": HOST_PROTOCOL_VERSION},
+             "capabilities": ["file_channel_v1", "lifecycle_events_v1"]}
 
     # Reuse the fixed legacy detached profile projection. Before a status poll
     # the worker has not searched for an installation; the error reflects this.

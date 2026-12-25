@@ -166,7 +166,7 @@ if buildApp {
 } else if !offlineModuleTests {
     let core = "Sources/Core"
     let portable = ["Runtime/TrainerJSON.swift", "Runtime/BackendWire.swift", "Runtime/ModuleManifestContract.swift",
-                    "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
+                    "Runtime/GameModuleDescriptor.swift", "Runtime/BackendProcess.swift", "Runtime/TrainerTargetExecutable.swift",
                     "Runtime/TrainerDeferredReadinessGate.swift", "Runtime/TrainerDesiredIntents.swift",
                     "Input/TrainerJSONNumericInput.swift", "Host/TrainerModuleResources.swift",
                     "Host/TrainerPresentationLanguage.swift", "Host/TrainerConnectionStatus.swift", "Cheats/TrainerCheatDefinition.swift",
