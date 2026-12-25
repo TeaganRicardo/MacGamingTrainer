@@ -8,6 +8,17 @@ enum BuildSigning {
         return "\(bundle).\(id)-worker"
     }
 
+    static func workerIdentifier(rawManifest: [String: Any], id: String) throws -> String {
+        let app = try MGTBuildManifest.object(rawManifest["app"] ?? [:], "app")
+        let fallback = "com.gao.macgamingtrainer.\(id.replacingOccurrences(of: "_", with: "-"))"
+        let bundle = try MGTBuildManifest.string(app["bundleIdentifier"] ?? fallback, "app.bundleIdentifier")
+        try MGTBuildManifest.check(
+            MGTBuildManifest.matches(bundle, "[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+"),
+            "app.bundleIdentifier must be a reverse-DNS identifier."
+        )
+        return "\(bundle).\(id)-worker"
+    }
+
     static func run(_ command: String, _ arguments: [String]) throws -> Bool {
         if command == "merge-entitlements" {
             guard arguments.count == 3 else { throw BuildToolError("merge-entitlements MANIFEST ROOT DESTINATION") }

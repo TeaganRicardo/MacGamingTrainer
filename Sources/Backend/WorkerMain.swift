@@ -35,10 +35,19 @@ enum WorkerMain {
               let home = env["HOME"], let directory = env["MGT_JSONL_SESSION_V1"] else {
             throw WorkerFailure.invalid("Worker expects its module manifest, --game and a Host session.")
         }
-        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: WorkerConfiguration.manifestURL))
-        guard let module = manifest as? [String: Any], module["id"] as? String == identity.gameID,
-              module["protocolVersion"] as? Int == identity.moduleProtocolVersion else {
+        let module = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
+        guard module["id"] as? String == identity.gameID else {
             throw WorkerFailure.invalid("Selected module does not match the worker.")
+        }
+        if let rawSchema = module["packSchemaVersion"] {
+            guard BackendFiles.integer(rawSchema) == 1,
+                  BackendFiles.integer(module["moduleProtocolVersion"]) == identity.moduleProtocolVersion else {
+                throw WorkerFailure.invalid("Selected module does not match the worker.")
+            }
+        } else {
+            guard BackendFiles.integer(module["protocolVersion"]) == identity.moduleProtocolVersion else {
+                throw WorkerFailure.invalid("Selected module does not match the worker.")
+            }
         }
         let root = URL(fileURLWithPath: directory, isDirectory: true)
         let config = try JSONDecoder().decode(BackendSessionConfiguration.self,

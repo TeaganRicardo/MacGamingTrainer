@@ -726,7 +726,29 @@ def test_command_codegen_without_legacy_backend() -> None:
         other.write_bytes(original)
 
         metadata = modules / MODULE_ID / "commands.json"
-        rows = json.loads(metadata.read_text())
+        command_manifest = metadata.with_name("module.json")
+        original_rows = metadata.read_bytes()
+        original_manifest = command_manifest.read_bytes()
+        for timeout in (1e-12, 86_400.1, 1e30):
+            rows = json.loads(original_rows)
+            rows[0]["timeoutSeconds"] = timeout
+            metadata.write_text(json.dumps(rows))
+            invalid = generate("--check")
+            assert invalid.returncode == 2 and "invalid timeoutSeconds" in invalid.stderr, invalid
+        metadata.write_bytes(original_rows)
+        for timeout in (1e-12, 86_400.1, 1e30):
+            raw = json.loads(original_manifest)
+            raw["commandContract"]["defaultTimeoutSeconds"] = timeout
+            command_manifest.write_text(json.dumps(raw))
+            invalid = generate("--check")
+            assert invalid.returncode == 2 and "defaultTimeoutSeconds" in invalid.stderr, invalid
+        command_manifest.write_bytes(original_manifest)
+        rows = json.loads(original_rows)
+        rows[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
+        metadata.write_text(json.dumps(rows))
+        invalid = generate("--check")
+        assert invalid.returncode == 2 and "does not require target ownership" in invalid.stderr, invalid
+        rows = json.loads(original_rows)
         rows[0]["supportsOfflineIntent"] = True  # status is not trusted-target-only.
         metadata.write_text(json.dumps(rows))
         invalid = generate("--check")

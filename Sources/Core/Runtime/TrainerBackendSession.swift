@@ -1,14 +1,5 @@
 import Foundation
 
-/// A module's generated Host command enum. Its command contract, not each call
-/// site, decides what a command needs before it may be sent.
-package protocol TrainerCommandContract: RawRepresentable where RawValue == String {
-    var timeout: TimeInterval { get }
-    /// Only the Host that owns the target may send it.
-    var requiresTargetOwnership: Bool { get }
-    func requiresTrustedTarget(connected: Bool) -> Bool
-}
-
 package struct TrainerBackendStatus: Equatable {
     package var backendAvailable = false
     package var backendProtocolVersion: Int?
@@ -59,6 +50,14 @@ package struct TrainerBackendStatus: Equatable {
     ) -> TrainerTextToken? {
         admission.issue(for: command, connected: connected)
     }
+
+    package func admissionIssue(
+        forCommandName commandName: String,
+        using table: TrainerCommandAdmissionTable,
+        connected: Bool
+    ) -> TrainerTextToken? {
+        admission.issue(forCommandName: commandName, using: table, connected: connected)
+    }
 }
 
 /// How a request affects admission to the existing serial queue, not execution order.
@@ -94,6 +93,17 @@ package struct TrainerBackendAdmission: Equatable {
         if trusted || command.requiresTargetOwnership, let targetOwnershipIssue { return targetOwnershipIssue }
         if trusted && requiresTargetRestart { return TrainerTextToken(key: "host.backend.admission.targetRestartRequired") }
         return nil
+    }
+
+    package func issue(
+        forCommandName commandName: String,
+        using table: TrainerCommandAdmissionTable,
+        connected: Bool
+    ) -> TrainerTextToken? {
+        guard let rule = table.rule(for: commandName) else {
+            return TrainerTextToken(key: "host.backend.error.invalidRequest")
+        }
+        return issue(for: rule, connected: connected)
     }
 }
 
@@ -404,6 +414,53 @@ package final class TrainerBackendSession {
             requiresTrustedTarget: command.requiresTrustedTarget(connected: connected),
             requiresCurrentTargetObservationForDispatch: requiresCurrentTargetObservationForDispatch,
             requiresTargetOwnership: command.requiresTargetOwnership,
+            started: started,
+            reply: reply,
+            failed: failed,
+            completion: completion
+        )
+    }
+
+    /// Sends a pack command using validated manifest rules, failing closed on
+    /// undeclared command names before any Worker dispatch.
+    package func send(
+        commandName: String,
+        using table: TrainerCommandAdmissionTable,
+        connected: Bool,
+        params: [String: Any] = [:],
+        operation: String,
+        interaction: TrainerRequestInteraction = .barrier,
+        operationArguments: [String] = [],
+        coalesceKey: String? = nil,
+        announceSuccess: Bool = true,
+        requiresCurrentTargetObservationForDispatch: Bool = true,
+        started: (() -> Void)? = nil,
+        reply: ((BackendReply) -> Void)? = nil,
+        failed: ((BackendFailure) -> Void)? = nil,
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard let rule = table.rule(for: commandName) else {
+            let failure = BackendFailure(
+                code: "invalid_request",
+                presentation: "host.backend.error.invalidRequest",
+                diagnostic: "Undeclared pack command: \(commandName)",
+                recoveryPath: nil,
+                presentationArguments: []
+            )
+            failed?(failure)
+            completion?(false)
+            return
+        }
+        send(
+            rule,
+            connected: connected,
+            params: params,
+            operation: operation,
+            interaction: interaction,
+            operationArguments: operationArguments,
+            coalesceKey: coalesceKey,
+            announceSuccess: announceSuccess,
+            requiresCurrentTargetObservationForDispatch: requiresCurrentTargetObservationForDispatch,
             started: started,
             reply: reply,
             failed: failed,

@@ -15,6 +15,8 @@
             "Runtime/BackendWire.swift",
             "Runtime/BackendProcess.swift",
             "Runtime/BackendClient.swift",
+            "Runtime/TrainerCommandAdmission.swift",
+            "Runtime/ModuleManifestContract.swift",
             "Runtime/TrainerBackendSession.swift",
             "Host/TrainerTargetOwnership.swift",
             "Cheats/TrainerCheatDefinition.swift",

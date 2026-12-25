@@ -1,0 +1,1 @@
+../../Sources/Core/Runtime/GamePackManifest.swift

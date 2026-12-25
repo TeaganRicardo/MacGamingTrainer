@@ -95,6 +95,15 @@
     "processName": "Hades II",
     "bundleIdentifier": "com.supergiantgames.macos.hades2"
   },
+  "hostCapabilities": {
+    "recoversLostOutcomes": true,
+    "quitResetSettingsPaths": [
+      "hades2/desired-state.json",
+      "desired-state.json"
+    ],
+    "presentationKeyPrefix": "hades2.",
+    "sidebarIconResource": "SidebarIcon.icns"
+  },
   "saveManagement": {
     "roots": [
       {

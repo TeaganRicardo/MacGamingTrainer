@@ -5,7 +5,7 @@ do {
     guard let command = arguments.first else { throw BuildToolError("Expected a packaging command") }
     let values = Array(arguments.dropFirst())
     var handlers: [(String, [String]) throws -> Bool] = [
-        BuildManifest.run, BuildProducts.run, BuildFrontendInputs.run, DirectWorkers.run, BuildDevelopmentWorkers.run, BuildStaging.run, BuildNative.run, BuildSigning.run, BuildVerify.run
+        BuildManifest.run, BuildPackManifest.run, BuildProducts.run, BuildFrontendInputs.run, DirectWorkers.run, BuildDevelopmentWorkers.run, BuildStaging.run, BuildNative.run, BuildSigning.run, BuildVerify.run
     ]
     #if os(macOS)
     handlers.append(BuildAssets.run)

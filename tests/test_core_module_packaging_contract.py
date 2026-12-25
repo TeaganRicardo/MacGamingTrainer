@@ -88,6 +88,12 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
             "restorePolicy": "hotPreferred",
             "stagedRestore": True,
         }
+        assert normalized["hostCapabilities"] == {
+            "recoversLostOutcomes": False,
+            "quitResetSettingsPaths": [],
+            "presentationKeyPrefix": "referenceFixture.",
+            "sidebarIconResource": "SidebarIcon.icns",
+        }
 
         manifest_path = module / "module.json"
         base_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -95,6 +101,7 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         minimal.pop("appResources", None)
         minimal.pop("commandContract", None)
         minimal.pop("saveManagement", None)
+        minimal.pop("hostCapabilities", None)
         manifest_path.write_text(json.dumps(minimal), encoding="utf-8")
         minimal_normalized = json.loads(
             subprocess.check_output(
@@ -107,6 +114,7 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         assert minimal_normalized["appResources"] == []
         assert "commandContract" not in minimal_normalized
         assert "saveManagement" not in minimal_normalized
+        assert "hostCapabilities" not in minimal_normalized
         manifest_path.write_text(json.dumps(base_manifest), encoding="utf-8")
 
         from reference_command_metadata_checks import check_reference_editor_budgets

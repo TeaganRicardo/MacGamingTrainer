@@ -32,6 +32,12 @@
     "processName": "Reference Fixture Target",
     "bundleIdentifier": "com.example.macgamingtrainer.reference-target"
   },
+  "hostCapabilities": {
+    "recoversLostOutcomes": false,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "referenceFixture.",
+    "sidebarIconResource": "SidebarIcon.icns"
+  },
   "saveManagement": {
     "roots": [
       {

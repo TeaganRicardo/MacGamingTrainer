@@ -275,6 +275,14 @@ final class BackendClient {
             completion?(false)
             return
         }
+        guard MGTModuleManifestContract.isValidCommandTimeout(timeout) else {
+            let failure = BackendFailure(code: "invalid_request", presentation: "host.backend.error.invalidRequest",
+                diagnostic: "Invalid request timeout; expected 1 nanosecond through 24 hours.",
+                recoveryPath: nil, presentationArguments: [])
+            failed?(failure)
+            completion?(false)
+            return
+        }
         let id = UUID().uuidString
         let request = Request(
             id: id,
@@ -285,7 +293,7 @@ final class BackendClient {
             operationArguments: operationArguments,
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
-            timeout: timeout.isFinite && timeout > 0 ? timeout : 6.0,
+            timeout: timeout,
             canDispatch: canDispatch,
             started: started,
             awaitingGreeting: awaitingGreeting,

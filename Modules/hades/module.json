@@ -42,6 +42,14 @@
     "bundleIdentifier": "",
     "executablePathSuffix": "Hades/Game.macOS.app/Contents/MacOS/Game.macOS"
   },
+  "hostCapabilities": {
+    "recoversLostOutcomes": true,
+    "quitResetSettingsPaths": [
+      "hades/preferences.json"
+    ],
+    "presentationKeyPrefix": "hades.",
+    "sidebarIconResource": "SidebarIcon.icns"
+  },
   "saveManagement": {
     "roots": [
       {
