@@ -260,29 +260,6 @@ static int32_t fishDensity(Object *self, const void *method) {
 __attribute__((aligned(16384), used)) static uint8_t trampolines[16384];
 static unsigned trampolinesUsed;
 
-static bool protectCode(uintptr_t address, size_t size, vm_prot_t protection, vm_prot_t *previous) {
-    mach_vm_address_t page = address & ~(mach_vm_address_t)(vm_page_size - 1);
-    mach_vm_address_t end = (address + size + vm_page_size - 1) & ~(mach_vm_address_t)(vm_page_size - 1);
-    vm_region_basic_info_data_64_t info;
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t object = MACH_PORT_NULL;
-    mach_vm_address_t base = page;
-    mach_vm_size_t bytes = 0;
-    kern_return_t kr = mach_vm_region(mach_task_self(), &base, &bytes, VM_REGION_BASIC_INFO_64,
-                                      (vm_region_info_t)&info, &count, &object);
-    if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-    if (kr != KERN_SUCCESS || base > page || end > base + bytes) return false;
-    if (previous) *previous = info.protection;
-    return mach_vm_protect(mach_task_self(), page, end - page, FALSE, protection) == KERN_SUCCESS;
-}
-
-static void writeJump(uint32_t *code, uintptr_t target) {
-    uint64_t address = target;
-    code[0] = 0x58000050; // ldr x16, #8
-    code[1] = 0xd61f0200; // br x16
-    memcpy(code + 2, &address, sizeof(address));
-}
-
 typedef struct {
     DaveFlags feature;
     uint32_t offset, words[4];
@@ -294,25 +271,18 @@ static bool installHook(const uint8_t *text, unsigned long size, const DaveHook 
     if (target < (uintptr_t)text || target - (uintptr_t)text > size - sizeof(hook->words) ||
         memcmp((const void *)target, hook->words, sizeof(hook->words)) ||
         trampolinesUsed + 32 > sizeof(trampolines)) return false;
-    uint32_t *slot = (uint32_t *)(void *)(trampolines + trampolinesUsed);
-    if (!protectCode((uintptr_t)slot, 32, VM_PROT_READ | VM_PROT_WRITE, NULL)) return false;
+    uint8_t *slot = trampolines + trampolinesUsed;
+    MGTPatchPages page;
+    if (!mgtPatchPages((uintptr_t)slot, 32, &page) || !mgtProtectPages(&page, VM_PROT_READ | VM_PROT_WRITE)) return false;
     memcpy(slot, hook->words, sizeof(hook->words));
-    writeJump(slot + 4, target + sizeof(hook->words));
+    mgtArm64AbsoluteJump(slot + sizeof(hook->words), target + sizeof(hook->words));
     sys_icache_invalidate(slot, 32);
-    if (!protectCode((uintptr_t)slot, 32, VM_PROT_READ | VM_PROT_EXECUTE, NULL)) return false;
+    if (!mgtProtectPages(&page, VM_PROT_READ | VM_PROT_EXECUTE)) return false;
     trampolinesUsed += 32;
     *hook->original = slot;
-    vm_prot_t previous;
-    uint32_t *code = (uint32_t *)target;
-    if (!protectCode(target, 16, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY, &previous)) return false;
-    bool installed = previous == (VM_PROT_READ | VM_PROT_EXECUTE);
-    if (installed) writeJump(code, (uintptr_t)hook->replacement);
-    sys_icache_invalidate(code, 16);
-    if (protectCode(target, 16, previous, NULL)) return installed;
-    memcpy(code, hook->words, sizeof(hook->words));
-    sys_icache_invalidate(code, 16);
-    (void)protectCode(target, 16, previous, NULL);
-    return false;
+    uint8_t jump[sizeof(hook->words)];
+    mgtArm64AbsoluteJump(jump, (uintptr_t)hook->replacement);
+    return !mgtPatchCode(target, jump, hook->words, sizeof(jump));
 }
 
 static void bindEconomy(const Image *game) {
