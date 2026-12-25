@@ -176,15 +176,17 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
+        try dispatch(request).wireResponse
     }
 
-    func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
+    private func dispatch(_ request: WorkerInvocation) throws -> WorkerReply {
+        let command = request.command, params = request.moduleParameters()
         if command == "core.save.list" {
             return WorkerReply(try saves.dispatch(command, params: params))
         }
         precondition(command.hasPrefix("save_editor_"))
-        var record = try JSONSerialization.data(withJSONObject: ["command": command, "params": params, "id": requestID])
+        var record = try JSONSerialization.data(withJSONObject: [
+            "command": command, "params": request.params.mapValues(\.foundation), "id": request.id])
         record.append(10)
         try commands.write(contentsOf: record)
         let gate = base.appendingPathComponent(".hold-" + command)
