@@ -472,7 +472,8 @@ class PackRootResolutionTests(unittest.TestCase):
             env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
             prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
                                        "pack", str(source), str(candidates)], cwd=ROOT, env=env,
-                                      check=True, capture_output=True, text=True)
+                                      capture_output=True, text=True)
+            self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
             receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
             print(receipt_line)
             receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))

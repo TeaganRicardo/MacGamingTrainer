@@ -107,7 +107,13 @@ enum DirectWorkers {
                 sources[indices[0]] = override
             }
             var flags = baseFlags(root: root)
-            if let sdk, !sdk.isEmpty { flags += ["-sdk", sdk] }
+            var environment = ProcessInfo.processInfo.environment
+            if let sdk, !sdk.isEmpty {
+                flags += ["-sdk", sdk]
+                // The Swift driver's linker also consults SDKROOT for SDKSettings
+                // and the linked SDK version, as the normal App build does.
+                environment["SDKROOT"] = sdk
+            }
             if let target { flags += ["-target", target] }
             if typecheck {
                 flags.append("-typecheck")
@@ -115,7 +121,7 @@ enum DirectWorkers {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
             }
-            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path])
+            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path], env: environment)
         }
     }
 

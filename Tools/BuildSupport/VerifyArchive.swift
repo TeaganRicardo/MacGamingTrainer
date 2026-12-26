@@ -129,7 +129,9 @@ enum BuildVerify {
         for arch in arches {
             let text = String(decoding: try runTool(["xcrun", "vtool", "-arch", arch, "-show-build", file.path]).0, as: UTF8.self)
             guard let m = try matches(text, #"(?m)^\s*cmd LC_BUILD_VERSION\s*\n\s*cmdsize \d+\s*\n\s*platform MACOS\s*\n\s*minos ([\d.]+)\s*\n\s*sdk ([\d.]+)\s*$"#).first else { throw Failure(description: "Missing macOS build version: \(file.path)") }
-            try check(version(group(m, 1, text)) == version(minimum) && version(group(m, 2, text)) == version(sdk), "Linked SDK/minimum mismatch: \(file.path) (\(arch))")
+            let actualMinimum = group(m, 1, text), actualSDK = group(m, 2, text)
+            try check(version(actualMinimum) == version(minimum) && version(actualSDK) == version(sdk),
+                      "Linked SDK/minimum mismatch: \(file.path) (\(arch)): min \(actualMinimum), SDK \(actualSDK); expected min \(minimum), SDK \(sdk)")
         }
     }
     static func plist(_ path: URL) throws -> NSDictionary { try dictionary(PropertyListSerialization.propertyList(from: Data(contentsOf: path), format: nil)) as NSDictionary }
@@ -318,18 +320,22 @@ enum BuildVerify {
             if process.isRunning { process.terminate(); Thread.sleep(forTimeInterval: 0.1); if process.isRunning { kill(process.processIdentifier, SIGKILL) }; process.waitUntilExit() }
         }
         try stdin.fileHandleForWriting.write(contentsOf: Data("{\"id\":\"hello\",\"command\":\"hello\"}\n".utf8))
+        func greetingFailure(_ message: String) -> Failure {
+            let stderr = (try? Data(contentsOf: errors)).map { String(decoding: $0.suffix(4096), as: UTF8.self) } ?? ""
+            return Failure(description: stderr.isEmpty ? message : message + "\nWorker stderr: " + stderr)
+        }
         let fd = stdout.fileHandleForReading.fileDescriptor
         var bytes = Data(); let deadline = Date().addingTimeInterval(6)
         while bytes.last != 10 {
             let remaining = deadline.timeIntervalSinceNow
-            try check(remaining > 0, "Worker hello deadline exceeded: \(id)")
+            guard remaining > 0 else { throw greetingFailure("Worker hello deadline exceeded: \(id)") }
             var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let status = poll(&pollFD, 1, Int32(max(1, remaining * 1000)))
             if status < 0 && errno == EINTR { continue }
-            try check(status > 0, "Worker hello did not reply: \(id)")
+            guard status > 0 else { throw greetingFailure("Worker hello did not reply: \(id)") }
             var buffer = [UInt8](repeating: 0, count: 4096)
             let readCount = read(fd, &buffer, buffer.count)
-            try check(readCount > 0, "Worker closed stdout before hello: \(id)")
+            guard readCount > 0 else { throw greetingFailure("Worker closed stdout before hello: \(id)") }
             bytes.append(contentsOf: buffer.prefix(readCount))
             try check(bytes.count <= 4096 && !bytes.dropLast().contains(10), "Invalid Worker JSONL control frame")
         }
