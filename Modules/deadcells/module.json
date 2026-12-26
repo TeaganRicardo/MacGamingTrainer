@@ -8,7 +8,6 @@
     "metadata": "commands.json",
     "portableNumericTest": "test_deadcells_workbench_percent.py",
     "sharedNumericEditorInventory": {
-      "DeadCellsWorkshopCatalog.swift": {"TrainerPercentField": 2},
       "Sections/DeadCellsDesiredSettings.swift": {"TrainerPercentField": 3},
       "Sections/DeadCellsManagement.swift": {"TrainerPercentField": 5},
       "Sections/DeadCellsWorkbenchPercent.swift": {"TrainerPercentField": 4},
@@ -16,8 +15,7 @@
       "Views/DeadCellsEquipmentSection.swift": {"TrainerNumberField": 2},
       "Views/DeadCellsProgressionSection.swift": {"TrainerCounterMetricCard": 1},
       "Views/DeadCellsRunActionsSection.swift": {"TrainerPercentageSettingRow": 1},
-      "Views/DeadCellsValuesSection.swift": {"TrainerCheatMultiplierCard": 2, "TrainerCounterMetricCard": 1, "TrainerPercentField": 3, "TrainerStatMetricCard": 2, "TrainerVitalMetricCard": 1},
-      "Views/DeadCellsWorkshopExportView.swift": {"TrainerNumberField": 2, "TrainerPercentField": 1}
+      "Views/DeadCellsValuesSection.swift": {"TrainerCheatMultiplierCard": 2, "TrainerCounterMetricCard": 1, "TrainerPercentField": 3, "TrainerStatMetricCard": 2, "TrainerVitalMetricCard": 1}
     },
     "enumName": "DeadCellsCommand",
     "defaultTimeoutSeconds": 6.0

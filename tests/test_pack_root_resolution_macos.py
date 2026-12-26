@@ -465,7 +465,34 @@ class PackRootResolutionTests(unittest.TestCase):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=True, requiresTargetOwnership=True)
                 if row["name"] in ("load_profile", "save_editor_stage"):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=False, requiresTargetOwnership=True)
+            # Offer the same bounded offline tool under another ID and vocabulary.
+            for name in ["fixture_file_catalog", "fixture_file_export"]:
+                rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
             commands.write_text(json.dumps(rows), encoding="utf-8")
+            plan["management"]["fileTransform"] = {
+                "labels": "referencePack.file.", "icon": "workshop", "catalog": "fixture_file_catalog", "export": "fixture_file_export",
+                "categories": [{"id": "data", "title": "referencePack.section.equipment", "icon": "box"}], "ruleIcons": {"count": "chart"},
+            }
+            declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
+            worker.write_text(worker.read_text(encoding="utf-8").replace("case .status: break", """case .fixtureFileCatalog, .fixtureFileExport:
+            guard case .string(let path)? = params["source"],
+                  let value = Int(try String(contentsOfFile: path, encoding: .utf8)) else { throw WorkerFailure.invalid("unreadable source") }
+            if command == .fixtureFileExport {
+                guard case .string(let destination)? = params["destination"], case .object(let changes)? = params["changes"],
+                      case .integer(let next)? = changes["count"] else { throw WorkerFailure.invalid("missing changes") }
+                let out = URL(fileURLWithPath: destination).appendingPathComponent("fixture-export", isDirectory: true)
+                try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+                try String(next).write(to: out.appendingPathComponent("count"), atomically: true, encoding: .utf8)
+                return WorkerReply(["sourcePath": path, "folder": out.path, "changed": ["count": 1]]).wireResponse
+            }
+            if case .object(let changes)? = params["preview"], case .integer(let next)? = changes["count"] {
+                return WorkerReply(["sourcePath": path, "changed": ["count": 1],
+                                   "examples": ["count": ["before": String(value), "after": String(next)]]]).wireResponse
+            }
+            let echoed = value == 91 ? path + "-other" : path
+            return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
+                               "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
+        case .status: break"""), encoding="utf-8")
             build(source, pack)
             other = tmp / "second_pack"
             shutil.copytree(source, other)
