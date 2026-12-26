@@ -350,6 +350,28 @@ final class DaveLive {
         throw failure
     }
 
+    /// The Pack adapter consumes existing receipts. This does not discover
+    /// processes, ping the mailbox, or sample the game again.
+    var packEvidence: DavePackEvidence {
+        DavePackEvidence(owner: session.binding, snapshot: session.observed, desired: session.desired,
+                         settingsAvailable: settingsAvailable,
+                         liveRestartRequired: direct.state == .restart, observedPID: direct.observedPID, directState: direct.state.rawValue)
+    }
+
+    func quit(requestID: String) throws -> WorkerReply {
+        let owner = session.binding
+        var reset: WorkerReply?
+        var resetError: Error?
+        do { reset = try resetDesired() } catch { resetError = error }
+        // Release the same ready owner if it still exists. The disconnect
+        // path itself re-verifies the process and unresolved-request journal.
+        if let owner, owner == session.binding, session.ready {
+            reset = try change(.disconnect, params: [:], requestID: requestID)
+        }
+        if let resetError { throw resetError }
+        return reset!
+    }
+
     func resetDesired() throws -> WorkerReply {
         try saveSettings(DavePreferences())
         return WorkerReply(session.desired.payload, target: ["kind": "independent"])
@@ -370,6 +392,24 @@ final class DaveLive {
         if direct.state == .restart { close(); throw Self.earlierUnknown }
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
+        // A generic text editor compares its Double display value. The game
+        // consumes Float; an equivalent request must not journal/send a
+        // native mutation after a verified same-owner reading.
+        if let observed = session.observed {
+            if command == .setValue, let field = params["field"] as? String, observed.values[field] == packet.value {
+                return reply(pid: target.lifetime.pid)
+            }
+            if let settings, settings == previous {
+                if command == .setGameSpeed, observed.values["gameSpeed"] == settings.speed {
+                    return reply(pid: target.lifetime.pid)
+                }
+                if command == .setMultiplier, let field = params["feature"] as? String,
+                   (observed.rates[field] == settings.rates[field] && observed.rates[field] != nil
+                    || !settings.switches.contains(field) && observed.active & Self.features[field]! == 0) {
+                    return reply(pid: target.lifetime.pid)
+                }
+            }
+        }
         var stagedSettings = settings
         if command == .setLock, let field = params["field"] as? String {
             guard settingsAvailable else { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
