@@ -52,6 +52,10 @@ func saveWorkspace() throws {
         precondition(first["domain"] as? String == "resources" && first["value"] is NSNumber && first["choices"] is [SaveObject])
         let root = try pack("query", ["domain": "advanced", "limit": 25])
         let table = (root["rows"] as! [SaveObject]).first { $0["navigation"] is String }!
+        let defaults = ["key": "", "value": ""]
+        precondition(table["appendDefaults"] as? [String: String] == defaults && first["appendDefaults"] == nil)
+        let tableDetail = try pack("detail", ["entryId": table["id"]!])["row"] as! SaveObject
+        precondition(tableDetail["appendDefaults"] as? [String: String] == defaults)
         let navigation = table["navigation"] as! String
         let nested = try pack("query", ["domain": "advanced", "navigation": navigation])
         let crumbs = nested["breadcrumbs"] as! [[String: String]]
