@@ -108,6 +108,19 @@ func readCommands(at url: URL) -> [[String: Any]] {
             return session
         }
 
+        // Directly exercise the same original receipt projection, not a
+        // JSONDecoder-only surrogate for the Worker-declared append defaults.
+        let exactDefaultRow = try TrainerJSON.object(with: Data(#"{"id":"defaults","baselineGeneration":"baseline","domain":"advanced","name":"Defaults","englishName":"Defaults","group":"","groupId":"g","owner":"","ownerId":"o","valueType":"object","displayValue":"","editable":true,"operations":["append"],"choices":[],"appendDefaults":{"key":1.0,"value":{"zero":-0.0,"wide":18446744073709551615}}}"#.utf8)) as! [String: Any]
+        var exactDefaults = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorRow.self, from: exactDefaultRow)!
+        exactDefaults.attachWireFields(exactDefaultRow)
+        let expectedDefault: TrainerSaveEditorJSONValue = .object(["zero": .double(-0.0), "wide": .uint(UInt64.max)])
+        check(exactDefaults.appendDefaults?.key == .double(1.0) && exactDefaults.appendDefaults?.value == expectedDefault,
+              "append defaults lost real kind, signed zero or unsigned precision")
+        check(exactDefaults.appendDefaults?.key.jsonText == "1.0" && expectedDefault.jsonText.contains("-0.0") &&
+              expectedDefault.jsonText.contains(String(UInt64.max)) &&
+              TrainerSaveEditorJSONValue.parseJSON("1.0") == .double(1.0) &&
+              TrainerSaveEditorJSONValue.parseJSON("-0.0") == .double(-0.0), "editable JSON prefill changed exact real spelling")
+
         // Part 1: Full generic Core Save Editor UI & end-to-end backend round-trip.
         let session = try makeSession()
         let model = TrainerSaveEditorModel(session: session)
@@ -168,6 +181,115 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("previous page returned to offset 0") {
             !model.queryLoading && model.offset == 0 && model.rows.count == 2
         }
+
+        // Worker-owned opaque routes survive the actual JSONL round-trip and
+        // navigation resets paging only on a newly accepted route.
+        let routeFlag = fixtureDir.appendingPathComponent("advanced-navigation")
+        let refusalFlag = fixtureDir.appendingPathComponent("reject-navigation")
+        try Data().write(to: routeFlag)
+        model.query()
+        wait("root navigation row") { !model.queryLoading && model.rows.first?.navigation != nil }
+        let rootRow = model.rows[0]
+        check(rootRow.appendDefaults?.key == .string("") && rootRow.appendDefaults?.value == .string(""), "append defaults lost")
+        // The flat fixture rejects append itself. Before that refusal, the
+        // actual Worker must receive the two typed values, not an array or
+        // their display strings. Module native journeys prove successful append.
+        var appendCompleted: Bool?
+        let typedValue = #"{"luaType":"string","encoding":"base64","value":"/wA="}"#
+        let appended = model.commitSheet(rootRow, text: typedValue, appendKey: "42", workspace: model.workspaceID) { appendCompleted = $0 }
+        check(appended, "Core rejected supported append before dispatch")
+        wait("flat codec refused append") { !model.busy && appendCompleted == false }
+        let appendCommand = readCommands(at: commandLog).last { ($0["command"] as? String) == "save_editor_stage" }
+        let appendParams = appendCommand?["params"] as? [String: Any]
+        let pair = appendParams?["value"] as? [String: Any]
+        check(appendParams?["operation"] as? String == "append" && pair?["key"] as? Int == 42 &&
+              (pair?["value"] as? [String: String])?["value"] == "/wA=", "typed append key/value receipt changed")
+        model.discardDraft(rootRow, workspace: model.workspaceID)
+        var preciseAppendRow = rootRow
+        preciseAppendRow.attachWireFields(["appendDefaults": exactDefaultRow["appendDefaults"]!])
+        let exactPair = preciseAppendRow.appendDefaults!
+        var preciseDone: Bool?
+        check(model.commitSheet(preciseAppendRow, text: exactPair.value.jsonText, appendKey: exactPair.key.jsonText,
+                                workspace: model.workspaceID) { preciseDone = $0 }, "declared exact default was reparsed as authored text")
+        wait("flat codec refused exact default append") { !model.busy && preciseDone == false }
+        let exactCommand = readCommands(at: commandLog).last { $0["command"] as? String == "save_editor_stage" }
+        check(exactCommand?["appendDefaultKindsExact"] as? Bool == true, "actual append wire rounded the declared defaults")
+        model.discardDraft(rootRow, workspace: model.workspaceID)
+        root.layoutSubtreeIfNeeded(); pump()
+        guard let details = namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.detail")),
+              details.enabled, details.press() else { fail("read-only detail button missing") }
+        wait("read-only Worker evidence") {
+            !model.busy && model.editingRow?.editable == false && model.editingRow?.content?.first?.text == "Worker-owned condition"
+        }
+        let evidenceOwner = model.detailID
+        check(!model.hasUnsavedDrafts, "read-only evidence treated as an unsaved mutation")
+        model.dismissDetail(); pump()
+        model.detail(rootRow.id, baseline: rootRow.baselineGeneration)
+        wait("editable detail opened") { !model.busy && model.editingRow?.editable == true }
+        let editOwner = model.detailID
+        check(!model.hasUnsavedDrafts, "untouched editable detail treated as a draft")
+        model.updateSheetDraft(true, detailID: evidenceOwner)
+        check(!model.hasUnsavedDrafts, "retired detail changed current draft ownership")
+        model.updateSheetDraft(true, detailID: editOwner)
+        check(model.hasUnsavedDrafts, "unsubmitted detail text was not protected")
+        model.dismissDetail(); pump()
+        check(!model.hasUnsavedDrafts, "dismissed detail draft leaked into other rows")
+        root.layoutSubtreeIfNeeded(); pump()
+        guard let browse = namedNativeControl(root, role: "AXButton", name: localization.localized("host.saveEditor.browse")),
+              browse.enabled, browse.press() else { fail("row Browse button missing") }
+        wait("opaque nested route accepted") { !model.queryLoading && model.breadcrumbs.count == 2 }
+        check(model.offset == 0, "nested route did not reset to page zero")
+        root.layoutSubtreeIfNeeded(); pump()
+        guard let rowAction = namedNativeControl(root, role: "AXButton", name: "Admit Sample"),
+              rowAction.enabled, rowAction.press() else { fail("declared row action missing") }
+        wait("declared row action staged through real codec") {
+            !model.busy && !model.queryLoading && model.review.actions.contains { $0.id == "player.hardcore" && $0.value == .bool(true) }
+        }
+        model.unstage("player.hardcore", baseline: model.baselineGeneration!)
+        wait("declared action unstaged") { !model.busy && !model.queryLoading && model.review.count == 0 }
+        model.nextPage()
+        wait("nested next page") { !model.queryLoading && model.offset == 2 }
+        model.previousPage()
+        wait("nested previous page") { !model.queryLoading && model.offset == 0 }
+        let beforeStaleCrumb = readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count
+        model.browse(model.breadcrumbs[0], workspace: model.workspaceID, baseline: "retired-baseline")
+        pump()
+        check(readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count == beforeStaleCrumb && model.breadcrumbs.count == 2, "retired ancestor callback sent a query")
+        model.browse(model.breadcrumbs[0], workspace: model.workspaceID, baseline: model.baselineGeneration)
+        wait("back to root") { !model.queryLoading && model.breadcrumbs.count == 1 && model.rows.first?.navigation != nil }
+        let holdRoute = fixtureDir.appendingPathComponent("hold-navigation")
+        let queriesBefore = readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count
+        try Data().write(to: holdRoute)
+        model.browse(model.rows[0], workspace: model.workspaceID)
+        wait("nested query is outstanding") {
+            readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_query" }.count > queriesBefore
+        }
+        model.selectDomain("inventory")
+        try FileManager.default.removeItem(at: holdRoute)
+        wait("superseding domain query accepted") {
+            !model.queryLoading && model.selectedDomainID == "inventory" && model.breadcrumbs.count == 1 &&
+                model.rows.first?.domain == "inventory"
+        }
+        model.selectDomain("general")
+        wait("root revisited after stale response") { !model.queryLoading && model.breadcrumbs.count == 1 && model.rows.first?.navigation != nil }
+        try Data().write(to: refusalFlag)
+        model.browse(rootRow, workspace: model.workspaceID)
+        wait("refused route restored root") { !model.queryLoading && model.failures["query"] != nil && model.canBrowse }
+        check(model.breadcrumbs.count == 1 && model.rows.first?.navigation != nil, "refused route replaced root rows")
+        try FileManager.default.removeItem(at: refusalFlag)
+        let malformedRoute = fixtureDir.appendingPathComponent("omit-navigation-breadcrumbs")
+        try Data().write(to: malformedRoute)
+        model.browse(model.rows[0], workspace: model.workspaceID)
+        wait("missing nested breadcrumbs rejected") { !model.queryLoading && model.failures["query"] != nil && model.canBrowse }
+        check(model.breadcrumbs.count == 1, "malformed route silently replaced ancestor path")
+        try FileManager.default.removeItem(at: malformedRoute)
+        model.browse(model.rows[0], workspace: model.workspaceID)
+        wait("retry same route") { !model.queryLoading && model.breadcrumbs.count == 2 }
+        model.selectDomain("inventory")
+        wait("domain switch resets route") { !model.queryLoading && model.selectedDomainID == "inventory" && model.breadcrumbs.count == 1 }
+        try FileManager.default.removeItem(at: routeFlag)
+        model.selectDomain("general")
+        wait("flat domain restored") { !model.queryLoading && model.rows.count == 2 && model.breadcrumbs.isEmpty }
 
         // Toggle boolean AXCheckBox ("Hardcore Mode").
         guard let hardcoreToggle = namedNativeControl(root, role: "AXCheckBox", name: "Hardcore Mode"),
@@ -556,6 +678,42 @@ func readCommands(at url: URL) -> [[String: Any]] {
               "model4.close() left stale state behind")
         window4.performClose(nil); pump()
         session4.stop(); pump()
+        // Part 5: a real apply rotates the baseline. Retain only drafts the
+        // Worker explicitly certifies as continuous; retired text is copy-only.
+        let draftFlag = fixtureDir.appendingPathComponent("draft-continuity")
+        let draftSave = savesDir.appendingPathComponent("SlotDrafts.json")
+        try Data().write(to: draftFlag)
+        try FileManager.default.copyItem(at: savesDir.appendingPathComponent("Slot1.json"), to: draftSave)
+        let session5 = try makeSession()
+        let model5 = TrainerSaveEditorModel(session: session5)
+        model5.open(language: .en)
+        wait("continuity fixture opened") { !model5.busy && !model5.queryLoading && !model5.rows.isEmpty }
+        model5.selectedSourceID = "main/SlotDrafts.json"
+        model5.openSelection()
+        wait("isolated draft source ready") { !model5.busy && !model5.queryLoading && model5.source?.relativePath == "SlotDrafts.json" && model5.canEditRows }
+        model5.selectTarget("main/SlotDrafts.json", baseline: model5.baselineGeneration)
+        wait("isolated draft target ready") { !model5.busy && model5.selectedTargetID == "main/SlotDrafts.json" }
+        let hero = model5.rows.first { $0.id == "player.heroName" }!
+        let difficulty = model5.rows.first { $0.id == "player.difficulty" }!
+        let hardcore = model5.rows.first { $0.id == "player.hardcore" }!
+        let enabled = hardcore.value == .bool(true)
+        let oldBaseline = model5.baselineGeneration
+        model5.updateTextDraft("Unsubmitted hero", row: hero, workspace: model5.workspaceID)
+        model5.updateTextDraft("Retired choice text", row: difficulty, workspace: model5.workspaceID)
+        model5.stage(hardcore.id, operation: "set", value: !enabled, workspace: model5.workspaceID, baseline: hardcore.baselineGeneration)
+        wait("third row staged, other drafts untouched") { !model5.busy && !model5.queryLoading && model5.review.count == 1 && model5.canApply }
+        model5.apply(baseline: oldBaseline)
+        wait("apply rotated draft baseline") { !model5.busy && !model5.queryLoading && model5.baselineGeneration != oldBaseline && model5.receipt != nil }
+        let currentHero = model5.rows.first { $0.id == hero.id }!
+        let currentDifficulty = model5.rows.first { $0.id == difficulty.id }!
+        check(model5.textDraft(currentHero) == "Unsubmitted hero" && model5.textDraft(currentDifficulty) == nil &&
+              model5.retiredDrafts.count == 1 && model5.retiredDrafts[0].entryID == difficulty.id &&
+              model5.retiredDrafts[0].text == "Retired choice text" && model5.hasUnsavedDrafts && model5.review.count == 0,
+              "baseline rotation did not preserve only certified drafts")
+        let applyParams = readCommands(at: commandLog).last { $0["command"] as? String == "save_editor_apply" }?["params"] as? [String: Any]
+        check(Set(applyParams?["draftEntryIds"] as? [String] ?? []) == Set([hero.id, difficulty.id]), "draft IDs never reached the Worker")
+        model5.close(); session5.stop(); pump()
+        try FileManager.default.removeItem(at: draftFlag)
         print("core_generic_save_editor_macos_ok")
     }
 }

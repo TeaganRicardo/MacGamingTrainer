@@ -33,7 +33,7 @@ package enum TrainerJSONNumericInput {
 
     /// Writes the finite JSON values produced by typed Save owners without
     /// decimal reparsing or rounding the numbers in editable prefills.
-    package static func jsonText(from object: Any) -> String {
+    package static func jsonText(from object: Any, preserveRealKind: Bool = false) -> String {
         func string(_ value: String) -> String {
             String(data: try! JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]), encoding: .utf8)!
         }
@@ -42,7 +42,10 @@ package enum TrainerJSONNumericInput {
             if let number = value as? NSNumber {
                 if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
                 let type = String(cString: number.objCType)
-                return type == "f" || type == "d" ? numberText(number.doubleValue) : number.stringValue
+                guard type == "f" || type == "d" else { return number.stringValue }
+                let text = numberText(number.doubleValue)
+                if preserveRealKind && !text.contains(".") && !text.contains("e") && !text.contains("E") { return text + ".0" }
+                return text
             }
             if value is NSNull { return "null" }
             let indent = String(repeating: "  ", count: depth)

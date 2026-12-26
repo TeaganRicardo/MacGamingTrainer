@@ -7,10 +7,27 @@ package enum TrainerSaveEditorJSONValue: Equatable, Decodable {
     case null
     case bool(Bool)
     case int(Int)
+    case uint(UInt64)
     case double(Double)
     case string(String)
     case array([TrainerSaveEditorJSONValue])
     case object([String: TrainerSaveEditorJSONValue])
+
+    package static func == (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs, rhs) {
+        case (.null, .null): return true
+        case (.bool(let l), .bool(let r)): return l == r
+        case (.int(let l), .int(let r)): return l == r
+        case (.uint(let l), .uint(let r)): return l == r
+        case (.double(let l), .double(let r)): return l.bitPattern == r.bitPattern
+        case (.string(let l), .string(let r)): return l.utf8.elementsEqual(r.utf8)
+        case (.array(let l), .array(let r)): return l == r
+        case (.object(let l), .object(let r)):
+            let right = Dictionary(uniqueKeysWithValues: r.map { (Data($0.key.utf8), $0.value) })
+            return l.count == r.count && l.allSatisfy { key, value in right[Data(key.utf8)] == value }
+        default: return false
+        }
+    }
 
     package init?(any raw: Any?) {
         guard let raw else {
@@ -33,6 +50,10 @@ package enum TrainerSaveEditorJSONValue: Equatable, Decodable {
             let type = String(cString: number.objCType)
             if type != "f", type != "d", let integer = Int(exactly: number) {
                 self = .int(integer)
+                return
+            }
+            if type != "f", type != "d", let integer = UInt64(exactly: number) {
+                self = .uint(integer)
                 return
             }
             let scalar = number.doubleValue
@@ -77,6 +98,10 @@ package enum TrainerSaveEditorJSONValue: Equatable, Decodable {
             self = .int(intValue)
             return
         }
+        if let unsigned = try? container.decode(UInt64.self) {
+            self = .uint(unsigned)
+            return
+        }
         if let doubleValue = try? container.decode(Double.self) {
             guard doubleValue.isFinite else {
                 throw DecodingError.dataCorruptedError(in: container, debugDescription: "Non-finite number")
@@ -107,6 +132,8 @@ package enum TrainerSaveEditorJSONValue: Equatable, Decodable {
             return value
         case .int(let value):
             return value
+        case .uint(let value):
+            return value
         case .double(let value):
             return value
         case .string(let value):
@@ -122,6 +149,8 @@ package enum TrainerSaveEditorJSONValue: Equatable, Decodable {
         switch self {
         case .int(let value):
             return String(value)
+        case .uint(let value):
+            return String(value)
         case .double(let value):
             return TrainerJSONNumericInput.numberText(value)
         case .string(let value):
@@ -132,7 +161,7 @@ package enum TrainerSaveEditorJSONValue: Equatable, Decodable {
     }
 
     package var jsonText: String {
-        TrainerJSONNumericInput.jsonText(from: anyObject)
+        TrainerJSONNumericInput.jsonText(from: anyObject, preserveRealKind: true)
     }
 
     package static func parseJSON(_ text: String) -> TrainerSaveEditorJSONValue? {
@@ -178,9 +207,46 @@ package struct TrainerSaveEditorDomain: Decodable, Identifiable, Equatable, Hash
     package let title: String
 }
 
+/// Navigation is an opaque Worker-defined JSON value. Keep its exact wire
+/// kinds and UTF-8 identity rather than re-encoding it through Codable/Double.
+package struct TrainerSaveEditorNavigation: Equatable {
+    let value: BackendValue
+
+    package init?(raw: Any) {
+        guard !(raw is NSNull), let value = try? BackendValue(raw) else { return nil }
+        self.value = value
+    }
+
+    package var parameter: Any { value.foundation(exactIntegers: true) }
+
+    package static func == (lhs: Self, rhs: Self) -> Bool {
+        equal(lhs.value, rhs.value)
+    }
+
+    private static func equal(_ lhs: BackendValue, _ rhs: BackendValue) -> Bool {
+        switch (lhs, rhs) {
+        case (.string(let l), .string(let r)): return l.utf8.elementsEqual(r.utf8)
+        case (.real(let l), .real(let r)): return l.bitPattern == r.bitPattern
+        case (.array(let l), .array(let r)): return l.count == r.count && zip(l, r).allSatisfy { equal($0.0, $0.1) }
+        case (.object(let l), .object(let r)):
+            let right = Dictionary(uniqueKeysWithValues: r.map { (Data($0.key.utf8), $0.value) })
+            return l.count == r.count && l.allSatisfy { key, value in
+                right[Data(key.utf8)].map { equal(value, $0) } == true
+            }
+        default: return lhs == rhs
+        }
+    }
+}
+
+package struct TrainerSaveEditorBreadcrumb: Equatable {
+    package let title: String
+    package let navigation: TrainerSaveEditorNavigation?
+}
+
 package struct TrainerSaveEditorChoice: Decodable, Equatable {
-    package let value: TrainerSaveEditorJSONValue
+    package var value: TrainerSaveEditorJSONValue
     package let name: String
+    package let descriptions: [String: String]?
 }
 
 package struct TrainerSaveEditorConstraints: Decodable, Equatable {
@@ -199,7 +265,7 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
     package let owner: String
     package let ownerId: String
     package let valueType: String
-    package let value: TrainerSaveEditorJSONValue?
+    package private(set) var value: TrainerSaveEditorJSONValue?
     package let displayValue: String
     package let editable: Bool
     package let operations: [String]
@@ -215,6 +281,7 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
         if let percentField {
             switch value {
             case let .int(number): return percentField.display(Double(number))
+            case let .uint(number): return percentField.display(Double(number))
             case let .double(number): return percentField.display(number)
             default: break
             }
@@ -229,9 +296,51 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
         for case .string(let text)? in [staged, value] { return text }
         return ""
     }
-    package let choices: [TrainerSaveEditorChoice]
+    package private(set) var choices: [TrainerSaveEditorChoice]
     package let constraints: TrainerSaveEditorConstraints?
     package let warning: String?
+    package struct Content: Decodable, Equatable {
+        package let speaker: String
+        package let text: String
+    }
+    package let content: [Content]?
+    package struct AppendDefaults: Decodable, Equatable {
+        package var key: TrainerSaveEditorJSONValue
+        package var value: TrainerSaveEditorJSONValue
+    }
+    package private(set) var appendDefaults: AppendDefaults?
+    package struct RowAction: Decodable, Equatable {
+        package let title: String
+        package let operation: String
+        package var value: TrainerSaveEditorJSONValue?
+    }
+    package private(set) var rowAction: RowAction?
+    package let hasDetail: Bool?
+    package private(set) var navigation: TrainerSaveEditorNavigation? = nil
+    package var byteID: Data { Data(id.utf8) }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, baselineGeneration, domain, name, englishName, group, groupId, owner, ownerId
+        case valueType, value, displayValue, editable, operations, relativePercentBasis, choices, constraints, warning, content, appendDefaults, rowAction, hasDetail
+    }
+
+    mutating func attachWireFields(_ raw: [String: Any]) {
+        navigation = raw["navigation"].flatMap(TrainerSaveEditorNavigation.init(raw:))
+        if let exact = raw["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) { value = exact }
+        if let defaults = raw["appendDefaults"] as? [String: Any],
+           let key = defaults["key"].flatMap(TrainerSaveEditorJSONValue.init(any:)),
+           let value = defaults["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) {
+            appendDefaults = .init(key: key, value: value)
+        }
+        if let action = raw["rowAction"] as? [String: Any], let exact = action["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) {
+            rowAction?.value = exact
+        }
+        if let rawChoices = raw["choices"] as? [[String: Any]], rawChoices.count == choices.count {
+            for i in choices.indices {
+                if let exact = rawChoices[i]["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) { choices[i].value = exact }
+            }
+        }
+    }
 }
 
 package struct TrainerSaveEditorReview: Decodable, Equatable {
@@ -245,6 +354,7 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
         package let name: String
         package let before: String
         package let after: String
+        package var byteID: Data { Data(id.utf8) }
     }
 
     package struct Action: Decodable, Identifiable, Equatable {
@@ -254,17 +364,25 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
         package let after: String
         package let operation: String
         package let valueType: String
-        package let value: TrainerSaveEditorJSONValue?
+        package var value: TrainerSaveEditorJSONValue?
         package let effects: [Effect]
+        package var byteID: Data { Data(id.utf8) }
     }
 
     package let baselineGeneration: String
-    package let actions: [Action]
+    package private(set) var actions: [Action]
     package let count: Int
     package let effectCount: Int
     package let validationError: ValidationError?
 
     package static let empty = Self(baselineGeneration: "", actions: [], count: 0, effectCount: 0, validationError: nil)
+
+    mutating func attachWireFields(_ raw: [String: Any]) {
+        guard let rows = raw["actions"] as? [[String: Any]], rows.count == actions.count else { return }
+        for i in actions.indices {
+            if let exact = rows[i]["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) { actions[i].value = exact }
+        }
+    }
 }
 
 package struct TrainerSaveEditorReceipt: Decodable, Equatable {
@@ -283,6 +401,17 @@ package struct TrainerSaveEditorReceipt: Decodable, Equatable {
     package let target: TrainerSaveEditorFileIdentity
     package let maintenanceWarning: String?
     package let namingWarning: String?
+    package let continuousDraftEntryIds: [String]?
+}
+
+package struct TrainerSaveEditorRetiredDraft: Identifiable, Equatable {
+    package let entryID: String
+    package let name: String
+    package let text: String
+    package var id: Data { Data(entryID.utf8) }
+    package static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+    }
 }
 
 /// Shared Core Save Editor model backed by `CoreSaveEditor` in the selected Swift Worker
@@ -307,6 +436,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let recoveryPath: String?
         let recoveryPaths: [String]?
         let recoveryUnresolved: Bool?
+        let retainsDrafts: Bool?
         let review: TrainerSaveEditorReview
     }
 
@@ -329,6 +459,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let domainID: String?
         let language: String
         let search: String
+        let navigation: TrainerSaveEditorNavigation?
     }
 
     @Published package private(set) var sources: [TrainerSaveEditorFile] = []
@@ -341,6 +472,17 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     @Published package private(set) var selectedDomainID: String?
     @Published package var search = ""
     @Published package private(set) var rows: [TrainerSaveEditorRow] = []
+    @Published package private(set) var breadcrumbs: [TrainerSaveEditorBreadcrumb] = []
+    @Published private var navigation: TrainerSaveEditorNavigation?
+    @Published package private(set) var retiredDrafts: [TrainerSaveEditorRetiredDraft] = [] {
+        didSet { if oldValue != retiredDrafts { closeRevision &+= 1 } }
+    }
+    @Published private var textDrafts: [Data: TrainerSaveEditorRetiredDraft] = [:] {
+        didSet { if oldValue != textDrafts { closeRevision &+= 1 } }
+    }
+    private var retainsDrafts = false
+    private var draftOwners: [Data: UUID] = [:]
+    package var hasUnsavedDrafts: Bool { review.count > 0 || !textDrafts.isEmpty || !retiredDrafts.isEmpty || sheetDraftDirty }
     @Published package private(set) var total = 0
     @Published package private(set) var offset = 0
     @Published package private(set) var pageLimit = TrainerSaveEditorModel.pageSize
@@ -353,11 +495,15 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     @Published package private(set) var applying = false
     package var recoveryUnresolved: Bool { client.recoveryUnresolved }
     @Published private var readyGeneration: String?
-    @Published private var activeEdits: Set<String> = []
-    @Published private var failedDrafts: Set<String> = []
+    @Published private var activeEdits: Set<Data> = []
+    @Published private var failedDrafts: Set<Data> = []
     @Published package private(set) var failures: [String: TrainerTextToken] = [:]
     @Published package private(set) var receipt: TrainerSaveEditorReceipt?
     @Published package private(set) var editingRow: TrainerSaveEditorRow?
+    @Published package private(set) var detailID = UUID()
+    @Published private var sheetDraftDirty = false {
+        didSet { if oldValue != sheetDraftDirty { closeRevision &+= 1 } }
+    }
     @Published package private(set) var editRevision = 0
 
     package var recoverySources: [TrainerSaveRecoveryFile] {
@@ -377,7 +523,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private let offersRecovery: Bool
     private var repairObserver: AnyCancellable?
     package var hasPendingRecoveryEdits: Bool {
-        confirmingRead || confirmingClose || review.count > 0 || applying || editingRow != nil
+        confirmingRead || confirmingClose || hasUnsavedDrafts || applying || editingRow != nil
             || !activeEdits.isEmpty || !failedDrafts.isEmpty
     }
     package let snapshotID: String?
@@ -398,7 +544,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package private(set) var language: TrainerPresentationLanguage = .en
     private var acceptedPageScope: PageScope?
     private var currentPageScope: PageScope {
-        PageScope(domainID: selectedDomainID, language: language.rawValue, search: search)
+        PageScope(domainID: selectedDomainID, language: language.rawValue, search: search, navigation: navigation)
     }
     private var pageHistory: [Int] = []
     private var searchTask: DispatchWorkItem?
@@ -486,7 +632,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             }
             return false
         }
-        guard review.count > 0 else { return true }
+        guard hasUnsavedDrafts else { return true }
         closeDecision = decide
         confirmingClose = true
         return false
@@ -518,7 +664,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             && !hasWorkspaceLock
             && !busy
             && activeEdits.isEmpty
+            && editingRow == nil
             && failedDrafts.isEmpty
+            && (retainsDrafts || textDrafts.isEmpty)
             && !selectedTargetID.isEmpty
             && review.count > 0
             && review.baselineGeneration == baselineGeneration
@@ -537,8 +685,20 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         failedDrafts.contains(draftKey(row.id, row.baselineGeneration))
     }
 
-    private func draftKey(_ id: String, _ baseline: String) -> String {
-        baseline + ":" + id
+    private func draftKey(_ id: String, _ baseline: String) -> Data {
+        Data((baseline + ":" + id).utf8)
+    }
+
+    package func textDraft(_ row: TrainerSaveEditorRow) -> String? {
+        textDrafts[row.byteID]?.text
+    }
+
+    package func updateTextDraft(_ text: String?, row: TrainerSaveEditorRow, workspace: String?) {
+        guard ownsMutation(workspace, row.baselineGeneration) else { return }
+        let draft = text.map { TrainerSaveEditorRetiredDraft(entryID: row.id, name: row.name, text: $0) }
+        guard textDrafts[row.byteID] != draft else { return }
+        draftOwners.removeValue(forKey: row.byteID)
+        textDrafts[row.byteID] = draft
     }
 
     package func editingChanged(_ id: String, baseline: String, active: Bool) {
@@ -653,6 +813,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 self.selectedDomainID = summary.domains.first?.id
             }
             self.review = summary.review
+            if let rawReview = result["review"] as? [String: Any] { self.review.attachWireFields(rawReview) }
+            self.retainsDrafts = summary.retainsDrafts == true
+            self.navigation = nil
+            self.breadcrumbs = []
+            self.textDrafts = [:]
+            self.retiredDrafts = []
+            self.draftOwners = [:]
             self.rows = []
             self.total = 0
             self.offset = 0
@@ -660,7 +827,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             self.pageHistory = []
             self.acceptedPageScope = nil
             self.search = ""
-            self.editingRow = nil
+            self.dismissDetail()
             self.client.updateRecovery(
                 unresolved: summary.recoveryUnresolved ?? false,
                 path: summary.recoveryPath ?? summary.recoveryPaths?.first
@@ -713,6 +880,34 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func selectDomain(_ domainID: String) {
         guard selectedDomainID != domainID else { return }
         selectedDomainID = domainID
+        navigation = nil
+        breadcrumbs = []
+        query()
+    }
+
+    package var canBrowse: Bool {
+        canEditRows && !hasWorkspaceLock && !queryLoading && acceptedPageScope == currentPageScope
+    }
+
+    package func performRowAction(_ row: TrainerSaveEditorRow, workspace captured: String?) {
+        guard canEdit(row), ownsMutation(captured, row.baselineGeneration), let action = row.rowAction,
+              row.operations.contains(action.operation) else { return }
+        stage(row.id, operation: action.operation, value: action.value?.anyObject,
+              workspace: captured, baseline: row.baselineGeneration)
+    }
+
+    package func browse(_ row: TrainerSaveEditorRow, workspace captured: String?) {
+        guard canBrowse, ownsMutation(captured, row.baselineGeneration),
+              rows.contains(where: { $0.byteID == row.byteID && $0.navigation == row.navigation }),
+              let target = row.navigation else { return }
+        navigation = target
+        query()
+    }
+
+    package func browse(_ crumb: TrainerSaveEditorBreadcrumb, workspace captured: String?, baseline: String?) {
+        guard let captured, let baseline, canBrowse, ownsMutation(captured, baseline),
+              breadcrumbs.contains(crumb), navigation != crumb.navigation else { return }
+        navigation = crumb.navigation
         query()
     }
 
@@ -755,6 +950,11 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         )
     }
 
+    private func restoreAcceptedNavigation(_ scope: PageScope) {
+        guard currentPageScope == scope, let accepted = acceptedPageScope, accepted.domainID == scope.domainID else { return }
+        navigation = accepted.navigation
+    }
+
     package func query(offset requestedOffset: Int = 0, historyOnSuccess: [Int]? = nil) {
         guard !applying, workspaceID != nil, let baseline = baselineGeneration else { return }
         let scope = currentPageScope
@@ -768,9 +968,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             "offset": pageOffset,
             "limit": pageSize,
         ]
-        if let domainID = scope.domainID {
-            params["domain"] = domainID
-        }
+        if let domainID = scope.domainID { params["domain"] = domainID }
+        if let navigation = scope.navigation { params["navigation"] = navigation.parameter }
         pendingPage = (requestedOffset, historyOnSuccess)
         perform(
             "query",
@@ -778,28 +977,55 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             scope: "query",
             lock: .none,
             lane: .query,
+            onFailed: { [weak self] in
+                self?.restoreAcceptedNavigation(scope)
+            },
             onFinished: { [weak self] in self?.pendingPage = nil }
         ) { [weak self] result in
             guard let self else { return }
             guard let payload: QueryPayload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result) else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
+                self.restoreAcceptedNavigation(scope)
                 return
             }
             guard self.currentPageScope == scope,
                   payload.baselineGeneration == baseline,
                   payload.rows.allSatisfy({ $0.baselineGeneration == baseline }) else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
+                self.restoreAcceptedNavigation(scope)
                 return
             }
-            if let updatedDomains = payload.domains, !updatedDomains.isEmpty {
-                self.domains = updatedDomains
+            guard let rawRows = result["rows"] as? [[String: Any]], rawRows.count == payload.rows.count else {
+                self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
+                self.restoreAcceptedNavigation(scope)
+                return
             }
-            self.rows = payload.rows
+            let rawBreadcrumbs = result["breadcrumbs"] as? [[String: Any]] ?? []
+            let crumbs = rawBreadcrumbs.compactMap { row -> TrainerSaveEditorBreadcrumb? in
+                guard let title = row["title"] as? String else { return nil }
+                return .init(title: title, navigation: row["navigation"].flatMap(TrainerSaveEditorNavigation.init(raw:)))
+            }
+            guard crumbs.count == rawBreadcrumbs.count,
+                  result["breadcrumbs"] == nil || result["breadcrumbs"] is [[String: Any]],
+                  scope.navigation == nil || crumbs.last?.navigation != nil else {
+                self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
+                self.restoreAcceptedNavigation(scope)
+                return
+            }
+            if let updatedDomains = payload.domains, !updatedDomains.isEmpty { self.domains = updatedDomains }
+            let observedNavigation = crumbs.last?.navigation
+            self.navigation = observedNavigation
+            self.breadcrumbs = crumbs
+            self.rows = zip(payload.rows, rawRows).map { row, raw in
+                var row = row
+                row.attachWireFields(raw)
+                return row
+            }
             self.total = payload.total
             self.offset = payload.offset
             self.pageLimit = payload.limit
             self.nextOffset = payload.nextOffset ?? (payload.offset + payload.rows.count)
-            self.pageHistory = payload.offset == pageOffset ? acceptedHistory : []
+            self.pageHistory = payload.offset == pageOffset && observedNavigation == scope.navigation ? acceptedHistory : []
             self.readyGeneration = baseline
             self.acceptedPageScope = self.currentPageScope
         }
@@ -816,16 +1042,30 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         ) { [weak self] result in
             guard let self,
                   let detail: DetailPayload = TrainerStructuredSaveEditorClient.decode(DetailPayload.self, from: result),
-                  detail.row.baselineGeneration == capturedBaseline else {
+                  detail.row.baselineGeneration == capturedBaseline,
+                  detail.row.id.utf8.elementsEqual(id.utf8) else {
                 self?.failures["detail"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
-            self.editingRow = detail.row
+            var row = detail.row
+            if let raw = result["row"] as? [String: Any] { row.attachWireFields(raw) }
+            if let previous = self.editingRow { self.activeEdits.remove(self.draftKey(previous.id, previous.baselineGeneration)) }
+            self.detailID = UUID()
+            self.sheetDraftDirty = false
+            self.editingRow = row
         }
+    }
+
+    package func updateSheetDraft(_ dirty: Bool, detailID captured: UUID) {
+        guard detailID == captured, editingRow?.editable == true else { return }
+        sheetDraftDirty = dirty
     }
 
     package func dismissDetail() {
         client.invalidate(.detail)
+        if let row = editingRow { activeEdits.remove(draftKey(row.id, row.baselineGeneration)) }
+        detailID = UUID()
+        sheetDraftDirty = false
         editingRow = nil
     }
 
@@ -833,10 +1073,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         if captured == workspaceID, row.baselineGeneration == baselineGeneration {
             failedDrafts.remove(draftKey(row.id, row.baselineGeneration))
             activeEdits.remove(draftKey(row.id, row.baselineGeneration))
+            textDrafts.removeValue(forKey: row.byteID)
+            draftOwners.removeValue(forKey: row.byteID)
             failures.removeValue(forKey: row.id)
             editRevision += 1
         }
-        if editingRow?.id == row.id && editingRow?.baselineGeneration == row.baselineGeneration {
+        if editingRow?.byteID == row.byteID && editingRow?.baselineGeneration == row.baselineGeneration {
             dismissDetail()
         }
     }
@@ -909,6 +1151,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func commitText(_ row: TrainerSaveEditorRow, text: String, workspace captured: String?) -> String {
         switch parseScalarInput(row, text: text, workspace: captured) {
         case .valid(let value, let canonicalText):
+            updateTextDraft(canonicalText, row: row, workspace: captured)
             stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
             return canonicalText
         case .rejected:
@@ -924,6 +1167,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     ) -> String {
         switch parseScalarInput(row, text: completion.text, workspace: captured) {
         case .valid(let value, let canonicalText):
+            updateTextDraft(canonicalText, row: row, workspace: captured)
             stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
             return canonicalText
         case .rejected(let token):
@@ -935,6 +1179,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func commitSheet(
         _ row: TrainerSaveEditorRow,
         text: String,
+        appendKey: String? = nil,
         workspace captured: String?,
         accepted: @escaping (Bool) -> Void = { _ in }
     ) -> Bool {
@@ -943,15 +1188,26 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             return false
         }
         let value: Any
-        if row.typedText { value = text }
-        else if let parsed = TrainerSaveEditorJSONValue.parseJSON(text) { value = parsed.anyObject }
+        if let appendKey {
+            func appendedValue(_ input: String, declared: TrainerSaveEditorJSONValue?) -> Any? {
+                // An unchanged Worker-declared default is already a typed value.
+                // Do not reparse/round a wide integer merely because it appeared
+                // in an editable prefill. Other text uses the normal authored parser.
+                if let declared, input.utf8.elementsEqual(declared.jsonText.utf8) { return declared.anyObject }
+                return TrainerJSONNumericInput.jsonObject(from: input)
+            }
+            guard row.operations.contains("append"), let key = appendedValue(appendKey, declared: row.appendDefaults?.key),
+                  let item = appendedValue(text, declared: row.appendDefaults?.value) else { invalid(row); return false }
+            value = ["key": key, "value": item]
+        } else if row.typedText { value = text }
+        else if let parsed = TrainerJSONNumericInput.jsonObject(from: text) { value = parsed }
         else {
             invalid(row)
             return false
         }
         stage(
             row.id,
-            operation: "set",
+            operation: appendKey == nil ? "set" : "append",
             value: value,
             workspace: captured,
             baseline: row.baselineGeneration,
@@ -979,6 +1235,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             "language": language.rawValue,
         ]
         if let value { params["value"] = value }
+        let entry = Data(id.utf8), owner = UUID()
+        draftOwners[entry] = owner
         perform(
             "stage",
             params: params,
@@ -990,17 +1248,23 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             invalidatesReview: true,
             onFailed: { [weak self] in
                 guard let self else { return }
-                self.failedDrafts.insert(self.draftKey(id, baseline))
+                if self.draftOwners[entry] == owner {
+                    self.draftOwners.removeValue(forKey: entry)
+                    self.failedDrafts.insert(self.draftKey(id, baseline))
+                }
                 accepted(false)
             }
         ) { [weak self] result in
             guard let self else { return }
-            guard self.applyReview(result, scope: id) else {
-                self.failedDrafts.insert(self.draftKey(id, baseline))
-                accepted(false)
-                return
+            let acceptedReview = self.applyReview(result, scope: id)
+            if self.draftOwners[entry] == owner {
+                self.draftOwners.removeValue(forKey: entry)
+                if acceptedReview {
+                    self.failedDrafts.remove(self.draftKey(id, baseline))
+                    self.textDrafts.removeValue(forKey: entry)
+                } else { self.failedDrafts.insert(self.draftKey(id, baseline)) }
             }
-            self.failedDrafts.remove(self.draftKey(id, baseline))
+            guard acceptedReview else { accepted(false); return }
             self.editRevision += 1
             self.query(offset: self.offset)
             accepted(true)
@@ -1029,6 +1293,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 return
             }
             self.failedDrafts.remove(self.draftKey(id, baseline))
+            self.textDrafts.removeValue(forKey: Data(id.utf8))
+            self.draftOwners.removeValue(forKey: Data(id.utf8))
             self.editRevision += 1
             self.query(offset: self.offset)
             accepted(true)
@@ -1047,6 +1313,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         ) { [weak self] result in
             guard let self, self.applyReview(result, scope: "cancel") else { return }
             self.failedDrafts = []
+            self.textDrafts = [:]
+            self.draftOwners = [:]
             self.editRevision += 1
             self.query(offset: self.offset)
         }
@@ -1067,6 +1335,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     package func apply(baseline: String?) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
+        let drafts = textDrafts
         applying = true
         readyGeneration = nil
         receipt = nil
@@ -1076,7 +1345,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         pendingPage = nil
         perform(
             "apply",
-            params: ["language": language.rawValue],
+            params: retainsDrafts ? ["language": language.rawValue, "draftEntryIds": drafts.values.map(\.entryID).sorted()] : ["language": language.rawValue],
             scope: "apply",
             sendBaseline: true,
             explicitBaseline: baseline,
@@ -1102,6 +1371,17 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 self.applyUnconfirmed()
                 return
             }
+            let continuous = Set((receipt.continuousDraftEntryIds ?? []).map { Data($0.utf8) })
+            let retired = drafts.filter { !continuous.contains($0.key) }
+            self.retiredDrafts.removeAll { retired[$0.id] != nil }
+            self.retiredDrafts.append(contentsOf: retired.values.sorted { $0.id.lexicographicallyPrecedes($1.id) })
+            self.textDrafts = drafts.filter { continuous.contains($0.key) }
+            self.draftOwners = [:]
+            self.failedDrafts = []
+            self.activeEdits = []
+            self.navigation = nil
+            self.breadcrumbs = []
+            self.acceptedPageScope = nil
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt
             if let source = self.source, source.snapshotId == nil, source.id == receipt.target.id {
@@ -1116,7 +1396,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 validationError: nil
             )
             self.editRevision += 1
-            self.editingRow = nil
+            self.dismissDetail()
             self.pageHistory = []
             self.query()
         }
@@ -1139,6 +1419,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         selectedDomainID = nil
         search = ""
         rows = []
+        navigation = nil
+        breadcrumbs = []
+        textDrafts = [:]
+        retiredDrafts = []
+        draftOwners = [:]
+        retainsDrafts = false
         total = 0
         offset = 0
         nextOffset = 0
@@ -1149,7 +1435,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         activeEdits = []
         failedDrafts = []
         receipt = nil
-        editingRow = nil
+        dismissDetail()
         recovery = TrainerSaveRecoveryDraft()
         client.retireAndClose()
     }
@@ -1167,11 +1453,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     private func applyReview(_ result: [String: Any], scope: String) -> Bool {
-        guard let decoded: TrainerSaveEditorReview = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReview.self, from: result),
+        guard var decoded: TrainerSaveEditorReview = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReview.self, from: result),
               decoded.baselineGeneration == baselineGeneration else {
             failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
             return false
         }
+        decoded.attachWireFields(result)
         review = decoded
         return true
     }

@@ -399,6 +399,10 @@
 "host.saveEditor.basket.remove" = "Remove change for {0}";
 "host.saveEditor.applyChanges" = "Apply Changes";
 "host.saveEditor.retiredDrafts" = "Previous document drafts (copy the text to resume editing on the current document)";
+"host.saveEditor.append" = "Append entry";
+"host.saveEditor.appendKey" = "Key";
+"host.saveEditor.appendValue" = "Value";
+"host.saveEditor.detail" = "Details";
 "host.saveEditor.browse" = "Browse";
 "host.saveEditor.allContent" = "All Content";
 "host.saveEditor.applyOutcome.disk" = "Disk write: {0} · {1}";
