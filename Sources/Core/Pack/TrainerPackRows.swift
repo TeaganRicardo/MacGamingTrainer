@@ -179,7 +179,11 @@ private struct TrainerPackInput: View {
             let choices = model.choices(input, in: row)
             TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier,
                               reason: model.unavailableReason(row).map { localization.string($0) }) {
-                model.choose($0, for: input, in: row, generation: generation)
+                // Keep the displayed choice's group with its ID.
+                let id = $0
+                if let choice = choices.first(where: { $0.id == id }) {
+                    model.choose(choice.identity, for: input, in: row, generation: generation)
+                }
             }
             .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
@@ -435,7 +439,11 @@ struct TrainerPackAcquisition: View {
                         title: localization.string(item.title), choices: choices, sorted: item.sorted, selected: model.value(of: item, in: row),
                         identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
-                    ) { model.choose($0, for: item, in: row, generation: generation) }
+                    ) { id in
+                        if let choice = choices.first(where: { $0.id == id }) {
+                            model.choose(choice.identity, for: item, in: row, generation: generation)
+                        }
+                    }
                     .trainerPicker(.expanding, state: model.canChoose(item, in: row) ? .interactive : .unavailable)
                     let title = localization.string(intent.button)
                     TrainerSecondaryActionButton(title: title, enabled: reason == nil, latched: intent.latched,

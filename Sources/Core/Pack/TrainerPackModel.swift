@@ -354,6 +354,11 @@ final class TrainerPackModel: TrainerHostModel {
                         bindingRevisions[owner, default: 0] &+= 1
                         pendingToggles[owner] = nil
                         dropDrafts(of: owner)
+                    } else if previous.frozenChoices(id) != next.frozenChoices(id),
+                              let owner = workbench.rows.first(where: { $0.inputs.contains { $0.id == id } })?.id {
+                        // Only this input changed ownership; do not forget which group was picked.
+                        bindingRevisions[owner, default: 0] &+= 1
+                        drafts[id] = nil
                     }
                 }
             }
@@ -522,7 +527,7 @@ final class TrainerPackModel: TrainerHostModel {
         var values: [String: Any] = [:]
         for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
-        if !keepingInputs { dropDrafts(of: row.id) }
+        if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
     }
 
     /// The choice may change what other controls describe, so they wait for the answer.
