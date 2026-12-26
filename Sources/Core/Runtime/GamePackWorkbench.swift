@@ -82,15 +82,40 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// Reloads durable settings and retires an old lease when this Host
         /// actually regains target ownership from another Host.
         public let reacquire: Action?
+        /// Invalidate a connected Worker's native runtime generation before
+        /// reading again on a real runtimeReset lifecycle signal.
+        public let runtimeReset: Action?
         /// Wait for the Worker’s observed readiness rather than assuming attachment.
         public let observedReadiness: Bool
         /// A newly launched game has a native boot/readiness signal before it
         /// accepts automatic attachment. Manual attachment is unchanged.
-        public let deferAutomaticConnectUntilReady: Bool
+        public let deferAutomaticConnectUntilReady: AutomaticConnectReadiness?
+
+        public struct AutomaticConnectReadiness: Decodable, Hashable, Sendable {
+            package let ready: Set<String>
+            package let reset: Set<String>
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case ready, reset }
+
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                let ready = try fields.decode([String].self, forKey: .ready)
+                let reset = try fields.decode([String].self, forKey: .reset)
+                guard !ready.isEmpty, !reset.isEmpty, Set(ready).count == ready.count,
+                      Set(reset).count == reset.count, Set(ready).isDisjoint(with: reset),
+                      Set(ready).isSubset(of: ["bootReady", "mainMenu", "runtimeReady", "roomLoaded"]),
+                      Set(reset).isSubset(of: ["mainMenu", "runtimeReset", "roomTransitionStarted"]) else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                        debugDescription: "Invalid automatic connection readiness signals."))
+                }
+                self.ready = Set(ready)
+                self.reset = Set(reset)
+            }
+        }
         /// After Core restores a save, the module needs a fresh observation.
         public let refreshAfterSaveRestore: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, observedReadiness, deferAutomaticConnectUntilReady, refreshAfterSaveRestore }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, runtimeReset, observedReadiness, deferAutomaticConnectUntilReady, refreshAfterSaveRestore }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -103,8 +128,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
             restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
             reacquire = try fields.decodeStrictOptional(Action.self, forKey: .reacquire)
+            runtimeReset = try fields.decodeStrictOptional(Action.self, forKey: .runtimeReset)
             observedReadiness = try fields.decodeStrictOptional(Bool.self, forKey: .observedReadiness) ?? false
-            deferAutomaticConnectUntilReady = try fields.decodeStrictOptional(Bool.self, forKey: .deferAutomaticConnectUntilReady) ?? false
+            deferAutomaticConnectUntilReady = try fields.decodeStrictOptional(AutomaticConnectReadiness.self, forKey: .deferAutomaticConnectUntilReady)
             refreshAfterSaveRestore = try fields.decodeStrictOptional(Bool.self, forKey: .refreshAfterSaveRestore) ?? false
         }
     }
@@ -707,7 +733,7 @@ extension GamePackWorkbench {
         for (name, entry) in [("refresh", session.refresh), ("passiveRefresh", session.passiveRefresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("launch", session.launch),
                               ("disableAll", session.disableAll), ("quit", session.quit),
-                              ("restore", session.restore), ("reacquire", session.reacquire)] {
+                              ("restore", session.restore), ("reacquire", session.reacquire), ("runtimeReset", session.runtimeReset)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
         // It sends what a Worker reported, whose names a constant could replace, and always to a new Worker.
@@ -720,10 +746,13 @@ extension GamePackWorkbench {
         if let reacquire = session.reacquire {
             try require(reacquire.live.params.isEmpty && reacquire.offline == nil, "session.reacquire has only a command.")
         }
+        if let reset = session.runtimeReset {
+            try require(reset.live.params.isEmpty && reset.offline == nil && session.connect != nil, "session.runtimeReset needs connect and is only a command.")
+        }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
         try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
         try require(!session.observedReadiness || session.connect != nil, "observedReadiness needs connect and disconnect.")
-        try require(!session.deferAutomaticConnectUntilReady || session.connect != nil, "deferAutomaticConnectUntilReady needs connect and disconnect.")
+        try require(session.deferAutomaticConnectUntilReady == nil || session.connect != nil, "deferAutomaticConnectUntilReady needs connect and disconnect.")
         func offers(_ name: String, _ needed: [String]) throws {
             let missing = needed.filter { !commands.contains($0) }
             try require(missing.isEmpty, "management.\(name) needs the commands \(missing.joined(separator: ", ")).")
