@@ -36,16 +36,33 @@ extension WorkerSave where Codec == Hades2SaveCodec {
         case "save_editor_query":
             return try dispatch(command, params: input) { codec, document, generation, pending in
                 let domains = Hades2SaveCodec.contractDomains(language)
-                let query = try SaveEditorQuery(input, domains: domains)
+                var queryInput = input
+                let navigation = queryInput.removeValue(forKey: "navigation")
+                let query = try SaveEditorQuery(queryInput, domains: domains)
                 let domain = query.domain ?? domains[0]["id"] as! String
-                let rows = try codec.contractRows(document.file, domain: domain, search: query.text,
+                guard let workspace = input["workspaceId"] as? String, domain == "advanced" || navigation == nil else {
+                    throw Hades2SaveAdvanced.invalid
+                }
+                let rows: [SaveObject]
+                var crumbs: [SaveObject] = []
+                if domain == "advanced" {
+                    let browser = Hades2SaveAdvanced(zh: language == "zh-CN")
+                    let route = try Hades2SaveContractNavigation.resolve(navigation, workspace: workspace,
+                        baseline: generation, in: document.file, browser: browser)
+                    rows = try browser.browse(document.file, path: route.path, search: query.text, offset: 0, limit: Int.max).items
+                    crumbs = route.crumbs
+                } else {
+                    rows = try codec.contractRows(document.file, domain: domain, search: query.text,
                                                   pending: pending, language: language)
+                }
                 var page = query.page(rows) { raw in
                     var row = codec.contractRow(raw, file: document.file, language: language)
                     row["baselineGeneration"] = generation
                     row["domain"] = domain
+                    if domain == "advanced" { Hades2SaveContractNavigation.attach(raw, to: &row, workspace: workspace, baseline: generation) }
                     return row
                 }
+                if domain == "advanced" { page["breadcrumbs"] = crumbs }
                 page["baselineGeneration"] = generation
                 return page
             }
@@ -66,7 +83,16 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             guard let operation = input["operation"] as? String, entry.operations.contains(operation) else {
                 throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
             }
-            if operation == "set" {
+            if operation == "append" {
+                guard Hades2SaveTypedText.owns(id), entry.kinds.contains("addMembership"),
+                      let pair = input["value"] as? SaveObject, Set(pair.keys) == ["key", "value"],
+                      let key = pair["key"] as? SaveObject, key["luaType"] is String,
+                      let value = pair["value"] as? SaveObject, value["luaType"] is String else {
+                    throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidMutation")
+                }
+                input["operation"] = "addMembership"
+                input["value"] = ["key": key, "value": value]
+            } else if operation == "set" {
                 if Hades2SaveTypedText.owns(id) { input["value"] = try Hades2SaveTypedText.parse(input["value"]) }
                 else if entry.kinds == ["setEnum"] { input["operation"] = "setEnum" }
             }
@@ -102,7 +128,12 @@ extension Hades2SaveCodec {
     /// Every page whose rows Core can show and edit. The tree browser, the
     /// overview and the dialogue evidence page have no Core counterpart yet.
     static func contractDomains(_ language: String) -> [SaveObject] {
-        [("entities", "hades2.worker.saveContract.all.content"), ("resources", "hades2.saveEditor.group.resources"),
+        [("entities", "hades2.worker.saveContract.all.content"),
+         ("records", "hades2.saveEditor.workbench.section.records"),
+         ("resources", "hades2.saveEditor.workbench.section.resources"),
+         ("story", "hades2.saveEditor.workbench.section.story"),
+         ("growth", "hades2.saveEditor.workbench.section.growth"),
+         ("advanced", "hades2.saveEditor.workbench.section.advanced"),
          ("playerStats", "hades2.saveEditor.group.statistics"), ("quests", "hades2.worker.saveContract.quests.and.objectives"),
          ("arcana", "hades2.saveEditor.group.arcana"), ("weapons", "hades2.saveEditor.group.weapons"),
          ("relationships", "hades2.saveEditor.group.characters"), ("flags", "hades2.saveEditor.group.story"),
@@ -112,14 +143,21 @@ extension Hades2SaveCodec {
 
     func contractRows(_ file: Hades2SaveDocument, domain: String, search: String,
                       pending: Int, language: String) throws -> [SaveObject] {
-        let page = try project(file, params: ["domain": domain, "search": search], pendingCount: pending,
-                               language: language, unpaged: true)
-        let rows = (page["entities"] as? [SaveObject])?.flatMap { $0["items"] as! [SaveObject] } ?? page["items"] as! [SaveObject]
-        return rows.filter { $0["domain"] as? String != "investigate" }.map { raw in
-            var row = raw
-            row["ownerId"] = raw["entityId"] as? String ?? "entry:" + (raw["id"] as! String)
-            return row
+        let scopes: Set<String> = ["records", "resources", "story", "growth"]
+        var params: SaveObject = ["domain": scopes.contains(domain) ? "entities" : domain, "search": search]
+        if scopes.contains(domain) { params["scope"] = domain }
+        let page = try project(file, params: params, pendingCount: pending, language: language, unpaged: true)
+        if let entities = page["entities"] as? [SaveObject] {
+            return entities.flatMap { entity in
+                (entity["items"] as! [SaveObject]).filter { $0["domain"] as? String != "investigate" }.map { raw in
+                    var row = raw
+                    row["entityId"] = entity["id"]
+                    row["entityName"] = entity["name"]
+                    return row
+                }
+            }
         }
+        return (page["items"] as! [SaveObject]).filter { $0["domain"] as? String != "investigate" }
     }
 
     /// The baseline row behind any ID a query returned.
@@ -148,6 +186,13 @@ extension Hades2SaveCodec {
         row["warning"] = editable ? raw["warning"] : Self.blockReason(raw, language)
         var group = raw["group"] as? String ?? ""
         if Hades2SaveTypedText.owns(id) {
+            if editable && kinds.contains("addMembership") {
+                var operations = row["operations"] as! [String]
+                operations.append("append")
+                row["operations"] = operations
+                let empty: SaveObject = ["luaType": "string", "value": ""]
+                row["appendDefaults"] = ["key": empty, "value": empty]
+            }
             // A bare key such as "1" says nothing without the table it is in.
             if group.isEmpty { group = Self.pathText((raw["path"] as! [Any]).dropLast()) }
             func stored() -> SaveObject? {
