@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import shlex
@@ -56,6 +57,149 @@ class PackManifestContractTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls._tmpdir.cleanup()
+
+    def test_independent_publication_uses_one_verified_artifact(self) -> None:
+        # Real local Git history and the native publication command. The
+        # candidate compiler and gh are stand-ins: this is not a public
+        # release or Mac codesign check (the existing archive journey is).
+        with tempfile.TemporaryDirectory(prefix="mgt-independent-publisher-") as temporary:
+            base = Path(temporary).resolve()
+            repo, origin, output = base / "source", base / "origin.git", base / "out"
+            repo.mkdir()
+            subprocess.run(["git", "init", "--bare", "-q", origin], check=True)
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            git("remote", "add", "origin", str(origin))
+            app = json.loads((ROOT / "app.json").read_bytes())
+            app["modules"] = []
+            (repo / "app.json").write_text(json.dumps(app))
+            info = plistlib.loads((ROOT / "Info.plist").read_bytes())
+            info.update(CFBundleShortVersionString="1.2.3", CFBundleVersion="1")
+            (repo / "Info.plist").write_bytes(plistlib.dumps(info))
+            reference = json.loads((MODULE_DIRS["reference_pack"] / "module.json").read_bytes())
+            for game, version in [("alpha", "1.9.0"), ("beta", "99.0.0")]:
+                module = repo / "Modules" / game
+                module.mkdir(parents=True)
+                raw = {**reference, "id": game, "displayName": game.title(), "packVersion": version}
+                raw.pop("frontend", None)
+                (module / "module.json").write_text(json.dumps(raw))
+            tool_dir = repo / "Tools"
+            tool_dir.mkdir()
+            (tool_dir / "prepare_release_artifact.sh").write_text(
+                '#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_PREPARE" "$@"\n')
+            git("add", ".")
+            git("commit", "-qm", "published", "--no-gpg-sign")
+            for tag in ["v1.2.3", "pack-alpha-v1.9.0", "pack-beta-v99.0.0"]:
+                git("tag", tag)
+            info["CFBundleVersion"] = "2"
+            (repo / "Info.plist").write_bytes(plistlib.dumps(info))
+            alpha = repo / "Modules/alpha/module.json"
+            raw = json.loads(alpha.read_bytes())
+            raw["packVersion"] = "1.10.0"
+            alpha.write_text(json.dumps(raw))
+            git("add", ".")
+            git("commit", "-qm", "candidate", "--no-gpg-sign")
+            revision = git("rev-parse", "HEAD")
+            git("push", "-q", "origin", "HEAD:main", "--tags")
+            binary_dir = base / "bin"
+            binary_dir.mkdir()
+            gh = binary_dir / "gh"
+            gh.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_GH" "$@"\n')
+            gh.chmod(0o755)
+            journal = base / "journal.jsonl"
+            prepare = base / "prepare.py"
+            prepare.write_text(r"""import hashlib, json, os, pathlib, plistlib, subprocess, sys, zipfile
+args = sys.argv[1:]
+root = pathlib.Path(os.environ["MGT_BUILD_ROOT"])
+kind = args[0]
+if kind == "core":
+    assert len(args) == 2
+    raw = plistlib.loads((root / "Info.plist").read_bytes())
+    game, version, build = "core", raw["CFBundleShortVersionString"], raw["CFBundleVersion"]
+else:
+    assert len(args) == 3 and kind == "pack"
+    raw = json.loads((pathlib.Path(args[1]) / "module.json").read_bytes())
+    game, version, build = raw["id"], raw["packVersion"], ""
+with open(os.environ["FIXTURE_JOURNAL"], "a") as log:
+    log.write(json.dumps(["prepare", *args]) + "\n")
+directory = pathlib.Path(args[-1])
+archive = directory / ("candidate-" + game + ".zip")
+with zipfile.ZipFile(archive, "w") as zipped:
+    zipped.writestr("fixture", game)
+digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+mode = os.environ.get("FIXTURE_MODE")
+checksum = archive.with_name(archive.name + ".sha256")
+checksum.write_text(digest + "  " + archive.name + "\n")
+if mode == "checksum":
+    checksum.write_text("0" * 64 + "  " + archive.name + "\n")
+if mode == "newtag":
+    subprocess.run(["git", "-C", root, "tag", f"pack-{game}-v{version}"], check=True)
+receipt = dict(kind=kind, id="beta" if mode == "sibling" else game, version=version, build=build,
+    revision=subprocess.check_output(["git", "-C", root, "rev-parse", "--short=8", "HEAD"], text=True).strip(),
+    archive=str(archive), sha256=digest, bytes=archive.stat().st_size, verification="local-macos")
+if mode == "changed":
+    with archive.open("ab") as changed: changed.write(b"!")
+print("MGT_ARTIFACT_RESULT " + json.dumps(receipt))
+""")
+            pretend_gh = base / "gh.py"
+            pretend_gh.write_text(r"""import json, os, sys
+with open(os.environ["FIXTURE_JOURNAL"], "a") as log:
+    log.write(json.dumps(["gh", *sys.argv[1:]]) + "\n")
+""")
+            env = {**os.environ, "MGT_BUILD_ROOT": str(repo),
+                   "GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_SHA": revision, "GITHUB_REPOSITORY": "fixture/repository",
+                   "PATH": str(binary_dir) + os.pathsep + os.environ["PATH"],
+                   "FIXTURE_PYTHON": sys.executable, "FIXTURE_PREPARE": str(prepare),
+                   "FIXTURE_GH": str(pretend_gh), "FIXTURE_JOURNAL": str(journal)}
+            def run(*args: str, mode: str = "", error: str | None = None) -> subprocess.CompletedProcess[str]:
+                result = subprocess.run([str(self.build_tool), *args], cwd=repo,
+                    env={**env, "FIXTURE_MODE": mode}, text=True, capture_output=True)
+                if error is not None:
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result
+            core = json.loads(run("plan-independent-release", "core").stdout)
+            pack = json.loads(run("plan-independent-release", "pack", "alpha").stdout)
+            self.assertEqual((core["tag"], core["build"], pack["tag"], pack["build"]),
+                             ("v1.2.3+b2", "2", "pack-alpha-v1.10.0", ""))
+            run("plan-independent-release", "pack", "beta", error="not higher")
+            run("plan-independent-release", "pack", "../alpha", error="Expected core or pack")
+            app["modules"] = ["alpha"]
+            (repo / "app.json").write_text(json.dumps(app))
+            run("plan-independent-release", "pack", "alpha", error="unbundled production")
+            app["modules"] = []
+            (repo / "app.json").write_text(json.dumps(app))
+            for target, tag, latest, name in [
+                (["core"], core["tag"], "--latest=true", "core"),
+                (["pack", "alpha"], pack["tag"], "--latest=false", "alpha"),
+            ]:
+                journal.write_text("")
+                run("publish-independent-release", *target, str(output))
+                invocation, upload = map(json.loads, journal.read_text().splitlines())
+                expected = ["prepare", "core", str(output)] if name == "core" else [
+                    "prepare", "pack", str(repo / "Modules/alpha"), str(output)]
+                self.assertEqual(invocation, expected)
+                archive = output / ("candidate-" + name + ".zip")
+                self.assertEqual(upload[:6], ["gh", "release", "create", tag, str(archive), str(archive) + ".sha256"])
+                self.assertEqual(upload[upload.index("--target") + 1], revision)
+                self.assertEqual(upload[-1], latest)
+            for mode, error in [("checksum", "SHA-256 sidecar changed"), ("sibling", "release plan"),
+                                ("changed", "SHA-256 sidecar changed"), ("newtag", "not higher")]:
+                journal.write_text("")
+                run("publish-independent-release", "pack", "alpha", str(output), mode=mode, error=error)
+                self.assertEqual([json.loads(line)[0] for line in journal.read_text().splitlines()], ["prepare"])
+            git("tag", "v1.2.3+b2")
+            run("plan-independent-release", "core", error="CFBundleVersion")
+            journal.write_text("")
+            (repo / "not-committed").write_text("dirty")
+            run("publish-independent-release", "core", str(output), error="not clean")
+            self.assertEqual(journal.read_text(), "")
 
     def run_tool(self, *args: str | Path, check: bool = True) -> subprocess.CompletedProcess[str]:
         res = subprocess.run(

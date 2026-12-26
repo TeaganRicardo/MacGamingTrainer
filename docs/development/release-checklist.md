@@ -105,3 +105,33 @@ The current public Release workflow is unchanged; the final default Core/pack
 distribution switch waits for four-game parity. These are local integrity
 checks, not publisher trust, notarization or a Gatekeeper/downloaded clean-Mac
 acceptance.
+
+### Independent publication (ready for the final release switch)
+
+The native BuildSupport CLI can plan one product's release using the checked-out
+source and local tags. Fetch tags before inspecting a plan:
+
+```bash
+git fetch --tags origin
+tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
+"$tool" plan-independent-release core
+"$tool" plan-independent-release pack GAME_ID
+```
+
+Core keeps the product's existing `vX.Y.Z` (or `vX.Y.Z+bN`) tag lineage and
+strictly increasing Info.plist build number. Each unbundled production pack
+has an independent `pack-GAME_ID-vX.Y.Z` lineage and must advance its own
+manifest packVersion. Pack releases do not replace the repository's latest
+Core release. Bundled modules and the Reference fixture are not eligible.
+
+At cutover, the Release workflow's explicit main dispatch can invoke
+`publish-independent-release core OUTPUT_DIR` or
+`publish-independent-release pack GAME_ID OUTPUT_DIR` on that same native CLI.
+It prepares exactly one artifact using `prepare_release_artifact.sh`, rechecks
+the dispatched clean commit and immutable version/tag eligibility, and validates
+that the one prepared ZIP, its recorded SHA-256, byte count and checksum sidecar
+still agree before invoking GitHub release creation. No sibling pack or Core
+rebuild is needed for a pack release. The command is not connected to any
+current workflow; keep the existing bundled release until the four production
+packs and final distribution checks are accepted. This is publication plumbing,
+not an approval of the eventual signing or clean-Mac download path.
