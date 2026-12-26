@@ -41,6 +41,7 @@
     "recoversLostOutcomes": true,
     "quitResetSettingsPaths": [],
     "presentationKeyPrefix": "deadcells.",
+    "residentResources": ["data/direct_overlay_patch.json"],
     "sidebarIconResource": "SidebarIcon.icns"
   },
   "saveManagement": {
