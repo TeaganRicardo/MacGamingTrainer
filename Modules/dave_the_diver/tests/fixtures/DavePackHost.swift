@@ -4,9 +4,14 @@ import SwiftUI
 import TrainerCore
 
 @MainActor private func waitForPack(_ text: String, _ predicate: () -> Bool) {
+    if let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"] {
+        try! text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
     let limit = Date().addingTimeInterval(15)
-    while !predicate() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-    precondition(predicate(), text)
+    while !predicate() {
+        precondition(Date() < limit, text)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
 }
 
 private func requestCount(_ log: URL, _ command: String) throws -> Int {
@@ -548,8 +553,7 @@ private struct DavePackHost {
         let view = TrainerPackGame.makeContent(model: model).frame(width: width)
             .trainerTheme(theme).environmentObject(strings)
             .environment(\.trainerGamePageVisibility, probe.context.pageVisibility)
-        let host = NSHostingView(rootView: view)
-        let collapsedSize = host.fittingSize
+        let collapsedSize = NSHostingView(rootView: view).fittingSize
         model.expandedSections.insert("values")
         let expanded = NSHostingView(rootView: view)
         let size = expanded.fittingSize
@@ -589,7 +593,12 @@ private struct DavePackHost {
             return matching.count == 1 ? matching[0] : nil
         }
         func press(_ id: String) {
-            waitForPack("native button " + id) { nativeButton(id).map { $0.enabled && $0.press() } == true }
+            var button: NativeAccessibilityControl?
+            waitForPack("enabled native button " + id) {
+                button = nativeButton(id)
+                return button?.enabled == true
+            }
+            precondition(button?.press() == true, "Could not press " + id)
         }
         func draft(_ text: String, in id: String) -> NSTextView {
             waitForPack("native field " + id) { field(id)?.isEnabled == true }
