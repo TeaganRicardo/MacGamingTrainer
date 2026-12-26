@@ -39,7 +39,11 @@ package final class TrainerPackLibrary: ObservableObject {
     private var watcher: TrainerFolderWatcher?
     private var changes: Set<AnyCancellable> = []
 
+    private var lastDrop = 0
     private var items: [TrainerPackStore.Item] = []
+    /// The last look could not list the folder. `items` is what was found before.
+    private var unlisted = false
+    private var launched = false
     private var active: [String: TrainerPackStore.Version] = [:]
     /// Versions that did not start, by fingerprint. The same content is not tried again.
     private var failed: [String: TrainerTextToken] = [:]
@@ -79,15 +83,16 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// Open the installed packs, then follow the folder.
     package func start() {
-        items = store.items()
-        reconcile(atLaunch: true)
+        take(Result { try store.items() })
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
             self.reconcile()
         }.store(in: &changes)
         // The player may have made room on the disk.
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
-            guard let self, !self.refused.isEmpty || !self.trials.isEmpty else { return }
+            guard let self else { return }
+            if self.unlisted { self.scan() }
+            guard !self.refused.isEmpty || !self.trials.isEmpty else { return }
             self.refused = [:]
             self.reconcile()
         }.store(in: &changes)
@@ -100,6 +105,8 @@ package final class TrainerPackLibrary: ObservableObject {
     package func install(_ sources: [URL]) {
         let store = store
         notice = nil
+        lastDrop += 1
+        let drop = lastDrop
         Task { [weak self] in
             for source in sources {
                 let problem = await Task.detached { () -> TrainerPackStore.Problem? in
@@ -108,7 +115,8 @@ package final class TrainerPackLibrary: ObservableObject {
                 guard let self else { return }
                 if let problem {
                     self.log("Game pack \(source.lastPathComponent) not installed: \(problem)")
-                    self.notice = problem.token(source.lastPathComponent)
+                    // A slow earlier drop does not talk over the last one.
+                    if drop == self.lastDrop { self.notice = problem.token(source.lastPathComponent) }
                 }
             }
             self?.scan()
@@ -116,6 +124,12 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
+        // The name may stand for another pack by now.
+        guard !unlisted else {
+            notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
+            scan()
+            return
+        }
         let names = items.filter { item in
             guard let id = row.gameID else { return item.name == row.id }
             // A damaged item of a running game no longer says which game it is.
@@ -140,13 +154,25 @@ package final class TrainerPackLibrary: ObservableObject {
         scanning = true
         let store = store
         Task { [weak self] in
-            let items = await Task.detached { store.items() }.value
+            let found = await Task.detached { () -> Result<[TrainerPackStore.Item], Error> in Result { try store.items() } }.value
             guard let self else { return }
             self.scanning = false
-            self.items = items
-            self.refused = [:]
-            self.reconcile()
+            self.take(found)
             if self.scanAgain { self.scanAgain = false; self.scan() }
+        }
+    }
+
+    /// A folder that cannot be listed says nothing about its items, so nothing changes, also at launch.
+    private func take(_ found: Result<[TrainerPackStore.Item], Error>) {
+        switch found {
+        case .success(let items):
+            self.items = items
+            unlisted = false
+            refused = [:]
+            reconcile()
+        case .failure(let error):
+            unlisted = true
+            logOnce("Modules folder not listed: \(error)")
         }
     }
 
@@ -187,7 +213,7 @@ package final class TrainerPackLibrary: ObservableObject {
         }
     }
 
-    private func reconcile(atLaunch: Bool = false) {
+    private func reconcile() {
         // A target probe can run the main loop while a context is opening.
         // A previous Worker's greeting must not install that same pack again.
         guard !reconciling else { reconcileAgain = true; return }
@@ -199,9 +225,10 @@ package final class TrainerPackLibrary: ObservableObject {
                 DispatchQueue.main.async { [weak self] in self?.reconcile() }
             }
         }
-        if atLaunch { openAtLaunch() }
+        if !launched, !unlisted { launched = true; openAtLaunch() }
         settleTrials()
-        guard !changing, !application.terminationRequested else { publish(); return }
+        // `items` may be out of date while the folder cannot be listed.
+        guard !changing, !unlisted, !application.terminationRequested else { publish(); return }
         let candidates = candidates
         for id in Set(active.keys).union(candidates.keys).sorted() where trials[id]?.phase != .starting {
             guard let current = active[id] else {

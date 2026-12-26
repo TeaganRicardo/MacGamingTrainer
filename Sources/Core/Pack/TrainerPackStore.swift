@@ -90,14 +90,25 @@ package struct TrainerPackStore: Sendable {
     // MARK: Folder items
 
     /// Read every item. An item can be incomplete while Finder still copies it.
-    func items() -> [Item] {
-        let names = (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.sorted().compactMap { name in
+    /// A folder that does not exist has no items. One that cannot be listed may have some.
+    func items() throws -> [Item] {
+        let names: [String]
+        do { names = try files.contentsOfDirectory(atPath: directory.path) }
+        catch CocoaError.fileReadNoSuchFile { names = [] }
+        return try names.sorted().compactMap { name in
             guard !name.hasPrefix(".") else { return nil }
             let source = directory.appendingPathComponent(name, isDirectory: true)
-            guard GamePackValidator.nodeKind(atPath: source.path) == .directory else { return nil }
+            guard try isFolder(source) else { return nil }
             return Item(name: name, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
         }
+    }
+
+    /// An item that cannot be looked at may still be a pack, so that is an error. A link is no folder.
+    private func isFolder(_ item: URL) throws -> Bool {
+        do {
+            let kind = try files.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
+            return kind == .typeDirectory
+        } catch CocoaError.fileReadNoSuchFile { return false }
     }
 
     private func candidate(at source: URL, item: String) throws -> Candidate {
@@ -118,7 +129,7 @@ package struct TrainerPackStore: Sendable {
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
         // The player may have renamed items, so a name does not say which game it holds.
-        let owners = Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
+        let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
         let id = offered.manifest.id
         let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
             .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }

@@ -143,7 +143,8 @@ struct TrainerSaveManagerView: View {
 
                 ScrollView {
                     if model.snapshots.isEmpty {
-                        TrainerEmptyState(text: localization.localized("host.save.empty"))
+                        // A list that could not be read is not an empty one.
+                        if model.error.isEmpty { TrainerEmptyState(text: localization.localized("host.save.empty")) }
                     } else {
                         LazyVStack(spacing: 1) {
                             ForEach(model.snapshots) { snapshot in
