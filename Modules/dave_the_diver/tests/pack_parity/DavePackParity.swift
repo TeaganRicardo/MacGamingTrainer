@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import TrainerCore
 
 /// The real standalone Dave Worker and Core page, with no game process and
@@ -11,6 +12,21 @@ enum DavePackParity: MountedPackParityOwner {
         let context = journey.context("dave_the_diver"), model = context.model
         let save = journey.home.appendingPathComponent("Library/Application Support/com.nexon.dave/SteamSData/90001/GameSave_00_GD.sav")
         let original = try Data(contentsOf: save)
+        let identity = context.identity, appearance = identity.presentation()
+        journey.require(identity.descriptor.displayName == "DAVE THE DIVER" && appearance.sidebarIcon != nil,
+                        "declared Dave identity lost its real sidebar icon")
+        let theme = TrainerTheme.standard
+        func headerHeight(_ width: CGFloat) -> CGFloat {
+            let token = TrainerTextToken(key: "host.connectGame")
+            let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
+                connected: false, busy: false, targetRunning: false, operationToken: token,
+                statusToken: token, detailToken: token, selected: false) { EmptyView() }
+                .frame(width: width).trainerTheme(theme).environmentObject(journey.localization)
+            return NSHostingView(rootView: card).fittingSize.height
+        }
+        let normalHeader = headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding)
+        let wideHeader = headerHeight(theme.sidebarWidth * 2)
+        journey.require(wideHeader > 0 && normalHeader == wideHeader, "Dave header wraps at the product sidebar width")
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func settled(_ message: String, _ result: () -> Bool) {
             journey.wait(message) { !context.session.currentStatus.busy && result() }
@@ -177,6 +193,14 @@ enum DavePackParity: MountedPackParityOwner {
                 journey.require(search.search(query, localization).contains { $0.id == "control." + feature },
                                 "alternate-language alias missing: " + alias)
             }
+            let common = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless",
+                          "perfectCatch", "autoHarpoon", "infiniteItems", "gameSpeed"]
+            let fishing = ["stealth", "freezeFish"]
+            let service = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult", "keepMenuPortions"]
+            for (section, controls) in [("common", common), ("fishing", fishing), ("restaurant", service)] {
+                journey.require(results.filter { $0.sectionID == section }.map(\.id) == controls.map { "control." + $0 },
+                                "Dave search section layout changed: " + section)
+            }
             let goldKey = "daveTheDiver.metric.gold"
             let query = localization.string(goldKey, language: alternate) + " " + localization.string("daveTheDiver.section.values")
             let gold = search.search(query, localization).first { $0.id == "control.gold" }
@@ -188,6 +212,9 @@ enum DavePackParity: MountedPackParityOwner {
                             diagnosticsHelp[0].canNavigate, "declared diagnostic help disappeared from bilingual search")
             let actions = context.managementGroups(localization: localization).flatMap(\.actions)
             let projected = results.filter { $0.sectionID == "management" }
+            journey.require(actions.map(\.id) == ["refreshStatus", "saveManagement", "disableAll", "shortcuts", "log",
+                            "diagnostics", "logHistory", "clearLogs", "maintenance.prepare", "maintenance.restore"],
+                            "a legacy Dave management action was retired")
             journey.require(projected.map(\.id) == actions.map { "management." + $0.id },
                             "search management inventory disagrees with the rendered actions")
             for (result, action) in zip(projected, actions) {
@@ -207,5 +234,12 @@ enum DavePackParity: MountedPackParityOwner {
                             "navigation performed a management action")
         }
         journey.changeLanguage(.en)
+        model.expandedSections.remove("values")
+        search.query.wrappedValue = "Values"
+        let valuesSection = TrainerPackGame.workbenchSections(model: model).first { $0.id == "values" }!
+        search.selectSection(valuesSection, navigate: { journey.require($0 == "values", "wrong values section") })
+        journey.require(model.expandedSections.contains("values") && search.query.wrappedValue.isEmpty,
+                        "section selection failed to reveal numerical values")
+        model.expandedSections.remove("values")
     }
 }

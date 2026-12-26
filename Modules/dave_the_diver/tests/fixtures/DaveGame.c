@@ -68,6 +68,7 @@ static bool effects(DaveFrame expected, DaveFlags mask) {
     assert(frame.actor == expected.actor && !(mask & ~frame.supported));
     running = mask;
     frame.frozenFish = mask & DAVE_FREEZE ? 4 : 0;
+    frame.removedStops = mask & DAVE_FREEZE ? 3 : 0;
     return true;
 }
 

@@ -402,7 +402,6 @@ private struct DavePackHost {
             // Neither a read nor an edit may then end the connection or block writes.
             waitFor("items before loading") { model.itemCount(ore) == 0 && model.ready }
             let quiet = step(7)
-            let requestsBeforeIdle = try requestCount(log, "status")
             context.feedback.clearNotice()
             _ = step(31)
             _ = step(33)
@@ -414,17 +413,17 @@ private struct DavePackHost {
             let withdrawn = Date().addingTimeInterval(3)
             waitFor("item read while loading") {
                 precondition(model.connected && context.feedback.notice == nil)
-                return Date() > withdrawn
+                return Date() > withdrawn && !model.backendStatus.busy
             }
             precondition(model.itemCount(ore) == 0)
+            let requestsBeforeIdle = try requestCount(log, "status")
             _ = step(32)
             // Loading is not a new Host observation. The model retains its last
             // accepted count; an idle poll must not discover the changed value.
             RunLoop.current.run(until: Date().addingTimeInterval(1.8))
             precondition(model.itemCount(ore) == 0 && model.connected && context.feedback.notice == nil)
-            // The explicit loading observation above is the only status read.
             let requestsAfterIdle = try requestCount(log, "status")
-            precondition(requestsAfterIdle == requestsBeforeIdle + 1)
+            precondition(requestsAfterIdle == requestsBeforeIdle)
             model.hostDidBecomeActive()
             waitFor("items after activation") { model.itemCount(ore) == 9 && model.ready }
             _ = step(31)
@@ -494,6 +493,7 @@ private struct DavePackHost {
         precondition(!context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
         model.runDiagnostics()
         waitFor("actual Dave source diagnostics") { model.management.checks.count == 2 && model.transportActionsEnabled }
+        precondition(model.management.checks.map(\.detail.arguments) == [["4", "2"], ["2", "1"]])
         var exported: Data?
         model.exportDiagnostics { data, _, done in exported = data; done(.saved) }
         waitFor("actual diagnostic export") { exported != nil && model.transportActionsEnabled }
@@ -524,9 +524,17 @@ private struct DavePackHost {
         let recovered = try Data(contentsOf: changed)
         precondition(recovered == newBytes && FileManager.default.fileExists(atPath: later.path))
         precondition(!FileManager.default.fileExists(atPath: removed.path))
+        model.runDiagnostics()
+        waitFor("actual post-restore source inventory") {
+            model.management.checks.map(\.detail.arguments) == [["5", "2"], ["1", "1"]] && model.transportActionsEnabled
+        }
         try FileManager.default.removeItem(at: later)
         context.restartBackend()
         waitFor("restart and rescan") { model.state != nil && model.transportActionsEnabled }
+        model.runDiagnostics()
+        waitFor("actual restored source inventory after Worker restart") {
+            model.management.checks.map(\.detail.arguments) == [["4", "2"], ["1", "1"]] && model.transportActionsEnabled
+        }
         precondition(!model.connected)
     }
     private static func verifyNativeWorkbench(_ probe: DavePackProbe, _ strings: TrainerLocalizationStore,
@@ -635,6 +643,7 @@ private struct DavePackHost {
         press("trainer.lock.goldLock")
         waitFor("gold unlocked") { probe.locked.isEmpty && probe.ready }
         let writesBefore = step(41)
+        let requestsBeforeInvalid = try requestCount(log, "set_value")
         for invalid in ["598.5", "598.0", "598.00000000000000001", "1e2", "10000000", "inf", "150%"] {
             enter(invalid, in: fieldID(.gold))
             precondition(step(41) == writesBefore && step(20) == 100)
@@ -642,6 +651,8 @@ private struct DavePackHost {
         enter("150%", in: fieldID(.battery))
         enter("2×", in: fieldID(.swimSpeed))
         precondition(step(41) == writesBefore)
+        let requestsAfterInvalid = try requestCount(log, "set_value")
+        precondition(requestsAfterInvalid == requestsBeforeInvalid, "invalid numeric input sent a Worker request")
         enter(" ５９８ ", in: fieldID(.gold))
         waitFor("actual whole value entered") { probe.values[.gold] == 598 && probe.ready }
         precondition(step(20) == 598)
@@ -650,10 +661,13 @@ private struct DavePackHost {
         enter("50%", in: fieldID(.battery))
         waitFor("actual battery percentage entered") { probe.values[.battery] == 50 && probe.ready }
         let writes = step(41)
+        let requestsBeforeNoop = try requestCount(log, "set_value")
         precondition(writes == writesBefore + 3)
         enter("50", in: fieldID(.battery))
         enter("175", in: fieldID(.damageMultiplier))
-        precondition(step(41) == writes, "equivalent native values dispatched a second mutation")
+        let requestsAfterNoop = try requestCount(log, "set_value")
+        precondition(step(41) == writes && requestsAfterNoop == requestsBeforeNoop,
+                     "equivalent native values dispatched a second mutation")
         press("trainer.lock.infiniteItems")
         waitFor("active tool control reports a positive floor") {
             probe.active.contains("infiniteItems") && probe.control("battery")?.minimum?.number == 0.01 && probe.ready
@@ -664,6 +678,7 @@ private struct DavePackHost {
         waitFor("tool released") { !probe.active.contains("infiniteItems") && probe.ready }
 
         // A focused input belongs to one actual tool and one observed field.
+        let requestsBeforeDrafts = try requestCount(log, "set_value")
         _ = draft("88", in: fieldID(.battery))
         _ = step(37)
         model.refreshFromHost()
@@ -683,6 +698,8 @@ private struct DavePackHost {
         model.refreshFromHost()
         waitFor("new observed swim speed") { probe.values[.swimSpeed] == 1.3 && field(fieldID(.swimSpeed))?.stringValue == "130" }
         precondition(window.makeFirstResponder(nil) && step(41) == writes)
+        let requestsAfterDrafts = try requestCount(log, "set_value")
+        precondition(requestsAfterDrafts == requestsBeforeDrafts, "retired numeric draft dispatched")
 
         // Real resource picker and save ownership, not a test-injected count.
         let prefix = "trainer.resource.ownedItems"
@@ -693,6 +710,7 @@ private struct DavePackHost {
         let ore = popup.itemArray.first { $0.representedObject as? String == "inventory/1015001" }!
         precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
         waitFor("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
+        let itemRequestsBefore = try requestCount(log, "set_item_count")
         _ = draft("99", in: prefix + ".amount")
         _ = step(34)
         model.refreshFromHost()
@@ -700,6 +718,8 @@ private struct DavePackHost {
             field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.currentEditor() == nil && probe.ready
         }
         precondition(window.makeFirstResponder(nil) && step(29) == 9 && step(41) == writes)
+        let itemRequestsAfter = try requestCount(log, "set_item_count")
+        precondition(itemRequestsAfter == itemRequestsBefore, "retired item draft dispatched")
 
         // The configuration is separate from measured speed while a game
         // script owns the clock, then the native keep plan reapplies it.
