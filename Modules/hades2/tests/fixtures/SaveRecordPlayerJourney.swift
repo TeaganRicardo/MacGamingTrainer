@@ -40,11 +40,7 @@ enum SaveRecordPlayerJourney {
             Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
         }
         func text(_ key: String) -> String { localization.string(key) }
-        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
-            executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: [])))
-        try session.start(descriptor: Hades2GameModule.descriptor,
-                          backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
-                          applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+        let session = try SaveJourneysMain.session(descriptor: Hades2GameModule.descriptor)
         let windows = TrainerToolWindowStore()
         func open(_ model: Hades2SaveEditorModel) -> NSWindow {
             windows.open(id: "record-journey", title: "Save record journey", localization: localization, theme: .standard) {

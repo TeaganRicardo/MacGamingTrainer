@@ -33,8 +33,6 @@ enum SaveCoreEditorJourney {
     private static var localization: TrainerLocalizationStore!
 
     private static func session() throws -> TrainerBackendSession {
-        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
-            executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: [])))
         let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: base.appendingPathComponent("module.json"))) as! [String: Any]
         let hello = try JSONSerialization.jsonObject(with: Data(contentsOf: base.appendingPathComponent("fixture-hello.json"))) as! [String: Any]
         let target = manifest["targetApplication"] as! [String: Any]
@@ -42,10 +40,7 @@ enum SaveCoreEditorJourney {
             targetProcessName:target["processName"] as! String,targetBundleIdentifier:target["bundleIdentifier"] as! String,
             expectedHostProtocolVersion:hello["hostVersion"] as! Int,expectedModuleProtocolVersion:manifest["protocolVersion"] as! Int,
             swiftWorker:true,supportsSaveManagement:true)
-        try session.start(descriptor: descriptor,
-                          backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
-                          applyPayload: { _ in }, resetGameState: {}, log: { _ in })
-        return session
+        return try SaveJourneysMain.session(descriptor: descriptor)
     }
 
     /// The Worker starts a new log each time it starts, so this is one Worker's requests.

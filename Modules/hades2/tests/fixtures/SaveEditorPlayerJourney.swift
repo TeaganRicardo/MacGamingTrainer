@@ -135,8 +135,6 @@ private func fields(_ view: NSView) -> [NSTextField] {
 
 enum SaveEditorPlayerJourney {
     @MainActor static func run() throws {
-        let executable = URL(fileURLWithPath: CommandLine.arguments[1])
-        let manifest = URL(fileURLWithPath: CommandLine.arguments[2])
         let base = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]!)
         let app = NSApplication.shared
         app.setActivationPolicy(.regular); app.finishLaunching(); enableNativeAccessibility()
@@ -149,10 +147,7 @@ enum SaveEditorPlayerJourney {
         func text(_ key: String, _ arguments: [String] = []) -> String {
             localization.string(key, arguments: arguments)
         }
-        let session = TrainerBackendSession(client: BackendClient(process:
-            BackendProcess(executableURL: executable, argumentsPrefix: [])))
-        try session.start(descriptor: Hades2GameModule.descriptor, backendScriptURL: manifest,
-                          applyPayload: { _ in }, resetGameState: {}, log: { _ in })
+        let session = try SaveJourneysMain.session(descriptor: Hades2GameModule.descriptor)
         let model = Hades2SaveEditorModel(session: session)
         let windows = TrainerToolWindowStore()
         func open(_ model: Hades2SaveEditorModel) -> NSWindow {
