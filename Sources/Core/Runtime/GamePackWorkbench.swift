@@ -402,13 +402,15 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let shortcut: Bool
         /// An action that takes something away.
         public let destructive: Bool
+        /// Keep valid action inputs for another invocation against the same owner.
+        public let retainsSelection: Bool
         /// For a select: list the choices by name, as for an input.
         public let sorted: Bool
         /// Other words the player may search for.
         public let searchTerms: [String]
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, retainsSelection
         }
 
         public init(from decoder: Decoder) throws {
@@ -420,6 +422,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             action = try fields.decode(Action.self, forKey: .action)
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
             destructive = try fields.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
+            retainsSelection = try fields.decodeStrictOptional(Bool.self, forKey: .retainsSelection) ?? false
             sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
             searchTerms = try fields.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             let name = try fields.decode(String.self, forKey: .kind)
@@ -429,7 +432,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 own = [.shortcut]
                 kind = .toggle
             case "action":
-                own = [.button, .inputs, .shortcut, .destructive]
+                own = [.button, .inputs, .shortcut, .destructive, .retainsSelection]
                 kind = .action(button: try fields.decode(String.self, forKey: .button),
                                inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
             case "select":

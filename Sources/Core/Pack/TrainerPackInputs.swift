@@ -24,14 +24,24 @@ extension TrainerPackModel {
 
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
-    /// The options shown. One with a `group` follows the choice input before it, and a panel's search hides some.
-    func choices(_ input: Input, in row: Row) -> [Choice] {
-        var shown = choices(input.id)
-        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.id) } }
-        guard shown.contains(where: { $0.group != nil }),
-              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return shown }
+    /// Resolve the group before search so hiding one marker cannot make another unique.
+    private func groupedChoices(_ input: Input, in row: Row) -> [Choice] {
+        let available = choices(input.id)
+        guard available.contains(where: { $0.group != nil }),
+              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return available }
         let group = value(of: leader, in: row)
-        return shown.filter { $0.group == nil || group == .string($0.group!) }
+        return available.filter { $0.group == nil || group == .string($0.group!) }
+    }
+
+    func choices(_ input: Input, in row: Row) -> [Choice] {
+        var shown = groupedChoices(input, in: row)
+        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.id) } }
+        return shown
+    }
+
+    private func groupMarkers(_ input: Input, in row: Row, matching marker: (Choice) -> Bool) -> [Choice] {
+        guard row.inputs.prefix(while: { $0 != input }).contains(where: { $0.kind == .choice }) else { return [] }
+        return groupedChoices(input, in: row).filter { $0.group != nil && marker($0) }
     }
 
     /// What the action would send for an input: the player's pick, else what the Worker reports.
@@ -46,8 +56,16 @@ extension TrainerPackModel {
                 guard let reported = control?.value else { return nil }
                 return options.contains(reported) ? reported : nil
             }
-            return [draft.map(BackendValue.string), control?.selected, control?.value]
-                .compactMap { $0 }.first(where: options.contains)
+            let frozen = groupMarkers(input, in: row) { $0.inputEnabled == false }
+            if !frozen.isEmpty {
+                guard frozen.count == 1, options.contains(.string(frozen[0].id)) else { return nil }
+                return .string(frozen[0].id)
+            }
+            if let explicit = [draft.map(BackendValue.string), control?.selected, control?.value]
+                .compactMap({ $0 }).first(where: options.contains) { return explicit }
+            let defaults = groupMarkers(input, in: row) { $0.selected == true }
+            guard defaults.count == 1, options.contains(.string(defaults[0].id)) else { return nil }
+            return .string(defaults[0].id)
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
             guard let draft else {
@@ -85,7 +103,8 @@ extension TrainerPackModel {
     }
 
     func canChoose(_ input: Input, in row: Row) -> Bool {
-        inputEnabled(input) && !choices(input, in: row).isEmpty
+        inputEnabled(input) && groupMarkers(input, in: row) { $0.inputEnabled == false }.isEmpty
+            && !choices(input, in: row).isEmpty
     }
 
     /// Whether the player can change a number. One that the editor would round is only shown.
@@ -156,7 +175,10 @@ extension TrainerPackModel {
         for row in workbench.rows {
             for input in row.inputs where input.kind == .choice {
                 guard let draft = drafts[input.id] else { continue }
-                if !choices(input, in: row).contains(where: { $0.id == draft && $0.isEnabled }) { drafts[input.id] = nil }
+                if !groupMarkers(input, in: row, matching: { $0.inputEnabled == false }).isEmpty
+                    || !choices(input, in: row).contains(where: { $0.id == draft && $0.isEnabled }) {
+                    drafts[input.id] = nil
+                }
             }
         }
     }
