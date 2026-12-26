@@ -60,8 +60,8 @@ def configure_readiness_fixture(source: Path) -> None:
     }
     private var enabled = false"""),
         ("        return WorkbenchState(\n", '        controls["gold"]?.lockVisible = !fixtureHideLock\n        return WorkbenchState(\n'),
-        ('settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]\n',
-         '''settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
+        ('"enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]\n',
+         '''"enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
             connectionMode: fixtureMode, sessionIssues: fixtureSessionIssues,
             currentIssues: fixtureBlocker ? [.init(id: "reference.ready", text: .init("referencePack.error.notRunning"))] : [],
             notice: fixtureNotice
@@ -733,6 +733,8 @@ class PackRootResolutionTests(unittest.TestCase):
                                 if luck in group.get("rows", []))
             chance_group["rows"].append({
                 **luck, "id": "luckOther", "title": "referencePack.arrows",
+                # At its reset value the row offers no second reset button.
+                "percent": {**luck["percent"], "reset": 20},
                 "action": {"command": "set_value", "params": {"field": "luckOther"}, "valueParam": "value"},
                 "pairedAction": {"id": "generateOther", "button": "referencePack.gold", "shortcut": True,
                                  "shortcutTitle": "referencePack.power", "action": {"command": "clear_relative"}},

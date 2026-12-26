@@ -249,7 +249,7 @@ private struct TrainerPackMetrics: View {
                     return Double(seconds)
                 }
                 return try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum, ceiling: model.state?.controls[metric.id]?.ceiling)
-            case .percent(let percent): try percent.parse($0, floor: model.state?.controls[metric.id]?.minimum)
+            case .percent(let percent): return try percent.parse($0, floor: model.state?.controls[metric.id]?.minimum)
             }
         }) { model.set(metric, to: $0, generation: generation) }
     }

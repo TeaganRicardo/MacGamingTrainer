@@ -180,10 +180,10 @@ final class TrainerPackModel: TrainerHostModel {
                   !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
             self.services.launchGame { finished in
                 self.following.disconnected = nil
-                self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
+                self.send(launch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
                     finished(success)
                     self?.searchForLaunchedGame()
-                }
+                })
             }
         }
     }
@@ -431,7 +431,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func prepareForTermination(completion: @escaping () -> Void) {
         guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
-        send(quit, operation: "host.disableAll", announceSuccess: false) { _ in completion() }
+        send(quit, operation: "host.disableAll", announceSuccess: false, completion: { _ in completion() })
     }
 
     // MARK: Controls
