@@ -317,7 +317,19 @@ private func changes(_ app: Journey, game: String) throws {
     app.setGold(14)
     app.wait("the running request") { held(by: .busy) }
     app.wait("the edited page again") { held(by: .editing) && app.value("gold") == .integer(14) }
+
+    // The Worker is lost during a save write. The game keeps its version until the player has cleared that warning.
+    app.wait("the idle Worker before the write") { !first.backendStatus.busy }
+    first.saveManager.backup()
+    first.session.restart()
     page.makeFirstResponder(nil)
+    app.wait("the unconfirmed write") { held(by: .saveUnconfirmed) && first.session.isRunning && !first.backendStatus.busy }
+    // Outlast the last look for the end of the edit, so that only the player's click lets the update go on.
+    app.settle(1.1)
+    guard app.context() === first, held(by: .saveUnconfirmed), first.saveManager.unconfirmedWrites.count == 1 else {
+        fail("The update took an unconfirmed write with it")
+    }
+    first.saveManager.acknowledgeUnconfirmedWrite(id: first.saveManager.unconfirmedWrites[0].id)
 
     // Screen, texts and Worker change together, and only for this game.
     app.wait("version 2") { app.version() == "2.0.0" && app.status() == .installed && app.value("gifts") == .integer(0) }

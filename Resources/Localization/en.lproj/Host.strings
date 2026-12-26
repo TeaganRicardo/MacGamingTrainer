@@ -4,6 +4,7 @@
 "host.modules.hold.connected" = "This happens after you disconnect the game.";
 "host.modules.hold.editing" = "This happens after you finish editing.";
 "host.modules.hold.gameRunning" = "This happens after the game exits, because the game may still use the current version.";
+"host.modules.hold.saveUnconfirmed" = "This happens after you clear the status of the unconfirmed save operation in Save Management.";
 "host.modules.hold.toolWindow" = "This happens after you close this game's tool windows.";
 "host.modules.installed" = "Installed";
 "host.modules.menu" = "Game Modules…";

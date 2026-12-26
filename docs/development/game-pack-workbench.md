@@ -130,6 +130,7 @@ The player drops a pack on the window or copies it into `~/Library/Application S
 
 - the game is connected, a request or save operation is running, a launched game has not appeared yet, or an unknown outcome locks the game;
 - one of the game's tool windows is open, or the player is editing a field on its page;
+- the outcome of a save write is unknown and the player has not cleared that warning in Save Management. Only the version in use keeps it, in memory;
 - the update changes a file in `residentResources` while the game runs. The builder lists every native library there. A module adds other files that a running game loads and that cannot be replaced in place, such as a script, in `hostCapabilities.residentResources`. This also holds after the App restarts.
 
 Page, texts and Worker change together. Core records a new version before it opens, so a restarted App opens the version that a running game may already hold. If the record or the copy cannot be written, the version in use stays; Core tries again when the folder changes or the App becomes active.

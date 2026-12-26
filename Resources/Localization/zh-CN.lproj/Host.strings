@@ -4,6 +4,7 @@
 "host.modules.hold.connected" = "断开游戏连接后生效。";
 "host.modules.hold.editing" = "完成编辑后生效。";
 "host.modules.hold.gameRunning" = "游戏退出后生效，因为游戏可能仍在使用当前版本。";
+"host.modules.hold.saveUnconfirmed" = "在“存档管理”中清除未确认的存档操作状态后生效。";
 "host.modules.hold.toolWindow" = "关闭此游戏的工具窗口后生效。";
 "host.modules.installed" = "已安装";
 "host.modules.menu" = "游戏模块…";

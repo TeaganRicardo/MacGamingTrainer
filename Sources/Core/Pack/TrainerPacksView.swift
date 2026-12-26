@@ -73,6 +73,7 @@ extension TrainerGameHold {
         let reason = switch self {
         case .connected: "connected"
         case .toolWindow: "toolWindow"
+        case .saveUnconfirmed: "saveUnconfirmed"
         case .editing: "editing"
         case .gameRunning, .targetRestartRequired: "gameRunning"
         case .quitting, .changing, .busy: "busy"
