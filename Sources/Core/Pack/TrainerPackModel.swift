@@ -106,7 +106,7 @@ final class TrainerPackModel: TrainerHostModel {
         case .offlineOnly, nil: return .offlineOnly
         }
     }
-    private var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
     private var primaryRole: WorkbenchState.SessionRole {
         if connected { return .disconnect }
         return workbench.session.launch != nil && !services.targetObservation.isRunning ? .launch : .connect
