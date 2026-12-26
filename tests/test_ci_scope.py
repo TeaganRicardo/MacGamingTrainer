@@ -1059,21 +1059,6 @@ def check_independent_pack_routes(root: Path) -> None:
     commit()
     check(tests, app=True, diagnostics=("alpha",), scopes=("transitional",))
 
-    # Staged parity: an actual bundled declaration also generates its
-    # independent candidate but keeps the old bundled App/diagnostic lane.
-    before_staged = git("rev-parse", "HEAD")
-    write("Modules/alpha/module.json", json.dumps({"id": "alpha", "frontend": {"swiftModule": "Legacy"},
-        "hostCapabilities": {"recoversLostOutcomes": False, "quitResetSettingsPaths": [],
-                             "presentationKeyPrefix": "alpha.", "workbench": "workbench.json"}}))
-    write("Modules/alpha/workbench.json", "{}")
-    staged = commit()
-    for event in ("push", "pull_request"):
-        check(before_staged, diagnostics=("alpha",), packs=("alpha",), scopes=("alpha",), event=event)
-    check(staged, app=True, diagnostics=("alpha",), packs=("alpha", "beta", "gamma"), scopes=scopes, full=True)
-    write("Modules/alpha/tests/pack_parity/AlphaPackParity.swift", "let receipt = 0")
-    commit()
-    check(staged, packs=("alpha",), scopes=("alpha",))
-
     # Cutover: default App is Core-only, all four declarations independently
     # built. A module change must not build Core or any sibling; a shared
     # change checks Core plus all packs and no legacy diagnostic Apps.
@@ -1254,9 +1239,9 @@ def check_repository() -> None:
     )) for mode in ("--macos-plan", "--native-preview-plan"))
     lanes = plan.pop("macos_jobs")
     bundled = json.loads((REPO / "app.json").read_text())["modules"]
-    packs = sorted(module for module in modules if (
-        (raw := json.loads((REPO / "Modules" / module / "module.json").read_text())).get("hostCapabilities", {}).get("workbench") is not None
-        and (module in bundled or raw.get("frontend") is None)))
+    packs = sorted(module for module in modules if module not in bundled and (
+        (raw := json.loads((REPO / "Modules" / module / "module.json").read_text())).get("frontend") is None
+        and raw.get("hostCapabilities", {}).get("workbench") is not None))
     assert plan == {
         "run": True, "scopes": scopes, "app": True, "reason": FULL_RUN,
         "diagnostics": bundled, "packs": packs,
