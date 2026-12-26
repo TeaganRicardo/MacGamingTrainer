@@ -74,6 +74,7 @@ struct WorkbenchState: Codable, Equatable {
         var help: [String: String]?
         /// The heading this choice stands under. Choices with the same one stand together.
         var section: Text?
+        var sectionNames: [String: String]?
         /// How many of it there are. Core shows it from two on.
         var count: Int?
         /// The title of the action's button while this choice is picked.
@@ -85,7 +86,7 @@ struct WorkbenchState: Codable, Equatable {
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
-             section: Text? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil) {
+             section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -94,6 +95,7 @@ struct WorkbenchState: Codable, Equatable {
             self.enabled = enabled
             self.help = help
             self.section = section
+            self.sectionNames = sectionNames
             self.count = count
             self.button = button
             self.destructive = destructive
@@ -105,6 +107,33 @@ struct WorkbenchState: Codable, Equatable {
         enum Kind: String, Codable { case setting, coefficient, previous, unavailable, configured }
         var kind: Kind
         var value: BackendValue? = nil
+    }
+
+    struct InputVariant: Codable, Equatable {
+        var value: BackendValue?
+        var selected: BackendValue?
+        var choices: [Choice]?
+        var list: String?
+        var minimum: BackendValue?
+        var ceiling: BackendValue?
+        var inputEnabled: Bool?
+        var omitted: Bool?
+        var issue: Text?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            Control.sameValue(lhs.value, rhs.value) && Control.sameValue(lhs.selected, rhs.selected)
+                && lhs.choices == rhs.choices && lhs.list == rhs.list && Control.sameValue(lhs.minimum, rhs.minimum)
+                && Control.sameValue(lhs.ceiling, rhs.ceiling) && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.omitted == rhs.omitted && lhs.issue == rhs.issue
+        }
+    }
+
+    struct SubjectAction: Codable, Equatable {
+        var button: Text?
+        var buttonNames: [String: String]?
+        var latched: Bool?
+        var destructive: Bool?
+        var hidden: Bool?
+        var issue: Text?
     }
 
     struct Control: Codable, Equatable {
@@ -141,12 +170,17 @@ struct WorkbenchState: Codable, Equatable {
         /// An input may be frozen while its reported selection remains valid
         /// for the row's action (for example, cancelling an installed plan).
         var inputEnabled: Bool?
+        var variants: [String: InputVariant]?
+        /// Which physical subjects this action can currently operate on.
+        var allowedSubjects: [String]?
+        var subjectActions: [String: SubjectAction]?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
-             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil) {
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
@@ -165,6 +199,9 @@ struct WorkbenchState: Codable, Equatable {
             self.button = button
             self.latched = latched
             self.inputEnabled = inputEnabled
+            self.variants = variants
+            self.allowedSubjects = allowedSubjects
+            self.subjectActions = subjectActions
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -177,7 +214,7 @@ struct WorkbenchState: Codable, Equatable {
             lhs.count == rhs.count && lhs.allSatisfy { key, value in sameValue(value, rhs[key]) }
         }
 
-        private static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
+        fileprivate static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
             guard let lhs, let rhs else { return lhs == nil && rhs == nil }
             switch (lhs, rhs) {
             case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
@@ -195,6 +232,7 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions
         }
     }
 

@@ -36,6 +36,9 @@ final class TrainerPackModel: TrainerHostModel {
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
+    var inputRevisions: [String: UInt64] = [:]
+    var adjustedInputs: Set<String> = []
+    var reviewedAdjustments: Set<String> = []
     /// What the player typed in a panel's search field, by the ID of the input it narrows.
     var searches: [String: Search] = [:]
     var expandedSections: Set<String> = []
@@ -264,6 +267,16 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                     next.controls[id]!.maximum = maximum
                 }
+                if let rawVariants = raw["variants"] as? [String: [String: Any]] {
+                    for (owner, wire) in rawVariants {
+                        var variant = next.controls[id]!.variants![owner]!
+                        if variant.value != nil { variant.value = try BackendValue(wire["value"]!) }
+                        if variant.selected != nil { variant.selected = try BackendValue(wire["selected"]!) }
+                        if variant.minimum != nil { variant.minimum = try BackendValue(wire["minimum"]!) }
+                        if variant.ceiling != nil { variant.ceiling = try BackendValue(wire["ceiling"]!) }
+                        next.controls[id]!.variants![owner] = variant
+                    }
+                }
                 if next.controls[id]!.binding != nil {
                     next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
@@ -298,8 +311,10 @@ final class TrainerPackModel: TrainerHostModel {
             if next.waiting == true, !waiting { following.connects = true }
             settings = next.settings ?? settings
             if state != next {
+                let oldScopes = editorInputScopes()
                 state = next
                 findChoices()
+                retireChangedEditorScopes(oldScopes)
             }
             unreadableState = false
             askedAfterStaleReply = false
@@ -380,8 +395,16 @@ final class TrainerPackModel: TrainerHostModel {
         case .percent, .speed: return percentage(row)?.isEditable == true ? nil : .precision
         case .select: return choices(row.id).isEmpty ? .nothingToChoose : nil
         case .action(_, let inputs):
+            if let subject = row.subjectInput {
+                if let issue = selectedSubjectAction(row)?.issue { return issue.token }
+                guard selectedSubjectAction(row)?.hidden != true, let input = inputs.first(where: { $0.id == subject }),
+                      case .string(let selected) = value(of: input, in: row),
+                      state?.controls[row.id]?.allowedSubjects?.contains(selected) == true else { return .nothingToChoose }
+            }
             return inputs.lazy.compactMap {
-                self.unavailableReason($0.id, nil, hasReading: true) ?? self.missingReason($0, in: row)
+                if self.inputOmitted($0, in: row) { return nil }
+                return self.resolvedInput($0, in: row)?.issue?.token
+                    ?? self.unavailableReason($0.id, nil, hasReading: true) ?? self.missingReason($0, in: row)
             }.first ?? (changesNothing(row) ? .unchanged : nil)
         }
     }
@@ -453,8 +476,18 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false)
             return
         }
+        if row.confirmAdjustment != nil, row.inputs.contains(where: { adjustedInputs.contains($0.id) }),
+           !reviewedAdjustments.contains(row.id) {
+            reviewedAdjustments.insert(row.id)
+            completion?(false)
+            return
+        }
         var values: [String: Any] = [:]
-        for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
+        for input in row.inputs where !inputOmitted(input, in: row) {
+            values[input.param] = value(of: input, in: row)?.foundation
+        }
+        reviewedAdjustments.remove(row.id)
+        adjustedInputs.subtract(row.inputs.map(\.id))
         send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
         if !keepingInputs { dropDrafts(of: row.id) }
     }

@@ -50,6 +50,9 @@ enum TrainerPackGame: TrainerGameWorkbench {
                             }
                         }
                     case .acquisition(let row): entries.append(entry(section, row))
+                    case .editor(let editor):
+                        entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, nil))
+                        entries += editor.rows.map { entry(section, $0) }
                     case .management: break
                     }
                 }
