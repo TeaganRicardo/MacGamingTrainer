@@ -233,9 +233,39 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("version 1") { app.value("gifts") == .integer(0) }
 
     // The other game's tool window keeps its editor until the end.
-    edit(in: other.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
+    let otherWindow = other.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
         TrainerToolWindowContent { Text("note") }
-    })
+    }
+    edit(in: otherWindow)
+
+    // The ordinary verified pack path also owns development replacements:
+    // the version is identical, the executable/fingerprint and actual receipt
+    // identify the candidate. A broken offer must return to that same content.
+    let original = app.context()!
+    func fingerprint() -> String? { app.library.store.lastActive(id: Journey.game)?.version.fingerprint }
+    guard let originalFingerprint = fingerprint() else { fail("No working development baseline") }
+    app.install("dev-same")
+    app.wait("verified same-version development content") {
+        app.version() == "1.0.0" && app.status() == .installed && app.context() !== original &&
+            app.recorded("1.0.0") && fingerprint() != originalFingerprint && app.value("gifts") == .integer(0)
+    }
+    guard let developmentFingerprint = fingerprint() else { fail("No accepted development content") }
+    app.addGold()
+    app.wait("the actual replacement Worker receipt") { app.value("gifts") == .integer(2) }
+    app.install("dev-broken")
+    app.wait("broken same-version candidate returned to the accepted content") {
+        app.version() == "1.0.0" && app.status() == app.notStarted("1.0.0") &&
+            app.recorded("1.0.0") && fingerprint() == developmentFingerprint && app.value("gifts") == .integer(0)
+    }
+    app.addGold()
+    app.wait("the actual rollback Worker receipt") { app.value("gifts") == .integer(2) }
+    app.install("v1")
+    app.wait("restore the original working fixture before the normal lifecycle checks") {
+        app.version() == "1.0.0" && app.status() == .installed && app.recorded("1.0.0") &&
+            fingerprint() == originalFingerprint && app.value("gifts") == .integer(0) && app.copies.count == 1
+    }
+    guard app.context(Journey.other) === other, other.session.lifecycleID == otherLifecycle,
+          otherWindow.isVisible else { fail("Development replacement disturbed the other game or its tool window") }
     let first = app.context()!
     let window = first.toolWindows.open(id: "draft", title: "Draft", localization: app.localization, theme: .standard) {
         TrainerToolWindowContent { Text("draft") }

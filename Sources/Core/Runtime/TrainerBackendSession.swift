@@ -1327,6 +1327,9 @@ extension TrainerBackendSession {
         rollback: Bool, workspaceOpen: () -> Bool, willRestart: () -> Void
     ) async throws -> [String: Double] {
         typealias Failure = DevelopmentWorker.Failure
+        // The legacy candidate's module.json snapshot cannot authorize a
+        // standalone declared workbench. The normal pack lifecycle does.
+        guard standaloneContract == nil else { throw Failure.standalonePack }
         guard !preparingWorker, let configuration else { throw Failure.busy }
         let generation = lifecycleID
         func admit() throws {

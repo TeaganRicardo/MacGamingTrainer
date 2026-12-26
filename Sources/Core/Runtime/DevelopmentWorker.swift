@@ -17,6 +17,7 @@ final class DevelopmentWorker {
     deinit { try? FileManager.default.removeItem(at: directory) }
 
     enum Failure: String, LocalizedError {
+        case standalonePack = "Rebuild and install the verified standalone pack to replace its Worker."
         case checkout = "Set MGT_DEVELOPMENT_CHECKOUT to an absolute source checkout."
         case busy = "Worker busy or context changed. Finish the request and try again."
         case workspace = "Close this module's tool windows and finish Save operations first."
