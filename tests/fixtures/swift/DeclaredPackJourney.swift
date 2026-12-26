@@ -2833,11 +2833,16 @@ struct DeclaredPackJourney {
         wait("the known speed before the defective receipt") { value("speed") == .real(1.6) && !context.session.currentStatus.busy }
         let speedTraceURL = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)).appendingPathComponent("admission-commands.txt")
         let priorSpeedTrace = (try! String(contentsOf: speedTraceURL, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
-        var speedStep: Bool?
-        model.performShortcut("increaseGameSpeed", play: { _ in }, receipt: { speedStep = $0 })
+        var speedStep: Bool?, speedSounds: [TrainerHotkeyFeedback] = []
+        let earlierNotice = context.services.feedback.notice?.id
+        model.performShortcut("increaseGameSpeed", play: { speedSounds.append($0) }, receipt: { speedStep = $0 })
         wait("the held step refused a successful but unreadable speed receipt") { speedStep == false && !context.session.currentStatus.busy }
         let speedTrace = (try! String(contentsOf: speedTraceURL, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
         guard model.state == nil, speedTrace == priorSpeedTrace + 1 else { fail("An unreadable speed authorized another command") }
+        guard speedSounds == [.unconfirmed], context.services.feedback.notice?.id == earlierNotice
+                || context.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
+            fail("An unreadable speed was announced: \(speedSounds)")
+        }
         model.refreshFromHost()
         wait("the actual restored speed") { value("speed") == .real(1.7) && !context.session.currentStatus.busy }
         model.send("fixture_readiness",params:["mode":"attachable","hide":false,"connected":true],operation:"live speed fixture")

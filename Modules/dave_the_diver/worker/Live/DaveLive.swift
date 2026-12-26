@@ -476,7 +476,16 @@ final class DaveLive {
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
         do {
+            let asked = session.observed
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
+            // The counts name no save, but the game observed the loaded one with them. A status that
+            // still has the same token and generation shows that they are the observed save's.
+            let latest = try exchange(Packet())
+            try session.observe(latest, for: owner, verifiedReady: true)
+            try saveSettings(session.desired.forSave(latest.saveToken))
+            guard let asked, latest.generation == asked.generation, latest.saveToken == asked.saveToken else {
+                return reply(pid: target.lifetime.pid)
+            }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
         } catch let idle as DaveDirect.NotStarted {
             if idle.targetLost { throw refused(idle) }

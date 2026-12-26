@@ -720,6 +720,15 @@ private struct DavePackHost {
         precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
         waitForPack("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
         let itemRequestsBefore = try requestCount(log, "set_item_count")
+        // Returning to the trainer reads the same save again. A typed amount stays, whatever the new count is.
+        _ = draft("99", in: prefix + ".amount")
+        let itemReads = try requestCount(log, "observe_items")
+        _ = step(33)
+        model.hostDidBecomeActive()
+        waitForPack("the same save's items again") {
+            (try? requestCount(log, "observe_items")) == itemReads + 1 && probe.ready && field(prefix + ".amount")?.isEnabled == true
+        }
+        precondition(probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && field(prefix + ".amount")?.stringValue == "99", "a new reading dropped the typed amount")
         _ = draft("99", in: prefix + ".amount")
         _ = step(34)
         model.refreshFromHost()
@@ -729,6 +738,23 @@ private struct DavePackHost {
         precondition(window.makeFirstResponder(nil) && step(29) == 9 && step(41) == writes)
         let itemRequestsAfter = try requestCount(log, "set_item_count")
         precondition(itemRequestsAfter == itemRequestsBefore, "retired item draft dispatched")
+
+        // A save that opens while the items are read gets one read of its own, without another command.
+        _ = step(28)
+        model.refreshFromHost()
+        waitForPack("no ore left") { field(prefix + ".amount")?.stringValue == "0" && probe.ready }
+        let replaced = log.deletingLastPathComponent().appendingPathComponent("save.replaced")
+        setenv("MGT_DAVE_FIXTURE_REPLACED", replaced.path, 1)
+        precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
+        let readsBeforeReplacement = try requestCount(log, "observe_items")
+        model.refreshFromHost()
+        waitForPack("the new save's own items") {
+            field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.isEnabled == true && probe.ready
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let readsAfterReplacement = try requestCount(log, "observe_items")
+        precondition(!FileManager.default.fileExists(atPath: replaced.path) && readsAfterReplacement == readsBeforeReplacement + 2,
+                     "\(readsAfterReplacement - readsBeforeReplacement) item reads for a replaced save")
 
         // The configuration is separate from measured speed while a game
         // script owns the clock, then the native keep plan reapplies it.
@@ -783,6 +809,31 @@ private struct DavePackHost {
         waitForPack("scene-ineligible shortcut is a confirmed deferred setting") {
             sounds == [.deferred] && probe.desired("oxygen") && !probe.active.contains("oxygen") && probe.ready
         }
+
+        // Quitting ends the reads. A save that opens during the last one gets no read of its own.
+        _ = step(18)
+        model.refreshFromHost()
+        waitForPack("the dive's items") { probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && probe.ready }
+        precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
+        let context = probe.context, readsBeforeQuit = try requestCount(log, "observe_items")
+        var requests = 0
+        let quitting = context.session.observeStatus { previous, current in
+            guard !previous.busy, current.busy else { return }
+            requests += 1
+            // The status is the first request and the items are the second.
+            if requests == 2 { DispatchQueue.main.async { context.beginTermination() } }
+        }
+        model.refreshFromHost()
+        waitForPack("the last item read") {
+            !FileManager.default.fileExists(atPath: replaced.path) && model.following.ending && !context.session.currentStatus.busy
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        context.session.removeStatusObserver(quitting)
+        let readsAfterQuit = try requestCount(log, "observe_items")
+        precondition(readsAfterQuit == readsBeforeQuit + 1, "\(readsAfterQuit - readsBeforeQuit) item reads while quitting")
+        var quit = false
+        context.prepareForTermination { quit = true }
+        waitForPack("quit after the last item read") { quit }
     }
 
     enum LockPaint { case neutral, orange, purple }

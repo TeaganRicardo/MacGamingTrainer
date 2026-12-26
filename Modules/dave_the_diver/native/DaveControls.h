@@ -726,7 +726,12 @@ static int daveCounts(const uint8_t *packet, size_t size, char reply[DAVE_COUNTS
         return INVALID_PACKET;
     static DaveStock items[DAVE_STOCK_CAPACITY];
     unsigned count = 0;
-    uint32_t stores = runtime.counts ? runtime.counts(items, DAVE_STOCK_CAPACITY, &count) : 0;
+    // These items belong to the save that is loaded now. A status before and one
+    // after them would both miss a save that is open only in between. Without a
+    // confirmed save no store is readable, which is not the same as empty.
+    DaveFrame save = {0};
+    if (runtime.counts) observeSave(save = runtime.readSave());
+    uint32_t stores = hasSave(save) ? runtime.counts(items, DAVE_STOCK_CAPACITY, &count) : 0;
     if (!stores) count = 0;
     int length = snprintf(reply, DAVE_COUNTS_BYTES, "[%u,%u,%u,%u", DAVE_PACKET_TAG, DAVE_COUNTS, stores, count);
     for (unsigned i = 0; i < count; ++i)
