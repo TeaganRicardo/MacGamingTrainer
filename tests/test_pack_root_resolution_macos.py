@@ -608,6 +608,7 @@ class PackRootResolutionTests(unittest.TestCase):
                            input="#include <unistd.h>\nint main(void) { return (int)sleep(120); }\n")
             launched = game.with_name("mgt-launched")
             shutil.copy2(game, launched)
+            shutil.copy2(game, game.with_name("mgt-othergame"))
 
             def source(name: str, version: str, changes: dict[str, str]) -> Path:
                 module = tmp / "sources" / name
@@ -657,6 +658,8 @@ class PackRootResolutionTests(unittest.TestCase):
                 set_gold: set_gold + "\n            if gold == 13 { exit(3) }\n            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }",
             }
             older = {opening: opening + """
+                try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+                try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: dataDirectory.appendingPathComponent("worker.pid"), options: .atomic)
                 let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
                 if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }"""}
             # The dormant-quit regression uses a fixture-only persisted setting.
@@ -672,6 +675,18 @@ class PackRootResolutionTests(unittest.TestCase):
             if FileManager.default.fileExists(atPath: reset.path) {
                 try Data("disabled".utf8).write(to: reset)
             }
+            let hold = reset.deletingLastPathComponent().appendingPathComponent("quit-hold")
+            let held = reset.deletingLastPathComponent().appendingPathComponent("quit-held")
+            if (try? FileManager.default.moveItem(at: hold, to: held)) != nil {
+                while FileManager.default.fileExists(atPath: held.path) { Thread.sleep(forTimeInterval: 0.01) }
+            }
+""",
+                "        return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)\n":
+                    """        let report = workbench
+        let marker = BackendDataLayout.directory(gameID: "reference_pack").appendingPathComponent("external.pid")
+        let pid = (try? String(contentsOf: marker, encoding: .utf8)).flatMap(Int.init)
+        return TypedWorkerReply(body: WorkbenchReport(workbench: report),
+                                target: report.connected && pid != nil ? .process(pid!) : .independent)
 """,
             })
             # Version 2 keeps its gifts in settings of a newer format, and reads them back.
@@ -721,7 +736,11 @@ class PackRootResolutionTests(unittest.TestCase):
         while FileManager.default.fileExists(atPath: held.path) { Thread.sleep(forTimeInterval: 0.01) }
     }
     private var gifts""",
-                opening: opening + "\n        directory = dataDirectory",
+                opening: opening + """
+        directory = dataDirectory
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: dataDirectory.appendingPathComponent("worker.pid"), options: .atomic)
+""",
                 "        let params = request.params\n": """        let params = request.params
         let journal = directory.appendingPathComponent("commands.log")
         let earlier = (try? String(contentsOf: journal, encoding: .utf8)) ?? ""

@@ -1423,8 +1423,46 @@ private func multiGame(_ app: Journey, game: String) throws {
     window.close()
 
     app.wait("both Workers and Save Management available") { idle(first) && idle(second) && second.canOpenSaveManagementFromHost }
+
+    // The original two-game test used two connected Workers. Keep actual
+    // distinct target lifetimes and record the Worker PIDs independently of Core.
+    let firstData = BackendDataLayout.directory(gameID: Journey.game)
+    let otherFiles = GameFiles()
+    func gameProcess(_ executable: URL, data: URL) throws -> Process {
+        let process = Process()
+        process.executableURL = executable
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        try Data(String(process.processIdentifier).utf8).write(to: data.appendingPathComponent("external.pid"))
+        return process
+    }
+    func endGame(_ process: Process, data: URL) {
+        if process.isRunning { process.terminate(); process.waitUntilExit() }
+        try? FileManager.default.removeItem(at: data.appendingPathComponent("external.pid"))
+    }
+    let firstTarget = try gameProcess(URL(fileURLWithPath: game), data: firstData)
+    defer { endGame(firstTarget, data: firstData) }
+    let otherTarget = try gameProcess(URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-othergame"),
+                                     data: otherFiles.data)
+    defer { endGame(otherTarget, data: otherFiles.data) }
+    func connect(_ context: TrainerGameContext<TrainerPackGame>, to process: Process) {
+        context.services.refreshTargetPresence()
+        app.wait("target \(process.processIdentifier) observed") {
+            idle(context) && context.services.targetObservation.processIdentifier == process.processIdentifier
+        }
+        if !context.model.connected { context.performConnectionAction() }
+        app.wait("connected to \(process.processIdentifier)") { idle(context) && context.model.connected }
+    }
+    func workerPID(_ data: URL) -> Int32? {
+        (try? String(contentsOf: data.appendingPathComponent("worker.pid"), encoding: .utf8)).flatMap(Int32.init)
+    }
+    connect(first, to: firstTarget)
+    connect(second, to: otherTarget)
+    guard let firstPID = workerPID(firstData), let secondPID = workerPID(otherFiles.data),
+          firstPID != secondPID else { fail("The two connected contexts did not start different actual Worker processes") }
     func setGold(_ c: TrainerGameContext<TrainerPackGame>, from old: Int, to new: Int, completion: @escaping (Bool) -> Void) {
-        c.session.send(commandName: "set_gold", connected: false, params: ["expectedGold": old, "value": new],
+        c.session.send(commandName: "set_gold", connected: c.model.connected, params: ["expectedGold": old, "value": new],
                        operation: "multi-game mutation", completion: completion)
     }
     application.selectedGameID = Journey.other
@@ -1441,9 +1479,12 @@ private func multiGame(_ app: Journey, game: String) throws {
     let oldFirst = first.session.lifecycleID, heldSecond = second.session.lifecycleID
     first.restartBackend()
     app.wait("the first Worker alone restarts") { idle(first) && first.session.lifecycleID != oldFirst && gold(first) == .integer(100) }
-    guard second.session.lifecycleID == heldSecond, gold(second) == .integer(21), idle(second) else {
-        fail("Restarting one Worker restarted its sibling or replayed the old receipt")
+    guard let replacementPID = workerPID(firstData), replacementPID != firstPID,
+          workerPID(otherFiles.data) == secondPID, second.session.lifecycleID == heldSecond,
+          second.model.connected, gold(second) == .integer(21), idle(second) else {
+        fail("Restarting one Worker restarted its connected sibling or replayed the old receipt")
     }
+    connect(first, to: firstTarget)
 
     let firstJournal = BackendDataLayout.directory(gameID: Journey.game).appendingPathComponent("commands.log")
     func firstCommands() -> [String] {
@@ -1458,7 +1499,9 @@ private func multiGame(_ app: Journey, game: String) throws {
     setGold(first, from: 100, to: 14) { hidden = $0 }
     guard first.backendStatus.busy && hidden == nil else { fail("No pending write to drain at quit") }
     var done = false
-    let otherFiles = GameFiles(), beforeQuit = otherFiles.commands
+    let beforeQuit = otherFiles.commands
+    let hold = firstData.appendingPathComponent("quit-hold"), held = firstData.appendingPathComponent("quit-held")
+    try Data().write(to: hold)
     application.prepareForTermination { done = $0 }
     guard !done && application.terminationRequested && !first.toolWindows.interactionEnabled &&
             !second.toolWindows.interactionEnabled && first.session.isStarted && second.session.isStarted else {
@@ -1467,7 +1510,22 @@ private func multiGame(_ app: Journey, game: String) throws {
     first.performConnectionAction()
     second.performConnectionAction()
     guard otherFiles.commands == beforeQuit else { fail("Quit admitted a new connection") }
-    app.wait("the write drains and both Workers quit") { done && hidden == true && !first.session.isStarted && !second.session.isStarted }
+    // Once the admitted write has settled, the first Worker's quit request
+    // is itself held before acknowledgement; neither process may stop yet.
+    app.wait("the pending write drains into the held quit hook") {
+        hidden == true && FileManager.default.fileExists(atPath: held.path)
+    }
+    guard !done && first.session.isStarted && second.session.isStarted &&
+          workerPID(firstData) == replacementPID && workerPID(otherFiles.data) == secondPID &&
+          otherFiles.commands == beforeQuit else { fail("A Worker stopped or accepted work before the held quit hook finished") }
+    guard second.model.hostActionsEnabled && !second.backendStatus.busy else { fail("The sibling cannot test its drained quit fence") }
+    first.performConnectionAction()
+    second.performConnectionAction()
+    guard otherFiles.commands == beforeQuit && !second.backendStatus.busy else {
+        fail("A new request entered the drained sibling during the held quit hook")
+    }
+    try FileManager.default.removeItem(at: held)
+    app.wait("the held hook finishes and both Workers quit") { done && hidden == true && !first.session.isStarted && !second.session.isStarted }
     guard Array(otherFiles.commands.dropFirst(beforeQuit.count)) == ["disable_all"] else {
         fail("The other game received a connection request while quitting")
     }
@@ -1480,18 +1538,23 @@ private func multiGame(_ app: Journey, game: String) throws {
     let waitingApplication = coordinator(waitingFirst, waitingSecond)
     waitingApplication.selectedGameID = Journey.other
     app.wait("both replacement Workers ready") { idle(waitingFirst) && idle(waitingSecond) }
+    connect(waitingFirst, to: firstTarget)
+    connect(waitingSecond, to: otherTarget)
     guard waitingFirst.model.hostActionsEnabled && waitingFirst.model.connectionMode == .attachable
-          && waitingFirst.model.issue(waitingFirst.model.workbench.session.connect!) == nil else {
+          && waitingFirst.model.issue(waitingFirst.model.workbench.session.disconnect!) == nil else {
         fail("The first game cannot exercise connection admission before quit")
     }
     otherFiles.set("hold")
     waitingSecond.model.refresh()
     app.wait("the sibling's held report") { otherFiles.exists("held") }
-    let beforeFirstQuit = firstCommands().count
+    let beforeFirstQuit = firstCommands().count, beforeSecondQuit = otherFiles.commands.count
+    try Data().write(to: hold)
     var waitingDone = false
     waitingApplication.prepareForTermination { waitingDone = $0 }
     guard !waitingDone && waitingApplication.terminationRequested &&
-          !waitingFirst.backendStatus.busy && waitingSecond.backendStatus.busy else {
+          !waitingFirst.backendStatus.busy && waitingSecond.backendStatus.busy &&
+          waitingFirst.session.isStarted && waitingSecond.session.isStarted &&
+          !FileManager.default.fileExists(atPath: held.path) else {
         fail("The sibling's admitted request did not hold the quit fence")
     }
     waitingFirst.performConnectionAction()
@@ -1499,12 +1562,26 @@ private func multiGame(_ app: Journey, game: String) throws {
         fail("Quit admitted a connection in the first game")
     }
     otherFiles.set("held", false)
+    app.wait("the sibling drains before the first quit hook starts") { FileManager.default.fileExists(atPath: held.path) }
+    guard !waitingDone && waitingFirst.session.isStarted && waitingSecond.session.isStarted &&
+          !waitingSecond.backendStatus.busy && waitingSecond.model.hostActionsEnabled &&
+          otherFiles.commands.count == beforeSecondQuit else {
+        fail("The sibling did not drain before finalization, or stopped before the first game")
+    }
+    waitingSecond.performConnectionAction()
+    guard !waitingSecond.backendStatus.busy && otherFiles.commands.count == beforeSecondQuit else {
+        fail("A drained second context admitted a connection while the first quit hook was held")
+    }
+    try FileManager.default.removeItem(at: held)
     app.wait("both held-quit Workers retire") { waitingDone && !waitingFirst.session.isStarted && !waitingSecond.session.isStarted }
-    guard Array(firstCommands().dropFirst(beforeFirstQuit)) == ["disable_all"] else {
-        fail("The first game received a connection request while quitting")
+    guard Array(firstCommands().dropFirst(beforeFirstQuit)) == ["disable_all"] &&
+          Array(otherFiles.commands.dropFirst(beforeSecondQuit)) == ["disable_all"] else {
+        fail("A game received a connection request while quitting")
     }
     stop(waitingFirst)
     stop(waitingSecond)
+    endGame(firstTarget, data: firstData)
+    endGame(otherTarget, data: otherFiles.data)
 
     // A genuine target exists but the page was never selected. The actual
     // declared Worker follows the target, not selection, with a definitive
