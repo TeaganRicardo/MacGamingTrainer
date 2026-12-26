@@ -17,7 +17,7 @@ from module_support import (
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE, SWIFT_PACKAGE_NAME
 
 CORE_SWIFT_SOURCES = 'Sources/Core'
-APP_SWIFT_SOURCE = 'Sources/App.swift'
+APP_SWIFT_SOURCES = ['Sources/App.swift', 'Sources/ProductMigrations.swift']
 
 
 @dataclass(frozen=True)
@@ -96,7 +96,7 @@ def swift_layout(modules):
             *({'name': module.frontend.swift_module, 'role': 'game', 'gameID': module.id,
                'sources': [module.frontend.source_directory], 'dependencies': [SWIFT_CORE_MODULE]}
               for module in modules),
-            {'name': SWIFT_APP_MODULE, 'role': 'app', 'sources': [APP_SWIFT_SOURCE],
+            {'name': SWIFT_APP_MODULE, 'role': 'app', 'sources': APP_SWIFT_SOURCES,
              'dependencies': [SWIFT_CORE_MODULE, *games]},
         ],
     }

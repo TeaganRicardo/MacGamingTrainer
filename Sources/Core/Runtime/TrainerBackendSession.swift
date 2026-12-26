@@ -10,6 +10,15 @@ package struct TrainerBackendStatus: Equatable {
     package var targetOwnershipIssue: TrainerTextToken?
     package var busy = false
     package fileprivate(set) var interaction: TrainerRequestInteraction = .barrier
+    fileprivate var packBlockingRequests = 0
+    fileprivate var packRepeatableRequests = 0
+    /// Ordinary actions do not get to follow even a repeatable request queued
+    /// behind a setting edit or observation.
+    var hasRepeatableActions: Bool { packRepeatableRequests > 0 }
+    var permitsRepeatableAction: Bool {
+        TrainerRequestInteraction.permitsRepeatableAction(busy: busy, blockingRequests: packBlockingRequests,
+            repeatableRequests: packRepeatableRequests, active: busy ? interaction : nil)
+    }
     package var blocksFollowingAction: Bool {
         !TrainerRequestInteraction.permitsFollowingAction(busy: busy, blockingRequests: 0, active: busy ? interaction : nil)
     }
@@ -62,9 +71,19 @@ package struct TrainerBackendStatus: Equatable {
 
 /// How a request affects admission to the existing serial queue, not execution order.
 package enum TrainerRequestInteraction: Equatable {
-    case barrier, queuedEdit, observation
+    case barrier, queuedEdit, observation, repeatableAction
 
-    package var blocksFollowingAction: Bool { self == .barrier }
+    package var blocksFollowingAction: Bool { self == .barrier || self == .repeatableAction }
+
+    package static func permitsRepeatableAction(
+        busy: Bool, blockingRequests: Int, repeatableRequests: Int, active: Self?
+    ) -> Bool {
+        if blockingRequests == 0 {
+            return permitsFollowingAction(busy: busy, blockingRequests: 0, active: active)
+        }
+        guard repeatableRequests == blockingRequests else { return false }
+        return !busy || active == .repeatableAction || active?.blocksFollowingAction == false
+    }
 
     /// The module identifies which controls depend on an outstanding observation.
     /// An unrelated control may enqueue behind that read; it does not bypass it.
@@ -186,6 +205,8 @@ package final class TrainerBackendSession {
     }
     package var hasTargetOwnership: Bool { targetOwnershipIssue == nil }
     private var status = TrainerBackendStatus()
+    private var packBlockingRequests = 0
+    private var packRepeatableRequests = 0
     private var startingInteraction: TrainerRequestInteraction = .barrier
     private var statusObservers: [(id: UUID, observer: (TrainerBackendStatus, TrainerBackendStatus) -> Void)] = []
     package private(set) var lifecycleID = UUID() {
@@ -361,6 +382,12 @@ package final class TrainerBackendSession {
         reply.targetAccepted && reply.admittedObservation == targetObservationID
     }
 
+    /// Resource observations may queue behind an admitted operation but may
+    /// not outlive the target or be initiated during termination.
+    func canFollowUpObservation(admittedObservation: UUID?) -> Bool {
+        !terminationRequested && admittedObservation == targetObservationID
+    }
+
     /// During a reply callback, busy is already false. Do not queue a live
     /// edit behind another request that could change the just-verified owner.
     func canCommitEdit(after reply: BackendReply) -> Bool {
@@ -437,6 +464,7 @@ package final class TrainerBackendSession {
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
         requiresCurrentTargetObservationForDispatch: Bool = true,
+        canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
@@ -455,6 +483,7 @@ package final class TrainerBackendSession {
             requiresTrustedTarget: command.requiresTrustedTarget(connected: connected),
             requiresCurrentTargetObservationForDispatch: requiresCurrentTargetObservationForDispatch,
             requiresTargetOwnership: command.requiresTargetOwnership,
+            canDispatch: canDispatch,
             started: started,
             reply: reply,
             failed: failed,
@@ -475,6 +504,7 @@ package final class TrainerBackendSession {
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
         requiresCurrentTargetObservationForDispatch: Bool = true,
+        canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
@@ -496,6 +526,7 @@ package final class TrainerBackendSession {
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
             requiresCurrentTargetObservationForDispatch: requiresCurrentTargetObservationForDispatch,
+            canDispatch: canDispatch,
             started: started,
             reply: reply,
             failed: failed,
@@ -528,6 +559,7 @@ package final class TrainerBackendSession {
         requiresTrustedTarget: Bool = true,
         requiresCurrentTargetObservationForDispatch: Bool = true,
         requiresTargetOwnership: Bool = false,
+        canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil,
         failed: ((BackendFailure) -> Void)? = nil,
@@ -580,6 +612,12 @@ package final class TrainerBackendSession {
         // The failure callback also runs for unsent cancellations. Capture the
         // ID at dispatch so these cannot settle a different request.
         var dispatchedID: String?
+        let tracksBarrier = standaloneContract != nil && interaction.blocksFollowingAction
+        if tracksBarrier {
+            packBlockingRequests += 1
+            if interaction == .repeatableAction { packRepeatableRequests += 1 }
+            updateStatus { _ in }
+        }
         client.send(
             command,
             body: typedParameters.map(BackendRequestBody.typed) ?? .legacy(params),
@@ -589,6 +627,7 @@ package final class TrainerBackendSession {
             announceSuccess: announceSuccess,
             timeout: timeout,
             canDispatch: { [weak self] in
+                guard canDispatch?() != false else { return false }
                 guard requiresTrustedTarget else { return true }
                 guard let self, admittedTargetLifetimeID == self.targetLifetimeID,
                       self.untrustedTargetLifetimeID != self.targetLifetimeID else { return false }
@@ -627,7 +666,14 @@ package final class TrainerBackendSession {
                 }
                 failed?(failure)
             },
-            completion: completion
+            completion: { [weak self] success in
+                if tracksBarrier, let self {
+                    self.packBlockingRequests -= 1
+                    if interaction == .repeatableAction { self.packRepeatableRequests -= 1 }
+                    self.updateStatus { _ in }
+                }
+                completion?(success)
+            }
         )
     }
 
@@ -1018,7 +1064,14 @@ package final class TrainerBackendSession {
                     }
                     if reply.announceSuccess { self.updateStatus { $0.notice = "host.backend.notice.completed" } }
                 } else {
-                    if !coreOwned, let state = reply.state { apply(state) }
+                    if !coreOwned, let state = reply.state {
+                        // Declared workbenches may carry a definitive semantic
+                        // warning in a failed native receipt. Keep its full
+                        // admission and the transport failure below.
+                        if standaloneContract == nil || configuration.applyDecodedReply?(reply) != true {
+                            apply(state)
+                        }
+                    }
                     let failure = reply.failure ?? BackendFailure(
                         code: "operation_failed",
                         presentation: "host.backend.error.operationFailed",
@@ -1237,6 +1290,8 @@ package final class TrainerBackendSession {
     private func setStatus(_ value: TrainerBackendStatus) {
         var next = value
         if !next.busy { next.interaction = .barrier }
+        next.packBlockingRequests = packBlockingRequests
+        next.packRepeatableRequests = packRepeatableRequests
         next.requiresTargetRestart = untrustedTargetLifetimeID == targetLifetimeID
         next.targetOwnershipIssue = targetOwnershipIssue
         next.errorOperation = uncertainFailure?.operation

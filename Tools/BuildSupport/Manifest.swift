@@ -326,7 +326,7 @@ extension MGTModuleManifestContract {
         try check(Set(types).count == types.count && Set(dirs).count == dirs.count, "Product modules must have distinct frontend types and directories.")
         var layout: [Object] = [["name": "TrainerCore", "role": "core", "sources": ["Sources/Core"], "dependencies": [String]()]]
         for (i, id) in ids.enumerated() { layout.append(["name": gameNames[i], "role": "game", "gameID": id, "sources": [dirs[i]], "dependencies": ["TrainerCore"]]) }
-        layout.append(["name": "TrainerApp", "role": "app", "sources": ["Sources/App.swift"], "dependencies": ["TrainerCore"] + gameNames])
+        layout.append(["name": "TrainerApp", "role": "app", "sources": ["Sources/App.swift", "Sources/ProductMigrations.swift"], "dependencies": ["TrainerCore"] + gameNames])
         try validateSwiftOwnership(layout, root: root)
         let application = product ? try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)) : modules[0]["app"] as! Object
         var minimum = product ? try version(raw["minimumMacOS"], "app.json minimumMacOS") : fronts[0]["minimumMacOS"] as! String
