@@ -4,7 +4,7 @@ import Foundation
 final class FakeRoute: DeadCellsLiveRoute {
     var sequence: UInt64 = 0
     var fenced = false
-    let pid: Int32 = 1234
+    var pid: Int32 = 1234
 
     private func exchange(_ object: [String: Any]) -> [String: Any] {
         if fenced {
@@ -237,6 +237,11 @@ while let line = readLine() {
     do {
         let reply: WorkerReply
         switch command {
+        case "fixture_pid":
+            let next = params["pid"] as! Int32
+            if route.pid != next { route.pid = next; route.fenced = false }
+            emit(["ok": true])
+            continue
         case "prove":
             let record = DeadCellsLiveObservation.provenRetainedReceipt(
                 Data((params["receipt"] as! String).utf8), method: params["method"] as! String,
