@@ -225,6 +225,6 @@ struct FourPackParityJourney {
             print("stage5_pack_parity_ok \(entry.id)")
         }
         journey.finish(expected: expected)
-        print("stage5_pack_parity_scope_ok \(scope)")
+        print("stage5_pack_parity_scope_ok_\(scope)")
     }
 }

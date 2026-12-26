@@ -174,11 +174,13 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                     raise AssertionError(f"{scope}/{game}: fixture preparation changed actual pack identity")
             # Each launch is separately observable under the existing
             # provisional watchdog; these are not separate CI entrypoints.
+            completion = f"stage5_pack_parity_scope_ok_{scope}"
             run = launch_fixture([str(executable), str(home), scope], journey=f"native.stage5_pack_parity.{scope}",
-                                 provisional=True, environ=env, cwd=scenario, env=env, text=True, capture_output=True)
+                                 provisional=True, native_completion=completion, environ=env, cwd=scenario,
+                                 env=env, text=True, capture_output=True)
             print(run.stdout, end="")
             lines = run.stdout.splitlines()
-            if run.returncode or f"stage5_pack_parity_scope_ok {scope}" not in lines:
+            if run.returncode or completion not in lines:
                 raise RuntimeError(f"Mounted pack parity failed for {scope} ({run.returncode}):\n{run.stderr}")
             actual = [line.removeprefix("stage5_pack_parity_ok ") for line in lines if line.startswith("stage5_pack_parity_ok ")]
             if actual != list(games):

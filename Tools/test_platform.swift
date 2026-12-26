@@ -76,6 +76,10 @@ private func tracked(_ scope: String) throws -> [Entrypoint] {
     case "core": globs = [":(glob)tests/test_*.py"]
     default: globs = [":(glob)Modules/\(scope)/tests/test_*.py"]
     }
+    return try trackedPaths(globs).map(Entrypoint.init)
+}
+
+private func trackedPaths(_ globs: [String]) throws -> [String] {
     let git = Process(), output = Pipe()
     git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     git.arguments = ["git", "ls-files", "-z", "--"] + globs
@@ -87,7 +91,33 @@ private func tracked(_ scope: String) throws -> [Entrypoint] {
     guard git.terminationStatus == 0, let paths = String(data: data, encoding: .utf8) else {
         throw DiscoveryError("cannot read tracked test paths")
     }
-    return try paths.split(separator: "\0").map { try Entrypoint(String($0)) }
+    return paths.split(separator: "\0").map(String.init)
+}
+
+/// Declared packs prove their native controls in the existing verified-pack
+/// candidate job. This is a coverage registration, not another test entry.
+private func packParityRequirement(_ scope: String) throws -> String? {
+    guard scope != "core" else { return nil }
+    struct Module: Decodable {
+        struct Frontend: Decodable {}
+        struct Capabilities: Decodable { let workbench: String? }
+        let frontend: Frontend?
+        let hostCapabilities: Capabilities?
+    }
+    let manifest = try JSONDecoder().decode(Module.self,
+        from: Data(contentsOf: root.appendingPathComponent("Modules/\(scope)/module.json")))
+    guard manifest.frontend == nil, manifest.hostCapabilities?.workbench != nil else { return nil }
+    let owners = try trackedPaths([":(glob)Modules/\(scope)/tests/pack_parity/*PackParity.swift"])
+    let driver = "tests/stage5_pack_parity.py"
+    let shared = [driver, "tests/fixtures/swift/pack_parity/MountedPackParity.swift"]
+    guard owners.count == 1, try trackedPaths(shared).count == shared.count,
+          (owners + shared).allSatisfy({
+              (try? root.appendingPathComponent($0).resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]))
+                  .map { $0.isRegularFile == true && $0.isSymbolicLink != true } == true
+          }) else {
+        throw DiscoveryError("\(scope): no unique tracked native Pack parity owner and mounted driver")
+    }
+    return [driver, "native.stage5_pack_parity.\(scope)", "stage5_pack_parity_scope_ok_\(scope)"].joined(separator: "\t")
 }
 
 private func moduleScopes() throws -> [String] {
@@ -129,10 +159,11 @@ private func macOSWeights(scopes: [String]) throws -> String {
 private func run(_ options: Options) throws -> [String] {
     if options.coverage {
         return try (options.scope == "all" ? moduleScopes() : [options.scope]).flatMap { scope in
-            let requirements = try tracked(scope).compactMap { test -> String? in
+            var requirements = try tracked(scope).compactMap { test -> String? in
                 guard test.platform != "linux", let native = test.native else { return nil }
                 return [test.path, native.journey, native.completion].joined(separator: "\t")
             }
+            if let pack = try packParityRequirement(scope) { requirements.append(pack) }
             guard !requirements.isEmpty else {
                 throw DiscoveryError("\(scope): no tracked macOS test declares required numeric coverage; register a native fixture journey and completion marker")
             }

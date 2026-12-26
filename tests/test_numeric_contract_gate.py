@@ -652,6 +652,35 @@ elif MODE == "verified":
     assert stale.returncode == 1 and f"PASS: {path.relative_to(root)}" in stale.stdout, stale
     assert f"ERROR: {second.relative_to(root)} did not complete required native numeric journey" in stale.stderr, stale
 
+    # A pure declared pack belongs to the existing artifact job, never a
+    # synthetic or duplicate macOS test discovery entry. Missing, untracked,
+    # or ambiguous owner code cannot satisfy its native coverage registration.
+    path.write_text("print('portable only')\n")
+    second.write_text("print('portable only')\n")
+    (module / "module.json").write_text(json.dumps({
+        "id": "unbundled", "hostCapabilities": {"workbench": "workbench.json"},
+    }))
+    driver = root / "tests/stage5_pack_parity.py"
+    shared = root / "tests/fixtures/swift/pack_parity/MountedPackParity.swift"
+    owner = module / "tests/pack_parity/UnbundledPackParity.swift"
+    for file in (driver, shared, owner):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("fixture\n")
+    subprocess.run(["git", "-C", root, "add", str(driver), str(shared)], check=True)
+    untracked_owner = coverage()
+    assert untracked_owner.returncode == 2 and "no unique tracked native Pack parity owner" in untracked_owner.stderr, untracked_owner
+    subprocess.run(["git", "-C", root, "add", str(owner)], check=True)
+    registered = coverage()
+    assert registered.returncode == 0 and registered.stdout == (
+        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
+    ), registered
+    assert selected(root, "macos", "unbundled") == []
+    extra = owner.with_name("OtherPackParity.swift")
+    extra.write_text("fixture\n")
+    subprocess.run(["git", "-C", root, "add", str(extra)], check=True)
+    ambiguous = coverage()
+    assert ambiguous.returncode == 2 and "no unique tracked native Pack parity owner" in ambiguous.stderr, ambiguous
+
 
 def check_failed_binding_bootstrap(root, tools, path, base_env):
     """Execute the hosted step with a failed shared compile and a good isolated scope."""

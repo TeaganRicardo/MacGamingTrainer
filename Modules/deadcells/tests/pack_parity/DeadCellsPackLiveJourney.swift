@@ -237,6 +237,9 @@ enum DeadCellsPackLiveJourney {
         wait("explicit attachment after the passive replacement applies the saved preference") {
             !session.currentStatus.busy && model.state?.controls["infiniteHealth"]?.active == true && operations(142) == 3
         }
+        let previousGoldOwner = model.controlGeneration(gold.id)
+        let speed = model.workbench.speed!
+        let previousSpeedOwner = model.controlGeneration(speed.id)
         model.disconnectFromHost()
         wait("actual native disable and detached receipt preserve acknowledged durable intent") {
             !session.currentStatus.busy && !model.connected && number("gold") == nil
@@ -246,6 +249,35 @@ enum DeadCellsPackLiveJourney {
         monitor.refresh()
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         precondition(commands("pack_connect").count == reconnects && !model.connected)
+
+        // A contradictory preference receipt on a fresh process cannot
+        // install the unconfirmed run, retry its mutation, or authorize a
+        // retained callback. The operation must reach the native oracle once.
+        try install(["running": true, "pid": 5432, "run": 2, "unknownPreferences": true,
+                     "readings": ["lifeLock": false]])
+        monitor.refresh()
+        wait("replacement target admission settles") { !session.currentStatus.busy }
+        model.connectFromHost(reason: .manual)
+        wait("actual unconfirmed preference mutation fences the target") {
+            !session.currentStatus.busy && session.currentStatus.requiresTargetRestart && operations(142) == 4
+        }
+        precondition(!model.connected && number("gold") == nil
+                     && model.state?.settings?["infiniteHealth"] == .bool(true))
+        let deniedConnect = commands("pack_connect").count, deniedActions = commands("pack_action").count
+        let deniedDesired = commands("pack_set_desired").count
+        model.connectFromHost(reason: .manual)
+        model.set(gold, to: 999, generation: previousGoldOwner)
+        var acceptedSpeed: Bool?
+        model.set(speed, to: 1.5, generation: previousSpeedOwner, completion: { acceptedSpeed = $0 })
+        precondition(acceptedSpeed == false && !session.currentStatus.busy)
+        let unknownReads = commands("pack_status").count
+        model.refreshFromHost()
+        wait("manual refresh remains read-only while the same target is fenced") {
+            !session.currentStatus.busy && commands("pack_status").count == unknownReads + 1
+        }
+        precondition(session.currentStatus.requiresTargetRestart && !model.connected && number("gold") == nil
+                     && operations(142) == 4 && commands("pack_connect").count == deniedConnect
+                     && commands("pack_action").count == deniedActions && commands("pack_set_desired").count == deniedDesired)
         print("deadcells_pack_native_live_owner_receipts_ok")
     }
 }

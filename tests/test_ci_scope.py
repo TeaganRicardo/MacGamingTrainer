@@ -1261,9 +1261,12 @@ def check_repository() -> None:
     assert weights(REPO, *scopes) == {
         scope: sum(seconds.get(path, 5) for path in tests) for scope, tests in owned.items() if tests
     }
-    assert discovered(REPO, "macos", "--scope", "all", "--native-numeric-coverage") == [
-        "\t".join((path, *declared[path][1:])) for tests in owned.values() for path in tests if declared[path][1:]
-    ]
+    coverage = []
+    for scope, tests in owned.items():
+        coverage.extend("\t".join((path, *declared[path][1:])) for path in tests if declared[path][1:])
+        if scope in packs:
+            coverage.append(f"tests/stage5_pack_parity.py\tnative.stage5_pack_parity.{scope}\tstage5_pack_parity_scope_ok_{scope}")
+    assert discovered(REPO, "macos", "--scope", "all", "--native-numeric-coverage") == coverage
 
 
 # Keep the existing scenarios running and make both failures diagnosable if
