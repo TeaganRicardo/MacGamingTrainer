@@ -583,6 +583,25 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(original), 1)
                 instrumented = instrumented.replace(original, lease)
+            # Profiles can commit their durable settings and shortcuts before
+            # the game's resident replay fails. Exercise the actual failed receipt.
+            profile_anchor = "    func close() { saves.editor.close() }"
+            self.assertEqual(instrumented.count(profile_anchor), 1)
+            instrumented = instrumented.replace(profile_anchor, profile_anchor + """
+    private var committedProfileFailure: WorkerErrorObservation?
+    func stateForError() -> WorkerErrorObservation? {
+        defer { committedProfileFailure = nil }
+        return committedProfileFailure
+    }""")
+            profile_anchor = "            guard command == .loadProfile else { return WorkerReply(result).wireResponse }"
+            self.assertEqual(instrumented.count(profile_anchor), 1)
+            instrumented = instrumented.replace(profile_anchor, profile_anchor + """
+            if params["name"] == .string("Partial") {
+                let report = WorkbenchReport(workbench: workbench, shortcuts: try result["shortcuts"].map(BackendValue.init))
+                let fields = try JSONDecoder().decode(BackendFields.self, from: JSONEncoder().encode(report))
+                committedProfileFailure = WorkerErrorObservation(fields: fields, target: .independent)
+                throw WorkerFailure("fixture_profile_replay_failed", "referencePack.error.notRunning")
+            }""")
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
