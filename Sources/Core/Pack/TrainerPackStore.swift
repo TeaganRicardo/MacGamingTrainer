@@ -97,6 +97,8 @@ package struct TrainerPackStore: Sendable {
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
     private let readManifest: @Sendable (URL) throws -> Data
+    // Copies of this store share the same transaction boundary for player items.
+    private let itemMutation = NSLock()
 
     package init(directory: URL? = nil, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.directory = directory ?? BackendDataLayout.root().appendingPathComponent("Modules", isDirectory: true)
@@ -157,33 +159,37 @@ package struct TrainerPackStore: Sendable {
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
-        // The player may have renamed items, so a name does not say which game it holds.
-        let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
-        let id = offered.manifest.id
-        let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
-            .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
-            .first { owners[$0].flatMap { $0 } == nil }!
-        let destination = directory.appendingPathComponent(name, isDirectory: true)
-        // The player dropped the installed item onto its own App.
-        guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
-        if GamePackValidator.nodeKind(atPath: destination.path) == nil {
-            try files.moveItem(at: incoming, to: destination)
-        } else {
-            _ = try files.replaceItemAt(destination, withItemAt: incoming)
+        try itemMutation.withLock {
+            // The player may have renamed items, so a name does not say which game it holds.
+            let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
+            let id = offered.manifest.id
+            let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
+                .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
+                .first { owners[$0].flatMap { $0 } == nil }!
+            let destination = directory.appendingPathComponent(name, isDirectory: true)
+            // The player dropped the installed item onto its own App.
+            guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
+            if GamePackValidator.nodeKind(atPath: destination.path) == nil {
+                try files.moveItem(at: incoming, to: destination)
+            } else {
+                _ = try files.replaceItemAt(destination, withItemAt: incoming)
+            }
         }
     }
 
     /// Remove an item unless another one has taken its place since it was listed.
     func remove(_ listed: Item) throws {
-        guard let current = try item(listed.name) else { return }
-        switch (listed.result, current.result) {
-        case (.success(let old), .success(let new)):
-            guard old.isSameContent(as: new) else { throw Replaced() }
-        case (.failure, .failure):
-            guard listed.trace == current.trace else { throw Replaced() }
-        default: throw Replaced()
+        try itemMutation.withLock {
+            guard let current = try item(listed.name) else { return }
+            switch (listed.result, current.result) {
+            case (.success(let old), .success(let new)):
+                guard old.isSameContent(as: new) else { throw Replaced() }
+            case (.failure, .failure):
+                guard listed.trace == current.trace else { throw Replaced() }
+            default: throw Replaced()
+            }
+            try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
         }
-        try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
     }
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {
