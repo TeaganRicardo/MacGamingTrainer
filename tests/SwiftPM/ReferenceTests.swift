@@ -4,6 +4,17 @@ import XCTest
 import TrainerBackendCore
 
 final class ReferenceTests: XCTestCase {
+    func testPackRuntimeIdentityIsBoundedVersionMetadata() throws {
+        let data = Data(#"{"connected":true,"gameVersion":"1.0.6.790","runtimeRevision":"rev:42","controls":{}}"#.utf8)
+        let report = try JSONDecoder().decode(WorkbenchState.self, from: data)
+        XCTAssertEqual(WorkbenchState.identityToken(report.gameVersion), "1.0.6.790")
+        XCTAssertEqual(WorkbenchState.identityToken(report.runtimeRevision), "rev:42")
+        for invalid in ["", "two words", "/home/player", "rev\nnext", String(repeating: "a", count: 129)] {
+            XCTAssertNil(WorkbenchState.identityToken(invalid))
+        }
+        XCTAssertNil(WorkbenchState.identityToken(nil))
+    }
+
     func testActionLatchAndFrozenInputWireCompatibility() throws {
         let encoded = Data(#"{"connected":false,"controls":{"row":{"binding":{"epoch":1},"button":{"key":"sample.cancel"},"latched":true},"target":{"selected":"a","inputEnabled":false,"choices":[{"id":"a","latched":true,"group":"one","selected":true,"inputEnabled":false},{"id":"b","enabled":false}]},"amount":{"selected":7,"inputEnabled":false},"legacy":{"value":1}}}"#.utf8)
         let report = try JSONDecoder().decode(WorkbenchState.self, from: encoded)

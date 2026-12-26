@@ -147,10 +147,12 @@ final class BackendTransportTests: XCTestCase {
     @MainActor
     func testOfflineDiagnosticSummaryLeavesOpaqueReportUntouched() async throws {
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
-        for mode in ["nested", "flat", "legacy"] {
+        for mode in ["nested", "flat", "legacy", "passive"] {
             let probe = try Probe(worker: worker, game: "offline-diagnostics-\(mode)")
             var receipt: BackendReply?
-            probe.client.send("diagnostics", operation: "diagnostics", reply: { receipt = $0 })
+            // An installed Pack can declare a different read-only diagnostics command.
+            let command = mode == "passive" ? "fixture_observe" : "diagnostics"
+            probe.client.send(command, operation: "diagnostics", reply: { receipt = $0 })
             let completed = await transportWait(transportWaitBudget) { receipt != nil }
             await probe.stopAndWait()
             XCTAssertTrue(completed)

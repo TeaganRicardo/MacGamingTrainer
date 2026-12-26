@@ -60,6 +60,7 @@ struct TrainerPackResourceEditor: View {
         let observation = model.resourceReading(editor, item: item)
         let observed = observation?.value?.numberText ?? ""
         let generation = model.resourceGeneration(editor, item: item)
+        let lockGeneration = model.resourceLockGeneration(editor, item: item)
         let reason = model.resourceIssue(editor, item: item)
         return TrainerResourceEditor(
             title: localization.string(editor.title), icon: .declared(selected?.icon ?? editor.icon),
@@ -68,7 +69,8 @@ struct TrainerPackResourceEditor: View {
             lock: editor.lock.map { _ in
                 TrainerResourceLock(locked: observation?.locked == true, enabled: model.resourceIssue(editor, item: item, lock: true) == nil) {
                     guard selection == item else { return }
-                    model.toggleResourceLock(editor, item: item, generation: generation)
+                    guard let locked = observation?.locked else { return }
+                    model.toggleResourceLock(editor, item: item, locked: locked, generation: lockGeneration)
                 }
             },
             identifierPrefix: "trainer.resource." + editor.id,

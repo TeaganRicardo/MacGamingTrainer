@@ -15,10 +15,12 @@ package struct TrainerPickerSection<Item: Identifiable>: Identifiable {
 /// The selected item's lock, for a game that offers one on this editor.
 package struct TrainerResourceLock {
     let locked: Bool
-    let enabled: Bool
+    /// Nil inherits the amount field admission (the built-in editors).
+    /// Declarative locks can carry their own independent admission.
+    let enabled: Bool?
     let toggle: () -> Void
 
-    package init(locked: Bool, enabled: Bool = true, toggle: @escaping () -> Void) {
+    package init(locked: Bool, enabled: Bool? = nil, toggle: @escaping () -> Void) {
         self.locked = locked
         self.enabled = enabled
         self.toggle = toggle
@@ -174,7 +176,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     TrainerLockButton(
                         title: title,
                         locked: lock.locked,
-                        enabled: enabled && lock.enabled && !selection.isEmpty,
+                        enabled: (lock.enabled ?? enabled) && !selection.isEmpty,
                         accessibilityIdentifier: identifierPrefix.map { $0 + ".lock" },
                         action: lock.toggle
                     )

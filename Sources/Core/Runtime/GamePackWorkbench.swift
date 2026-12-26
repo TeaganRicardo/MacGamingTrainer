@@ -67,6 +67,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     /// Commands the Host itself offers for the game.
     public struct Session: Decodable, Hashable, Sendable {
         public let refresh: Action
+        /// A read-only observation while the Host cannot trust its live target.
+        public let passiveRefresh: Action?
         /// Without `connect` and `disconnect` the pack works offline only.
         public let connect: Action?
         public let disconnect: Action?
@@ -77,18 +79,59 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let quit: Action?
         /// Gives a replacement Worker the `settings` that the last one reported.
         public let restore: Action?
+        /// Reloads durable settings and retires an old lease when this Host
+        /// actually regains target ownership from another Host.
+        public let reacquire: Action?
+        /// Invalidate a connected Worker's native runtime generation before
+        /// reading again on a real runtimeReset lifecycle signal.
+        public let runtimeReset: Action?
+        /// Wait for the Worker’s observed readiness rather than assuming attachment.
+        public let observedReadiness: Bool
+        /// A newly launched game has a native boot/readiness signal before it
+        /// accepts automatic attachment. Manual attachment is unchanged.
+        public let deferAutomaticConnectUntilReady: AutomaticConnectReadiness?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit, restore }
+        public struct AutomaticConnectReadiness: Decodable, Hashable, Sendable {
+            package let ready: Set<String>
+            package let reset: Set<String>
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case ready, reset }
+
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                let ready = try fields.decode([String].self, forKey: .ready)
+                let reset = try fields.decode([String].self, forKey: .reset)
+                guard !ready.isEmpty, !reset.isEmpty, Set(ready).count == ready.count,
+                      Set(reset).count == reset.count, Set(ready).isDisjoint(with: reset),
+                      Set(ready).isSubset(of: ["bootReady", "mainMenu", "runtimeReady", "roomLoaded"]),
+                      Set(reset).isSubset(of: ["mainMenu", "runtimeReset", "roomTransitionStarted"]) else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                        debugDescription: "Invalid automatic connection readiness signals."))
+                }
+                self.ready = Set(ready)
+                self.reset = Set(reset)
+            }
+        }
+        /// After Core restores a save, the module needs a fresh observation.
+        public let refreshAfterSaveRestore: Bool
+
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, runtimeReset, observedReadiness, deferAutomaticConnectUntilReady, refreshAfterSaveRestore }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             refresh = try fields.decode(Action.self, forKey: .refresh)
+            passiveRefresh = try fields.decodeStrictOptional(Action.self, forKey: .passiveRefresh)
             connect = try fields.decodeStrictOptional(Action.self, forKey: .connect)
             disconnect = try fields.decodeStrictOptional(Action.self, forKey: .disconnect)
             launch = try fields.decodeStrictOptional(Action.self, forKey: .launch)
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
             restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
+            reacquire = try fields.decodeStrictOptional(Action.self, forKey: .reacquire)
+            runtimeReset = try fields.decodeStrictOptional(Action.self, forKey: .runtimeReset)
+            observedReadiness = try fields.decodeStrictOptional(Bool.self, forKey: .observedReadiness) ?? false
+            deferAutomaticConnectUntilReady = try fields.decodeStrictOptional(AutomaticConnectReadiness.self, forKey: .deferAutomaticConnectUntilReady)
+            refreshAfterSaveRestore = try fields.decodeStrictOptional(Bool.self, forKey: .refreshAfterSaveRestore) ?? false
         }
     }
 
@@ -104,6 +147,19 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
             public init(from decoder: Decoder) throws {
                 help = try decodeStrictContainer(CodingKeys.self, from: decoder).decode(String.self, forKey: .help)
+            }
+        }
+
+        public struct Diagnostics: Decodable, Hashable, Sendable {
+            public let help: String
+            /// A read-only diagnostics command while ownership or a
+            /// restart-required outcome prevents a trusted live request.
+            public let passive: Action?
+            private enum CodingKeys: String, CodingKey, CaseIterable { case help, passive }
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                help = try fields.decode(String.self, forKey: .help)
+                passive = try fields.decodeStrictOptional(Action.self, forKey: .passive)
             }
         }
 
@@ -187,7 +243,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let fileTransform: FileTransform?
         public let maintenance: [Maintenance]
         public let profiles: Sheet?
-        public let diagnostics: Sheet?
+        public let diagnostics: Diagnostics?
         public let saveEditor: SaveEditor?
 
         private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor, fileTransform, maintenance }
@@ -197,7 +253,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             fileTransform = try fields.decodeStrictOptional(FileTransform.self, forKey: .fileTransform)
             maintenance = try fields.decodeStrictOptional([Maintenance].self, forKey: .maintenance) ?? []
             profiles = try fields.decodeStrictOptional(Sheet.self, forKey: .profiles)
-            diagnostics = try fields.decodeStrictOptional(Sheet.self, forKey: .diagnostics)
+            diagnostics = try fields.decodeStrictOptional(Diagnostics.self, forKey: .diagnostics)
             saveEditor = try fields.decodeStrictOptional(SaveEditor.self, forKey: .saveEditor)
         }
 
@@ -329,12 +385,19 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let id: String
             public let count: Count
             public let action: Action
-            private enum CodingKeys: String, CodingKey, CaseIterable { case id, count, action }
+            /// The second field has its own search entry when the pack names it.
+            public let title: String?
+            public let help: String?
+            public let searchTerms: [String]
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, count, action, title, help, searchTerms }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
                 id = try f.decode(String.self, forKey: .id)
                 count = try f.decode(Count.self, forKey: .count)
                 action = try f.decode(Action.self, forKey: .action)
+                title = try f.decodeStrictOptional(String.self, forKey: .title)
+                help = try f.decodeStrictOptional(String.self, forKey: .help)
+                searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             }
         }
 
@@ -399,8 +462,17 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let param: String
         /// List the choices by their names in the player's language, not as the Worker does.
         public let sorted: Bool
+        /// An earlier choice in the same editor owns this input's variants.
+        public let dependsOn: String?
+        /// The Worker may explicitly omit this input from an action.
+        public let optional: Bool
+        /// Keep a compatible previous selection when its owner's catalog changes.
+        public let retainChoice: Bool
+        /// Several editors may deliberately share one local choice preference.
+        public let preference: String?
+        var preferenceKey: String { preference ?? id }
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count, sorted }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count, sorted, dependsOn, optional, retainChoice, preference }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -408,6 +480,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             title = try fields.decode(String.self, forKey: .title)
             param = try fields.decode(String.self, forKey: .param)
             sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
+            dependsOn = try fields.decodeStrictOptional(String.self, forKey: .dependsOn)
+            optional = try fields.decodeStrictOptional(Bool.self, forKey: .optional) ?? false
+            retainChoice = try fields.decodeStrictOptional(Bool.self, forKey: .retainChoice) ?? false
+            preference = try fields.decodeStrictOptional(String.self, forKey: .preference)
             switch try fields.decode(String.self, forKey: .kind) {
             case "choice":
                 guard !fields.contains(.count) else { throw unknown("count for choice", in: decoder) }
@@ -426,7 +502,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let preset: Double
         public let resetTitle: String?
         public let action: Action
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, percent, preset, resetTitle, action }
+        /// The rate field can be found independently from its paired switch.
+        public let title: String?
+        public let help: String?
+        public let searchTerms: [String]
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, percent, preset, resetTitle, action, title, help, searchTerms }
         public init(from decoder: Decoder) throws {
             let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try f.decode(String.self, forKey: .id)
@@ -434,6 +514,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             preset = try f.decode(Double.self, forKey: .preset)
             resetTitle = try f.decodeStrictOptional(String.self, forKey: .resetTitle)
             action = try f.decode(Action.self, forKey: .action)
+            title = try f.decodeStrictOptional(String.self, forKey: .title)
+            help = try f.decodeStrictOptional(String.self, forKey: .help)
+            searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
         }
     }
     public struct Confirmation: Decodable, Hashable, Sendable {
@@ -490,6 +573,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let destructive: Bool
         /// Keep valid action inputs for another invocation against the same owner.
         public let retainsSelection: Bool
+        /// Repeated runtime one-shots may join their existing serial action queue.
+        public let repeatable: Bool
+        /// The Worker explicitly marks which selected option is repeatable.
+        public let repeatableChoice: String?
         /// For a select: list the choices by name, as for an input.
         public let sorted: Bool
         /// Other words the player may search for.
@@ -499,9 +586,16 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let multiplier: Multiplier?
         public let confirmation: Confirmation?
         public let pairedAction: PairedAction?
+        /// Only editor actions have a named subject and adjustment review.
+        public let subjectInput: String?
+        public let confirmAdjustment: String?
+        public let changedInputs: [String]?
+
+        /// The native compact row: one or two option switches, then a picker.
+        public let options: [Row]?
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, multiplier, confirmation, pairedAction, retainsSelection
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, multiplier, confirmation, pairedAction, retainsSelection, options, repeatable, repeatableChoice
         }
 
         public init(from decoder: Decoder) throws {
@@ -514,20 +608,26 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
             destructive = try fields.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
             retainsSelection = try fields.decodeStrictOptional(Bool.self, forKey: .retainsSelection) ?? false
+            repeatable = try fields.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
+            repeatableChoice = try fields.decodeStrictOptional(String.self, forKey: .repeatableChoice)
             sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
             searchTerms = try fields.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
+            subjectInput = nil
+            confirmAdjustment = nil
+            changedInputs = nil
             let name = try fields.decode(String.self, forKey: .kind)
             speedPercent = name == "speed" ? try fields.decodeStrictOptional(Percent.self, forKey: .percent) : nil
             multiplier = name == "toggle" ? try fields.decodeStrictOptional(Multiplier.self, forKey: .multiplier) : nil
             confirmation = name == "action" ? try fields.decodeStrictOptional(Confirmation.self, forKey: .confirmation) : nil
             pairedAction = name == "percent" ? try fields.decodeStrictOptional(PairedAction.self, forKey: .pairedAction) : nil
+            options = name == "toggle" ? try fields.decodeStrictOptional([Row].self, forKey: .options) : nil
             let own: Set<CodingKeys>
             switch name {
             case "toggle":
-                own = [.shortcut, .multiplier]
+                own = [.shortcut, .multiplier, .options]
                 kind = .toggle
             case "action":
-                own = [.button, .inputs, .shortcut, .destructive, .confirmation, .retainsSelection]
+                own = [.button, .inputs, .shortcut, .destructive, .confirmation, .retainsSelection, .repeatable, .repeatableChoice]
                 kind = .action(button: try fields.decode(String.self, forKey: .button),
                                inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
             case "select":
@@ -548,6 +648,82 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
 
         public var inputs: [Input] { if case .action(_, let inputs) = kind { inputs } else { [] } }
+
+        fileprivate init(editor: ChoiceEditor, action: ChoiceEditor.Operation) {
+            kind = .action(button: action.button, inputs: editor.inputs.filter { action.inputIDs.contains($0.id) })
+            id = action.id
+            title = action.button
+            help = action.help
+            icon = editor.icon
+            self.action = action.action
+            shortcut = false
+            destructive = action.destructive
+            retainsSelection = false
+            repeatable = action.repeatable
+            repeatableChoice = nil
+            sorted = false
+            searchTerms = []
+            speedPercent = nil
+            multiplier = nil
+            confirmation = nil
+            pairedAction = nil
+            options = nil
+            subjectInput = action.subject
+            confirmAdjustment = action.confirmAdjustment
+            changedInputs = action.changes
+        }
+    }
+
+    /// A bounded, shared selection and its edits; each operation consumes only
+    /// its declared inputs. Worker receipts, not game-specific Core rules,
+    /// determine the available subjects and dependent field values.
+    public struct ChoiceEditor: Decodable, Hashable, Sendable, Identifiable {
+        public struct Operation: Decodable, Hashable, Sendable {
+            public let id: String
+            public let button: String
+            public let help: String?
+            public let action: Action
+            public let inputIDs: [String]
+            public let subject: String
+            public let destructive: Bool
+            public let confirmAdjustment: String?
+            public let changes: [String]
+            public let repeatable: Bool
+            private enum CodingKeys: String, CodingKey, CaseIterable {
+                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable
+            }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                button = try f.decode(String.self, forKey: .button)
+                help = try f.decodeStrictOptional(String.self, forKey: .help)
+                action = try f.decode(Action.self, forKey: .action)
+                inputIDs = try f.decode([String].self, forKey: .inputIDs)
+                subject = try f.decode(String.self, forKey: .subject)
+                destructive = try f.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
+                confirmAdjustment = try f.decodeStrictOptional(String.self, forKey: .confirmAdjustment)
+                changes = try f.decodeStrictOptional([String].self, forKey: .changes) ?? []
+                repeatable = try f.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
+            }
+        }
+
+        public let id: String
+        public let title: String
+        public let icon: String
+        public let searchInput: String?
+        public let inputs: [Input]
+        public let actions: [Operation]
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions }
+        public init(from decoder: Decoder) throws {
+            let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            id = try f.decode(String.self, forKey: .id)
+            title = try f.decode(String.self, forKey: .title)
+            icon = try f.decode(String.self, forKey: .icon)
+            searchInput = try f.decodeStrictOptional(String.self, forKey: .searchInput)
+            inputs = try f.decode([Input].self, forKey: .inputs)
+            actions = try f.decode([Operation].self, forKey: .actions)
+        }
+        public var rows: [Row] { actions.map { Row(editor: self, action: $0) } }
     }
 
     /// A catalog lies outside the complete state reports: it is either a
@@ -676,6 +852,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// searched item; the inputs before it are settings.
         case acquisition(Row)
         case resourceEditor(ResourceEditor)
+        case editor(ChoiceEditor)
         /// The Host's own management actions for this game.
         case management
 
@@ -700,6 +877,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             case "resourceEditor":
                 allowed = [.kind, .editor]
                 self = .resourceEditor(try fields.decode(ResourceEditor.self, forKey: .editor))
+            case "editor":
+                allowed = [.kind, .editor]
+                self = .editor(try fields.decode(ChoiceEditor.self, forKey: .editor))
             case "management":
                 allowed = [.kind]
                 self = .management
@@ -801,10 +981,17 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public var rows: [Row] {
         sections.flatMap(\.groups).flatMap { group -> [Row] in
             switch group {
-            case .rows(let rows): rows
+            case .rows(let rows): rows.flatMap { [$0] + ($0.options ?? []) }
             case .acquisition(let row): [row]
+            case .editor(let editor): editor.rows
             case .metrics, .management, .resourceEditor: []
             }
+        }
+    }
+
+    public var editors: [ChoiceEditor] {
+        sections.flatMap(\.groups).compactMap { group in
+            if case .editor(let editor) = group { return editor }; return nil
         }
     }
 
@@ -971,18 +1158,29 @@ extension GamePackWorkbench {
                             "\(id) has a bound that its editor refuses.")
             }
         }
-        for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
+        for (name, entry) in [("refresh", session.refresh), ("passiveRefresh", session.passiveRefresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("launch", session.launch),
                               ("disableAll", session.disableAll), ("quit", session.quit),
-                              ("restore", session.restore)] {
+                              ("restore", session.restore), ("reacquire", session.reacquire), ("runtimeReset", session.runtimeReset)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
         // It sends what a Worker reported, whose names a constant could replace, and always to a new Worker.
         if let restore = session.restore {
             try require(restore.live.params.isEmpty && restore.offline == nil, "session.restore has only a command.")
         }
+        if let passive = session.passiveRefresh {
+            try require(passive.offline == nil, "session.passiveRefresh has no offline alternative.")
+        }
+        if let reacquire = session.reacquire {
+            try require(reacquire.live.params.isEmpty && reacquire.offline == nil, "session.reacquire has only a command.")
+        }
+        if let reset = session.runtimeReset {
+            try require(reset.live.params.isEmpty && reset.offline == nil && session.connect != nil, "session.runtimeReset needs connect and is only a command.")
+        }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
         try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
+        try require(!session.observedReadiness || session.connect != nil, "observedReadiness needs connect and disconnect.")
+        try require(session.deferAutomaticConnectUntilReady == nil || session.connect != nil, "deferAutomaticConnectUntilReady needs connect and disconnect.")
         func offers(_ name: String, _ needed: [String]) throws {
             let missing = needed.filter { !commands.contains($0) }
             try require(missing.isEmpty, "management.\(name) needs the commands \(missing.joined(separator: ", ")).")
@@ -994,6 +1192,10 @@ extension GamePackWorkbench {
         if let diagnostics = management?.diagnostics {
             try text(diagnostics.help)
             try offers("diagnostics", ["diagnostics"])
+            if let passive = diagnostics.passive {
+                try action(passive, for: "management.diagnostics.passive", hasValue: false)
+                try require(passive.offline == nil, "management.diagnostics.passive has no offline alternative.")
+            }
         }
         if let tool = management?.fileTransform {
             try offers("fileTransform", [tool.catalog, tool.export])
@@ -1030,7 +1232,7 @@ extension GamePackWorkbench {
             try action(entry.action, for: entry.id, hasValue: false)
             try require(entry.action.offline == nil, "\(entry.id) only runs without the game and needs no offline request.")
         }
-        func row(_ row: Row) throws {
+        func validateRow(_ row: Row, sharedInputs: Bool = false) throws {
             try control(row.id)
             try text(row.title)
             try text(row.help)
@@ -1038,6 +1240,15 @@ extension GamePackWorkbench {
             try icon(row.icon)
             try action(row.action, for: row.id, hasValue: row.kind.sendsValue, inputs: row.inputs)
             if case .action(let button, _) = row.kind { try text(button) }
+            if row.repeatable || row.repeatableChoice != nil {
+                try require(!row.destructive && row.confirmation == nil && row.action.offline == nil
+                            && !(row.repeatable && row.repeatableChoice != nil),
+                            "\(row.id) repeatable actions cannot be destructive, confirmed, offline or use both policies.")
+                if let input = row.repeatableChoice {
+                    try require(row.inputs.contains { $0.id == input && $0.kind == .choice && !$0.optional },
+                                "\(row.id) repeatableChoice requires a declared required choice input.")
+                }
+            }
             if let confirmation = row.confirmation {
                 try text(confirmation.title); try text(confirmation.message)
                 try require(row.inputs.isEmpty && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
@@ -1052,8 +1263,20 @@ extension GamePackWorkbench {
                 try require((try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset,
                             "\(row.id) has a speed reset outside its editable range.")
             }
+            if let options = row.options {
+                try require(row.multiplier == nil && (2...3).contains(options.count) &&
+                            options.last?.kind == .select &&
+                            options.dropLast().allSatisfy { $0.kind == .toggle } &&
+                            options.allSatisfy { !$0.shortcut && $0.multiplier == nil && $0.options == nil },
+                            "\(row.id) options need one or two ordinary switches and one picker.")
+                for option in options { try validateRow(option) }
+            }
             if let multiplier = row.multiplier {
                 try control(multiplier.id)
+                try text(multiplier.title); try text(multiplier.help)
+                for term in multiplier.searchTerms { try text(term) }
+                try require(multiplier.title != nil || (multiplier.help == nil && multiplier.searchTerms.isEmpty),
+                            "\(multiplier.id) needs a title for independent search.")
                 try action(multiplier.action, for: multiplier.id, hasValue: true)
                 try percent(multiplier.percent, for: multiplier.id)
                 try text(multiplier.resetTitle)
@@ -1073,10 +1296,14 @@ extension GamePackWorkbench {
                 try require(declared.meaning != .addedPoints, "\(row.id) added points need a metric card.")
                 try require(declared.reset != nil || declared.resetsToNative, "\(row.id) needs a reset value.")
             }
-            for input in row.inputs {
-                try control(input.id)
-                try text(input.title)
-                if case .number(let count) = input.kind { try bounds(count.minimum, count.maximum, for: input.id) }
+            if !sharedInputs {
+                for input in row.inputs {
+                    try require(input.dependsOn == nil && !input.optional && !input.retainChoice && input.preference == nil,
+                                "Dependent inputs belong to a shared editor.")
+                    try control(input.id)
+                    try text(input.title)
+                    if case .number(let count) = input.kind { try bounds(count.minimum, count.maximum, for: input.id) }
+                }
             }
             if let paired = row.pairedAction {
                 try control(paired.id); try text(paired.button); try text(paired.help); try text(paired.shortcutTitle)
@@ -1116,6 +1343,10 @@ extension GamePackWorkbench {
                         if let maximum = metric.maximumEdit {
                             try require(metric.style == .vital, "Only vital cards have a maximum.")
                             try control(maximum.id)
+                            try text(maximum.title); try text(maximum.help)
+                            for term in maximum.searchTerms { try text(term) }
+                            try require(maximum.title != nil || (maximum.help == nil && maximum.searchTerms.isEmpty),
+                                        "\(maximum.id) needs a title for independent search.")
                             try bounds(maximum.count.minimum, maximum.count.maximum, for: maximum.id)
                             try action(maximum.action, for: maximum.id, hasValue: true)
                         }
@@ -1170,7 +1401,7 @@ extension GamePackWorkbench {
                 case .rows(let rows):
                     try require(!rows.isEmpty, "section \(section.id) has an empty group.")
                     for entry in rows {
-                        try row(entry)
+                        try validateRow(entry)
                         try require(entry.inputs.count < 2 || entry.inputs.count == 2 && entry.inputs.first?.kind == .choice,
                                     "\(entry.id) may have one input, two choices, or a choice followed by a number.")
                         if entry.kind == .speed {
@@ -1188,8 +1419,9 @@ extension GamePackWorkbench {
                     try require(editor.catalog != nil || editor.refresh != nil, "\(editor.id) needs a resource catalog or a refresh command.")
                     if let refresh = editor.refresh {
                         try action(refresh, for: editor.id, hasValue: false)
-                        let other = [session.refresh, session.connect, session.disconnect, session.launch, session.disableAll, session.quit,
-                                     session.restore, editor.action, editor.lock].compactMap { $0 }
+                        let other = [session.refresh, session.passiveRefresh, session.connect, session.disconnect, session.launch, session.disableAll,
+                                     session.quit, session.restore, session.reacquire, session.runtimeReset,
+                                     self.management?.diagnostics?.passive, editor.action, editor.lock].compactMap { $0 }
                         let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))
                         let otherResources = resourceEditors.filter { $0.id != editor.id }.flatMap { [$0.action, $0.lock, $0.refresh].compactMap { $0 } }
                         let metricActions = sections.flatMap(\.groups).flatMap { group -> [Action] in
@@ -1208,8 +1440,53 @@ extension GamePackWorkbench {
                         if let transforms = self.management?.fileTransform { others.formUnion([transforms.catalog, transforms.export]) }
                         try require(refreshCommands.isDisjoint(with: others), "\(editor.id) needs a distinct resource refresh command.")
                     }
+                case .editor(let editor):
+                    try control(editor.id); try text(editor.title); try icon(editor.icon)
+                    try require((1...5).contains(editor.inputs.count) && (1...6).contains(editor.actions.count),
+                                "An editor requires one to five inputs and one to six actions.")
+                    var prior: [String: Input] = [:]
+                    for input in editor.inputs {
+                        try control(input.id); try text(input.title)
+                        if let parent = input.dependsOn {
+                            try require(prior[parent]?.kind == .choice, "\(input.id) needs an earlier choice.")
+                        }
+                        try require(!input.retainChoice || input.kind == .choice && input.dependsOn != nil,
+                                    "\(input.id) can retain only a dependent choice.")
+                        if let key = input.preference {
+                            try require(input.retainChoice && MGTModuleManifestContract.matches(key, identifier),
+                                        "Only a retained choice can share a preference.")
+                        }
+                        if case .number(let count) = input.kind {
+                            try bounds(count.minimum, count.maximum, for: input.id)
+                        }
+                        prior[input.id] = input
+                    }
+                    if let search = editor.searchInput {
+                        try require(prior[search]?.kind == .choice, "Editor search needs a choice input.")
+                    }
+                    var used = Set<String>()
+                    for op in editor.actions {
+                        let selected = Set(op.inputIDs)
+                        try require(selected.count == op.inputIDs.count && selected.isSubset(of: Set(prior.keys)),
+                                    "\(op.id) consumes unknown or duplicate inputs.")
+                        try require(selected.contains(op.subject) && prior[op.subject]?.kind == .choice && prior[op.subject]?.optional == false,
+                                    "\(op.id) needs a required selected subject.")
+                        for id in selected {
+                            if let parent = prior[id]?.dependsOn {
+                                try require(selected.contains(parent), "\(op.id) omits a dependent input's owner.")
+                            }
+                        }
+                        try require(Set(op.changes).count == op.changes.count && Set(op.changes).isSubset(of: selected.subtracting([op.subject])),
+                                    "\(op.id) has invalid edited input IDs.")
+                        try text(op.confirmAdjustment)
+                        try require(op.confirmAdjustment == nil || selected.contains(where: { prior[$0]?.retainChoice == true }),
+                                    "Adjustment confirmation requires a retained choice.")
+                        used.formUnion(selected)
+                    }
+                    try require(used == Set(prior.keys), "Every editor input must belong to an action.")
+                    for operation in editor.rows { try validateRow(operation, sharedInputs: true) }
                 case .acquisition(let entry):
-                    try row(entry)
+                    try validateRow(entry)
                     try require((1...3).contains(entry.inputs.count) && entry.inputs.last?.kind == .choice,
                                 "\(entry.id) needs up to two settings and then the item as a choice.")
                     try require(!entry.shortcut && !entry.destructive, "\(entry.id) cannot have a shortcut or be destructive.")
