@@ -45,6 +45,7 @@ final class Hades2Worker: WorkerAdapter {
     private var previous: Object?
     private let declaredWorkbench: Bool
     private var workbenchMaterials = Hades2PackMaterials()
+    private var workbenchLastNotice: BackendValue?
     private var workbenchCatalog: (owner: ObjectIdentifier, generation: String, fields: Object)?
     private var workbenchBrowsableCatalog: (version: String, rows: [Object])?
 
@@ -325,14 +326,11 @@ final class Hades2Worker: WorkerAdapter {
                     var unavailable = reply.payload
                     unavailable["catalogIssue"] = ["key": failure.presentation, "arguments": failure.presentationArguments]
                     let observation = completeWorkbenchObservation(WorkerReply(unavailable, target: reply.target))
-                    let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload), ownerToken: workbenchMaterialOwner, forceCatalog: true)
-                    return Hades2PackWorkbench.Response(reply: observation, materials: materials, request: request)
+                    return try workbenchResponse(observation, request: request, forceCatalog: true)
                 }
             }
             let observation = completeWorkbenchObservation(reply)
-            let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload),
-                ownerToken: workbenchMaterialOwner, forceCatalog: request.command == "resource_status")
-            return Hades2PackWorkbench.Response(reply: observation, materials: materials, request: request)
+            return try workbenchResponse(observation, request: request, forceCatalog: request.command == "resource_status")
         }
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
@@ -341,6 +339,14 @@ final class Hades2Worker: WorkerAdapter {
         case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
+    }
+
+    private func workbenchResponse(_ observation: WorkerReply, request: WorkerInvocation,
+                                   forceCatalog: Bool) throws -> Hades2PackWorkbench.Response {
+        let input = try Hades2PackWorkbench.inputFields(observation.payload)
+        let materials = workbenchMaterials.observe(input, ownerToken: workbenchMaterialOwner, forceCatalog: forceCatalog)
+        let notice = Hades2PackWorkbench.actionNotice(input["lastAction"], previous: &workbenchLastNotice)
+        return .init(reply: observation, input: input, materials: materials, request: request, notice: notice)
     }
 
     private var workbenchMaterialOwner: String? {

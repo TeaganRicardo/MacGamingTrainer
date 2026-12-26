@@ -11,6 +11,7 @@ private final class RecordedReads: Hades2ResidentSource {
         let refused: Bool?
         let connect: String?
         let profiles: Bool?
+        let declaredWorkbench: Bool?
         let resultLimit: Int
         let seconds: Int
         let frames: [[String]]
@@ -115,6 +116,7 @@ private final class RecordedReads: Hades2ResidentSource {
 extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     var scripted: Bool { transcript.connect != nil }
     var includesProfiles: Bool { transcript.profiles == true }
+    var projectsWorkbench: Bool { transcript.declaredWorkbench == true }
     var socketPath: String { "/fixture/recorded" }
     var target: BackendTarget {
         BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable("/fixture/Hades II"))
@@ -264,7 +266,8 @@ extension Hades2Worker {
             return
         }
         let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
-        self.init(reader: Hades2SnapshotReader(source: source, text: text), presence: presence)
+        self.init(reader: Hades2SnapshotReader(source: source, text: text), presence: presence,
+                  declaredWorkbench: recorded?.projectsWorkbench == true)
     }
 
     private static func ownedMailbox(_ root: URL) throws -> Hades2Mailbox {
