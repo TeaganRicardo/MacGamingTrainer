@@ -936,6 +936,13 @@ struct DeclaredPackJourney {
         apply(invalidCeiling)
         guard model.state == nil else { fail("A nonnumeric ceiling was accepted") }
         apply(observed)
+        // Core reads the resource directory again after an unreadable report.
+        // Its answer would replace the reports that this journey applies below.
+        wait("the resource directory after an unreadable report") {
+            !context.session.currentStatus.busy && model.state?.controls[dynamic.id]?.resource?.refreshNeeded != true
+        }
+        guard let settled = model.state else { fail("No workbench after an unreadable report") }
+        observed = settled
         // A Worker-owned bilingual suffix has its own muted native label,
         // both on the open menu entry and on the closed retained choice.
         let leasePicker = "trainer.input.leaseChoice"
@@ -1923,7 +1930,8 @@ struct DeclaredPackJourney {
         let probability = field("trainer.percent.luck.field", in: host)!
         probability.scrollToVisible(probability.bounds)
         func enterProbability(_ text: String) -> NSTextView {
-            guard window.makeFirstResponder(probability),
+            // Focusing the field again would first commit the draft it still holds.
+            guard probability.currentEditor() != nil || window.makeFirstResponder(probability),
                   let editor = probability.currentEditor() as? NSTextView else { fail("No paired probability field") }
             editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             guard editor.string == text else { fail("The native paired draft was not retained") }
@@ -1953,7 +1961,7 @@ struct DeclaredPackJourney {
         clickProbability()
         guard !context.session.currentStatus.busy, sent("set_value") == beforeProbability,
               sent("generate_luck") == beforeGeneration,
-              probability.toolTip == localization.localized("host.percent.range", arguments: ["0", "100"]) else {
+              probability.toolTip == localization.localized("host.percent.wholeRange", arguments: ["0", "100"]) else {
             fail("Invalid paired input dispatched or lost validation")
         }
         let cancelled = enterProbability("27")
