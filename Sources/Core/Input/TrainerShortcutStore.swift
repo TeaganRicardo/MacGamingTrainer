@@ -48,7 +48,8 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
 
     /// The first local layout keeps unversioned overrides at their existing keys.
     /// Profile snapshots have an independent version and migration path.
-    package init(moduleID: String, defaults: UserDefaults, actionPrefix: String = "shortcut.") {
+    package init(moduleID: String, defaults: UserDefaults, actionPrefix: String = "shortcut.",
+                 allowPersistence: Bool = true) {
         let key = "\(moduleID).shortcut.layoutVersion"
         let currentVersion = 1
         let canAccess = {
@@ -58,11 +59,14 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
             moduleID: moduleID,
             defaults: defaults,
             actionPrefix: actionPrefix,
-            canRead: canAccess,
-            canWrite: canAccess
+            canRead: {
+                canAccess() || !allowPersistence &&
+                    TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0
+            },
+            canWrite: { allowPersistence && canAccess() }
         )
-        // Commit the in-place migration before the store cleans up obsolete bindings.
-        if TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0 {
+        // Only an accepted pack may commit the in-place migration before the store cleans up obsolete bindings.
+        if allowPersistence && TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0 {
             defaults.set(currentVersion, forKey: key)
         }
     }
@@ -142,19 +146,23 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     /// cannot reach outside that namespace or override a canonical binding.
     package init(orderedActions: [Action], defaultLayout: [Action: HotkeyChord], lockedActions: [Action: HotkeyChord],
                  moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
-                 aliases: [String: Action], retired: [String]) {
+                 aliases: [String: Action], retired: [String], allowPersistence: Bool = true) {
         let versionKey = "\(moduleID).shortcut.layoutVersion"
         let prefix = "\(moduleID).\(actionPrefix)"
         let version = { TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: versionKey) }
         let suffixes = orderedActions.map(\.rawValue) + Array(aliases.keys) + retired
         let canAccess = { !suffixes.contains("layoutVersion") && version().map { $0 <= storageVersion } == true }
+        let canWrite = { allowPersistence && canAccess() }
         let finalize: () -> Void = {
-            guard canAccess() else { return }
+            guard canWrite() else { return }
             defaults.set(storageVersion, forKey: versionKey)
             for id in Array(aliases.keys) + retired { defaults.removeObject(forKey: prefix + id) }
         }
         let migrate: () -> [Action: HotkeyChord]? = {
-            guard canAccess(), version() != storageVersion else { return nil }
+            // Released layouts can already have the declared version while
+            // retaining older action names. Read aliases before retiring them.
+            guard canAccess(), version() != storageVersion ||
+                    aliases.keys.contains(where: { defaults.object(forKey: prefix + $0) != nil }) else { return nil }
             var result: [Action: HotkeyChord] = [:], occupied = Set(lockedActions.values.map(TrainerHotkeyLayout.identity))
             for action in orderedActions where lockedActions[action] == nil {
                 let keys = [action.rawValue] + aliases.keys.filter { aliases[$0] == action }.sorted()
@@ -167,7 +175,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         }
         self.init(orderedActions: orderedActions, defaultLayout: defaultLayout, lockedActions: lockedActions,
             storage: TrainerShortcutStorage(moduleID: moduleID, defaults: defaults,
-                actionPrefix: actionPrefix, canRead: canAccess, canWrite: canAccess, finalizePersistence: finalize),
+                actionPrefix: actionPrefix, canRead: canAccess, canWrite: canWrite, finalizePersistence: finalize),
             cleanupLegacy: finalize, migrateOverrides: migrate)
     }
 
