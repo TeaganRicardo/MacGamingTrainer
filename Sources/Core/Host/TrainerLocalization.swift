@@ -72,7 +72,7 @@ public final class TrainerLocalizationStore: ObservableObject {
         prefix.count > 1 && prefix.hasSuffix(".")
     }
 
-    private static func prefixOverlaps(_ lhs: String, _ rhs: String) -> Bool {
+    static func prefixOverlaps(_ lhs: String, _ rhs: String) -> Bool {
         lhs.hasPrefix(rhs) || rhs.hasPrefix(lhs)
     }
 

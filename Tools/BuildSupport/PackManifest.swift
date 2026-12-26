@@ -56,13 +56,6 @@ enum BuildPackManifest {
         guard let rawCapabilities = try MGTModuleManifestContract.hostCapabilities(raw: raw) else {
             throw BuildToolError("Module manifest requires hostCapabilities to emit pack.json: \(manifestURL.path)")
         }
-        let capabilities = GamePackManifest.HostCapabilities(
-            recoversLostOutcomes: rawCapabilities["recoversLostOutcomes"] as! Bool,
-            quitResetSettingsPaths: rawCapabilities["quitResetSettingsPaths"] as! [String],
-            presentationKeyPrefix: rawCapabilities["presentationKeyPrefix"] as! String,
-            sidebarIconResource: rawCapabilities["sidebarIconResource"] as? String,
-            workbench: rawCapabilities["workbench"] as? String
-        )
 
         if let contract = raw["commandContract"] {
             let fields = try MGTModuleManifestContract.object(contract, "commandContract")
@@ -104,6 +97,15 @@ enum BuildPackManifest {
         try MGTBuildManifest.validateDestinations(Array(resourceDestinations) + nativeDestinations)
         resourceDestinations.formUnion(nativeDestinations)
         let resources = resourceDestinations.sorted()
+        let capabilities = GamePackManifest.HostCapabilities(
+            recoversLostOutcomes: rawCapabilities["recoversLostOutcomes"] as! Bool,
+            quitResetSettingsPaths: rawCapabilities["quitResetSettingsPaths"] as! [String],
+            presentationKeyPrefix: rawCapabilities["presentationKeyPrefix"] as! String,
+            sidebarIconResource: rawCapabilities["sidebarIconResource"] as? String,
+            workbench: rawCapabilities["workbench"] as? String,
+            residentResources: Set((rawCapabilities["residentResources"] as? [String] ?? [])
+                + nativeDestinations.filter { $0.hasSuffix(".dylib") }).sorted()
+        )
 
         let saveManagement: GamePackManifest.SaveManagement?
         if let rawSave = raw["saveManagement"], !(rawSave is NSNull) {

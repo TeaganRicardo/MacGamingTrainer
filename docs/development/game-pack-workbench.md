@@ -59,11 +59,27 @@ Every successful workbench command returns the complete report. A missing or unr
 
 Core drops the whole state when the Worker stops or the connected game process changes, then asks the next Worker through `session.refresh`.
 
+## Install, update and remove
+
+The player drops a pack on the window or copies it into `~/Library/Application Support/MacGamingTrainer/Modules`. That folder is what is installed. Core never runs a pack from there: [`TrainerPackStore`](../../Sources/Core/Pack/TrainerPackStore.swift) verifies an item, copies it to `Modules/.active` and verifies the copy, so replacing or deleting an item cannot change a version in use.
+
+[`TrainerPackLibrary`](../../Sources/Core/Pack/TrainerPackLibrary.swift) follows the folder. A change waits for its own game only, and the Modules sheet says for what:
+
+- the game is connected, a request or save operation is running, or an unknown outcome locks the game;
+- one of the game's tool windows is open, or the player is editing a field on its page;
+- the update changes a file in `residentResources` while the game runs. The builder lists every native library there. A module adds other files that a running game loads and that cannot be replaced in place, such as a script, in `hostCapabilities.residentResources`. This also holds after the App restarts.
+
+Page, texts and Worker change together. Core records a new version before it opens, so a restarted App opens the version that a running game may already hold. If the record or the copy cannot be written, the version in use stays; Core tries again when the folder changes or the App becomes active.
+
+Every new version is on trial until its Worker has greeted Core and Core has recorded that; until then the previous copy and its text prefix stay reserved. A restart continues the trial. If the Worker does not start, the previous version returns and that content is not tried again until the App restarts. If in-game code differs, returning waits until a running game exits: the game may hold that code from an earlier run of the App, or from another version on trial with the same code. A first installation has no version to return to: the game stays visible with its error and is not recorded as working.
+
+An incomplete or incompatible item never replaces a working version. If a newer App wrote a game's record, this App leaves the record and its copies as they are and does not open the pack. Removing a pack keeps the game's settings, presets and backups, because they are stored by game ID outside the pack.
+
 ## Try a pack
 
 ```sh
 tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
-"$tool" build-pack --module-dir ContractFixtures/reference_pack --output "$HOME/Library/Application Support/MacGamingTrainer/Modules/reference_pack"
+"$tool" build-pack --module-dir ContractFixtures/reference_pack --output /tmp/reference_pack
 ```
 
-Core opens the packs in that folder at launch. A pack it cannot use is skipped with a reason in the log, and the others still open. A game built into the App takes precedence over a pack with the same ID. Installing, updating and removing packs while the App runs is stage 3 of #2077.
+Drop `/tmp/reference_pack` on the App. A game built into the App takes precedence over a pack with the same ID.

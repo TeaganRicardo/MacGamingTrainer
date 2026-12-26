@@ -158,23 +158,28 @@ public struct GamePackManifest: Codable, Hashable, Sendable {
         public let sidebarIconResource: String?
         /// The resource that declares the pack's workbench (`GamePackWorkbench`).
         public let workbench: String?
+        /// Files a running game may have loaded and that only its exit replaces.
+        public let residentResources: [String]
 
         public init(
             recoversLostOutcomes: Bool,
             quitResetSettingsPaths: [String],
             presentationKeyPrefix: String,
             sidebarIconResource: String? = nil,
-            workbench: String? = nil
+            workbench: String? = nil,
+            residentResources: [String] = []
         ) {
             self.recoversLostOutcomes = recoversLostOutcomes
             self.quitResetSettingsPaths = quitResetSettingsPaths
             self.presentationKeyPrefix = presentationKeyPrefix
             self.sidebarIconResource = sidebarIconResource
             self.workbench = workbench
+            self.residentResources = residentResources
         }
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
             case recoversLostOutcomes, quitResetSettingsPaths, presentationKeyPrefix, sidebarIconResource, workbench
+            case residentResources
         }
 
         public init(from decoder: Decoder) throws {
@@ -184,6 +189,7 @@ public struct GamePackManifest: Codable, Hashable, Sendable {
             presentationKeyPrefix = try fields.decode(String.self, forKey: .presentationKeyPrefix)
             sidebarIconResource = try fields.decodeStrictOptional(String.self, forKey: .sidebarIconResource)
             workbench = try fields.decodeStrictOptional(String.self, forKey: .workbench)
+            residentResources = try fields.decodeStrictOptional([String].self, forKey: .residentResources) ?? []
         }
     }
 
@@ -530,6 +536,18 @@ public enum GamePackValidator {
         supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
         supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
     ) throws -> GamePackManifest {
+        try identifyPack(at: directory, supportedHostRange: supportedHostRange,
+                         supportedCoreCapabilities: supportedCoreCapabilities).manifest
+    }
+
+    /// The validated manifest and the hash of the very bytes it was read from. A
+    /// second read could find another pack in the same folder.
+    static func identifyPack(
+        at directory: URL,
+        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
+        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities,
+        readManifest: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    ) throws -> (manifest: GamePackManifest, digest: String) {
         let rootPath = directory.standardizedFileURL.path
         guard let rootType = lstatFileType(rootPath) else {
             throw GamePackValidationError.unreadableManifest("Pack directory does not exist: \(rootPath)")
@@ -554,7 +572,7 @@ public enum GamePackValidator {
 
         let manifestData: Data
         do {
-            manifestData = try Data(contentsOf: manifestURL)
+            manifestData = try readManifest(manifestURL)
         } catch {
             throw GamePackValidationError.unreadableManifest(error.localizedDescription)
         }
@@ -595,7 +613,7 @@ public enum GamePackValidator {
             guard let file = discovered[path] else { throw GamePackValidationError.missingFile(path) }
             return try Data(contentsOf: file.url)
         }
-        return manifest
+        return (manifest, try sha256Hex(of: manifestData))
     }
 
     private static func safeRelativePath(_ path: String, field: String) throws -> String {
@@ -782,6 +800,14 @@ public enum GamePackValidator {
             guard resources.contains(cleanIcon) else {
                 throw GamePackValidationError.invalidField("Pack sidebarIconResource must be declared in resources: \(cleanIcon)")
             }
+        }
+        let resident = Set(capabilities.residentResources)
+        guard resident.count == capabilities.residentResources.count, resident.isSubset(of: resources) else {
+            throw GamePackValidationError.invalidField("Pack residentResources must name declared resources once.")
+        }
+        // An update must never mistake a changed in-game library for a safe one.
+        if let library = resources.first(where: { $0.hasSuffix(".dylib") && !resident.contains($0) }) {
+            throw GamePackValidationError.invalidField("Pack library must be listed in residentResources: \(library)")
         }
         if let workbench = capabilities.workbench {
             let path = try safeRelativePath(workbench, field: "capabilities.workbench")
