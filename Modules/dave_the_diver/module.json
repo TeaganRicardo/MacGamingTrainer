@@ -38,7 +38,8 @@
       "dave_the_diver/dave-settings.json"
     ],
     "presentationKeyPrefix": "daveTheDiver.",
-    "sidebarIconResource": "SidebarIcon.icns"
+    "sidebarIconResource": "SidebarIcon.icns",
+    "workbench": "workbench.json"
   },
   "saveManagement": {
     "roots": [
@@ -69,6 +70,10 @@
     }
   ],
   "appResources": [
+    {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
     {
       "source": "@supportedBuild/unity_plugin.json",
       "destination": "dave_the_diver.unity_plugin.json"

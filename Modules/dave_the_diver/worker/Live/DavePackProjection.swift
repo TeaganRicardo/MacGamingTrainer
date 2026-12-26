@@ -158,6 +158,7 @@ struct DavePackProjection {
         }()
         let settingsIssue = evidence.settingsAvailable ? nil : Self.text("daveTheDiver.status.settings")
         let liveIssue = restart ? Self.text("host.status.restartRequired") : nil
+        let preferenceIssue = settingsIssue ?? (connected ? liveIssue : nil)
         func issue(_ field: String) -> BackendValue? {
             if readonly.contains(field) { return Self.text("daveTheDiver.status.currencyReadOnly") }
             if let liveIssue { return liveIssue }
@@ -177,16 +178,16 @@ struct DavePackProjection {
             let chosen = evidence.desired.switches.contains(id)
             var control: BackendFields = ["value": .bool(chosen), "active": .bool(active.contains(id)),
                                           "dormant": .bool(chosen && !active.contains(id))]
-            control["issue"] = settingsIssue ?? liveIssue
+            control["issue"] = preferenceIssue
             controls[id] = .object(control)
         }
         for (name, rate) in evidence.desired.rates {
             var control: BackendFields = ["value": Self.number(rate)]
-            control["issue"] = settingsIssue ?? liveIssue
+            control["issue"] = preferenceIssue
             controls[name + "Rate"] = .object(control)
         }
         var speed: BackendFields = ["value": Self.number(evidence.desired.speed)]
-        speed["issue"] = settingsIssue ?? liveIssue
+        speed["issue"] = preferenceIssue
         var readback: BackendFields = ["kind": .string("configured")]
         readback["value"] = values["gameSpeed"].map(Self.number)
         speed["readback"] = .object(readback)
@@ -252,7 +253,7 @@ struct DavePackProjection {
         if !live || !running || restart { sessionIssues["connect"] = detail }
         if !connected || restart { sessionIssues["disconnect"] = detail }
         if !canLaunch { sessionIssues["launch"] = running ? Self.text("daveTheDiver.status.quitFirst") : detail }
-        sessionIssues["disableAll"] = liveIssue
+        sessionIssues["disableAll"] = connected ? liveIssue : nil
         var issues = [BackendValue]()
         func current(_ id: String, _ key: String) {
             issues.append(.object(["id": .string("daveTheDiver." + id), "text": Self.text(key)]))

@@ -122,7 +122,9 @@
                     "field": "oxygenCapacity"
                   },
                   "valueParam": "value"
-                }
+                },
+                "title": "daveTheDiver.metric.oxygenCapacity",
+                "help": "daveTheDiver.metric.oxygenCapacity.help"
               }
             },
             {
@@ -158,7 +160,9 @@
                     "field": "magazine"
                   },
                   "valueParam": "value"
-                }
+                },
+                "title": "daveTheDiver.metric.magazine",
+                "help": "daveTheDiver.metric.magazine.help"
               }
             },
             {
@@ -1379,7 +1383,11 @@
                     "feature": "moneyMultiplier"
                   },
                   "valueParam": "value"
-                }
+                },
+                "title": "daveTheDiver.metric.moneyMultiplierRate",
+                "searchTerms": [
+                  "daveTheDiver.search.currency"
+                ]
               },
               "searchTerms": [
                 "daveTheDiver.search.currency"
@@ -1415,7 +1423,8 @@
                     "feature": "itemMultiplier"
                   },
                   "valueParam": "value"
-                }
+                },
+                "title": "daveTheDiver.metric.itemMultiplierRate"
               }
             },
             {
