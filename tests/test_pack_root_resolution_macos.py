@@ -748,13 +748,23 @@ class PackRootResolutionTests(unittest.TestCase):
             tmp = Path(td)
             build_tool = compile_build_tool(tmp / "mgt-build-tool")
 
+            # A nested native build must leave stdout to the pack's JSON summary.
+            module = tmp / "reference_module"
+            shutil.copytree(ROOT / "ContractFixtures/reference_module", module)
+            (module / "native").mkdir(exist_ok=True)
+            (module / "native/probe.c").write_text("int probe(void) { return 1; }\n")
+            manifest = module / "module.json"
+            raw = json.loads(manifest.read_bytes())
+            raw["nativeLibraries"] = [{"source": "native/probe.c", "filename": "libProbe.dylib"}]
+            manifest.write_text(json.dumps(raw))
+
             pack_dir = tmp / "packs/reference_fixture.pack"
             built = subprocess.run(
                 [
                     str(build_tool),
                     "build-pack",
                     "--module-dir",
-                    str(ROOT / "ContractFixtures/reference_module"),
+                    str(module),
                     "--output",
                     str(pack_dir),
                     "--compiler",
@@ -778,6 +788,8 @@ class PackRootResolutionTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(verified.stdout)["id"], "reference_fixture")
 
+            library = pack_dir / "native/libProbe.dylib"
+            subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", str(library)], check=True)
             worker = pack_dir / "worker/reference_fixture-worker"
             subprocess.run(
                 ["codesign", "--verify", "--strict", "--all-architectures", str(worker)],

@@ -166,7 +166,7 @@ enum BuildPackBuilder {
 
             if needsTimeWarp {
                 let timeWarpRoot = BuildIO.root.appendingPathComponent("Native/ProcessTimeWarp")
-                _ = try BuildNative.run("build-native", [
+                try BuildNative.build([
                     nativeManifest.path, timeWarpRoot.path, nativeStage.path, "--process-time-warp",
                 ] + commonArgs)
                 let helperPath = nativeOut.appendingPathComponent("libMGTTimeWarp.dylib").path
@@ -174,7 +174,7 @@ enum BuildPackBuilder {
                 commonArgs += ["--process-time-warp-helper", helperPath]
             }
             if !nativeLibs.isEmpty {
-                _ = try BuildNative.run("build-native", [
+                try BuildNative.build([
                     nativeManifest.path, moduleDir.path, nativeStage.path,
                 ] + commonArgs)
                 for lib in nativeLibs {
