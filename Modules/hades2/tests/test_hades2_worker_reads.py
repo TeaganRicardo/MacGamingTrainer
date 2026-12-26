@@ -1,6 +1,7 @@
 # mgt-test: macos
 """Exercise Hades II Swift worker Host replies and session recovery contracts."""
 
+from hades2_test_resources import localization_files
 import json
 from pathlib import Path
 import re
@@ -42,7 +43,7 @@ def build(root, optimize=False):
     build_offline_fixture("hades2_recorded_reads_host", modules=[portable_runtime_core_module(ROOT)],
                           harness_sources=[main], output=root / "host")
     shutil.copyfile(MODULE / "module.json", root / "module.json")
-    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+    for table in localization_files(MODULE):
         shutil.copyfile(table, root / table.name)
     manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
     reference_dir = MODULE / manifest["supportedBuild"]["referenceDirectory"]

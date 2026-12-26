@@ -1,6 +1,7 @@
 # mgt-test: both
 """Portable Worker observation, receipt parsing and official text-label contracts."""
 
+from hades2_test_resources import localization_files
 import json
 import os
 import sys
@@ -121,9 +122,7 @@ def main():
         corpus.write_text(json.dumps({"names": names, "inputs": inputs, "expected": expected}, ensure_ascii=False),
                           encoding="utf-8")
         label_corpus, label_sources = prepare_text_label_fixture(directory)
-        locales = ROOT / "Modules/hades2/frontend/Presentation/Localization"
-        os.environ["MGT_WORKER_LOCALIZATION_FILES"] = json.dumps([str(locales / f"hades2.{language}.json")
-                                                                 for language in ("en", "zh-CN")])
+        os.environ["MGT_WORKER_LOCALIZATION_FILES"] = json.dumps([str(path) for path in localization_files()])
         worker = ROOT / "Modules/hades2/worker"
         run_offline_xctest("hades2_worker_read_contracts",
                            methods=["testSpeedReceiptDelta", "testObservationReceipts", "testTextLabels",

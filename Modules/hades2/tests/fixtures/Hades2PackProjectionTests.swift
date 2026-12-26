@@ -44,6 +44,25 @@ extension FixtureContracts {
         state["health"] = .integer(28)
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["healthLock"]?.active, true)
         XCTAssertFalse(Hades2PackWorkbench.project(state)?.currentIssues?.contains { $0.id == "pendingLock.vital.health" } == true)
+        // Real native fields preserve editor values, independently observed
+        // coefficients, missing readbacks and non-relative probability/override values.
+        let statIDs = ["castRadius","moveSpeed","sprintSpeed","dashSpeed","attackSpeed"]
+        for id in statIDs {
+            state["stats"] = .object([id:.object(["value":.integer(100),"observedPercent":.integer(130)])])
+            XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls[id]?.value,.integer(100))
+            XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls[id]?.readback?.value,.integer(130))
+            state["stats"] = .object([id:.object(["value":.integer(100),"target":.integer(130),"observedPercent":.integer(130)])])
+            XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls[id]?.value,.integer(130))
+            state["stats"] = .object([id:.object(["target":.integer(130),"observedPercent":.integer(130)])])
+            XCTAssertNil(Hades2PackWorkbench.project(state)?.controls[id]?.value)
+        }
+        state["stats"] = .object(Dictionary(uniqueKeysWithValues: ["enemyProjectileSpeed","crit","dodge"].map {
+            ($0,.object(["value":.integer(42),"target":.integer(100)]))
+        }))
+        for id in ["enemyProjectileSpeed","crit","dodge"] {
+            XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls[id]?.value,.integer(42))
+            XCTAssertNil(Hades2PackWorkbench.project(state)?.controls[id]?.readback)
+        }
         let replacement = materials.observe(state, ownerToken: "101:start")
         XCTAssertNotEqual(replacement.catalogVersion, firstVersion)
         XCTAssertNotNil(replacement.catalog)

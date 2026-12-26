@@ -7,29 +7,8 @@
   "commandContract": {
     "metadata": "commands.json",
     "portableNumericTest": "test_hades2_workbench_percent.py",
-    "sharedNumericEditorInventory": {
-      "Sections/Hades2Management.swift": {"TrainerPercentField": 7},
-      "Sections/Hades2Values.swift": {"TrainerPercentField": 5},
-      "Sections/Hades2WorkbenchPercent.swift": {"TrainerPercentField": 4},
-      "Views/Hades2BoonAcquisitionPanel.swift": {"TrainerNumberField": 1},
-      "Views/Hades2CommonControlsSection.swift": {"TrainerTimeWarpRow": 2},
-      "Views/Hades2CurrentRunEffectsPanel.swift": {"TrainerNumberField": 2},
-      "Views/Hades2ElementsPanel.swift": {"TrainerAmountMetricCard": 1},
-      "Views/Hades2OccurrenceSetting.swift": {"TrainerPercentageSettingRow": 1},
-      "Views/Hades2ResourcesSection.swift": {"TrainerCheatMultiplierRow": 1},
-      "Views/Hades2ValuesSection.swift": {"TrainerAmountMetricCard": 1, "TrainerCheatMultiplierCard": 1, "TrainerCounterMetricCard": 1, "TrainerStatMetricCard": 1, "TrainerVitalMetricCard": 1}
-    },
     "enumName": "Hades2Command",
     "defaultTimeoutSeconds": 6
-  },
-  "frontend": {
-    "sourceDirectory": "frontend",
-    "moduleType": "Hades2GameModule",
-    "architectures": [
-      "arm64"
-    ],
-    "minimumMacOS": "26.0",
-    "swiftModule": "Hades2"
   },
   "steamAppId": "1145350",
   "buildRequirements": {
@@ -39,7 +18,11 @@
     "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
       "backend/runtime/hades.lua"
-    ]
+    ],
+    "architectures": [
+      "arm64"
+    ],
+    "minimumMacOS": "26.0"
   },
   "nativeLibraries": [
     {
@@ -79,15 +62,15 @@
       "destination": "hades2.installed_source_hashes.json"
     },
     {
-      "source": "frontend/Presentation/Localization/hades2.zh-CN.json",
+      "source": "presentation/Localization/hades2.zh-CN.json",
       "destination": "hades2.zh-CN.json"
     },
     {
-      "source": "frontend/Presentation/Localization/hades2.en.json",
+      "source": "presentation/Localization/hades2.en.json",
       "destination": "hades2.en.json"
     },
     {
-      "source": "frontend/Presentation/SidebarIcon.icns",
+      "source": "presentation/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
     },
     {
