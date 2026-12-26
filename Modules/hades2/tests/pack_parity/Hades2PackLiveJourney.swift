@@ -164,6 +164,24 @@ enum Hades2PackLiveJourney {
         model.lifecycle!.onEvent!(.mainMenu)
         settled("the main menu ends the run") { options("worldExitDoor").isEmpty && options("currentRunTrait").isEmpty }
         journey.require(requests().count == sent, "leaving a run sent something to the game")
+        // The log can miss the line that ends the load. Then the player's own refresh brings the page back,
+        // but only once the game has really reloaded.
+        func reads() -> Int {
+            try! String(contentsOf: fixture.appendingPathComponent("host.log"), encoding: .utf8).components(separatedBy: " request status · ").count
+        }
+        func refresh() {
+            settled("ready to refresh") { true }
+            let before = reads()
+            model.refreshFromHost()
+            settled("the refresh is answered") { reads() == before + 1 }
+        }
+        refresh()
+        journey.require(options("worldExitDoor").isEmpty && options("currentRunTrait").isEmpty, "the run before the menu came back")
+        change { $0["generation"] = "C" }
+        refresh()
+        settled("the reloaded run without a ready line") { options("worldExitDoor") == ["B-d1", "B-d2"] && !options("currentRunTrait").isEmpty }
+        model.lifecycle!.onEvent!(.mainMenu)
+        settled("the main menu again") { options("worldExitDoor").isEmpty }
         model.lifecycle!.onEvent!(.runtimeReady)
         settled("the next scene") { options("worldExitDoor") == ["B-d1", "B-d2"] && !options("currentRunTrait").isEmpty }
 
