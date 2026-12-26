@@ -38,6 +38,8 @@
 "host.percent.invalid" = "请输入有效的百分比。";
 "host.percent.range" = "请输入 {0}% 至 {1}% 之间的百分比。";
 "host.percent.points" = "个百分点";
+"host.percent.native" = "默认";
+"host.percent.restoreNative" = "恢复默认";
 "host.count.range" = "请输入 {0} 至 {1} 之间的整数。";
 "host.number.range" = "请输入 {0} 至 {1} 之间的数值。";
 "host.clock.range" = "请输入 0 至 {0} 秒的整数，或使用 分:秒 格式。";
@@ -343,11 +345,17 @@
 "host.workbench.busy" = "请等待当前操作完成。";
 "host.workbench.notReported" = "游戏模块尚未报告此项。";
 "host.workbench.precision" = "当前数值无法在不损失精度的情况下编辑。";
+"host.workbench.capacityTooLow" = "当前容量低于可设置的最小值。";
+"host.workbench.choose" = "请选择…";
+"host.workbench.chooseFirst" = "请先选择一项。";
+"host.workbench.nothingToChoose" = "目前没有可选项。";
+"host.workbench.unchanged" = "请先选择不同的值。";
 "host.workbench.unreadable" = "本应用无法读取游戏模块报告的状态。请更新模块或应用。";
 "host.disclosure.expand" = "展开";
 "host.disclosure.collapse" = "收起";
 "host.workbench.search" = "搜索功能…";
 "host.workbench.searchEmpty" = "未找到匹配的功能。";
+"host.workbench.searchChoices" = "搜索…";
 "host.workbench.unavailable" = "此项功能暂时无法使用。";
 "host.profile.title" = "自定义配置";
 "host.profile.name" = "新配置名称";

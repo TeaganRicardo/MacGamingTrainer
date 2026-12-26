@@ -29,14 +29,17 @@ enum TrainerPackGame: TrainerGameWorkbench {
                               unavailableReason: reason.map { localization.string($0) }, onNavigate: {}),
                         [title, section.title] + (help.map { [$0] } ?? []))
             }
+            @MainActor func entry(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row) -> Entry {
+                entry(section, row.id, row.title, row.help, row.icon, model.unavailableReason(row))
+            }
             var entries: [Entry] = []
             for section in model.workbench.sections {
                 for group in section.groups {
                     switch group {
                     case .metrics(let metrics, _):
-                        entries += metrics.map { entry(section, $0.id, $0.title, nil, $0.icon, model.unavailableReason($0)) }
-                    case .rows(let rows):
-                        entries += rows.map { entry(section, $0.id, $0.title, $0.help, $0.icon, model.unavailableReason($0)) }
+                        entries += metrics.map { entry(section, $0.id, $0.title, $0.help, $0.icon, model.unavailableReason($0)) }
+                    case .rows(let rows): entries += rows.map { entry(section, $0) }
+                    case .acquisition(let row): entries.append(entry(section, row))
                     case .management: break
                     }
                 }
@@ -58,7 +61,10 @@ enum TrainerPackGame: TrainerGameWorkbench {
                            enabled: { model.hostActionsEnabled }, action: model.refreshFromHost),
             disableAll: model.workbench.session.disableAll == nil ? nil : .init(
                 .disableAll, localization: localization, searchUnavailableReason: { model.disableAllIssue },
-                enabled: { model.disableAllIssue == nil }, action: model.disableAll)
+                enabled: { model.disableAllIssue == nil }, action: model.disableAll),
+            shortcuts: model.shortcuts.entries.isEmpty ? nil : .init(.shortcuts, localization: localization) {
+                model.shortcutSettingsPresented = true
+            }
         )
     }
 }
@@ -90,14 +96,14 @@ package struct TrainerGamePack {
 
 extension TrainerGameContext where Module == TrainerPackGame {
     /// Nothing of the pack's game is compiled into the App.
-    convenience init(pack: TrainerGamePack) {
+    convenience init(pack: TrainerGamePack, defaults: UserDefaults) {
         self.init(
             identity: pack.identity,
             session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
                                            admission: pack.commands,
                                            recoversLostOutcomes: pack.identity.recoversLostOutcomes),
             startsBackendOnDemand: true,
-            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0) }
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults) }
         )
     }
 }

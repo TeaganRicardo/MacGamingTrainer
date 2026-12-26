@@ -17,6 +17,34 @@ struct WorkbenchState: Codable, Equatable {
         }
     }
 
+    /// One option of a picker, in the order the Worker lists it.
+    struct Choice: Codable, Equatable {
+        var id: String
+        /// The game's own name by language, such as "en" and "zh-CN".
+        var names: [String: String]?
+        /// The name when the game has none.
+        var title: Text?
+        /// Short notes shown muted behind the name.
+        var detail: [Text]?
+        /// Show this choice only while the choice input before this one has the option `group`.
+        var group: String?
+        /// False keeps the choice visible but refuses it.
+        var enabled: Bool?
+        /// The game's own description by language.
+        var help: [String: String]?
+
+        init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
+             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil) {
+            self.id = id
+            self.names = names
+            self.title = title
+            self.detail = detail
+            self.group = group
+            self.enabled = enabled
+            self.help = help
+        }
+    }
+
     struct Control: Codable, Equatable {
         /// The value the game or the Worker last confirmed, never a requested one.
         var value: BackendValue?
@@ -27,12 +55,28 @@ struct WorkbenchState: Codable, Equatable {
         /// Parameters Core returns unread with the control's next action. The Worker
         /// uses them to refuse an action meant for an earlier run, item or profile.
         var binding: BackendFields?
+        var choices: [Choice]?
+        /// The name of an entry in `lists` that holds the choices instead.
+        var list: String?
+        /// What an input starts with when there is no `value` it would change.
+        var selected: BackendValue?
+        /// The most a vital can hold, a number with every digit the Worker reported.
+        var maximum: BackendValue?
+        /// The most a count can hold now. Core shows it behind the count.
+        var capacity: Int?
 
-        init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil) {
+        init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
+             choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
+             maximum: BackendValue? = nil, capacity: Int? = nil) {
             self.value = value
             self.active = active
             self.issue = issue
             self.binding = binding
+            self.choices = choices
+            self.list = list
+            self.selected = selected
+            self.maximum = maximum
+            self.capacity = capacity
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -59,6 +103,8 @@ struct WorkbenchState: Codable, Equatable {
         static func == (lhs: Control, rhs: Control) -> Bool {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
+                && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
+                && sameValue(lhs.maximum, rhs.maximum) && lhs.capacity == rhs.capacity
         }
     }
 
@@ -66,16 +112,43 @@ struct WorkbenchState: Codable, Equatable {
     var status: Text?
     var detail: Text?
     var controls: [String: Control]
+    /// Choices that several controls share, sent once.
+    var lists: [String: [Choice]]?
 
-    init(connected: Bool, status: Text? = nil, detail: Text? = nil, controls: [String: Control]) {
+    init(connected: Bool, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
+         lists: [String: [Choice]]? = nil) {
         self.connected = connected
         self.status = status
         self.detail = detail
         self.controls = controls
+        self.lists = lists
+    }
+
+    func choices(_ id: String) -> [Choice] {
+        guard let control = controls[id] else { return [] }
+        return control.choices ?? control.list.flatMap { lists?[$0] } ?? []
     }
 }
 
 /// The body of a reply that reports nothing but the workbench.
 struct WorkbenchReport: Codable {
     let workbench: WorkbenchState
+}
+
+extension BackendValue {
+    /// Whole numbers travel as integers. A negative zero stays real, or it would lose its sign.
+    init(number: Double) {
+        let isNegativeZero = number == 0 && number.sign == .minus
+        self = isNegativeZero ? .real(number) : Int64(exactly: number).map(Self.integer) ?? .real(number)
+    }
+
+    /// Nil for a number that a `Double` cannot hold exactly.
+    var number: Double? {
+        switch self {
+        case .integer(let value): Double(exactly: value)
+        case .unsigned(let value): Double(exactly: value)
+        case .real(let value) where value.isFinite: value
+        default: nil
+        }
+    }
 }

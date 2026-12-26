@@ -5,57 +5,150 @@ typealias SelectedWorkerAdapter = ReferencePackWorker
 /// The smallest Worker with a declared workbench. It has no game: its values
 /// live in this process, which is what an offline action needs.
 final class ReferencePackWorker: WorkerAdapter {
-    private static let limit: Int64 = 9999
+    private struct Item {
+        var id: String
+        var level: Int64 = 1
+        var quality = "plain"
+    }
+
+    private static let goldLimit: Int64 = 9999
+    private static let levels: ClosedRange<Int64> = 1...50
+    private static let qualities = ["plain", "fine", "rare"]
+    /// In reading order, with the group each skill belongs to.
+    private static let skills = [("strike", "attack"), ("volley", "attack"), ("block", "defense")]
+    private static let ranges: [String: ClosedRange<Double>] = [
+        "health": 1...100, "arrows": 0...20, "power": 0.25...3, "speed": 0.25...3, "luck": 0...100,
+    ]
+    /// Luck has no percentage of its own until the player sets one.
+    private static let nativeLuck = -1.0
+
+    /// The names of the sample's items, as a real game would bring them.
+    private let items: [WorkbenchState.Choice]
     private var enabled = false
     private var gold: Int64 = 100
     private var gifts: Int64 = 0
+    private var values = ["health": 80, "arrows": 5, "power": 1, "speed": 1, "luck": nativeLuck]
+    private var slots = ["main": Item(id: "sword"), "side": Item(id: "bow")]
+    private var slot = "main"
+    private var learned: Set<String> = []
 
-    init(dataDirectory: URL) throws {}
+    init(dataDirectory: URL) throws {
+        let table = WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent("items.json")
+        items = try JSONDecoder().decode([WorkbenchState.Choice].self, from: Data(contentsOf: table))
+    }
+
     func close() {}
 
     private var workbench: WorkbenchState {
-        WorkbenchState(
-            connected: false,
-            status: .init("referencePack.status.offline"),
-            controls: [
-                "enabled": .init(value: .bool(enabled), active: false),
-                "gold": .init(value: .integer(gold), binding: ["expectedGold": .integer(gold)]),
-                "gifts": .init(value: .integer(gifts)),
-                "addGold": .init(
-                    issue: gold >= Self.limit ? .init("referencePack.issue.full", arguments: [String(Self.limit)]) : nil,
-                    binding: ["expectedGold": .integer(gold)]
-                ),
-            ]
+        let item = slots[slot]!
+        let equipped: BackendFields = ["slot": .string(slot)]
+        var controls: [String: WorkbenchState.Control] = [
+            "enabled": .init(value: .bool(enabled), active: false),
+            "gold": .init(value: .integer(gold), binding: ["expectedGold": .integer(gold)]),
+            "gifts": .init(value: .integer(gifts)),
+            "addGold": .init(
+                issue: gold >= Self.goldLimit ? .init("referencePack.issue.full", arguments: [String(Self.goldLimit)]) : nil,
+                binding: ["expectedGold": .integer(gold)]
+            ),
+            "slot": .init(value: .string(slot), choices: slots.keys.sorted().map { choice(for: slots[$0]!, slot: $0) }),
+            "setLevel": .init(binding: equipped),
+            "level": .init(value: .integer(item.level)),
+            "setQuality": .init(binding: equipped),
+            "quality": .init(value: .string(item.quality), list: "qualities"),
+            "learnSkill": .init(),
+            "skillGroup": .init(choices: ["attack", "defense"].map { .init(id: $0, title: .init("referencePack.skillGroup." + $0)) },
+                                selected: .string("attack")),
+            "skill": .init(choices: Self.skills.map { id, group in
+                let known = learned.contains(id)
+                return .init(id: id, title: .init("referencePack.skill." + id),
+                             detail: known ? [.init("referencePack.skill.learned")] : nil, group: group, enabled: !known)
+            }),
+            "takeItem": .init(binding: equipped),
+            "takeLevel": .init(selected: .integer(1)),
+            "takeQuality": .init(list: "qualities", selected: .string("plain")),
+            "item": .init(choices: items),
+        ]
+        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }
+        controls["health"]?.maximum = BackendValue(number: Self.ranges["health"]!.upperBound)
+        controls["arrows"]?.capacity = Int(Self.ranges["arrows"]!.upperBound)
+        return WorkbenchState(
+            connected: false, status: .init("referencePack.status.offline"), controls: controls,
+            lists: ["qualities": Self.qualities.map { .init(id: $0, title: .init("referencePack.quality." + $0)) }]
         )
     }
 
+    private func choice(for item: Item, slot: String) -> WorkbenchState.Choice {
+        var choice = items.first { $0.id == item.id }!
+        choice.id = slot
+        choice.detail = [.init("referencePack.level.detail", arguments: [String(item.level)]),
+                         .init("referencePack.quality." + item.quality)]
+        return choice
+    }
+
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        let params = request.params
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .status: break
+        case .liveSet: throw WorkerFailure("not_running", "referencePack.error.notRunning")
         case .setEnabled:
-            guard case .bool(let value)? = request.params["value"] else { throw WorkerFailure.invalid("value must be a boolean") }
+            guard case .bool(let value)? = params["value"] else { throw WorkerFailure.invalid("value must be a boolean") }
             enabled = value
         case .setGold:
-            guard request.params["expectedGold"] == .integer(gold) else {
+            guard params["expectedGold"] == .integer(gold) else {
                 throw WorkerFailure("stale_action", "referencePack.error.changed")
             }
-            gold = try amount(request.params["value"])
+            gold = try integer(params["value"], in: 0...Self.goldLimit)
         case .addGold:
-            guard request.params["expectedGold"] == .integer(gold) else {
+            guard params["expectedGold"] == .integer(gold) else {
                 throw WorkerFailure("stale_action", "referencePack.error.changed")
             }
-            gold = min(Self.limit, gold + (try amount(request.params["amount"])))
+            gold = min(Self.goldLimit, gold + (try integer(params["amount"], in: 0...Self.goldLimit)))
             gifts += 1
-        case .disableAll: enabled = false
+        case .setValue:
+            guard case .string(let field)? = params["field"], let range = Self.ranges[field],
+                  let value = params["value"]?.number else { throw WorkerFailure.invalid("unknown value") }
+            guard range.contains(value) || field == "luck" && value == Self.nativeLuck else { throw outside(range) }
+            values[field] = value
+        case .selectSlot: slot = try option(params["slot"], of: slots.keys.sorted())
+        case .setLevel: slots[try equippedSlot(params)]!.level = try integer(params["level"], in: Self.levels)
+        case .setQuality: slots[try equippedSlot(params)]!.quality = try option(params["quality"], of: Self.qualities)
+        case .learnSkill:
+            learned.insert(try option(params["skill"], of: Self.skills.map(\.0).filter { !learned.contains($0) }))
+        case .takeItem:
+            slots[try equippedSlot(params)] = Item(
+                id: try option(params["item"], of: items.map(\.id)), level: try integer(params["level"], in: Self.levels),
+                quality: try option(params["quality"], of: Self.qualities)
+            )
+        case .disableAll:
+            enabled = false
+            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
         case nil: throw WorkerFailure.invalid("unknown reference-pack command")
         }
         return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)
     }
 
-    private func amount(_ value: BackendValue?) throws -> Int64 {
-        guard case .integer(let amount)? = value, (0...Self.limit).contains(amount) else {
-            throw WorkerFailure("invalid_value", "referencePack.error.range", arguments: ["0", String(Self.limit)])
+    /// The slot that the action was shown for. Another one may be selected by now.
+    private func equippedSlot(_ params: BackendFields) throws -> String {
+        guard params["slot"] == .string(slot) else { throw WorkerFailure("stale_action", "referencePack.error.choice") }
+        return slot
+    }
+
+    private func option(_ value: BackendValue?, of options: [String]) throws -> String {
+        guard case .string(let id)? = value, options.contains(id) else {
+            throw WorkerFailure("invalid_value", "referencePack.error.choice")
         }
-        return amount
+        return id
+    }
+
+    private func integer(_ value: BackendValue?, in range: ClosedRange<Int64>) throws -> Int64 {
+        guard case .integer(let number)? = value, range.contains(number) else {
+            throw outside(Double(range.lowerBound)...Double(range.upperBound))
+        }
+        return number
+    }
+
+    private func outside(_ range: ClosedRange<Double>) -> WorkerFailure {
+        WorkerFailure("invalid_value", "referencePack.error.range",
+                      arguments: [range.lowerBound, range.upperBound].map { $0.formatted(.number.grouping(.never)) })
     }
 }

@@ -500,11 +500,17 @@ class PackManifestContractTests(unittest.TestCase):
             original = workbench.read_text(encoding="utf-8")
             chinese = pack / "reference_pack.zh-CN.json"
 
-            def metric(plan: dict) -> dict:
-                return plan["sections"][0]["groups"][0]["metrics"][0]
+            def metric(plan: dict, index: int = 0) -> dict:
+                return plan["sections"][0]["groups"][0]["metrics"][index]
 
             def row(plan: dict, index: int = 0) -> dict:
                 return plan["sections"][1]["groups"][0]["rows"][index]
+
+            def own(plan: dict, control: str) -> dict:
+                """A row of the new kinds, by its ID."""
+                rows = [entry for section in plan["sections"] for group in section["groups"]
+                        for entry in group.get("rows", []) + ([group["row"]] if "row" in group else [])]
+                return next(entry for entry in rows if entry["id"] == control)
 
             def newer(plan: dict) -> None:
                 # A newer declaration is refused for its version, not for a field this Core cannot name.
@@ -515,7 +521,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "Unsupported workbenchVersion 2": newer,
                 "Unknown field in pack: color": lambda plan: metric(plan).update(color="red"),
                 "Unknown workbench row kind slider": lambda plan: row(plan).update(kind="slider"),
-                "Unknown workbench button for a toggle": lambda plan: row(plan).update(button="referencePack.gold"),
+                "Unknown workbench button for toggle": lambda plan: row(plan).update(button="referencePack.gold"),
                 "unknown icon sparkle": lambda plan: row(plan).update(icon="sparkle"),
                 "unknown tint red": lambda plan: metric(plan).update(tint="red"),
                 "enabled uses the undeclared command launch": lambda plan: row(plan)["action"].update(command="launch"),
@@ -531,6 +537,51 @@ class PackManifestContractTests(unittest.TestCase):
                 "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
+                # Offline requests are checked like the connected ones.
+                "enabled uses the undeclared command save": lambda plan: row(plan)["action"]["offline"].update(command="save"),
+                "enabled sends value twice": lambda plan: row(plan)["action"]["offline"].update(params={"value": True}),
+                "enabled sends the same request offline": lambda plan: row(plan)["action"].update(offline={}),
+                "Unknown field in pack: when": lambda plan: row(plan)["action"]["offline"].update(when="menu"),
+                # Metric styles.
+                "invalid String value gauge": lambda plan: metric(plan).update(style="gauge"),
+                "health must use the percent style and percent bounds together": lambda plan: metric(plan, 2).update(style="percent"),
+                "power must use the percent style and percent bounds together": lambda plan: metric(plan, 4).pop("edit"),
+                "power has no place for a switch": lambda plan: metric(plan, 4).update(feature="enabled"),
+                "gold has no place for help": lambda plan: metric(plan).update(help="referencePack.power.help"),
+                "Unknown workbench count next to percent":
+                    lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
+                # The editor computes in Decimal, which ends long before Double.
+                "power has percentages that cannot be edited exactly":
+                    lambda plan: metric(plan, 4)["edit"]["percent"].update(maximum=1e200),
+                "luck has percentages that cannot be edited exactly":
+                    lambda plan: own(plan, "luck")["percent"].update(step=1e-200),
+                "luck has a bound that its editor refuses": lambda plan: own(plan, "luck")["percent"].update(step=30),
+                "power has an invalid step": lambda plan: metric(plan, 4)["edit"]["percent"].update(step=0),
+                # Rows.
+                "luck needs a reset value": lambda plan: own(plan, "luck")["percent"].pop("reset"),
+                "luck has invalid bounds": lambda plan: own(plan, "luck")["percent"].update(minimum=101),
+                "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
+                "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
+                "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
+                "speed needs a group of its own": lambda plan: plan["sections"][1]["groups"][0]["rows"].append(
+                    plan["sections"][1]["groups"].pop(1)["rows"][0]),
+                "declare game speed once": lambda plan: plan["sections"][1]["groups"].append(
+                    {"kind": "rows", "rows": [{**own(plan, "speed"), "id": "secondSpeed"}]}),
+                "disableAll is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="disableAll"),
+                "declare at most 100 shortcuts": lambda plan: plan["sections"][1]["groups"][0]["rows"].extend(
+                    {**row(plan, 1), "id": f"extra{index}"} for index in range(99)),
+                # Inputs.
+                "Unknown workbench input kind text": lambda plan: own(plan, "setLevel")["inputs"][0].update(kind="text"),
+                "Unknown workbench count for choice":
+                    lambda plan: own(plan, "setQuality")["inputs"][0].update(count={"minimum": 0, "maximum": 1}),
+                "level has invalid bounds": lambda plan: own(plan, "setLevel")["inputs"][0]["count"].update(maximum=0),
+                "duplicate control ID quality": lambda plan: own(plan, "setLevel")["inputs"][0].update(id="quality"),
+                "learnSkill sends skill twice": lambda plan: own(plan, "learnSkill")["inputs"][0].update(param="skill"),
+                "setLevel may have one input or two choices":
+                    lambda plan: own(plan, "setLevel")["inputs"].append(own(plan, "setQuality")["inputs"].pop()),
+                "takeItem needs up to two settings and then the item as a choice":
+                    lambda plan: own(plan, "takeItem")["inputs"].reverse(),
+                "takeItem cannot have a shortcut": lambda plan: own(plan, "takeItem").update(shortcut=True),
             }
             def reseal(path: Path, text: str) -> None:
                 path.write_text(text, encoding="utf-8")

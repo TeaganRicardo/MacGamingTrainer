@@ -277,18 +277,20 @@ class PackRootResolutionTests(unittest.TestCase):
                     "--worker", f"worker/{json.loads((module / 'module.json').read_text(encoding='utf-8'))['id']}-worker")
 
             # A Worker that can connect, take its time, lose a request and meet newer settings.
-            set_gold, no_settings = 'gold = try amount(request.params["value"])', "init(dataDirectory: URL) throws {}"
+            set_gold = 'gold = try integer(params["value"], in: 0...Self.goldLimit)'
+            opening = "init(dataDirectory: URL) throws {"
+            live_set = 'case .liveSet: throw WorkerFailure("not_running", "referencePack.error.notRunning")'
             worker = (ROOT / "ContractFixtures/reference_pack/worker/ReferencePackWorker.swift").read_text(encoding="utf-8")
-            for text in (set_gold, no_settings, "connected: false", "gifts += 1"):
+            for text in (set_gold, opening, live_set, "connected: false", "gifts += 1"):
                 self.assertEqual(worker.count(text), 1, text)
             observed = {
                 "connected: false": "connected: enabled",
+                live_set: 'case .liveSet: enabled = params["value"] == .bool(true)',
                 set_gold: set_gold + "\n            if gold == 13 { exit(3) }\n            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }",
             }
-            older = {no_settings: """init(dataDirectory: URL) throws {
+            older = {opening: opening + """
                 let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
-                if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }
-            }"""}
+                if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }"""}
             second = {"gifts += 1": "gifts += 2", '"Add Gold"': '"Add More Gold"'}
             builds = {
                 "v1": source("v1", "1.0.0", observed | older),
@@ -325,7 +327,8 @@ class PackRootResolutionTests(unittest.TestCase):
             build_offline_fixture(
                 "pack_lifecycle_core_only", modules=[CORE_MODULE],
                 support_flags=("-parse-as-library", "-swift-version", "5"),
-                harness_sources=[ROOT / "tests/fixtures/swift/PackLifecycleJourney.swift"],
+                harness_sources=[ROOT / "tests/fixtures/swift/PackLifecycleJourney.swift",
+                                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
                 output=harness, swiftc=shutil.which("swiftc"), cwd=ROOT,
             )
             def journey(name: str) -> tuple[str, subprocess.CompletedProcess[str]]:
@@ -360,22 +363,26 @@ class PackRootResolutionTests(unittest.TestCase):
             shutil.copytree(ROOT / "ContractFixtures/reference_pack", source)
             worker = source / "worker/ReferencePackWorker.swift"
             original_worker = worker.read_text(encoding="utf-8")
-            assignment = '            gold = try amount(request.params["value"])'
+            assignment = '            gold = try integer(params["value"], in: 0...Self.goldLimit)'
             self.assertEqual(original_worker.count(assignment), 1)
             instrumented = original_worker.replace(
                 assignment, assignment + '\n            if gold == 9998 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }'
             )
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
-            instrumented = instrumented.replace("private var gifts: Int64 = 0", "private var gifts: Double = 0")
-            instrumented = instrumented.replace('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts))')
-            instrumented = instrumented.replace("        case .disableAll: enabled = false", """        case .setGifts:
+            for ordinary, real in [
+                ("private var gifts: Int64 = 0", "private var gifts: Double = 0"),
+                ('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts))'),
+                ("        case .disableAll:\n", """        case .setGifts:
             switch request.params["value"] {
             case .integer(let value): gifts = Double(value)
             case .real(let value): gifts = value
             default: throw WorkerFailure.invalid("value must be numeric")
             }
-        case .disableAll: enabled = false""")
+        case .disableAll:\n"""),
+            ]:
+                self.assertEqual(instrumented.count(ordinary), 1)
+                instrumented = instrumented.replace(ordinary, real)
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -422,7 +429,8 @@ class PackRootResolutionTests(unittest.TestCase):
                 modules=[CORE_MODULE],
                 support_flags=("-parse-as-library", "-swift-version", "5"),
                 harness_sources=[ROOT / "tests/fixtures/swift/DeclaredPackJourney.swift",
-                                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift"],
+                                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
                 output=harness,
                 swiftc=shutil.which("swiftc"),
                 cwd=ROOT,

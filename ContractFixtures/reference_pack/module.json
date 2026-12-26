@@ -26,6 +26,7 @@
   },
   "appResources": [
     {"source": "workbench.json", "destination": "workbench.json"},
+    {"source": "items.json", "destination": "items.json"},
     {"source": "reference_pack.en.json", "destination": "reference_pack.en.json"},
     {"source": "reference_pack.zh-CN.json", "destination": "reference_pack.zh-CN.json"}
   ]
