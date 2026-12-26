@@ -34,6 +34,7 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       app: ${{ steps.scope.outputs.app }}
       diagnostics: ${{ steps.scope.outputs.diagnostics }}
+      packs: ${{ steps.scope.outputs.packs }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -70,21 +71,23 @@ jobs:
           run="$(jq -r '.run' <<< "$plan")"
           app="$(jq -r '.app' <<< "$plan")"
           diagnostics="$(jq -c '.diagnostics' <<< "$plan")"
+          packs="$(jq -c '.packs' <<< "$plan")"
           macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
           # This public repository's Bitrise pool is trusted, not a fork sandbox.
           # Never silently skip planned macOS work: the required build check fails
           # until an authorized maintainer reviews the change on a same-repo branch.
           if [[ "$MACOS_TRUSTED_HEAD" != true ]] && \
-             [[ "$app" == true || "$diagnostics" != '[]' || "$macos_jobs" != '[]' ]]; then
+             [[ "$app" == true || "$diagnostics" != '[]' || "$packs" != '[]' || "$macos_jobs" != '[]' ]]; then
             echo "::error::This fork PR requires macOS checks on the trusted Bitrise pool. A maintainer must review and test it on a branch in this repository."
             exit 1
           fi
           reason="$(jq -r '.reason' <<< "$plan")"
-          echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
+          echo "macOS CI plan: run=$run app=$app diagnostics=$diagnostics packs=$packs macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
           {
             echo "run=$run"
             echo "app=$app"
             echo "diagnostics=$diagnostics"
+            echo "packs=$packs"
             echo "macos_jobs=$macos_jobs"
           } >> "$GITHUB_OUTPUT"
 
@@ -209,6 +212,36 @@ jobs:
           diagnostic_archive="$RUNNER_TEMP/MacGamingTrainer-$MGT_DIAGNOSTIC_GAME.zip"
           MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build "$MGT_DIAGNOSTIC_GAME" --archive "$diagnostic_archive" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$diagnostic_archive" >> "$GITHUB_STEP_SUMMARY"
+
+  packs:
+    needs: scope
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.packs != '[]'
+    runs-on: mgt-bitrise-mac
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: *packaging_developer_dir
+      PACKS_JSON: ${{ needs.scope.outputs.packs }}
+    steps:
+      - *checkout
+      - *restore_lua
+      - *install_lua
+      - name: Build and verify independent pack candidates
+        shell: bash
+        run: |
+          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
+          trap 'rm -f "$verifier"' EXIT
+          bash Tools/BuildSupport/compile.sh "$verifier"
+          for module in $(jq -er '.[]' <<< "$PACKS_JSON"); do
+            log="$RUNNER_TEMP/pack-$module.log"
+            MGT_BUILD_TOOL="$verifier" bash Tools/prepare_release_artifact.sh pack "Modules/$module" "$RUNNER_TEMP/pack-candidates" | tee "$log"
+            grep '^MGT_ARTIFACT_RESULT ' "$log" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
+        with:
+          name: MGT-pack-candidates-${{ github.sha }}
+          path: ${{ runner.temp }}/pack-candidates/
+          retention-days: 14
 
   tests:
     name: tests (${{ matrix.job.name }})
@@ -344,10 +377,10 @@ jobs:
           echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
           echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
-  # The required check. It passes only when every planned test and App build passes,
+  # The required check. It passes only when every planned test and artifact build passes,
   # or when the plan needs no macOS work.
   build:
-    needs: [scope, app, diagnostics, tests]
+    needs: [scope, app, diagnostics, packs, tests]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -358,20 +391,24 @@ jobs:
           RUN: ${{ needs.scope.outputs.run }}
           APP_PLANNED: ${{ needs.scope.outputs.app }}
           DIAGNOSTICS_PLANNED: ${{ needs.scope.outputs.diagnostics }}
+          PACKS_PLANNED: ${{ needs.scope.outputs.packs }}
           MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
           DIAGNOSTICS: ${{ needs.diagnostics.result }}
+          PACKS: ${{ needs.packs.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS tests=$TESTS"
+          echo "scope=$SCOPE run=$RUN app=$APP diagnostics=$DIAGNOSTICS packs=$PACKS tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
           if [ "$RUN" != true ]; then
             [ "$RUN" = false ] && [ "$APP_PLANNED" = false ] || exit 1
-            [ "$MACOS_JOBS_PLANNED" = '[]' ] && [ "$DIAGNOSTICS_PLANNED" = '[]' ] || exit 1
+            [ "$MACOS_JOBS_PLANNED" = '[]' ] && [ "$DIAGNOSTICS_PLANNED" = '[]' ] && [ "$PACKS_PLANNED" = '[]' ] || exit 1
           fi
           [ "$APP_PLANNED" = true ] || [ "$APP_PLANNED" = false ] || exit 1
           jq -e 'type == "array"' <<< "$MACOS_JOBS_PLANNED" >/dev/null
           jq -e 'type == "array"' <<< "$DIAGNOSTICS_PLANNED" >/dev/null
+          jq -e 'type == "array"' <<< "$PACKS_PLANNED" >/dev/null
+          if [ "$PACKS_PLANNED" != '[]' ]; then [ "$PACKS" = success ]; else [ "$PACKS" = skipped ]; fi || exit 1
           if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
           if [ "$APP_PLANNED" = true ]; then
             [ "$APP" = success ] && [ "$DIAGNOSTICS" = skipped ]
