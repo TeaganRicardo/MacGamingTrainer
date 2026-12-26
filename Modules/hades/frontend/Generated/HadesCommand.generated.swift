@@ -40,6 +40,8 @@ enum HadesCommand: String, TrainerCommandContract {
     case toggleWorldOccurrence = "toggle_world_occurrence"
     case addTrait = "add_trait"
     case updateTrait = "update_trait"
+    case setTraitLevel = "set_trait_level"
+    case setTraitRarity = "set_trait_rarity"
     case removeTrait = "remove_trait"
     case setTraitUses = "set_trait_uses"
     case expireTrait = "expire_trait"
@@ -83,6 +85,8 @@ enum HadesCommand: String, TrainerCommandContract {
         case .toggleWorldExit: return 60.0
         case .addTrait: return 60.0
         case .updateTrait: return 60.0
+        case .setTraitLevel: return 60.0
+        case .setTraitRarity: return 60.0
         case .removeTrait: return 60.0
         case .setTraitUses: return 60.0
         case .expireTrait: return 60.0

@@ -13,6 +13,7 @@ struct HadesCatalog {
     let resourceNames: [Data: [String: String]]
     private let common: Row
     private let descriptions: [String: Row]
+    private let packTraits: HadesPackTraitCatalog?
     private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
 
     init(directory: URL, declaredPack: Bool = false) throws {
@@ -88,8 +89,20 @@ struct HadesCatalog {
             return choice
         }
         resourceNames = names
+        packTraits = declaredPack
+            ? try HadesPackTraitCatalog(entries: entries, names: traitNames as! [String: [String: String]],
+                                        descriptions: lookup, packDirectory: directory.deletingLastPathComponent())
+            : nil
         common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
                   "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
+    }
+
+    func addPackTraits(to report: inout Row, receipt: Row) {
+        guard let packTraits else { return }
+        report["lists"] = packTraits.lists
+        var controls = report["controls"] as! [String: Row]
+        controls.merge(packTraits.controls(receipt)) { _, new in new }
+        report["controls"] = controls
     }
 
     func traitEntry(_ id: String) -> Row? {
@@ -137,6 +150,248 @@ struct HadesCatalog {
         var result = common
         result["catalog"] = try matches.map(localized)
         result["resourceCatalog"] = try resources.map(localized)
+        return result
+    }
+}
+
+/// The declared page projects the shipped catalog once and groups runtime
+/// effect controls by physical instance, never by a display name.
+private struct HadesPackTraitCatalog {
+    typealias Row = HadesCatalog.Row
+    typealias Names = [String: String]
+    let lists: [String: [Row]]
+    private let names: [String: Names]
+    private let descriptions: [String: Row]
+    private let entries: [String: Row]
+    private let acquisition: [String: Row]
+    private let strings: [String: Names]
+
+    private static func text(_ key: String, _ args: [String]? = nil) -> Row {
+        var result: Row = ["key": key]
+        result["arguments"] = args
+        return result
+    }
+
+    private static func group(_ entry: Row) -> String {
+        let kind = entry["kind"] as! String
+        let id = entry["id"] as! String
+        if kind == "boon", entry["isDuo"] as? Bool == true { return "boon:duo" }
+        let sources = entry["sources"] as? [String] ?? []
+        if kind == "curse", sources == ["TrialUpgrade"] { return "chaos:TrialUpgrade" }
+        return "\(kind):\(sources.isEmpty ? id : sources.sorted().joined(separator: "|"))"
+    }
+
+    private static func groupNames(_ entry: Row) -> Names {
+        entry["sourceGroupNames"] as? Names ?? entry["sourceNames"] as? Names ?? entry["names"] as! Names
+    }
+
+    private static func tooltip(_ descriptions: Row?, strings: [String: Names]) -> Names {
+        var labels: Names = [:]
+        for (language, value) in descriptions ?? [:] {
+            guard let value = value as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            labels[language] = value.replacingOccurrences(of: "……", with: "").contains("…")
+                ? value + "\n\n" + strings[language]!["hades.description.variableValues"]!
+                : value
+        }
+        return labels
+    }
+
+    private static func variant(_ id: String) -> String? {
+        switch id {
+        case "BouldyBlessing_Armor": "hades.bouldyVariant.armor"
+        case "BouldyBlessing_Attack": "hades.bouldyVariant.attack"
+        case "BouldyBlessing_Money": "hades.bouldyVariant.money"
+        case "BouldyBlessing_None": "hades.bouldyVariant.ambiguity"
+        case "BouldyBlessing_Ranged": "hades.bouldyVariant.cast"
+        case "BouldyBlessing_Special": "hades.bouldyVariant.special"
+        case "BouldyBlessing_Speed": "hades.bouldyVariant.speed"
+        default: nil
+        }
+    }
+
+    init(entries: [Row], names: [String: Names], descriptions: [String: Row], packDirectory: URL) throws {
+        self.names = names
+        self.descriptions = descriptions
+        self.entries = Dictionary(uniqueKeysWithValues: entries.map { ($0["id"] as! String, $0) })
+        struct Locale: Decodable { let entries: Names }
+        let strings: [String: Names] = try Dictionary(uniqueKeysWithValues: ["en", "zh-CN"].map { language in
+            let bytes = try Data(contentsOf: packDirectory.appendingPathComponent("hades.\(language).json"))
+            return (language, try JSONDecoder().decode(Locale.self, from: bytes).entries)
+        })
+        self.strings = strings
+        let kindOrder = ["boon", "hammer", "temporary", "special", "keepsake", "companion"]
+        let exact = entries.filter { kindOrder.contains($0["kind"] as! String) }
+        let bySource = Dictionary(grouping: exact, by: Self.group)
+        let sources = bySource.keys.sorted { left, right in
+            let lhs = kindOrder.firstIndex(of: bySource[left]!.first!["kind"] as! String)!
+            let rhs = kindOrder.firstIndex(of: bySource[right]!.first!["kind"] as! String)!
+            return lhs == rhs ? left.localizedStandardCompare(right) == .orderedAscending : lhs < rhs
+        }
+        let blessings = entries.filter { $0["kind"] as? String == "chaos" }
+        let curses = entries.filter { $0["kind"] as? String == "curse" }
+        var lists: [String: [Row]] = [:]
+        func choice(_ entry: Row, curse: Bool = false) -> Row {
+            let id = entry["id"] as! String
+            let labels = entry["names"] as! Names
+            var row: Row = ["id": id, "names": labels, "help": Self.tooltip(entry["descriptions"] as? Row, strings: strings)]
+            if !curse, entry["acquirable"] as? Bool == false { row["enabled"] = false }
+            if let variant = Self.variant(id),
+               entries.contains(where: { other in
+                   other["id"] as? String != id && Self.variant(other["id"] as! String) != nil
+                       && (other["names"] as? Names)?.values.contains(where: labels.values.contains) == true
+               }) {
+                row["detail"] = [Self.text(variant)]
+            }
+            return row
+        }
+        func rarityList(_ rarities: [String]) -> String {
+            let key = "traitRarity:" + rarities.joined(separator: "|")
+            if lists[key] == nil { lists[key] = rarities.map { ["id": $0, "title": Self.text("hades.rarity." + $0)] } }
+            return key
+        }
+        func rarityVariants(_ rows: [Row]) -> [String: Row] {
+            let order = ["Common", "Rare", "Epic", "Heroic", "Duo", "Legendary"]
+            return Dictionary(uniqueKeysWithValues: rows.map { row in
+                let supported = row["rarities"] as! [String]
+                let initial = order.prefix(4).last(where: supported.contains) ?? order.first(where: supported.contains)
+                var result: Row = ["list": rarityList(supported)]
+                result["selected"] = initial
+                if supported.count == 1, let only = supported.first {
+                    result["value"] = only
+                    result["inputEnabled"] = false
+                }
+                return (row["id"] as! String, result)
+            })
+        }
+        lists["exactSources"] = sources.map { source in
+            ["id": source, "names": Self.groupNames(bySource[source]!.first!)]
+        }
+        var exactVariants = [String: Row]()
+        for source in sources {
+            let options = bySource[source]!
+            let key = "exact:" + source
+            lists[key] = options.map { choice($0) }
+            var variant: Row = ["list": key]
+            if source == sources.first { variant["selected"] = options.first?["id"] }
+            exactVariants[source] = variant
+        }
+        lists["chaosBlessings"] = blessings.map { choice($0) }
+        lists["chaosCurses"] = curses.map { choice($0, curse: true) }
+        let levelVariants = Dictionary(uniqueKeysWithValues: exact.map { row in
+            let editable = row["supportsLevel"] as? Bool == true
+            let value: Row = editable ? ["selected": 1] : ["value": 1, "inputEnabled": false]
+            return (row["id"] as! String, value)
+        })
+        var controls: [String: Row] = [
+            "exactSource": ["list": "exactSources"],
+            "exactTrait": ["variants": exactVariants],
+            "exactRarity": ["variants": rarityVariants(exact)],
+            "exactLevel": ["variants": levelVariants],
+            "chaosBlessing": ["list": "chaosBlessings"],
+            "chaosCurse": ["list": "chaosCurses"],
+            "chaosRarity": ["variants": rarityVariants(blessings)],
+            "chaosEncounters": ["selected": 3],
+            "acquireExact": ["allowedSubjects": exact.filter { $0["acquirable"] as? Bool != false }.map { $0["id"]! }],
+            "acquireChaos": ["allowedSubjects": blessings.filter { $0["acquirable"] as? Bool != false }.map { $0["id"]! }],
+
+        ]
+        controls["exactSource"]!["selected"] = sources.first
+        controls["chaosBlessing"]!["selected"] = blessings.first?["id"]
+        controls["chaosCurse"]!["selected"] = curses.first?["id"]
+        acquisition = controls
+        self.lists = lists
+    }
+
+    func controls(_ receipt: Row) -> [String: Row] {
+        var result = acquisition
+        let connected = receipt["connected"] as? Bool == true
+        let target = receipt["target"] as? [String: String]
+        let ready = connected && receipt["heroReady"] as? Bool == true && target?["heroId"]?.isEmpty == false
+        let reason = Self.text(connected ? "hades.error.heroNotReady" : "hades.error.notConnected")
+        let authority: Row = ready ? ["binding": ["target": target!]] : ["issue": reason]
+        for operation in ["acquireExact", "acquireChaos"] {
+            result[operation]!.merge(authority) { _, new in new }
+        }
+
+        let traits = ready ? receipt["traits"] as? [Row] ?? [] : []
+        var options: [Row] = []
+        var levels = [String: Row](), rarities = [String: Row](), uses = [String: Row]()
+        var permitted = [String: [String]](), subjectActions = [String: [String: Row]]()
+        let operations = ["setTraitLevel", "setTraitRarity", "removeTrait", "setTraitUses", "refreshTrait", "expireTrait"]
+        for action in operations { permitted[action] = []; subjectActions[action] = [:] }
+        for trait in traits {
+            let id = trait["instanceId"] as! String
+            let name = trait["name"] as! String
+            let entry = entries[name]
+            let level = trait["level"] as! Int
+            let rarity = trait["rarity"] as! String
+            let definition = entry?["names"] as? Names ?? names[name]
+            var choice: Row = ["id": id, "detail": [Self.text("hades.trait.levelDetail", [String(level)]), Self.text("hades.rarity." + rarity)]]
+            if let definition { choice["names"] = definition }
+            else { choice["title"] = Self.text("hades.unknownTrait") }
+            if let entry { choice["sectionNames"] = Self.groupNames(entry) }
+            choice["help"] = Self.tooltip(descriptions[name], strings: strings)
+            options.append(choice)
+
+            let canEdit = trait["canEdit"] as? Bool == true
+            let supportsLevel = entry?["supportsLevel"] as? Bool != false
+            let available = entry?["rarities"] as? [String] ?? [rarity]
+            let nextRarity = available.firstIndex(of: rarity).flatMap { index in
+                available.indices.contains(index + 1) ? available[index + 1] : nil
+            } ?? rarity
+            let limitation = (trait["limitation"] as? String).flatMap { $0.isEmpty ? nil : Self.text("hades.limitation." + $0) }
+            var levelVariant: Row = ["value": level, "selected": canEdit && supportsLevel ? min(100, level + 1) : level,
+                                     "inputEnabled": canEdit && supportsLevel]
+            var rarityVariant: Row = ["value": rarity, "selected": canEdit ? nextRarity : rarity, "inputEnabled": canEdit,
+                                      "choices": available.map { ["id": $0, "title": Self.text("hades.rarity." + $0)] }]
+            if !canEdit {
+                levelVariant["issue"] = limitation
+                rarityVariant["issue"] = limitation
+            } else if !supportsLevel { levelVariant["issue"] = Self.text("hades.error.unsupportedTrait") }
+            levels[id] = levelVariant
+            rarities[id] = rarityVariant
+            if canEdit && supportsLevel { permitted["setTraitLevel"]!.append(id) }
+            if canEdit { permitted["setTraitRarity"]!.append(id) }
+            let canRemove = trait["canRemove"] as? Bool == true
+            let canExpire = trait["canExpire"] as? Bool == true
+            let canRefresh = trait["canRefresh"] as? Bool == true
+            if canRemove { permitted["removeTrait"]!.append(id) }
+            if canExpire && canRemove { permitted["expireTrait"]!.append(id) }
+            if canRefresh { permitted["refreshTrait"]!.append(id) }
+            var remove: Row = ["destructive": true]
+            if canExpire && trait["blessing"] is String { remove["button"] = Self.text("hades.cancelCurse") }
+            else if entry?["kind"] as? String == "temporary" { remove["button"] = Self.text("hades.cancelTemporaryEffect") }
+            else if level > 1, let definition {
+                remove["buttonNames"] = definition.reduce(into: Names()) { names, pair in
+                    names[pair.key] = strings[pair.key]!["hades.removeAllMatching"]!.replacingOccurrences(of: "{0}", with: pair.value)
+                }
+            }
+            subjectActions["removeTrait"]![id] = remove
+            subjectActions["expireTrait"]![id] = ["hidden": !canExpire,
+                "button": Self.text(trait["blessing"] is String ? "hades.activateBlessing" : "hades.expireEffect")]
+            subjectActions["refreshTrait"]![id] = ["hidden": !canRefresh]
+            if let amount = trait["remainingUses"] as? Int {
+                let canSet = trait["canSetUses"] as? Bool == true
+                uses[id] = ["value": amount, "inputEnabled": canSet]
+                if canSet { permitted["setTraitUses"]!.append(id) }
+                subjectActions["setTraitUses"]![id] = ["hidden": false]
+            } else {
+                uses[id] = ["omitted": true]
+                subjectActions["setTraitUses"]![id] = ["hidden": true]
+            }
+        }
+        var selection: Row = ["choices": options]
+        selection["selected"] = options.first?["id"]
+        result["currentTrait"] = selection
+        result["currentLevel"] = ["variants": levels]
+        result["currentRarity"] = ["variants": rarities]
+        result["currentUses"] = ["variants": uses]
+        for action in operations {
+            var state = authority
+            state["allowedSubjects"] = permitted[action]!
+            state["subjectActions"] = subjectActions[action]!
+            result[action] = state
+        }
         return result
     }
 }

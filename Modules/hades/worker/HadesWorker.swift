@@ -58,6 +58,7 @@ final class HadesWorker: WorkerAdapter {
         let reply: WorkerReply
         if declaredWorkbench,
            var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards, gainChoices: catalog.gainResourceChoices, chamberObjects: catalog.chamberObjects) {
+            catalog.addPackTraits(to: &report, receipt: received.payload)
             report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(request.command, params: params, receipt: received.payload)
             var fields = received.payload
             fields["workbench"] = report
@@ -120,6 +121,11 @@ final class HadesWorker: WorkerAdapter {
             return try commitDetached(HadesPreferences.defaults, reset: true)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profileCommand(action, params)
+        case .setTraitLevel, .setTraitRarity:
+            guard let session else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
+            let traits = session.observation?.fields["traits"] as? [[String: Any]] ?? []
+            let request = try HadesPackReadings.traitComponentRequest(params, traits: traits, levelEdit: action == .setTraitLevel)
+            return try change(session, action: .updateTrait, params: request, id: requestID)
         case .toggleWorldExit:
             let operation = try HadesPackReadings.exitRequest(params)
             return try dispatch(operation.command, params: operation.params, requestID: requestID)
