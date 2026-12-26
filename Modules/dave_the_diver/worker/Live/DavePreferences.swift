@@ -19,9 +19,10 @@ struct DavePreferences: Equatable {
 
     static func load(_ store: VersionedDocumentStore, trainer: String) throws -> Self {
         guard let saved = try store.load() else { return Self() }
-        guard let names = saved.document["desired"] as? [String],
-              Set(names).isSubset(of: DaveLive.toggles),
+        guard let rawNames = saved.document["desired"] as? [String],
               let speed = number(saved.document["desiredSpeed"], in: speeds) else { throw BackendStorageError.malformed }
+        let names = Set(rawNames.map { saved.version < 6 && $0 == "infiniteBattery" ? "infiniteItems" : $0 })
+        guard names.isSubset(of: DaveLive.toggles) else { throw BackendStorageError.malformed }
         var rates = defaultRates
         if saved.version >= 3 {
             guard let raw = saved.document["desiredRates"] as? [String: Any], Set(raw.keys) == Set(rates.keys)
@@ -54,7 +55,7 @@ struct DavePreferences: Equatable {
         guard let previous = saved.document["trainer"] as? String, !previous.isEmpty
         else { throw BackendStorageError.malformed }
         guard previous == trainer else { return Self() }
-        return Self(switches: Set(names), speed: speed, rates: rates, locks: locks, lockOwner: owner)
+        return Self(switches: names, speed: speed, rates: rates, locks: locks, lockOwner: owner)
     }
 
     func save(_ store: VersionedDocumentStore, trainer: String) throws {

@@ -113,6 +113,43 @@ Not covered: a crash before the game finishes the command, a crash during any
 other command or during a dive, and, in the real game, an edit or a repeated item
 read during a loading stall (fixture only).
 
+## Dave session, 2026-12-26
+
+The player used the earlier bundled App at `b3b66c4a`. All 111 requests
+had successful replies. Of six recorded dive states, all six reported
+Ignore Weight and Perfect Catches active, one reported Unlimited Battery,
+and none reported Unlimited Tool Uses or a tool count. Unity logged three
+`SensorBomb` loads from `InstallDeviceHandler`. The player reported a spent
+mine and a two-star crab trap catch. The logs have no grade readback.
+Keep Materials was active in all three restaurant observations after it
+was selected. The player reported conserved ingredients during upgrading
+and menu preparation, but decreasing portions after listing.
+
+The following changes have **offline evidence only** on this build.
+The installed ARM64 gameplay words matched the rule inputs. The adapter
+fixture checks ownership, readback, mismatch handling and restoration.
+The scene, worker and SwiftUI fixtures use simulated play.
+
+- `LootBox.CheckOverloadedState` and `RefreshOverweight` take the ordinary
+  under-limit paths. A separate capacity edit or lock still works. Releasing
+  the rule refreshes overload for the same diver.
+- Unlimited Tools uses one action (`infiniteItems`) for battery drain and
+  six instant-use handlers, including the sensor mine. A stocked tool
+  or charged battery enables the rule. Empty and unsupported slots wait.
+  One use stays one. Remote triggers with installed-device counts are
+  outside this change. Settings v6 combines both previous choices for the
+  same trainer lifetime. A custom tools shortcut takes precedence over a
+  custom battery shortcut. Packet 0xdc rejects the former battery bit's
+  old interpretation before using that bit for the menu rule.
+- `SushiBarMenuManager.Order` preserves a main-restaurant fixed portion
+  after admission. Automatic dishes and branch orders retain their normal
+  debit and refill decision. Ingredient costs still have their own toggle.
+- `CrabTrapObject.CollectCrab` selects three stars before grouping the
+  newly rolled catches. The species roll and existing inventory are unchanged.
+
+Check these four effects with a fresh game process. No game pack migration
+or post-change live play is claimed here.
+
 ## Expanded module verification
 
 The earlier 28-value, 12-switch version had code-level checks of the slider,
@@ -128,7 +165,7 @@ localized resources.
 [DaveActivities.c](../../tests/fixtures/DaveActivities.c) runs the production
 adapter against small in-memory objects. It checks the capacity offset and
 threshold, camouflage signal, battery conversion, wallet, service deltas,
-guest wait rates and the two gameplay rules. Cases include an unchanged
+guest wait rates and the gameplay rules. Cases include an unchanged
 overload threshold, refusal of an unexpected rule value, partial activation
 and a second service or equipment owner. These checks do not load Unity. Class
 resolution against Unity, game notifications and visible effects still need
@@ -213,8 +250,8 @@ switch. No game bundle or save file is patched.
   those methods. It applies to the primary drop, without a per-item filter.
   The caller retains the original bonus for extra drops. The drone's
   separate card and queued display receive the perfect grade after that roll.
-  Crab pots, dedicated boss rewards and separate DLC acquisition code are
-  outside this coverage. Check mixed carving packages in game.
+  Crab traps use their own final grade rule described above. Dedicated boss
+  rewards and separate DLC acquisition code remain outside this coverage.
 - The count limit uses `CookStar.MaxWasibiCount`. `WasabiAmount` is one
   grind. The two cooking calls debit zero in the main kitchen and one
   in the branch. An empty main grater can be filled once on activation
@@ -272,17 +309,17 @@ timing of Unity updates or the visible game effects.
 The [workbench fixture](../../tests/test_dave_the_diver_workbench.py) uses
 the production SwiftUI sections, a command recorder and synthetic readings.
 At the 760-point minimum with both languages, it checks all 29 numeric
-inputs, row alignment, the 27 numeric-card locks, search navigation and
-the diagnostics results. Each numeric card has one open or closed padlock,
-never a checkbox. Idle locks are neutral gray, requested locks awaiting their
-live effect are orange, and confirmed active locks use product purple. Eight locks share the selection and action of
-their feature rows; the other 19 lock exact numeric targets. A closed
-feature lock means selected, not necessarily effective in this scene.
+inputs, row alignment, the 26 numeric-card locks, search navigation and
+the diagnostics results. Seven locks share their feature row's action.
+Tool charge and uses share a single padlock on the applicable card.
+The other 19 locks hold exact numeric targets. Idle locks are neutral
+gray, requested locks awaiting their live effect are orange, and
+confirmed active locks use product purple.
 
 [Percentage fields](../../frontend/Services/DaveWorkbenchPercent.swift)
 keep their existing command units. Speed, damage, swimming, breathing and
 both price coefficients encode 150% as 1.5. Stamina encodes 50% as 0.5
-and battery encodes 50% as 50. Both admit zero when their floor is off.
+and battery encodes 50% as 50. Both admit zero with their switch off.
 Clearing Game Speed restores 100%. An absent live reading stays blank.
 The fixture checks the recorded edits, successful speed replies, invalid
 and stale input, and rapid shortcut changes. Effective game properties
@@ -320,12 +357,12 @@ effects below have code-level evidence unless the
 | Owner | Observed inputs and edit behavior |
 | --- | --- |
 | Current save | Use the zone gold display when present. A mismatch with the wallet makes gold read-only. Bei, chef flames, research points and trust use player properties. Followers belong to SNS. The game decides when to save. |
-| Live dive | Oxygen and damage register separate player protection reasons. Removing one keeps other game reasons intact. Ammo, drones, traps, consumable uses and battery keep a positive floor. A different weapon or tool must establish its own floor. The selected battery uses a percentage of its own duration. |
+| Live dive | Oxygen and damage register separate player protection reasons. Removing one keeps other game reasons intact. Ammo, drones and traps keep a positive floor. Unlimited Tools suppresses the cost on use. Each battery uses a percentage of its own duration. |
 | Combat | The attack multiplier applies to the player's weapon categories. A harpoon fight can finish through its own QTE handler. Scripted losses stay unchanged. Freeze Fish excludes bosses, special fish and hooked fish. |
-| Loot box | A previous experiment changed only the weight offset and left capacity at 185. This version also sets base capacity, refreshes overload and checks both capacity and threshold. Ignore Weight temporarily sets 9,999 kg. The two price parameters still need a payout comparison. |
+| Loot box | Ignore Weight preserves load and capacity. Manual capacity edits set the base and offset, refresh overload and verify the resulting capacity and threshold. The two price parameters still need a payout comparison. |
 | Camouflage | Send the player camouflage signal with a sender and check its observed value. Release only that sender. A pre-existing disguise blocks activation. |
-| Fish drops | Apply the net bonus to primary fish drops before the game creates slots and popup records. Leave old inventory, transfers and extra rolls alone. |
-| Main restaurant during service | Wasabi edits use a delta within the rank limit. The switch changes cooking consumption. Stamina uses a floor expressed as a fraction of Dave’s maximum. Serving and charm are Dave’s base stats. Session likes and followers are independent edits. Staff tips and other sales change separate daily report totals by delta. They do not directly credit gold. |
+| Fish drops | Apply the net bonus to primary fish drops before the game creates slots and popup records. Give newly collected crab trap catches three stars. Leave old inventory, transfers and extra rolls alone. |
+| Main restaurant during service | Keep Menu Portions preserves fixed portions on each accepted order. Wasabi edits use a delta within the rank limit. The switch changes cooking consumption. Stamina uses a floor expressed as a fraction of Dave’s maximum. Serving and charm are Dave’s base stats. Session likes and followers are independent edits. Staff tips and other sales change separate daily report totals by delta. They do not directly credit gold. |
 | Main dining room | Pause individual wait rates for food and drink orders. Restore a rate when the wait ends or the switch goes off, unless the game has changed it. Branch and DLC services are outside this path. |
 | Game clock | TimeManager combines the owned Cheat controller with QTE and story rates. A game lock defers edits. Only the owned controller is renewed or removed. |
 
@@ -337,19 +374,26 @@ effects below have code-level evidence unless the
    and check both balances independently.
 2. Dive and wait for entry protection to end. Edit capacity, turn Ignore
    Weight on and off, then compare the inventory and the actual overload
-   behavior. Switch tools and verify that the old charge never transfers.
+   behavior above the original limit. Check that the capacity remains
+   unchanged unless edited. Switch from a battery tool to a sensor mine
+   with one use left. Place two mines, then turn the switch off and
+   use the last one. Check the original battery charge on switching back.
 3. Check detection by ordinary aggressive fish with stealth on and off.
    Arm Perfect Catches before diving. Compare the first harpoon popup,
    knife kills, repeated catches, nets, both carving paths, drone pickup,
-   inventory, cards and dive results. Compare extra drops and old inventory. Turn
-   it off and check the next ordinary catch. Preserve pre-existing fish.
+   inventory, cards and dive results. Collect a new crab trap catch and
+   compare its grade on the card and in inventory. Compare extra drops
+   and old inventory. Turn the switch off and check the next catch.
    Freeze ordinary fish, move out of view, then disable the switch and
    return. Check free swimming and independent net, sleep and hook states.
    Compare weapon damage at 1× and 2×.
    Test an ordinary harpoon fight separately from a scripted loss.
 4. During main restaurant service, adjust wasabi, stamina, tips and other
    sales. Test a full, partly used and empty grater, manual grinding and
-   staff cooking. Check that the branch still consumes wasabi.
+   staff cooking. Check that the branch still consumes wasabi. List a
+   single fixed portion and an automatic dish. Check ingredient costs and
+   portions independently, then disable Keep Menu Portions and sell the
+   last portion. Check normal automatic refill, queue and branch sales.
    Check food and drink waits before and after Disable All. Compare
    the report with the wallet at settlement. Check that disconnect releases
    the live effects. Quit the trainer and confirm a fresh launch is neutral.

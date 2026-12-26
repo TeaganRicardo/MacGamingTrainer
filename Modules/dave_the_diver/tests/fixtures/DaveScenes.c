@@ -280,6 +280,83 @@ static void sendPlanWithLocks(DaveFlags action, float speed, float money, float 
     puts(reply);
 }
 
+static void fixedMenu(void) {
+    world = diving(51, 3);
+    // The old battery bit must never activate a restaurant rule on a dive.
+    world.supported |= DAVE_MENU;
+    command(DAVE_PLAN | DAVE_MENU, false, 1, true);
+    CHECK(requested == DAVE_MENU && !active && !running && !shared);
+    world = (DaveFrame){.region = RESTAURANT, .actor = 52, .profile = 11, .saveObject = 1};
+    CHECK(maintain() && !active && !running);
+    world.supported = DAVE_MENU;
+    CHECK(maintain() && active == DAVE_MENU && running == DAVE_MENU && !shared);
+    observe();
+    world.supported = 0;
+    CHECK(maintain() && !running && !active && requested == DAVE_MENU);
+    observe();
+    world.supported = DAVE_MENU;
+    CHECK(maintain() && active == DAVE_MENU);
+    world = diving(53, 3);
+    CHECK(maintain() && !running && !active && requested == DAVE_MENU);
+    command(DAVE_RESET, true, 0, true);
+}
+
+static void unlimitedTools(void) {
+    world = diving(50, 3);
+    command(DAVE_PLAN | DAVE_TOOLS, false, 1, true);
+    CHECK(requested == DAVE_TOOLS && !active && !running);
+    CHECK(!canLock(ITEMS) && !canLock(BATTERY));
+    unsigned previous = writes;
+    world.supported |= DAVE_TOOLS;
+    world.accessory = 1;
+    daveRecord(&world, ITEMS, 1);
+    CHECK(maintain() && active == DAVE_TOOLS && running == DAVE_TOOLS && writes == previous);
+    observe();
+    CHECK(observed.value[ITEMS] == 1);
+    command(DAVE_EDIT | ITEMS, false, 3, true);
+    command(DAVE_EDIT | ITEMS, false, 1, true);
+    CHECK(world.value[ITEMS] == 1 && active == DAVE_TOOLS);
+    world.accessory++;
+    world.metrics &= ~(1u << ITEMS);
+    world.value[ITEMS] = 0;
+    daveRecord(&world, BATTERY, 23);
+    CHECK(maintain() && active == DAVE_TOOLS && running == DAVE_TOOLS);
+    observe();
+    CHECK(observed.value[BATTERY] == 23 && writes == previous + 2);
+    world.value[BATTERY] = 0;
+    CHECK(maintain() && !active && !running && requested == DAVE_TOOLS);
+    observe();
+    command(DAVE_EDIT | BATTERY, false, 45, true);
+    CHECK(active == DAVE_TOOLS && running == DAVE_TOOLS);
+    world.accessory = 0;
+    world.supported &= ~DAVE_TOOLS;
+    world.metrics &= ~(1u << BATTERY);
+    world.value[BATTERY] = 0;
+    CHECK(maintain() && !active && !running && requested == DAVE_TOOLS);
+    observe();
+    command(DAVE_RESET, true, 0, true);
+    CHECK(!running && !requested && writes == previous + 3);
+}
+
+static void weightAndCapacity(void) {
+    world = diving(49, 3);
+    world.supported |= DAVE_WEIGHT;
+    daveRecord(&world, LOAD_LIMIT, 155);
+    observe();
+    command(DAVE_LOCK | LOAD_LIMIT, true, 0, true);
+    uint32_t limitBit = 1u << LOAD_LIMIT;
+    float target[] = {155};
+    unsigned previous = writes;
+    sendPlanWithLocks(DAVE_PLAN | DAVE_WEIGHT, 1, 1, 1, saveToken, limitBit, target, 1, true);
+    CHECK((active & DAVE_WEIGHT) && locked == limitBit && writes == previous);
+    command(DAVE_EDIT | LOAD_LIMIT, false, 190, true);
+    CHECK(locked == limitBit && world.value[LOAD_LIMIT] == 190);
+    world.value[LOAD_LIMIT] = 175;
+    CHECK(maintain() && world.value[LOAD_LIMIT] == 190);
+    command(DAVE_RESET, true, 0, true);
+    CHECK(!running && !locked && world.value[LOAD_LIMIT] == 190);
+}
+
 static void savedLocks(void) {
     // Saved locks follow scene changes, update when edited, clear on Reset/Disconnect,
     // and restore atomically via an extended DAVE_PLAN from title screen or live scenes.
@@ -584,6 +661,9 @@ int main(void) {
     replacedSave();
     savedLocks();
     disconnectedSave();
+    weightAndCapacity();
+    unlimitedTools();
+    fixedMenu();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);

@@ -32,9 +32,20 @@ struct WorkbenchState: Codable, Equatable {
         var enabled: Bool?
         /// The game's own description by language.
         var help: [String: String]?
+        /// The heading this choice stands under. Choices with the same one stand together.
+        var section: Text?
+        /// How many of it there are. Core shows it from two on.
+        var count: Int?
+        /// The title of the action's button while this choice is picked.
+        var button: Text?
+        /// Picking this choice makes the action one that takes something away.
+        var destructive: Bool?
+        /// This choice's action reverses a currently installed plan.
+        var latched: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
-             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil) {
+             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
+             section: Text? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -42,6 +53,11 @@ struct WorkbenchState: Codable, Equatable {
             self.group = group
             self.enabled = enabled
             self.help = help
+            self.section = section
+            self.count = count
+            self.button = button
+            self.destructive = destructive
+            self.latched = latched
         }
     }
 
@@ -69,6 +85,8 @@ struct WorkbenchState: Codable, Equatable {
         var value: BackendValue?
         /// For a switch: whether the game reports its effect, apart from the choice in `value`.
         var active: Bool?
+        /// For a switch that is on: it works, but the game has nothing for it to act on now.
+        var dormant: Bool?
         /// Why the control cannot be used now.
         var issue: Text?
         /// Parameters Core returns unread with the control's next action. The Worker
@@ -81,13 +99,25 @@ struct WorkbenchState: Codable, Equatable {
         var selected: BackendValue?
         /// The most a vital can hold, a number with every digit the Worker reported.
         var maximum: BackendValue?
+        /// Current lower bound in command units. Independent of the displayed value.
+        var minimum: BackendValue?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
         var resource: ResourceObservation?
+        /// What an action without inputs is about to change, shown before its button.
+        var subject: Choice?
+        /// A reported action can change from applying to undoing a plan.
+        var button: Text?
+        var latched: Bool?
+        /// An input may be frozen while its reported selection remains valid
+        /// for the row's action (for example, cancelling an installed plan).
+        var inputEnabled: Bool?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, capacity: Int? = nil, resource: ResourceObservation? = nil) {
+             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil,
+             dormant: Bool? = nil, subject: Choice? = nil,
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil, resource: ResourceObservation? = nil) {
             self.value = value
             self.active = active
             self.issue = issue
@@ -96,7 +126,13 @@ struct WorkbenchState: Codable, Equatable {
             self.list = list
             self.selected = selected
             self.maximum = maximum
+            self.minimum = minimum
             self.capacity = capacity
+            self.dormant = dormant
+            self.subject = subject
+            self.button = button
+            self.latched = latched
+            self.inputEnabled = inputEnabled
             self.resource = resource
         }
 
@@ -125,24 +161,34 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && sameValue(lhs.maximum, rhs.maximum) && lhs.capacity == rhs.capacity && lhs.resource == rhs.resource
+                && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && lhs.capacity == rhs.capacity
+                && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
+                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled && lhs.resource == rhs.resource
         }
     }
 
     var connected: Bool
+    /// The Worker is not done connecting: the game is not ready, or settings wait
+    /// to be applied to it. Core sends `session.connect` again when that may have changed.
+    var waiting: Bool?
     var status: Text?
     var detail: Text?
     var controls: [String: Control]
     /// Choices that several controls share, sent once.
     var lists: [String: [Choice]]?
+    /// What the Worker keeps only in its memory. Core hands the last ones, unread,
+    /// to the Worker that replaces this one, through `session.restore`.
+    var settings: BackendFields?
 
-    init(connected: Bool, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
-         lists: [String: [Choice]]? = nil) {
+    init(connected: Bool, waiting: Bool? = nil, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
+         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil) {
         self.connected = connected
+        self.waiting = waiting
         self.status = status
         self.detail = detail
         self.controls = controls
         self.lists = lists
+        self.settings = settings
     }
 
     func choices(_ id: String) -> [Choice] {

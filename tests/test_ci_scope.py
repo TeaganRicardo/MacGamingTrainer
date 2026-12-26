@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import traceback
 
 from ci_cache_fixture import check_test_cache
@@ -66,7 +68,7 @@ def check_plan(root: Path, base: str, scopes: str, lanes: str, apps: str, reason
     plan = planned(root, base, mode, **options)
     unified, *diagnostics = apps.split() if apps.startswith("app") else ["", *apps.split()]
     expected = {
-        "run": bool(scopes), "scopes": scopes.split(), "app": bool(unified), "diagnostics": diagnostics,
+        "run": bool(scopes), "scopes": scopes.split(), "app": bool(unified), "diagnostics": diagnostics, "packs": [],
         "macos_jobs": [{"name": lane, "scopes": lane.split("+")} for lane in lanes.split()],
     }
     actual = plan.pop("reason")
@@ -119,6 +121,7 @@ def check_scenarios(root: Path) -> None:
         artifacts = planned(root, base, "--artifacts", full=full)
         assert artifacts["app"] is apps.startswith("app"), (base, artifacts)
         assert artifacts["diagnostics"] == apps.removeprefix("app").split(), (base, artifacts)
+        assert artifacts["packs"] == [], (base, artifacts)
         if not reason.endswith("..."):
             assert artifacts["reason"] == (reason.split("; ")[-1] if scopes else TESTS_ONLY), (base, artifacts)
         if not full:
@@ -941,6 +944,176 @@ def check_discovery(root: Path) -> None:
     assert weights(root, "core", "alpha") == {"alpha": 5, "core": 40}
 
 
+def check_independent_pack_routes(root: Path) -> None:
+    git, write, commit = fixture_repository(root)
+    write("app.json", json.dumps({"modules": ["alpha"]}))
+    write("Modules/alpha/module.json", json.dumps({"id": "alpha"}))
+    for owner in ("beta", "gamma", "transitional"):
+        raw = {"id": owner, "hostCapabilities": {"recoversLostOutcomes": False,
+                "quitResetSettingsPaths": [], "presentationKeyPrefix": owner + ".", "workbench": "workbench.json"}}
+        if owner == "transitional":
+            raw["frontend"] = {"swiftModule": "Legacy"}
+        write(f"Modules/{owner}/module.json", json.dumps(raw))
+        write(f"Modules/{owner}/workbench.json", "{}")
+    for owner in ("alpha", "beta", "gamma", "transitional"):
+        write(f"Modules/{owner}/tests/test_worker.py", MAC)
+    write("tests/test_core.py", MAC)
+    base = commit()
+
+    def check(base: str, *, app=False, diagnostics=(), packs=(), scopes=(), full=False, event="push") -> None:
+        artifacts = planned(root, base, "--artifacts", full=full, event=event)
+        assert (artifacts["app"], artifacts["diagnostics"], artifacts["packs"]) == (app, list(diagnostics), list(packs)), artifacts
+        mac = planned(root, base, "--macos-plan", full=full, event=event)
+        assert mac["app"] == app and mac["packs"] == list(packs), mac
+        assert mac["diagnostics"] == ([] if app and event == "pull_request" and not full else list(diagnostics)), mac
+        assert mac["scopes"] == list(scopes), mac
+        linux = planned(root, base, "--plan", full=full, event=event)
+        assert linux["scopes"] == list(scopes) and linux["packs"] == list(packs), linux
+
+    write("Modules/beta/workbench.json", '{"version": 1}')
+    beta = commit()
+    for event in ("push", "pull_request"):
+        check(base, packs=("beta",), scopes=("beta",), event=event)
+
+    write("Modules/gamma/workbench.json", '{"version": 1}')
+    gamma = commit()
+    check(base, packs=("beta", "gamma"), scopes=("beta", "gamma"))
+    check(beta, packs=("gamma",), scopes=("gamma",))
+
+    write("Modules/alpha/worker/Worker.swift", "let value = 1")
+    write("Modules/beta/workbench.json", '{"version": 2}')
+    mixed = commit()
+    check(gamma, diagnostics=("alpha",), packs=("beta",), scopes=("alpha", "beta"))
+
+    write("Sources/Core/Runtime/Contract.swift", "let value = 2")
+    shared = commit()
+    scopes = ("core", "alpha", "beta", "gamma", "transitional")
+    for event in ("push", "pull_request"):
+        check(mixed, app=True, diagnostics=("alpha",), packs=("beta", "gamma"), scopes=scopes, event=event)
+    check(shared, app=True, diagnostics=("alpha",), packs=("beta", "gamma"), scopes=scopes, full=True)
+
+    write("Modules/beta/tests/test_worker.py", MAC + "assert True")
+    tests = commit()
+    check(shared, scopes=("beta",))
+
+    # A declared but still legacy SwiftUI module (not yet bundled) retains
+    # its existing isolated-development / full product verification policy.
+    write("Modules/transitional/workbench.json", '{"version": 2}')
+    commit()
+    check(tests, app=True, diagnostics=("alpha",), scopes=("transitional",))
+
+
+def check_linux_event_policy(root: Path) -> None:
+    """Run the workflow's actual shell with the real router over whole Git ranges."""
+    workflow = (REPO / ".github/workflows/linux-contracts.yml").read_text()
+    mac = (REPO / ".github/workflows/build2-macos.yml").read_text()
+
+    def condition(source: str, job: str) -> str:
+        section = re.split(r"\n  [A-Za-z0-9_-]+:\n", source.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+        return next(line.strip().removeprefix("if: ") for line in section.splitlines()
+                    if line.strip().startswith("if: "))
+
+    # Drafts intentionally defer both the planner and aggregate, just like Mac.
+    # Ready-for-review reuses the same head but starts a fresh required check.
+    assert condition(workflow, "scope") == condition(mac, "scope")
+    assert condition(workflow, "backend-contracts") == condition(mac, "build")
+    assert "types: [opened, reopened, synchronize, ready_for_review]" in workflow
+    assert "(github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))" in workflow
+    assert "PUSH_BEFORE: ${{ github.event.before }}" in workflow
+    step = workflow.split("      - name: Decide scopes\n", 1)[1].split("\n  checks:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    git, write, commit = fixture_repository(root)
+    write("Modules/alpha/module.json", json.dumps({
+        "id": "alpha", "supportedBuild": {"referenceDirectory": "evidence/build1"},
+        "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
+    }))
+    write("Modules/alpha/evidence/build1/packaged.md", "packaged\n")
+    write("app.json", json.dumps({"modules": ["alpha"]}))
+    write("tests/test_core.py", "pass\n")
+    write("Modules/alpha/tests/test_alpha.py", "pass\n")
+    # Only bypass compilation; every policy decision still uses the actual native router.
+    wrapper = "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(WEIGHTS)) + "\n"
+    write("Tools/ci_scope.sh", wrapper)
+    initial = commit()
+
+    def run(before: str, expected: list[str], *, event: str = "push", full: bool = True,
+            sha: str | None = None, failure: str | None = None, checkout: Path | None = None) -> None:
+        checkout = checkout or root
+        output, summary = checkout / "output", checkout / "summary"
+        output.write_text("")
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+            cwd=checkout, env={**os.environ, "GITHUB_EVENT_NAME": event, "PUSH_BEFORE": before,
+                           "GITHUB_SHA": sha or subprocess.check_output(
+                               ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), "MGT_CI_FULL": str(int(full)),
+                           "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)},
+            capture_output=True, text=True, timeout=45,
+        )
+        if failure:
+            assert result.returncode != 0 and failure in result.stderr, result
+            assert not output.read_text(), result
+            output.unlink()
+            return
+        assert result.returncode == 0, (before, event, result.stdout, result.stderr)
+        plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert json.loads(plan["scopes"]) == expected, (before, event, plan)
+        assert plan["run"] == str(bool(expected)).lower(), plan
+        assert sorted(scope for lane in json.loads(plan["lanes"]) for scope in lane["scopes"]) == sorted(expected), plan
+        output.unlink()
+        summary.unlink()
+
+    all_scopes = ["core", "alpha"]
+    write("README.md", "readme\n")
+    first_docs = commit()
+    write("docs/guide.md", "guide\n")
+    second_docs = commit()
+    run(initial, [])  # Multiple docs commits, not merely a docs tip.
+    run(first_docs, [])
+    run("", all_scopes)
+    run("0" * 40, all_scopes)
+    run("f" * 40, all_scopes)
+    run(second_docs, all_scopes)  # Empty diff is not proof of docs-only.
+    run(initial, all_scopes, sha=initial)  # Event/checkout mismatch fails closed.
+    run(initial, all_scopes, event="workflow_dispatch")
+    run("", [], event="pull_request", full=False)
+    run("", all_scopes, event="pull_request", full=True)
+    # A classifier failure retains full checks rather than inventing a docs skip.
+    write("Tools/ci_scope.sh", '[ "$3" != --documentation-only ] || exit 2\n' + wrapper)
+    run(initial, all_scopes)
+    write("Tools/ci_scope.sh", wrapper)
+    # Fetch the actual event base when checkout's depth does not include it.
+    git("branch", "docs-push", second_docs)
+    with tempfile.TemporaryDirectory(prefix="mgt-ci-shallow-") as temporary:
+        shallow = Path(temporary) / "checkout"
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--branch=docs-push", root.as_uri(), shallow], check=True)
+        run(initial, [], checkout=shallow)
+        assert subprocess.check_output(["git", "-C", shallow, "rev-parse", "--is-shallow-repository"], text=True).strip() == "false"
+    # A docs-only verdict never bypasses the normal planner's path guard.
+    write("docs/reference/alpha/guide.md", "forbidden old module docs location\n")
+    commit()
+    run(second_docs, [], failure="docs/reference/alpha")
+    git("reset", "--hard", second_docs)
+    write("Modules/alpha/worker/Adapter.swift", "struct Adapter {}\n")
+    code = commit()
+    write("README.md", "docs tip after code\n")
+    commit()
+    run(second_docs, all_scopes)  # Never skip the earlier code commit in a push.
+    run(code, [])
+    before_packaged = git("rev-parse", "HEAD")
+    write("Modules/alpha/evidence/build1/packaged.md", "changed packaged\n")
+    packaged = commit()
+    run(before_packaged, all_scopes)  # Markdown shipped in a product is not docs-only.
+    git("checkout", "--orphan", "unrelated")
+    git("rm", "-rf", ".")
+    write("README.md", "unrelated\n")
+    unrelated = commit()
+    git("checkout", "--detach", packaged)
+    assert git("rev-parse", "HEAD") == packaged
+    assert subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", unrelated, "HEAD"],
+                          capture_output=True).returncode == 1
+    run(unrelated, all_scopes)  # A valid but nonancestor event range is not trusted.
+
+
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
     modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
@@ -949,9 +1122,13 @@ def check_repository() -> None:
         ["bash", REPO / "Tools/ci_scope.sh", "--base", "HEAD", mode], text=True, env={**os.environ, "MGT_CI_FULL": "1"},
     )) for mode in ("--macos-plan", "--native-preview-plan"))
     lanes = plan.pop("macos_jobs")
+    bundled = json.loads((REPO / "app.json").read_text())["modules"]
+    packs = sorted(module for module in modules if module not in bundled and (
+        (raw := json.loads((REPO / "Modules" / module / "module.json").read_text())).get("frontend") is None
+        and raw.get("hostCapabilities", {}).get("workbench") is not None))
     assert plan == {
         "run": True, "scopes": scopes, "app": True, "reason": FULL_RUN,
-        "diagnostics": json.loads((REPO / "app.json").read_text())["modules"],
+        "diagnostics": bundled, "packs": packs,
     }, plan
     assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
     assert len(lanes) == 2 and sorted(scope for lane in lanes for scope in lane["scopes"]) == sorted(scopes), lanes
@@ -1000,6 +1177,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-native-preview-deployment-") as tem
     check_native_preview_deployment(Path(temporary))
 
 check_required_gates()
+with tempfile.TemporaryDirectory(prefix="mgt-ci-linux-events-") as temporary:
+    check_linux_event_policy(Path(temporary))
+
 with tempfile.TemporaryDirectory(prefix="mgt-ci-check-runners-") as temporary:
     check_runners(Path(temporary))
 
@@ -1017,6 +1197,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-declared-module-") as temporary:
     check_declared_module_scopes(Path(temporary))
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-independent-packs-") as temporary:
+    check_independent_pack_routes(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     check_discovery(Path(temporary))

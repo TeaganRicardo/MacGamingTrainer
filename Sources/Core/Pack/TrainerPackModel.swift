@@ -17,6 +17,11 @@ final class TrainerPackModel: TrainerHostModel {
     /// The Host announces only the first Worker. A replacement has to be asked too.
     @ObservationIgnored private var hadWorker = false
     @ObservationIgnored private var askedAfterStaleReply = false
+    /// Nil for a pack that works offline only.
+    @ObservationIgnored let lifecycle: TrainerWorkerLifecycleSource?
+    @ObservationIgnored var following = TrainerPackFollowing()
+    /// The last settings a Worker reported, for the one that replaces it.
+    @ObservationIgnored private var settings: BackendFields?
     private(set) var status: TrainerBackendStatus
 
     /// Nil until the Worker reports, and again once a report no longer applies.
@@ -50,6 +55,14 @@ final class TrainerPackModel: TrainerHostModel {
 
     var management = TrainerPackManagement()
 
+    /// A process can start and stop without ever connecting. Keep unrelated offline drafts.
+    func retireMaintenance() {
+        cancelMaintenance()
+        for entry in workbench.management?.maintenance ?? [] {
+            bindingRevisions[entry.id, default: 0] &+= 1
+        }
+    }
+
     var shortcuts: TrainerPackShortcuts
     var shortcutSettingsPresented = false
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -64,17 +77,24 @@ final class TrainerPackModel: TrainerHostModel {
         self.services = services
         shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults)
         status = services.backendStatus
+        // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
+        lifecycle = workbench.session.connect.map { _ in
+            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: true)
+        }
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
             let speedWasAdmitted = self.admitsSpeed
             if self.status != current { self.status = current }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
-            if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.refreshFromHost() }
+            if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
+            if !current.busy { self.askAfterSignal() }
         }
+        followGame()
         installShortcuts()
     }
 
     isolated deinit {
+        stopFollowing()
         if let statusObserver { services.session.removeStatusObserver(statusObserver) }
     }
 
@@ -93,12 +113,16 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard let connect = workbench.session.connect, hostActionsEnabled, issue(connect) == nil else { return }
+        guard let connect = workbench.session.connect, !following.ending, hostActionsEnabled, issue(connect) == nil else { return }
+        if reason == .manual { following.disconnected = nil }
+        // macOS can report a launch late, after the player has connected and disconnected.
+        if isHeld { return }
         send(connect, operation: "host.connectGame", announceSuccess: false)
     }
 
     func disconnectFromHost() {
         guard let disconnect = workbench.session.disconnect, hostActionsEnabled, issue(disconnect) == nil else { return }
+        following.disconnected = .init(process: services.targetObservation.processIdentifier)
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
 
@@ -106,14 +130,23 @@ final class TrainerPackModel: TrainerHostModel {
     var launchActionFromHost: (@MainActor () -> Void)? {
         guard let launch = workbench.session.launch else { return nil }
         return { [weak self] in
-            guard let self, self.hostActionsEnabled, self.issue(launch) == nil else { return }
-            self.services.launchGame { self.send(launch, operation: "host.launchGame", announceSuccess: false, completion: $0) }
+            guard let self, !self.following.ending, self.hostActionsEnabled, self.issue(launch) == nil else { return }
+            self.services.launchGame { finished in
+                self.following.disconnected = nil
+                self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
+                    finished(success)
+                    self?.searchForLaunchedGame()
+                }
+            }
         }
     }
 
     /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         let session = workbench.session
+        if waiting, !connected, !isHeld, services.targetObservation.isRunning {
+            return .unavailable(title: statusTitle, reason: connectionDetailText)
+        }
         let (action, title): (Action?, String) = connected ? (session.disconnect, "host.disconnectGame")
             : session.launch == nil || services.targetObservation.isRunning ? (session.connect, "host.connectGame")
             : (session.launch, "host.launchGame")
@@ -130,8 +163,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// Waits behind the requests already sent.
-    private func refresh() {
-        guard issue(workbench.session.refresh) == nil else { return }
+    func refresh() {
+        guard !following.ending, !connectAgain(), issue(workbench.session.refresh) == nil else { return }
         send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
     }
 
@@ -144,6 +177,15 @@ final class TrainerPackModel: TrainerHostModel {
         send(action, operation: "host.disableAll", completion: completion)
     }
 
+    /// Only a new Worker needs the settings, and before anything else.
+    private func restoreAndRefresh() {
+        guard !following.ending, hostActionsEnabled else { return }
+        if let settings, let restore = workbench.session.restore, issue(restore) == nil {
+            send(restore, with: settings, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        }
+        refresh()
+    }
+
     func backendDidStart() {
         hadWorker = true
         refreshFromHost()
@@ -151,21 +193,24 @@ final class TrainerPackModel: TrainerHostModel {
     func backendWillRestart() { retire() }
     func backendDidStop() { retire() }
 
-    func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
-        // Settings a Worker reports without the game outlive the process.
-        let wasConnected = connected
-        if wasConnected { retire() } else { retireResourceCatalogAuthority() }
-        // The Host asks again by itself, except while an unknown outcome locks the game.
-        // The settings can still be read then, once the session knows about the change.
-        // The locked process can also end while the page has no connection or no report.
-        guard status.requiresTargetRestart, wasConnected || !observation.isRunning else { return }
-        DispatchQueue.main.async { [weak self] in self?.refresh() }
-    }
-
-    private func retire() {
+    func retire() {
         retireResourceCatalogAuthority()
         state = nil
         unreadableState = false
+        management.checks = []
+        retireEdits()
+    }
+
+    /// The game left what the readings describe, in the same process. The Worker is still connected to it,
+    /// but no reply, queued action or edit from before may reach the page or the game.
+    func retireReadings() {
+        services.session.invalidateTargetObservation()
+        guard var state, connected || waiting else { return }
+        state.controls = [:]
+        state.lists = nil
+        // While the game loads, the status still says so.
+        if connected { state.status = nil; state.detail = nil }
+        self.state = state
         management.checks = []
         retireEdits()
     }
@@ -176,6 +221,7 @@ final class TrainerPackModel: TrainerHostModel {
         resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
+        cancelMaintenance()
         generation &+= 1
     }
 
@@ -214,6 +260,13 @@ final class TrainerPackModel: TrainerHostModel {
                 if next.controls[id]!.selected != nil {
                     next.controls[id]!.selected = try BackendValue(raw["selected"]!)
                 }
+                if next.controls[id]!.minimum != nil {
+                    let floor = try BackendValue(raw["minimum"]!)
+                    guard floor.numberText != nil else {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the minimum of \(id) is not a number"))
+                    }
+                    next.controls[id]!.minimum = floor
+                }
                 if next.controls[id]!.maximum != nil {
                     let maximum = try BackendValue(raw["maximum"]!)
                     guard maximum.numberText != nil else {
@@ -225,7 +278,6 @@ final class TrainerPackModel: TrainerHostModel {
                     next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
             }
-            try next.checkChoices()
             var catalogs = liveResourceCatalogs
             if next.connected != connected {
                 for id in Array(catalogs.keys) { catalogs[id]!.verified = false }
@@ -252,14 +304,10 @@ final class TrainerPackModel: TrainerHostModel {
                 }
                 next.controls[editor.id]!.resource = report
             }
-            for row in workbench.rows {
-                for input in row.inputs {
-                    // Only the row's binding is sent, so an input's own would be lost without a word.
-                    if next.controls[input.id]?.binding != nil {
-                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the input \(input.id) has a binding"))
-                    }
-                }
+            if next.settings != nil {
+                next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
+            try next.check(for: workbench)
             if next.connected != connected {
                 drafts = [:]
                 searches = [:]
@@ -268,7 +316,9 @@ final class TrainerPackModel: TrainerHostModel {
             if let previous = state {
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
-                    if (old == nil) != (new == nil) || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
+                    if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
+                        || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
+                        || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
                         // An input that goes and comes back may belong to another item, like its action.
                         let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                         bindingRevisions[owner, default: 0] &+= 1
@@ -295,6 +345,12 @@ final class TrainerPackModel: TrainerHostModel {
                 }
             }
             liveResourceCatalogs = catalogs
+            if let question = management.confirming,
+               question.generation != controlGeneration(question.entry.id) || next.controls[question.entry.id]?.issue != nil {
+                cancelMaintenance()
+            }
+            if next.waiting == true, !waiting { following.connects = true }
+            settings = next.settings ?? settings
             if state != next {
                 state = next
                 findChoices()
@@ -316,8 +372,9 @@ final class TrainerPackModel: TrainerHostModel {
     /// changed a setting. Ask once: a second stale answer means that the Host and
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
-        guard payload[WorkbenchState.payloadKey] != nil, !askedAfterStaleReply else { return }
-        askedAfterStaleReply = true
+        guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
+        // A signal that retired the reply is no such disagreement. This question answers it too.
+        if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }
         refreshFromHost()
     }
 
@@ -328,7 +385,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     // MARK: Resource editors
 
-    private func retireResourceCatalogAuthority() {
+    func retireResourceCatalogAuthority() {
         for id in Array(liveResourceCatalogs.keys) where liveResourceCatalogs[id]!.verified {
             // Names stay visible while detached; addresses are not evidence for
             // a replacement Worker or target, even if it repeats the token.
@@ -486,7 +543,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Core answers for the Worker, target ownership and an unknown outcome.
     /// A control, its lock button, its shortcut and its search result all read this.
-    private func issue(_ action: Action, afterBarrier: Bool = false) -> TrainerTextToken? {
+    func issue(_ action: Action, afterBarrier: Bool = false) -> TrainerTextToken? {
         issue(action.request(connected: connected).command, afterBarrier: afterBarrier)
     }
 
@@ -500,7 +557,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.
-    private func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
+    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
         if let action, let issue = issue(action, afterBarrier: true) { return issue }
         guard let control = state?.controls[id] else { return .notReported }
         if let issue = control.issue { return issue.token }
@@ -521,7 +578,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
         let hasReading = switch row.kind {
-        case .toggle: chosen(row) != nil
+        case .toggle: chosen(row.id) != nil
         case .percent, .speed: reading(row.id) != nil
         case .action, .select: true // These need a control report, not a scalar value.
         }
@@ -540,44 +597,69 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil without a reading that a `Double` holds exactly. That is neither zero nor a default.
     func number(_ id: String) -> Double? { state?.controls[id]?.value?.number }
 
-    private func chosen(_ row: Row) -> Bool? {
-        if case .bool(let value)? = state?.controls[row.id]?.value { value } else { nil }
+    private func chosen(_ id: String) -> Bool? {
+        if case .bool(let value)? = state?.controls[id]?.value { value } else { nil }
     }
 
     func togglePresentation(_ row: Row) -> TrainerFeaturePresentation {
-        let chosen = chosen(row)
+        togglePresentation(id: row.id, reason: unavailableReason(row))
+    }
+
+    func lockPresentation(_ lock: Metric.Lock) -> TrainerFeaturePresentation {
+        togglePresentation(id: lock.id, reason: lockIssue(lock))
+    }
+
+    private func lockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
+        unavailableReason(lock.id, lock.action, hasReading: chosen(lock.id) != nil)
+    }
+
+    private func togglePresentation(id: String, reason: TrainerTextToken?) -> TrainerFeaturePresentation {
+        let chosen = chosen(id)
         return TrainerFeaturePresentation(
             acknowledged: chosen ?? false,
-            pending: pendingToggles[row.id],
+            pending: pendingToggles[id],
             // Without a reading the switch is dimmed, not shown as off.
             supported: chosen != nil,
             connected: connected,
-            observedActive: state?.controls[row.id]?.active == true,
+            observedActive: state?.controls[id]?.active == true,
+            dormant: state?.controls[id]?.dormant == true,
             canActivate: connected,
-            unavailableReason: unavailableReason(row)
+            unavailableReason: reason
         )
     }
 
     func toggle(_ row: Row, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(row.id), let chosen = chosen(row), unavailableReason(row) == nil else {
-            completion?(false)
-            return
-        }
-        let next = !(pendingToggles[row.id]?.visible ?? chosen)
-        let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[row.id], acknowledged: chosen)
-        send(row.action, control: row.id, value: next, operation: row.title, interaction: .queuedEdit) { [weak self] success in
+        toggle(row.id, action: row.action, title: row.title, generation: generation,
+               reason: unavailableReason(row), completion: completion)
+    }
+
+    func toggle(_ lock: Metric.Lock, title: String, generation: UInt64) {
+        toggle(lock.id, action: lock.action, title: title, generation: generation, reason: lockIssue(lock))
+    }
+
+    private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
+                        reason: TrainerTextToken?, completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
+        let next = !(pendingToggles[id]?.visible ?? chosen)
+        let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
+        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit) { [weak self] success in
             // The reply has been applied; only this request's entry retires.
-            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[row.id]) }
+            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
         }
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
-    func perform(_ row: Row, generation: UInt64, keepingInputs: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { completion?(false); return }
+    /// A button passes its rendered intent. A late click cannot apply a different action.
+    func perform(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool = false,
+                 completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(row.id), intent == actionIntent(row), unavailableReason(row) == nil else {
+            completion?(false)
+            return
+        }
         var values: [String: Any] = [:]
         for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
-        send(row.action, control: row.id, inputs: values, operation: row.title, completion: completion)
+        send(row.action, with: binding(row.id), inputs: values, operation: row.title, completion: completion)
         if !keepingInputs { dropDrafts(of: row.id) }
     }
 
@@ -586,7 +668,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil,
               state?.controls[row.id]?.value != .string(choice),
               choices(row.id).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
-        send(row.action, control: row.id, value: choice, operation: row.title)
+        send(row.action, with: binding(row.id), value: choice, operation: row.title)
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
@@ -604,8 +686,9 @@ final class TrainerPackModel: TrainerHostModel {
         switch edit.bounds {
         case .count(let count):
             if !count.holds(value) { return .precision }
-            return count.bounds(capacity: state?.controls[metric.id]?.capacity) == nil ? .capacityTooLow : nil
-        case .percent(let percent): return percent.field.reading(value)?.isEditable == true ? nil : .precision
+            return count.bounds(capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) == nil ? .capacityTooLow : nil
+        case .percent(let percent): return percent.field.reading(value)?.isEditable == true
+            ? percent.floorIssue(state?.controls[metric.id]?.minimum) : .precision
         }
     }
 
@@ -618,8 +701,23 @@ final class TrainerPackModel: TrainerHostModel {
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
         guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
         if case .count(let count) = edit.bounds,
-           count.bounds(capacity: state?.controls[metric.id]?.capacity)?.contains(value) != true { return }
+           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) { return }
+        if case .percent(let percent) = edit.bounds, !percent.accepts(value, floor: state?.controls[metric.id]?.minimum) { return }
         set(metric.id, edit.action, to: value, operation: metric.title)
+    }
+
+    func maximumIssue(_ maximum: Metric.MaximumEdit) -> TrainerTextToken? {
+        let control = state?.controls[maximum.id]
+        if let issue = unavailableReason(maximum.id, maximum.action, hasReading: reading(maximum.id) != nil) { return issue }
+        guard let value = reading(maximum.id), maximum.count.holds(value) else { return .precision }
+        return maximum.count.bounds(capacity: control?.capacity, floor: control?.minimum) == nil ? .capacityTooLow : nil
+    }
+
+    func set(_ maximum: Metric.MaximumEdit, to value: Double, title: String, generation: UInt64) {
+        let control = state?.controls[maximum.id]
+        guard generation == controlGeneration(maximum.id), maximumIssue(maximum) == nil,
+              maximum.count.accepts(value, capacity: control?.capacity, floor: control?.minimum) else { return }
+        set(maximum.id, maximum.action, to: value, operation: title)
     }
 
     func set(_ row: Row, to value: Double, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
@@ -631,23 +729,30 @@ final class TrainerPackModel: TrainerHostModel {
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
                      announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
-        send(action, control: id, value: BackendValue(number: value).foundation, operation: operation,
+        send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
              interaction: .queuedEdit, announceSuccess: announceSuccess, completion: completion)
     }
 
-    private func send(
-        _ action: Action, control: String? = nil, value: Any? = nil, inputs: [String: Any] = [:], operation: String,
+    func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
+
+    /// `fields` go back to the Worker as it reported them.
+    func send(
+        _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
         completion: ((Bool) -> Void)? = nil
     ) {
         let request = action.request(connected: connected)
         // Admission above rejects any overlap between binding and declared parameters.
-        var params = control.flatMap { state?.controls[$0]?.binding }?.mapValues(\.foundation) ?? [:]
+        var params = fields.mapValues(\.foundation)
         for (name, constant) in request.params { params[name] = constant.foundation }
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
-        send(request.command, params: params, operation: operation, interaction: interaction,
-             announceSuccess: announceSuccess, completion: completion)
+        let connects = action == workbench.session.connect
+        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess) { [weak self] in
+            // Its own answer already says whether the game was ready.
+            if connects { self?.following.connects = false }
+            completion?($0)
+        }
     }
 
     /// Every command that reads or changes what the page shows answers with the complete state.
@@ -666,7 +771,10 @@ final class TrainerPackModel: TrainerHostModel {
                     self?.invalidateReport("Workbench command \(command) returned no state.")
                 }
             },
-            completion: completion
+            completion: { [weak self] success in
+                completion?(success)
+                self?.connectIfNewlyWaiting()
+            }
         )
     }
 }
@@ -686,7 +794,7 @@ private extension GamePackWorkbench.Constant {
 }
 
 extension TrainerTextToken {
-    fileprivate static let busy = TrainerTextToken(key: "host.workbench.busy")
+    static let busy = TrainerTextToken(key: "host.workbench.busy")
     static let notReported = TrainerTextToken(key: "host.workbench.notReported")
     static let precision = TrainerTextToken(key: "host.workbench.precision")
     static let capacityTooLow = TrainerTextToken(key: "host.workbench.capacityTooLow")

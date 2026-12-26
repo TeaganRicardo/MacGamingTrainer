@@ -95,7 +95,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
                 // to fields in a replacement document, even if IDs repeat.
                 return lockedWorkspace == workspaceID
                     && lockedBaseline == baselineGeneration
-                    && identifier != entryID
+                    && !identifier.utf8.elementsEqual(entryID.utf8)
             }
         }
     }
