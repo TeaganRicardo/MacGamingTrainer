@@ -16,10 +16,10 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from manifest_contract import HOST_PROTOCOL_VERSION
-from numeric_catalog_fixtures import swift_enum_cases, verify_readback_inventory
+from numeric_catalog_fixtures import verify_readback_inventory
 from offline_xctest import run_offline_xctest
 from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
+from swift_fixture_layout import portable_runtime_core_module, SwiftModule
 
 NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
 
@@ -29,25 +29,43 @@ EXPECTATIONS = ROOT / "tests/fixtures/PercentPathExpectations.swift"
 
 
 def portable_numeric():
-    source = MODULE / "frontend/Services/DaveWorkbenchPercent.swift"
-    dave = swift_enum_cases(source, "DaveValue")
-    gains = swift_enum_cases(source, "DaveGain")
-    verify_readback_inventory(MODULE, values=dave - {"gameSpeed"}, resources=gains | {"item[store,id]"})
+    declaration = json.loads((MODULE / "workbench.json").read_bytes())
+    values, gains = {"gameSpeed"}, set()
+    integer_fields, real_fields = set(), set()
+    for section in declaration["sections"]:
+        for group in section["groups"]:
+            for metric in group.get("metrics", []):
+                values.add(metric["id"])
+                bounds = metric["edit"]
+                (integer_fields if "count" in bounds and bounds["count"].get("whole", True) else real_fields).add(metric["id"])
+                if maximum := metric.get("maximumEdit"):
+                    values.add(maximum["id"])
+                    integer_fields.add(maximum["id"])
+            for row in group.get("rows", []):
+                if multiplier := row.get("multiplier"):
+                    gains.add(multiplier["action"]["params"]["feature"])
+    packet = (MODULE / "worker/Live/DavePacket.swift").read_text()
+    native_fields = set(json.loads(re.search(r"private static let fields = (\[.*?\])", packet, re.S)[1]))
+    assert values == native_fields
+    native_integers = set(json.loads(re.search(r"static let integerFields: Set<String> = (\[.*?\])", packet, re.S)[1]))
+    assert integer_fields == native_integers
+    assert real_fields | {"gameSpeed"} == native_fields - native_integers
+    verify_readback_inventory(MODULE, values=values - {"gameSpeed"}, resources=gains | {"item[store,id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
-        main = MODULE / "tests/fixtures/DaveNumericTests.swift"
+        main = MODULE / "tests/fixtures/DavePackNumericTests.swift"
         matrix = MATRIX.read_text().splitlines(keepends=True)
         battery = next(row for row in matrix if row.startswith("dave_the_diver\tworkbench\tbattery\t"))
         missing = directory / "missing.tsv"
         missing.write_text("".join(row for row in matrix if row != battery))
         wrong = directory / "wrong.tsv"
         wrong.write_text("".join(row.replace("\tpercentage\t", "\tfactor\t") if row == battery else row for row in matrix))
+        core = portable_runtime_core_module(ROOT)
         run_offline_xctest("dave_the_diver_workbench_portable",
-            modules=[SwiftModule(SWIFT_CORE_MODULE, (ROOT / "Sources/Core/Input/TrainerPercentField.swift",))],
-            test_sources=[main, EXPECTATIONS, MODULE / "frontend/Services/DaveWorkbenchPercent.swift",
-                          MODULE / "tests/fixtures/DaveNumericFixture.swift"],
+            modules=[SwiftModule(core.name, core.sources, core.dependencies, private=True)],
+            test_sources=[main],
             methods=["testNumericMatrix"],
-            inputs={"MATRIX": MATRIX, "MISSING": missing, "WRONG": wrong},
+            inputs={"MATRIX": MATRIX, "MISSING": missing, "WRONG": wrong, "WORKBENCH": MODULE / "workbench.json"},
         )
         print("dave_portable_numeric_ok: 30 classified values, 10 percent definitions")
 
