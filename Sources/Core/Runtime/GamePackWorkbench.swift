@@ -969,13 +969,13 @@ extension GamePackWorkbench {
                             }
                             return []
                         }
-                        let maintenanceActions = management?.maintenance.map(\.action) ?? []
+                        let maintenanceActions = self.management?.maintenance.map(\.action) ?? []
                         var others = Set((other + rows.map(\.action) + otherResources + metricActions + maintenanceActions)
                             .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
-                        if management?.diagnostics != nil { others.insert("diagnostics") }
-                        if management?.profiles != nil { others.formUnion(Management.profileCommands) }
-                        if management?.saveEditor != nil { others.formUnion(Management.saveEditorCommands + Management.saveRecoveryCommands) }
-                        if let transforms = management?.fileTransform { others.formUnion([transforms.catalog, transforms.export]) }
+                        if self.management?.diagnostics != nil { others.insert("diagnostics") }
+                        if self.management?.profiles != nil { others.formUnion(Management.profileCommands) }
+                        if self.management?.saveEditor != nil { others.formUnion(Management.saveEditorCommands + Management.saveRecoveryCommands) }
+                        if let transforms = self.management?.fileTransform { others.formUnion([transforms.catalog, transforms.export]) }
                         try require(refreshCommands.isDisjoint(with: others), "\(editor.id) needs a distinct resource refresh command.")
                     }
                 case .acquisition(let entry):
