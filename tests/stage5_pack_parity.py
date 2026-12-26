@@ -42,6 +42,22 @@ def owner_inputs(root: Path = ROOT) -> dict[str, tuple[Path, Path]]:
     return inputs
 
 
+def owner_hook(script: Path, hook: str, *, home: Path, module: Path, pack: Path, cwd: Path, env: dict[str, str]) -> None:
+    subprocess.run([sys.executable, "-c", """
+from pathlib import Path
+import runpy, sys
+script, home, module, pack = map(Path, sys.argv[1:5])
+hook = sys.argv[5]
+sys.path.insert(0, str(script.parent))
+sys.path.insert(0, str(module / 'tests'))
+sys.path.insert(0, str(module.parents[1] / 'tests'))
+sys.path.insert(0, str(module.parents[1]))
+owner = runpy.run_path(str(script))
+if hook == 'prepare' or hook in owner:
+    owner[hook](home=home, module=module, pack=pack)
+""", str(script), str(home), str(module), str(pack), hook], cwd=cwd, env=env, check=True)
+
+
 def run_stage5_pack_parity() -> None:
     if sys.platform != "darwin":
         raise RuntimeError("Stage 5 mounted pack parity requires macOS")
@@ -68,16 +84,7 @@ def run_stage5_pack_parity() -> None:
             preparation = source.parent / "prepare.py"
             if preparation.is_file():
                 # An owner prepares actual Save/catalog fixtures in private HOME.
-                subprocess.run([sys.executable, "-c", """
-from pathlib import Path
-import runpy, sys
-script, home, module, pack = map(Path, sys.argv[1:])
-sys.path.insert(0, str(script.parent))
-sys.path.insert(0, str(module / 'tests'))
-sys.path.insert(0, str(module.parents[1] / 'tests'))
-sys.path.insert(0, str(module.parents[1]))
-runpy.run_path(str(script))['prepare'](home=home, module=module, pack=pack)
-""", str(preparation), str(home), str(module), str(pack)], cwd=base, env=env, check=True)
+                owner_hook(preparation, "prepare", home=home, module=module, pack=pack, cwd=base, env=env)
             receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
             if receipt["id"] != game or hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprint:
                 raise AssertionError(f"{game}: fixture preparation changed actual pack identity")
@@ -90,7 +97,8 @@ runpy.run_path(str(script))['prepare'](home=home, module=module, pack=pack)
             modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
             support_flags=("-parse-as-library", "-swift-version", "5"),
             harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "NativeAccessibility.swift",
-                             fixtures / "InMemoryDefaults.swift", *(source for _, source in inputs.values())],
+                             fixtures / "InMemoryDefaults.swift",
+                             *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
             output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
         )
         # One native process keeps every visited page mounted. Use the existing
@@ -103,6 +111,12 @@ runpy.run_path(str(script))['prepare'](home=home, module=module, pack=pack)
         for game in OWNERS:
             if f"stage5_pack_parity_ok {game}" not in run.stdout.splitlines():
                 raise AssertionError(f"Missing actual mounted parity receipt: {game}")
+        # Keep independent Save/data byte oracles after the actual native
+        # receipt and quit; an owner rejection fails this same CI entry.
+        for game, (module, source) in inputs.items():
+            preparation = source.parent / "prepare.py"
+            if preparation.is_file():
+                owner_hook(preparation, "verify", home=home, module=module, pack=installed / f"{game}.pack", cwd=base, env=env)
 
 
 if __name__ == "__main__":

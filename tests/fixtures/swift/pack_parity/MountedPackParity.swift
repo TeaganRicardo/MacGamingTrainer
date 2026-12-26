@@ -8,6 +8,7 @@ import TrainerCore
 @MainActor
 final class MountedPackParity {
     let home: URL
+    let defaults: InMemoryDefaults
     let localization: TrainerLocalizationStore
     let application: TrainerApplicationCoordinator
     let library: TrainerPackLibrary
@@ -20,6 +21,7 @@ final class MountedPackParity {
     init(home: URL) {
         self.home = home
         let defaults = InMemoryDefaults()
+        self.defaults = defaults
         let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
         self.localization = localization
@@ -37,7 +39,6 @@ final class MountedPackParity {
         window.contentView = hosted
         window.orderBack(nil)
         require(home.resolvingSymlinksInPath().path == BackendDataLayout.home.resolvingSymlinksInPath().path, "fixture HOME was not selected")
-        library.start()
     }
 
     func fail(_ message: String) -> Never {
@@ -76,6 +77,8 @@ final class MountedPackParity {
                 value.session.currentStatus.backendAvailable && value.model.state != nil && !value.session.currentStatus.busy
         }
         require(value.session.hasTargetOwnership, "standalone context did not acquire its own target identity")
+        require(application.contexts.allSatisfy { context($0.id).pageVisibility.isVisible == ($0.id == id) },
+                "retained page visibility belongs to a different context")
         return value
     }
 
@@ -145,6 +148,7 @@ final class MountedPackParity {
     }
 
     func start(expected: Set<String>) {
+        library.start()
         wait("all independently verified packs installed", timeout: 50) {
             let actual = Set(self.application.contexts.map(\.id))
             let installed = Set(self.library.rows.compactMap { $0.status == .installed ? $0.gameID : nil })
@@ -187,6 +191,7 @@ struct FourPackParityJourney {
             ("deadcells", DeadCellsPackParity.run), ("dave_the_diver", DavePackParity.run),
         ]
         let expected = Set(cases.map(\.0))
+        DeadCellsPackParity.prepareDefaults(journey.defaults)
         journey.start(expected: expected)
         for (id, run) in cases {
             journey.changeLanguage(.en)
