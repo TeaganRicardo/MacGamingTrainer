@@ -24,6 +24,8 @@ enum Hades2PackWorkbench {
         if field != "target", (current["boonRarityEnabled"] as? NSNumber) !== kCFBooleanTrue {
             throw WorkerFailure("stale_action", "host.workbench.unavailable")
         }
+        // The stored preference carries its fixed multiplier, which this command refuses.
+        next["multiplier"] = nil
         next[field] = value; return next
     }
     static func matchesGeneration(_ expected: String?, _ current: String?) -> Bool {

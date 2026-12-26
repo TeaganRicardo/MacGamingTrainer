@@ -33,7 +33,7 @@ final class HadesWorker: WorkerAdapter {
         declaredWorkbench = manifest["packSchemaVersion"] != nil &&
             (manifest["capabilities"] as? [String: Any])?["workbench"] is String
         catalog = try HadesCatalog(directory: module.appendingPathComponent("data"), declaredPack: declaredWorkbench)
-        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog, answersContract: declaredWorkbench),
                                provider: HadesSaveProvider())
         profiles = HadesPreferences.profiles(in: dataDirectory.appendingPathComponent("profiles"))
         preferenceStore = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
