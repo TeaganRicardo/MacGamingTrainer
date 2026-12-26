@@ -284,7 +284,7 @@ struct DeclaredPackJourney {
         let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
         model.runDiagnostics()
         wait("passive diagnostics during real ownership conflict") {
-            model.management.checks.count == 2 && readinessCommands("fixture_observe") == passiveBefore + 1 &&
+            Set(model.management.checks.map(\.id)) == ["session", "profiles"] && readinessCommands("fixture_observe") == passiveBefore + 1 &&
                 !context.session.currentStatus.busy
         }
         guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
@@ -320,7 +320,8 @@ struct DeclaredPackJourney {
         }
         guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
 
-        guard model.hostCurrentIssues.map(\.id) == ["reference.ready"], !model.hostActionsEnabled,
+        guard model.hostCurrentIssues == [.init(id: "reference.ready", text: .init(key: "referencePack.error.notRunning"),
+                                                title: .init(key: "referencePack.health"))], !model.hostActionsEnabled,
               model.canRefreshFromHost, model.launchActionFromHost == nil, model.primaryConnectionAction == nil else { fail("Observed readiness or current issue was not applied") }
         model.connectFromHost(reason: .manual)
         model.disconnectFromHost()
@@ -356,6 +357,13 @@ struct DeclaredPackJourney {
         // The same mounted editor shares five typed inputs and two commands.
         // These cases use the installed Worker's exact owner and parameter checks.
         let choiceEditor = model.workbench.editors.first { $0.id == "editorFixture" }!
+        let editorSearch = TrainerPackGame.workbenchSearch(model: model)!
+        let editorResults = editorSearch.search("", localization)
+        guard let panelEntry = editorResults.first(where: { $0.id == "control." + choiceEditor.id }),
+              choiceEditor.inputs.allSatisfy({ input in
+                  editorResults.contains { $0.id == "control." + input.id && $0.title == localization.string(input.title)
+                      && $0.sectionID == panelEntry.sectionID && $0.canNavigate }
+              }) else { fail("Scoped editor input destinations were lost from search") }
         let acquire = choiceEditor.rows.first { $0.id == "editorAcquire" }!
         let remove = choiceEditor.rows.first { $0.id == "editorRemove" }!
         let subjectInput = choiceEditor.inputs.first { $0.id == "editSubject" }!
@@ -876,9 +884,18 @@ struct DeclaredPackJourney {
             fail("A frozen group accepted a draft")
         }
         pick("alpha", "trainer.input.repeatGroup")
+        // The installed group's freeze retired the dependent draft above.
+        // Unlike the earlier retained b1 selection, Alpha now uses the
+        // Worker's explicit a1 default, not the last Beta receipt's b1.
+        guard model.drafts["repeatChoice"] == nil,
+              model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("a1"),
+              !model.actionIntent(repeatRow).latched,
+              repeatCalls() == beforeRepeat + 3 else {
+            fail("A frozen group overrode another group's reported default")
+        }
         wait("another group remains independent") {
             popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
-                && picked("trainer.input.repeatChoice") == "Alpha Shared"
+                && picked("trainer.input.repeatChoice") == "Alpha 1"
                 && control("trainer.action.repeatTarget")?.text == "Generate"
         }
         pick("locked", "trainer.input.repeatGroup")
@@ -2162,6 +2179,13 @@ struct DeclaredPackJourney {
             !context.saveManager.busy && context.saveManager.snapshots.contains(where: \.valid) && !context.session.currentStatus.busy
         }
         let snapshotToRestore = context.saveManager.snapshots.first(where: \.valid)!
+        let beforeRefusedRestore = sent("core.save.restore"), beforeRefusedStatus = sent("status")
+        context.saveManager.restore(id: "missing-readiness-fixture-snapshot", preserveCurrent: true)
+        wait("an actual refused restore settles") {
+            sent("core.save.restore") == beforeRefusedRestore + 1 && !context.saveManager.busy &&
+                !context.session.currentStatus.busy && !context.saveManager.error.isEmpty
+        }
+        guard sent("status") == beforeRefusedStatus else { fail("A refused restore refreshed the module") }
         let beforeRestore = sent("core.save.restore"), beforeRestoreStatus = sent("status")
         context.saveManager.restore(id: snapshotToRestore.id, preserveCurrent: true)
         wait("one observation after the successful real restore") {
@@ -2192,13 +2216,17 @@ struct DeclaredPackJourney {
         // without launching any game or invoking a native attachment.
         context.release(localization)
         try verifyAutomaticLaunchBarrier(installed: installed, localization: localization,
-                                         defaults: defaults, trace: readinessTrace)
+                                         defaults: defaults, trace: readinessTrace, runtimeOnly: false)
+        let secondTrace = BackendDataLayout.directory(gameID: "second_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        try verifyAutomaticLaunchBarrier(installed: installed.deletingLastPathComponent().appendingPathComponent("same-keys"),
+                                         localization: localization, defaults: defaults, trace: secondTrace, runtimeOnly: true)
         print("declared_pack_journey_ok")
     }
 
     @MainActor
     private static func verifyAutomaticLaunchBarrier(installed: URL, localization: TrainerLocalizationStore,
-                                                    defaults: UserDefaults, trace: URL) throws {
+                                                    defaults: UserDefaults, trace: URL, runtimeOnly: Bool) throws {
         let pack = try TrainerGamePack(verifying: installed)
         var target = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
         let monitor = TrainerTargetProcessMonitor { target }
@@ -2218,8 +2246,8 @@ struct DeclaredPackJourney {
         func count() -> Int {
             ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == "fixture_connect" }.count
         }
-        func signal(_ value: String) {
-            model.send("fixture_lifecycle_signal", params: ["signal": value], operation: "native lifecycle fixture")
+        func signal(_ values: String...) {
+            model.send("fixture_lifecycle_signal", params: ["signals": values], operation: "native lifecycle fixture")
         }
         context.startBackendIfNeeded()
         wait("installed launch fixture's real Worker and observation channel") {
@@ -2238,7 +2266,20 @@ struct DeclaredPackJourney {
         signal("initialMenu")
         wait("initial menu is not new native readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
         guard count() == before else { fail("An old initial menu released the startup gate") }
-        signal("bootReady")
+        if runtimeOnly {
+            signal("mainMenu")
+            wait("loading the native menu is not runtime readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+            guard count() == before else { fail("Menu-load signal admitted a runtime-only Connect") }
+            signal("runtimeReady", "mainMenu")
+            wait("a same-batch menu reset retires runtime readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+            guard count() == before else { fail("A retired runtime readiness spent the pending Connect") }
+            signal("runtimeReady")
+        } else {
+            signal("bootReady", "roomTransitionStarted")
+            wait("a same-batch room transition retires boot readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+            guard count() == before else { fail("An already-retired boot proof sent a native Connect") }
+            signal("roomLoaded")
+        }
         wait("real Worker readiness spends exactly one deferred Connect") {
             count() == before + 1 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
         }
@@ -2254,14 +2295,52 @@ struct DeclaredPackJourney {
             count() == before + 2 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
         }
 
+        target = .init(isRunning: false, launchGeneration: 2)
+        monitor.refresh()
+        wait("old process ended") { !context.session.currentStatus.busy && !model.launchReadiness.isPending }
+        target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 44)
+        monitor.refresh()
+        wait("native discovery subscribed before definitive application launch") {
+            model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
+        }
+        let discovered = count()
+        // Discovery may legally connect, so isolate proof retention from
+        // any already-admitted discovery attempt by recording its baseline.
+        signal(runtimeOnly ? "runtimeReady" : "mainMenu")
+        wait("same-process native readiness arrives before the launch notice") { !context.session.currentStatus.busy }
         target = .init(isRunning: true, launchGeneration: 3, processIdentifier: 44)
+        monitor.refresh()
+        wait("late definitive launch uses same-process readiness") {
+            !context.session.currentStatus.busy && !model.launchReadiness.isPending && count() == discovered + 1
+        }
+        target = .init(isRunning: true, launchGeneration: 4, processIdentifier: 45)
         monitor.refresh()
         wait("new pending launch while observation is available") {
             model.launchReadiness.isPending && model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
         }
+        let pending = count()
         signal("observationUnavailable")
         wait("unavailable lifecycle falls back to the normal one-shot Connect") {
-            count() == before + 3 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+            count() == pending + 1 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+        }
+        if runtimeOnly {
+            model.send("fixture_readiness", params: ["mode": "attachable", "hide": false, "connected": true], operation: "fixture live")
+            wait("connected fixture native reset admission") { model.connected && !context.session.currentStatus.busy }
+            func commandHistory() -> [String] {
+                ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            }
+            let beforeReset = commandHistory().count
+            // Availability was deliberately disabled above; establish the
+            // existing event channel again before the native reset.
+            signal("observationAvailable")
+            wait("actual lifecycle available again") { model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy }
+            signal("runtimeReset")
+            wait("Worker reset precedes its following Status read") {
+                let recent = Array(commandHistory().dropFirst(beforeReset))
+                guard let reset = recent.firstIndex(of: "fixture_runtime_reset"),
+                      let status = recent.lastIndex(of: "status") else { return false }
+                return reset < status && recent.filter { $0 == "fixture_runtime_reset" }.count == 1 && !context.session.currentStatus.busy
+            }
         }
     }
 }

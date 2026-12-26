@@ -52,6 +52,7 @@ struct WorkbenchState: Codable, Equatable {
     struct CurrentIssue: Codable, Equatable {
         var id: String
         var text: Text
+        var title: Text? = nil
     }
     struct ReceiptNotice: Codable, Equatable {
         enum Tone: String, Codable { case success, information }

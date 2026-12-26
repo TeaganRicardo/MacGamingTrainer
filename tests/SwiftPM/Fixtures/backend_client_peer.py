@@ -128,7 +128,7 @@ for raw in sys.stdin:
                           'result':result}), flush=True)
         continue
     if game.startswith('offline-diagnostics-'):
-        assert cmd == 'diagnostics'
+        assert cmd == ('fixture_observe' if game.endswith('passive') else 'diagnostics')
         check = {'id':'profile_store', 'name':'profile.label', 'ok':False,
                  'status':'unknown', 'detail':'profile.detail', 'detailArguments':['2']}
         if game.endswith('legacy'):
