@@ -470,6 +470,51 @@ let title = "6 × 4"
     assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
     git("add", "-A")
 
+    # The migrated source pack no longer has an authored SwiftUI binding or
+    # source reference inventory. The actual Worker binding and same selected
+    # portable test still run; a stale frontend count cannot replace them.
+    pure = manifest("unbundled", portable_test=fixture)
+    pure.pop("frontend")
+    pure["hostCapabilities"] = {"recoversLostOutcomes": False, "quitResetSettingsPaths": [],
+                                "presentationKeyPrefix": "unbundled.", "workbench": "workbench.json"}
+    pure["buildRequirements"] = {"swiftWorker": True, "minimumMacOS": "26.0"}
+    declaration = root / "Modules/unbundled/module.json"
+    declaration.write_text(json.dumps(pure))
+    generated = root / "Modules/unbundled/frontend/Generated/FixtureCommand.generated.swift"
+    generated.unlink()
+    assert linux_runner("unbundled").returncode == 0
+    assert check_scoped_bindings(root, "unbundled", require_portable_numeric=True) == ["unbundled"]
+    assert not generated.exists()
+    explicit = root / "pure-generated.swift"
+    out = subprocess.run([str(command_binary), "--command-contract", str(root), "unbundled", str(explicit)],
+                         cwd=root, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    expected = render_manifest_commands(declaration, pure, parse_command_contract(pure), worker=True)
+    assert explicit.read_text() == expected
+    # Retain strict portable admission, including native-only declarations.
+    write(portable, "# mgt-test: macos\n")
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "got platform 'macos'" in result.stderr, result
+    write(portable, "# mgt-test: both\n")
+    invalid = deepcopy(pure)
+    invalid["commandContract"]["sharedNumericEditorInventory"] = {}
+    declaration.write_text(json.dumps(invalid))
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "must not declare a frontend numeric editor inventory" in result.stderr, result
+    with CASE.assertRaisesRegex(CommandMetadataError, "must not declare a frontend numeric editor inventory"):
+        check_scoped_bindings(root, "unbundled")
+    # A declared workbench can use a generic command with no generated value
+    # row. It still needs its independent portable proof.
+    invalid = deepcopy(pure)
+    invalid["commandContract"]["portableNumericTest"] = None
+    declaration.write_text(json.dumps(invalid))
+    write("Modules/unbundled/commands.json", json.dumps(non_numeric))
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "declared workbench requires commandContract.portableNumericTest" in result.stderr, result
+    with CASE.assertRaisesRegex(CommandMetadataError, "declared workbench requires commandContract.portableNumericTest"):
+        check_scoped_bindings(root, "unbundled", require_portable_numeric=True)
+    declare("Modules/unbundled", "unbundled", fixed, portable_test=fixture)
+
     # Manifest identity is independent of app.json and of the generated binding.
     wrong = write("Modules/unbundled/module.json", json.dumps(manifest("mistyped")))
     rejected = cli("unbundled")

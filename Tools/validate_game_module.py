@@ -65,7 +65,7 @@ def _validate(game_ids, *, strict=True):
     for manifest in manifests:
         if manifest.command_contract is not None:
             path = ROOT / manifest.manifest_relative_path
-            render_manifest_commands(path, manifest.raw, manifest.command_contract)
+            render_manifest_commands(path, manifest.raw, manifest.command_contract, worker=manifest.frontend is None)
     selected_ids = {manifest.id for manifest in manifests}
     identities = [(manifest.id, manifest.app) for manifest in manifests]
     executable = manifests[0].app.executable if manifests else None
@@ -97,6 +97,9 @@ def _validate(game_ids, *, strict=True):
     if isinstance(raw_product_modules, list):
         product_ids = {item for item in raw_product_modules if isinstance(item, str)}
         if selected_ids & product_ids:
+            for manifest in manifests:
+                if manifest.id in product_ids and manifest.frontend is None:
+                    raise ManifestError(f'{manifest.id}: standalone pack has no bundled App frontend.')
             frontend_identities = [
                 (
                     manifest.id,

@@ -216,7 +216,14 @@ done
 ''')
             compiler.chmod(0o755)
             args, environment = root / "args", root / "sdkroot"
-            invocation = [str(self.build_tool), "build-pack", "--module-dir", str(MODULE_DIRS["reference_pack"]),
+            module = root / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], module)
+            declaration = module / "module.json"
+            raw = json.loads(declaration.read_text())
+            self.assertNotIn("frontend", raw)
+            raw["buildRequirements"].update(minimumMacOS="26.1", architectures=[os.uname().machine])
+            declaration.write_text(json.dumps(raw))
+            invocation = [str(self.build_tool), "build-pack", "--module-dir", str(module),
                           "--output", str(root / "pack"), "--compiler", str(compiler), "--sdk", sdk, "--skip-sign"]
             env = {**os.environ, "SDKROOT": str(root / "incorrect-sdk"),
                    "MGT_TEST_ARGS": str(args), "MGT_TEST_ENV": str(environment)}
@@ -225,8 +232,40 @@ done
             flags = args.read_text().splitlines()
             self.assertEqual(flags[flags.index("-sdk") + 1], sdk)
             self.assertEqual(environment.read_text().strip(), sdk)
-            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.0")
+            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.1")
+            self.assertEqual(json.loads((root / "pack/pack.json").read_text())["worker"]["architectures"], [os.uname().machine])
             self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
+
+    def test_frontend_free_pack_platform_and_binding(self) -> None:
+        # Both the emitter and source verifier use the same pure pack platform.
+        # Inert payload is only a portable manifest test; the hosted native
+        # compiler-spy test above proves the actual compiler arguments.
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-platform-") as td:
+            root = Path(td)
+            source = root / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], source)
+            declaration = source / "module.json"
+            raw = json.loads(declaration.read_text())
+            self.assertNotIn("frontend", raw)
+            raw["buildRequirements"].update(minimumMacOS="26.1", architectures=["arm64"])
+            declaration.write_text(json.dumps(raw))
+            pack = root / "pack"
+            value = json.loads(self.stage_pack_tree("reference_pack", source, pack).read_text())
+            self.assertEqual(value["worker"]["architectures"], ["arm64"])
+            if sys.platform == "linux":
+                receipt = json.loads(self.run_tool("verify-pack", pack, "--module-dir", source).stdout)
+                self.assertEqual(receipt["minimumMacOS"], "26.1")
+            for bad in ({"architectures": ["arm64", "arm64"]}, {"minimumMacOS": "bad"}):
+                declaration.write_text(json.dumps({**raw, "buildRequirements": {**raw["buildRequirements"], **bad}}))
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", "worker/reference_pack-worker", check=False)
+                self.assertEqual(refused.returncode, 2)
+                self.assertEqual(json.loads((pack / "pack.json").read_text()), value)
+            declaration.write_text(json.dumps({**raw, "frontend": {"minimumMacOS": "26.0"}}))
+            refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                    "--worker", "worker/reference_pack-worker", check=False)
+            self.assertIn("both frontend and buildRequirements", refused.stderr)
+            self.assertEqual(json.loads((pack / "pack.json").read_text()), value)
 
     @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")
     def test_independent_pack_source_and_hello_contract(self) -> None:

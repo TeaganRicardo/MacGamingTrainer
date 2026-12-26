@@ -903,8 +903,68 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
         call(ROOT, "build-swift-workers", core_plan, work / "core-contents", compiler, extra_env=env)
         assert not (capture / "args").exists() and not (work / "core-contents").exists()
 
+        # Move the disposable module's build platform and shipped resources out
+        # of the retired frontend. Worker and app-independent validation share
+        # the same declaration, and the real build below has no frontend files.
+        declaration = reference / "module.json"
+        original = json.loads(declaration.read_text())
+        pure = dict(original)
+        old_frontend = pure.pop("frontend")
+        minimum = "26.1"
+        pure["buildRequirements"] = {**pure["buildRequirements"],
+                                     "minimumMacOS": minimum, "architectures": ["arm64"]}
+        pure["commandContract"] = dict(pure["commandContract"])
+        pure["commandContract"].pop("sharedNumericEditorInventory")
+        for resource in pure["appResources"]:
+            source = Path(resource["source"])
+            if source.parts[0] == old_frontend["sourceDirectory"]:
+                destination = Path("resources", *source.parts[1:])
+                (reference / destination).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(reference / source, reference / destination)
+                resource["source"] = destination.as_posix()
+        shutil.rmtree(frontend)
+
+        def source_manifest(raw, *, success=True):
+            declaration.write_text(json.dumps(raw))
+            actual = subprocess.run([native, "validate-module", MODULE_ID, "--json"], cwd=exported,
+                                    capture_output=True, text=True, env={**native_env, "MGT_BUILD_ROOT": str(exported)},
+                                    timeout=30)
+            expected = tool(exported, "validate_game_module.py", MODULE_ID, "--json", check=False)
+            assert (actual.returncode == expected.returncode == 0) == success, (actual.stderr, expected.stderr)
+            if success:
+                value = json.loads(actual.stdout)
+                assert value == json.loads(expected.stdout), (value, expected.stdout)
+                return value
+            assert actual.returncode == expected.returncode == 2, (actual.stderr, expected.stderr)
+
+        value = source_manifest(pure)
+        assert "frontend" not in value
+        assert value["buildRequirements"]["minimumMacOS"] == minimum
+        assert value["buildRequirements"]["architectures"] == ["arm64"]
+        # A standalone source pack must never masquerade as a bundled App.
+        call(exported, "product-selection", MODULE_ID, success=False)
+        assert tool(exported, "product_support.py", MODULE_ID, check=False).returncode == 2
+        exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
+        try:
+            call(exported, "product-selection", "all", success=False)
+            assert tool(exported, "product_support.py", "all", check=False).returncode == 2
+            source_manifest(pure, success=False)
+        finally:
+            exported_config.unlink()
+        for change in ({"minimumMacOS": "invalid"}, {"architectures": ["arm64", "arm64"]}, {"architectures": ["i386"]}):
+            source_manifest({**pure, "buildRequirements": {**pure["buildRequirements"], **change}}, success=False)
+        source_manifest({**pure, "frontend": old_frontend}, success=False)
+        missing_capability = dict(pure)
+        del missing_capability["hostCapabilities"]
+        source_manifest(missing_capability, success=False)
+        value = source_manifest(pure)
+        args = worker()
+        if sys.platform == "darwin":
+            assert args[args.index("-target") + 1] == f"{os.uname().machine}-apple-macosx{minimum}"
+        assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
+
         # Build the real Reference worker through the same native direct route,
-        # with no app.json or SwiftPM package. The fixture never targets a game.
+        # with no frontend, app.json or SwiftPM package. The fixture never targets a game.
         subprocess.run(["git", "-C", exported, "rm", "-f", str(probe.relative_to(exported)),
                         str(duplicate.relative_to(exported))], check=True, stdout=subprocess.DEVNULL)
         real = work / "reference-direct-worker"
