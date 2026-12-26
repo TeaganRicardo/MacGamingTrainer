@@ -167,7 +167,7 @@ final class DeadCellsPackSession {
             return report(prefs)
         case "pack_action":
             let action = try admitted(params, prefs: prefs)
-            let (command, arguments) = try nativeAction(action.id, owner: action.owner, inputs: action.inputs, prefs: prefs)
+            let (command, arguments) = try nativeAction(action)
             _ = try send(controller, command, arguments, requestID: request.id, prefs: &prefs)
             return report(prefs)
         default: throw DeadCellsPreferences.invalid
@@ -178,6 +178,7 @@ final class DeadCellsPackSession {
         let id: String
         let owner: Fields
         let inputs: Fields
+        let controls: [String: Fields]
     }
 
     /// No game action may acquire the current run, slot, scene or profile by
@@ -196,11 +197,11 @@ final class DeadCellsPackSession {
         }
         var inputs = params.filter { owner[$0.key] == nil }
         inputs["control"] = nil
-        return Admitted(id: id, owner: owner, inputs: inputs)
+        return Admitted(id: id, owner: owner, inputs: inputs, controls: controls)
     }
 
-    private func nativeAction(_ id: String, owner: Fields, inputs: Fields, prefs: DeadCellsPreferences) throws -> (String, Fields) {
-        let controls = workbench(prefs).report["controls"] as! [String: Fields]
+    private func nativeAction(_ action: Admitted) throws -> (String, Fields) {
+        let (id, owner, inputs, controls) = (action.id, action.owner, action.inputs, action.controls)
         func choice(_ controlID: String, value: Any?) throws {
             guard let id = value as? String,
                   (controls[controlID]?["choices"] as? [Fields])?.contains(where: {

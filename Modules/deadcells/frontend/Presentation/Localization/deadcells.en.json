@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "entries": {
-    "deadcells.pack.equipmentLevel": "{0}",
+    "deadcells.pack.equipmentLevel": "Level {0}",
+    "deadcells.pack.equipmentCopy": "#{0}",
     "deadcells.pack.quality.1": "+",
     "deadcells.pack.quality.2": "++",
     "deadcells.pack.quality.3": "S",

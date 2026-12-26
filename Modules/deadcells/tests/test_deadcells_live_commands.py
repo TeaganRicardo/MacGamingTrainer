@@ -821,6 +821,7 @@ def check_pack_workbench(binary, work):
         assert state["controls"]["infiniteHealth"]["value"] is True and state["controls"]["infiniteHealth"]["active"] is False
         state = report(h.ok("pack_set_desired", control="gameSpeed", value=1.5))
         assert state["settings"]["gameSpeed"] == 1.5
+        assert state["controls"]["gameSpeed"]["readback"]["kind"] == "setting"
         fresh = Harness(binary, work)
         try:
             restored = fresh.ok("pack_restore", **state["settings"])
@@ -841,10 +842,23 @@ def check_pack_workbench(binary, work):
         assert state["connected"] and not state.get("waiting", False)
         assert state["controls"]["infiniteHealth"]["active"] is True
         assert state["controls"]["gameSpeed"]["value"] == 1.5
+        assert state["controls"]["gameSpeed"]["readback"]["kind"] == "coefficient"
         assert state["controls"]["health"]["value"] == 100 and state["controls"]["health"]["maximum"] == 120
         assert state["controls"]["ammo"]["value"] == 7 and state["controls"]["ammo"]["capacity"] == 12
         assert "value" not in state["controls"]["ammoSecondary"]
         assert state["controls"]["equippedSlot"]["value"] == "weapon1"
+        # Two identical equipped copies have separate native slots and labels;
+        # a menu captured for the old inventory cannot acquire the new one.
+        old_slot_owner = state["controls"]["equippedSlot"]["binding"]
+        overlay.loadout[1] = {**overlay.loadout[0], "slot": "weapon2", "token": 8, "ammo": None}
+        twins = report(h.ok("pack_status"))
+        options = {choice["id"]: choice for choice in twins["controls"]["equippedSlot"]["choices"]}
+        assert options["weapon1"]["names"] == options["weapon2"]["names"]
+        assert options["weapon1"]["detail"][-1]["arguments"] == ["1"] and options["weapon2"]["detail"][-1]["arguments"] == ["2"]
+        assert not h.fail("pack_select_equipment", "stale_run", control="equippedSlot", value="weapon2", **old_slot_owner)["calls"]
+        overlay.loadout[1] = None
+        state = report(h.ok("pack_status"))
+        assert not h.fail("pack_action", "invalid_value", control="setModifier", id="add:Fire", **state["controls"]["setModifier"]["binding"])["calls"]
         assert state["controls"]["unlockRuneChoice"]["choices"][1]["enabled"] is False
         assert state["controls"]["wearOutfitChoice"]["value"] == "SkinBase"
         assert state["controls"]["collectorProgress"]["subject"]["id"] == "QuickSword"
