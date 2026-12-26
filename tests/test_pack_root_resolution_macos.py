@@ -751,6 +751,23 @@ class PackRootResolutionTests(unittest.TestCase):
             (packs / "damaged/workbench.json").unlink()
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
+            # Real Worker lifecycle with a new shortcut layout, using the
+            # existing broken and working binaries. No new Worker builds.
+            for name, base, version in (("broken_shortcuts", "broken", "3.0.0"), ("good_shortcuts", "v2", "5.0.0")):
+                shutil.copytree(packs / base, packs / name)
+                module = source(name, version, {'"Add Gold"': '"Add More Gold"'})
+                declaration_path = module / "workbench.json"
+                declaration = json.loads(declaration_path.read_bytes())
+                declaration["shortcuts"] = {
+                    "storageVersion": 2, "actionPrefix": "shortcut.",
+                    "slots": ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+                    "retired": ["retiredBinding"],
+                }
+                declaration_path.write_text(json.dumps(declaration), encoding="utf-8")
+                shutil.copy2(declaration_path, packs / name / "workbench.json")
+                if name == "broken_shortcuts":
+                    (packs / name / "worker/reference_pack-worker").write_text("#!/bin/sh\nsleep 1\nexit 1\n", encoding="utf-8")
+                variant(name, module)
             (packs / "resident/resident.txt").write_text("in-game code 2", encoding="utf-8")
             variant("resident", source("resident", "4.0.0", {}))
             # Only one journey uses these: both see the same game process.
