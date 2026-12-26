@@ -20,6 +20,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil for a pack that works offline only.
     @ObservationIgnored let lifecycle: TrainerWorkerLifecycleSource?
     @ObservationIgnored var following = TrainerPackFollowing()
+    var launchReadiness = TrainerLaunchReadinessGate()
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
     private(set) var status: TrainerBackendStatus
@@ -87,7 +88,24 @@ final class TrainerPackModel: TrainerHostModel {
             if self.status != current { self.status = current }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
             if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
-            if !current.busy { self.askAfterSignal() }
+            if self.workbench.session.refreshAfterSaveRestore,
+               previous.busy, !current.busy, previous.operation.key == "host.save.operation.restore",
+               current.backendAvailable, current.protocolCompatible, current.error.isEmpty {
+                // Core settles the Save reply before asking the module for a
+                // post-restore observation. Never refresh a refused restore.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.following.ending, self.status.error.isEmpty else { return }
+                    self.refreshFromHost()
+                }
+            }
+            if !current.busy {
+                if self.launchReadiness.isPending {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        if !self.consumeDeferredLaunchConnect() { self.askAfterSignal() }
+                    }
+                } else { self.askAfterSignal() }
+            }
         }
         followGame()
         installShortcuts()
@@ -102,6 +120,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     var connected: Bool { state?.connected == true }
     var connectionStatus: TrainerConnectionStatus {
+        if launchReadiness.isPending { return .loading }
         if let text = state?.status { return .module(text.token) }
         return connected ? .connected : .disconnected
     }
@@ -166,9 +185,19 @@ final class TrainerPackModel: TrainerHostModel {
     func connectFromHost(reason: TrainerHostConnectReason) {
         guard let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return }
-        if reason == .manual { following.disconnected = nil }
+        if reason == .manual {
+            following.disconnected = nil
+            launchReadiness.cancel()
+        }
         // macOS can report a launch late, after the player has connected and disconnected.
         if isHeld { return }
+        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady,
+           let lifecycle, launchReadiness.deferUntilReady(targetJustLaunched: targetJustLaunched,
+                                                                    canObserveLifecycle: lifecycle.canObserveLifecycle != false) {
+            lifecycle.start()
+            _ = consumeDeferredLaunchConnect()
+            return
+        }
         send(connect, operation: "host.connectGame", announceSuccess: false)
     }
 
@@ -176,6 +205,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
               !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
+        launchReadiness.cancel()
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
 
@@ -199,6 +229,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         let session = workbench.session
+        if session.observedReadiness, connectionMode == .offlineOnly,
+           !connected, !services.targetObservation.isRunning { return nil }
         if waiting, !connected, !isHeld, services.targetObservation.isRunning {
             return .unavailable(title: statusTitle, reason: connectionDetailText)
         }
@@ -231,6 +263,7 @@ final class TrainerPackModel: TrainerHostModel {
         services.session.invalidateTargetObservation()
         settings = nil
         retire()
+        launchReadiness.observeRuntimeReset()
         following.signalled = false
         following.connects = false
         send(reacquire, operation: "host.refreshStatus", announceSuccess: false)
@@ -420,6 +453,12 @@ final class TrainerPackModel: TrainerHostModel {
                 next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
             try next.check(for: workbench)
+            next.gameVersion = WorkbenchState.identityToken(next.gameVersion)
+            next.runtimeRevision = WorkbenchState.identityToken(next.runtimeRevision)
+            if next.connected {
+                services.logSink.updateCurrentSessionRuntimeIdentity(gameVersion: next.gameVersion,
+                                                                    runtimeRevision: next.runtimeRevision)
+            }
             if next.connected != connected {
                 drafts = [:]
                 searches = [:]
@@ -652,9 +691,9 @@ final class TrainerPackModel: TrainerHostModel {
             resourceRefreshes[editor.id] = token
             let request = refresh.request(connected: connected)
             send(request.command, params: request.params.mapValues(\.foundation), operation: editor.title,
-                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)") { [weak self] _ in
+                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)", completion: { [weak self] _ in
                 if self?.resourceRefreshes[editor.id] == token { self?.resourceRefreshes[editor.id] = nil }
-            }
+            })
         }
     }
 

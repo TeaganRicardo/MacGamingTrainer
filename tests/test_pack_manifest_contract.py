@@ -812,6 +812,7 @@ done
                 "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
+                "deferAutomaticConnectUntilReady needs connect and disconnect": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady=True),
                 "observedReadiness needs connect and disconnect": lambda plan: plan["session"].update(observedReadiness=True),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
                 "session.passiveRefresh uses the undeclared command keep": lambda plan: plan["session"].update(passiveRefresh={"command": "keep"}),
