@@ -299,12 +299,19 @@ class PackRootResolutionTests(unittest.TestCase):
                 return json.dumps({"name": name, "timeoutSeconds": 6.0, "requiresTrustedTarget": trusted,
                                    "supportsOfflineIntent": False, "requiresTargetOwnership": True})
             launching = {
-                "private var gifts": "private var process: Process?\n    private var live = false\n    private var gifts",
+                "private var gifts": "private let directory: URL\n    private var process: Process?\n    private var live = false\n    private var gifts",
+                opening: opening + "\n        directory = dataDirectory",
+                "        let params = request.params\n": """        let params = request.params
+        let journal = directory.appendingPathComponent("commands.log")
+        let earlier = (try? String(contentsOf: journal, encoding: .utf8)) ?? ""
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try (earlier + request.command + "\\n").write(to: journal, atomically: true, encoding: .utf8)
+""",
                 "connected: false": "connected: live && process?.isRunning == true",
                 "        case .disableAll:\n": f"""        case .launchGame:
             let started = Process()
             started.executableURL = URL(fileURLWithPath: {json.dumps(str(launched))})
-            try started.run()
+            if !FileManager.default.fileExists(atPath: directory.appendingPathComponent("late").path) {{ try started.run() }}
             process = started
             live = false
             gifts += 1
@@ -330,11 +337,12 @@ class PackRootResolutionTests(unittest.TestCase):
                 list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
             for name in ("damaged", "broken", "resident", "redeclared", "moved"):
                 shutil.copytree(packs / "v2", packs / name)
-            for name in ("taking", "launching"):
+            for name in ("taking", "launching", "relaunching"):
                 shutil.copytree(packs / "other", packs / name)
             # The other journeys must not see the game that one of them starts.
-            variant("launching", source("launching", "1.0.0", launching | {
-                "reference_pack": "other_pack", "referencePack.": "otherPack.", game.name: launched.name}))
+            for name, version in (("launching", "1.0.0"), ("relaunching", "2.0.0")):
+                variant(name, source(name, version, launching | {
+                    "reference_pack": "other_pack", "referencePack.": "otherPack.", game.name: launched.name}))
             (packs / "damaged/workbench.json").unlink()
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
@@ -415,6 +423,12 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(ordinary), 1)
                 instrumented = instrumented.replace(ordinary, real)
+            # A Worker can name a damaged save that its pack has no commands to replace.
+            editor = "return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse"
+            self.assertEqual(instrumented.count(editor), 1)
+            instrumented = instrumented.replace(editor, """var reply = try saves.dispatch(request.command, params: request.moduleParameters())
+            if request.command == "save_editor_inventory" { reply["recoveryTargets"] = [["rootId": "main", "relativePath": "Slot2.sav"]] }
+            return WorkerReply(reply).wireResponse""")
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -426,6 +440,10 @@ class PackRootResolutionTests(unittest.TestCase):
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             rows.append({**next(row for row in rows if row["name"] == "set_gold"), "name": "set_gifts"})
+            # While the game is connected, these need it to be trusted, so an unknown outcome refuses them.
+            for row in rows:
+                if row["name"] in ("list_profiles", "diagnostics", "save_editor_inventory"):
+                    row.update(requiresTrustedTarget=True, supportsOfflineIntent=True, requiresTargetOwnership=True)
             commands.write_text(json.dumps(rows), encoding="utf-8")
             build(source, pack)
             other = tmp / "second_pack"

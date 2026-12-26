@@ -22,7 +22,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil until the Worker reports, and again once a report no longer applies.
     private(set) var state: WorkbenchState?
     private var unreadableState = false
-    /// Changes when the readings stop describing the same Worker or game process.
+    /// Changes when the readings stop describing the same Worker, game process or profile.
     private(set) var generation: UInt64 = 0
     /// A run/item/profile binding changes a control's identity independently
     /// of the Worker lifetime and the other controls on the page.
@@ -113,6 +113,10 @@ final class TrainerPackModel: TrainerHostModel {
         return .unavailable(title: .init(key: title), reason: reason)
     }
 
+    /// While another App owns the game, the Host uses a refresh to ask for it again.
+    var canRefreshFromHost: Bool { hostActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
+    var refreshIssue: TrainerTextToken? { issue(workbench.session.refresh, afterBarrier: true) }
+
     func refreshFromHost() {
         if hostActionsEnabled { refresh() }
     }
@@ -141,20 +145,27 @@ final class TrainerPackModel: TrainerHostModel {
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         // Settings a Worker reports without the game outlive the process.
-        guard connected else { return }
-        retire()
+        let wasConnected = connected
+        if wasConnected { retire() }
         // The Host asks again by itself, except while an unknown outcome locks the game.
         // The settings can still be read then, once the session knows about the change.
-        if status.requiresTargetRestart { DispatchQueue.main.async { [weak self] in self?.refresh() } }
+        // The locked process can also end while the page has no connection or no report.
+        guard status.requiresTargetRestart, wasConnected || !observation.isRunning else { return }
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
     private func retire() {
         state = nil
         unreadableState = false
+        management.checks = []
+        retireEdits()
+    }
+
+    /// What the player has not sent, a captured action and a held shortcut belong to the readings they started from.
+    func retireEdits() {
         pendingToggles = [:]
         drafts = [:]
         searches = [:]
-        management.checks = []
         generation &+= 1
     }
 
@@ -259,7 +270,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func issue(_ command: String, afterBarrier: Bool) -> TrainerTextToken? {
         status.admissionIssue(forCommandName: command, using: commands, connected: connected)
-            ?? (afterBarrier && status.blocksFollowingAction ? TrainerTextToken(key: "host.workbench.busy") : nil)
+            ?? (afterBarrier && status.blocksFollowingAction ? .busy : nil)
     }
 
     /// Not whether it can be sent now: an edit in flight keeps a held shortcut alive.
@@ -453,6 +464,7 @@ private extension GamePackWorkbench.Constant {
 }
 
 extension TrainerTextToken {
+    fileprivate static let busy = TrainerTextToken(key: "host.workbench.busy")
     static let notReported = TrainerTextToken(key: "host.workbench.notReported")
     static let precision = TrainerTextToken(key: "host.workbench.precision")
     static let capacityTooLow = TrainerTextToken(key: "host.workbench.capacityTooLow")

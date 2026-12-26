@@ -737,6 +737,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let startBackend: () -> Void
     fileprivate let workerIsStarted: () -> Bool
     fileprivate let runningTargetNeedsRestart: () -> Bool
+    fileprivate let launchIsPending: () -> Bool
     fileprivate let hasOpenToolWindows: () -> Bool
     fileprivate let ownsToolWindow: (NSWindow) -> Bool
     fileprivate let targetIsRunning: () -> Bool
@@ -771,6 +772,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         startBackend = context.startBackendIfNeeded
         workerIsStarted = { context.session.isStarted }
         runningTargetNeedsRestart = { context.runningTargetNeedsRestart }
+        launchIsPending = { context.services.launch.isPending }
         restartLock = { context.restartLock }
         hasOpenToolWindows = { context.toolWindows.hasOpenWindows }
         ownsToolWindow = context.toolWindows.owns
@@ -966,7 +968,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         if game.runningTargetNeedsRestart() { return .targetRestartRequired }
         if game.connected { return .connected }
         if game.hasOpenToolWindows() { return .toolWindow }
-        if !game.canTerminate { return .busy }
+        if !game.canTerminate || game.launchIsPending() { return .busy }
         // The Host window and its sheets show the selected game's page. A tool
         // window belongs to its own game, whichever page is selected. A closed
         // window can stay in this list with its field still active.
@@ -1013,7 +1015,8 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         func stopRefusal() -> TrainerGameChangeRefusal? {
             if old.runningTargetNeedsRestart() { return .targetRestartRequired }
             if old.connected { return .connected }
-            return old.canTerminate ? nil : .busy
+            // The next version would not know that the game is about to appear, and could open it again.
+            return old.canTerminate && !old.launchIsPending() ? nil : .busy
         }
         if let refusal = stopRefusal() { completion(refusal); return }
         changingGames = true

@@ -35,6 +35,8 @@ extension TrainerPackModel {
                 management.profileWarning = TrainerTextToken(key: "host.profile.damagedCopy", arguments: [path])
             }
         }
+        // Edits and held shortcuts started from the earlier settings, so they end before this reply's state applies.
+        if command == .loadProfile, reply.success { retireEdits() }
         if command == .loadProfile, let result = reply.result,
            let shortcuts = reply.decodeManagementResult(BackendProfileLoadMetadata.self)?.shortcutPayload(from: result) {
             let outcome = self.shortcuts.store.applyProfile(shortcuts)
@@ -43,12 +45,13 @@ extension TrainerPackModel {
         }
     }
 
+    /// Why one of Core's own sheets cannot send this command now.
+    func issue(_ command: BackendManagementCommand) -> TrainerTextToken? { issue(command.rawValue, afterBarrier: true) }
+
     // MARK: Profiles
 
-    var loadProfileIssue: TrainerTextToken? { issue(BackendManagementCommand.loadProfile.rawValue, afterBarrier: true) }
-
     func openProfiles() {
-        guard hostActionsEnabled else { return }
+        guard issue(.listProfiles) == nil else { return }
         management.profileWarning = nil
         management.profilesPresented = true
         listProfiles()
@@ -64,7 +67,7 @@ extension TrainerPackModel {
     }
 
     func loadProfile(_ name: String) {
-        guard loadProfileIssue == nil else { return }
+        guard issue(.loadProfile) == nil else { return }
         management.profileWarning = nil
         send(BackendManagementCommand.loadProfile.rawValue, params: ["name": name], operation: "host.profile.load")
     }
@@ -79,6 +82,11 @@ extension TrainerPackModel {
                                             timeout: rule.timeoutSeconds, completion: completion)
     }
 
+    var profileIssues: [BackendManagementCommand: TrainerTextToken] {
+        let used: [BackendManagementCommand] = [.listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile]
+        return Dictionary(uniqueKeysWithValues: used.compactMap { command in issue(command).map { (command, $0) } })
+    }
+
     fileprivate var profileActions: TrainerProfileManagerActions {
         TrainerProfileManagerActions(refresh: listProfiles, save: saveProfile, load: loadProfile, delete: deleteProfile,
                                      manageNewer: manageNewerProfile, dismiss: { self.management.profilesPresented = false })
@@ -87,7 +95,7 @@ extension TrainerPackModel {
     // MARK: Diagnostics
 
     func openDiagnostics() {
-        guard hostActionsEnabled else { return }
+        guard issue(.diagnostics) == nil else { return }
         management.diagnosticsPresented = true
         runDiagnostics()
     }
@@ -102,9 +110,13 @@ extension TrainerPackModel {
 
     // MARK: Save Editor
 
+    /// The editor starts with the list of saves.
+    var saveEditorIssue: TrainerTextToken? { issue("save_editor_inventory", afterBarrier: true) }
+
     func makeSaveEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
         TrainerSaveEditorModel.makeWindow(
             session: services.session, snapshotID: snapshotID, repairState: management.saveRecovery,
+            offersRecovery: GamePackWorkbench.Management.saveRecoveryCommands.allSatisfy { commands.rule(for: $0) != nil },
             domainIcons: (workbench.management?.saveEditor?.icons ?? [:]).mapValues { .declared($0) }
         )
     }
@@ -129,7 +141,7 @@ struct TrainerPackProfiles: View {
         TrainerProfileManagerView(
             labels: .init(localization: localization, explanation: localization.string(help)),
             entries: model.management.profiles, busy: status.busy, enabled: model.hostActionsEnabled,
-            loadEnabled: model.loadProfileIssue == nil,
+            issues: model.profileIssues.mapValues { localization.string($0) },
             warning: model.management.profileWarning.map { localization.string($0) } ?? "",
             error: status.error.isEmpty ? "" : localization.string(status.errorText),
             actions: model.profileActions
@@ -149,7 +161,7 @@ struct TrainerPackDiagnostics: View {
             checks: model.management.checks.map {
                 TrainerDiagnosticEntry(check: $0, localization: localization, replacesNativeDetailOnChange: true)
             },
-            busy: status.busy, canRefresh: model.hostActionsEnabled, canExport: model.hostActionsEnabled,
+            busy: status.busy, canRefresh: model.issue(.diagnostics) == nil, canExport: model.issue(.diagnostics) == nil,
             error: status.error.isEmpty ? "" : localization.string(status.errorText),
             actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
                            dismiss: { model.management.diagnosticsPresented = false })

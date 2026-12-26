@@ -57,6 +57,10 @@ The sheets and windows of the management group are Core's own. `management` says
 
 These commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
 
+An entry can be used when the session would accept its first command: `list_profiles`, `diagnostics` or `save_editor_inventory`. The buttons of the profile sheet follow their own commands. So after an unknown outcome, commands that `commands.json` ties to the trusted game wait with their reason, and commands that only touch files stay. A loaded profile ends the edits, captured actions and held shortcuts that started before it.
+
+`saveEditor` can also offer to replace a damaged save. Declare `save_editor_preview_recovery` and `save_editor_confirm_recovery` together for that. Without them Core still shows which saves are damaged, but offers no recovery, even if the inventory names `recoveryTargets`.
+
 Save Management follows from `saveManagement` in `module.json`, which `saveEditor` needs. A pack that manages saves without a `saveEditor` offers no editor for its backups either.
 
 There are no conditions or expressions. If what a control may do depends on the game, the Worker decides and reports it.
@@ -108,7 +112,7 @@ The player drops a pack on the window or copies it into `~/Library/Application S
 
 [`TrainerPackLibrary`](../../Sources/Core/Pack/TrainerPackLibrary.swift) follows the folder. A change waits for its own game only, and the Modules sheet says for what:
 
-- the game is connected, a request or save operation is running, or an unknown outcome locks the game;
+- the game is connected, a request or save operation is running, a launched game has not appeared yet, or an unknown outcome locks the game;
 - one of the game's tool windows is open, or the player is editing a field on its page;
 - the update changes a file in `residentResources` while the game runs. The builder lists every native library there. A module adds other files that a running game loads and that cannot be replaced in place, such as a script, in `hostCapabilities.residentResources`. This also holds after the App restarts.
 

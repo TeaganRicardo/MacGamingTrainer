@@ -56,21 +56,26 @@ enum TrainerPackGame: TrainerGameWorkbench {
     static func makeManagementCatalog(
         model: TrainerPackModel, localization: TrainerLocalizationStore, toolWindows: TrainerToolWindowActions
     ) -> TrainerManagementCatalog? {
-        let offered = model.workbench.management, ready = { model.hostActionsEnabled }
+        let offered = model.workbench.management
+        /// The menu, the search result and the action refuse for the reason that the session would.
+        @MainActor func entry(_ common: TrainerManagementAction.Common, _ issue: @escaping () -> TrainerTextToken?,
+                              action: @escaping () -> Void) -> TrainerManagementAction {
+            .init(common, localization: localization, searchUnavailableReason: issue, enabled: { issue() == nil }, action: action)
+        }
         return TrainerManagementCatalog(
             refresh: .init(.refreshStatus, localization: localization,
-                           enabled: ready, action: model.refreshFromHost),
-            disableAll: model.workbench.session.disableAll == nil ? nil : .init(
-                .disableAll, localization: localization, searchUnavailableReason: { model.disableAllIssue },
-                enabled: { model.disableAllIssue == nil }, action: model.disableAll),
-            profiles: offered?.profiles == nil ? nil : .init(
-                .profiles, localization: localization, enabled: ready, action: model.openProfiles),
+                           searchUnavailableReason: { model.canRefreshFromHost ? nil : model.refreshIssue },
+                           enabled: { model.canRefreshFromHost }, action: model.refreshFromHost),
+            disableAll: model.workbench.session.disableAll == nil ? nil
+                : entry(.disableAll, { model.disableAllIssue }, action: model.disableAll),
+            profiles: offered?.profiles == nil ? nil
+                : entry(.profiles, { model.issue(.listProfiles) }, action: model.openProfiles),
             shortcuts: model.shortcuts.entries.isEmpty ? nil : .init(.shortcuts, localization: localization) {
                 model.shortcutSettingsPresented = true
             },
-            diagnostics: offered?.diagnostics == nil ? nil : .init(
-                .diagnostics, localization: localization, enabled: ready, action: model.openDiagnostics),
-            saveEditor: offered?.saveEditor == nil ? nil : .init(.saveEditor, localization: localization, enabled: ready) {
+            diagnostics: offered?.diagnostics == nil ? nil
+                : entry(.diagnostics, { model.issue(.diagnostics) }, action: model.openDiagnostics),
+            saveEditor: offered?.saveEditor == nil ? nil : entry(.saveEditor, { model.saveEditorIssue }) {
                 toolWindows.open("save-editor", localization.string("host.saveEditor.title")) { model.makeSaveEditor() }
             }
         )

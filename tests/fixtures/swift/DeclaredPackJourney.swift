@@ -571,11 +571,25 @@ struct DeclaredPackJourney {
         shortcut(8)
         model.disableAll()
         wait("other settings") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
+        // Its settings replace the ones that a typed level, a captured action and a held key started from.
+        func typeLevel() { model.type("3", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel")) }
+        guard let faster = model.shortcuts.entries.first(where: { $0.action.rawValue == "increaseGameSpeed" }).flatMap(model.held),
+              let hold = faster.owner() else { fail("No held speed shortcut") }
+        let captured = (model.controlGeneration("setLevel"), model.controlGeneration(gold.id)), binding = model.state?.controls["setLevel"]?.binding
+        typeLevel()
+        guard model.drafts["level"] == "3" else { fail("No level to replace: \(model.drafts)") }
         model.loadProfile("Fast")
         wait("the loaded profile") { value("enabled") == .bool(true) && value("speed") == .real(0.5) && !context.session.currentStatus.busy }
         guard model.shortcutText("addGold") == "⌃⌥9", model.management.profileWarning == nil, value("gold") == .integer(9999) else {
             fail("The profile did not bring its shortcuts, or changed more than its settings")
         }
+        guard binding != nil, model.state?.controls["setLevel"]?.binding == binding, model.drafts.isEmpty, faster.owner() != hold else {
+            fail("An edit or a held key outlived its profile: \(model.drafts)")
+        }
+        typeLevel()
+        model.perform(setLevel, generation: captured.0)
+        model.set(gold, to: 1, generation: captured.1)
+        idle("An action captured before the profile")
         // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let profiles = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("profiles")
@@ -586,8 +600,13 @@ struct DeclaredPackJourney {
         let newer = original.replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":2")
         guard newer != original else { fail("Unexpected profile format: \(original)") }
         try newer.write(to: saved, atomically: true, encoding: .utf8)
+        let kept = (model.controlGeneration("setLevel"), faster.owner())
         model.loadProfile("Fast")
         wait("the refused newer profile") { context.session.currentStatus.error == "referencePack.error.profileNewer" }
+        guard model.controlGeneration("setLevel") == kept.0, faster.owner() == kept.1, model.drafts["level"] == "3" else {
+            fail("A refused profile ended an edit")
+        }
+        model.drafts = [:]
         model.listProfiles()
         wait("the newer profile") { model.management.profiles.map(\.newerSchemaVersion) == ["2"] }
         guard try String(contentsOf: saved, encoding: .utf8) == newer, value("speed") == .real(0.5) else { fail("A newer profile was used") }
@@ -627,13 +646,19 @@ struct DeclaredPackJourney {
             }
         }
         wait("the idle editor") { !context.session.currentStatus.busy }
+        // The Worker names a damaged save, but the pack declares no command that replaces one.
+        guard !NSApp.windows.contains(where: { tool in
+            tool.contentView.map { nativeAccessibilityControls($0).contains { $0.text == "host.saveEditor.recovery.title" } } == true
+        }) else { fail("A recovery was offered that the pack does not declare") }
         context.toolWindows.closeAll()
         wait("the closed editor") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
         guard context.backupEditor(localization: localization) != nil else { fail("A backup cannot be opened in the declared editor") }
         let editing = TrainerSaveEditorModel(session: context.session)
         editing.open(language: .en)
         wait("the save's gold") { !editing.busy && !editing.queryLoading && editing.rows.map(\.id) == ["gold"] }
-        guard editing.rows[0].value == .int(100) else { fail("Wrong gold: \(editing.rows)") }
+        guard editing.rows[0].value == .int(100), editing.recoveryTargets.map(\.id) == ["main/Slot2.sav"] else {
+            fail("Wrong gold or damaged save: \(editing.rows) \(editing.recoveryTargets)")
+        }
         _ = editing.commitText(editing.rows[0], text: "250", workspace: editing.workspaceID)
         wait("the staged gold") { editing.review.count == 1 && editing.canApply }
         editing.apply(baseline: editing.baselineGeneration)
@@ -657,6 +682,32 @@ struct DeclaredPackJourney {
         guard toggled == false, context.session.currentStatus.error == "referencePack.error.notRunning" else {
             fail("The connected switch sent its offline request: \(context.session.currentStatus.error)")
         }
+        // After an unknown outcome, everything of Core that this pack ties to the trusted game says why it waits.
+        // The commands that only touch files stay.
+        func catalog() -> TrainerManagementCatalog { context.resolvedManagementCatalog(localization: localization)! }
+        func tied() -> [TrainerManagementAction?] { [catalog().profiles, catalog().diagnostics, catalog().saveEditor] }
+        guard tied().allSatisfy({ $0?.isEnabled == true && $0?.searchUnavailableReason == nil }) else { fail("A management action is missing") }
+        context.session.requireTargetRestart()
+        let locked = "host.backend.admission.targetRestartRequired"
+        guard tied().allSatisfy({ $0?.isEnabled == false && $0?.searchUnavailableReason?.key == locked }), catalog().refresh?.isEnabled == true else {
+            fail("A management action hides what the session refuses")
+        }
+        for (id, _) in zip(["profiles", "diagnostics", "saveEditor"], tied()) {
+            wait("the closed action \(id)") { control("trainer.management." + id)?.enabled == false }
+        }
+        tied().forEach { $0?.perform() }
+        model.openProfiles()
+        model.openDiagnostics()
+        var refusedCheck = false
+        model.exportDiagnostics { _, _, _ in refusedCheck = true }
+        idle("A refused management action")
+        guard !model.management.profilesPresented, !model.management.diagnosticsPresented, !context.toolWindows.hasOpenWindows, !refusedCheck,
+              Set(model.profileIssues.keys) == [.listProfiles, .loadProfile], model.profileIssues.values.allSatisfy({ $0.key == locked }) else {
+            fail("The sheets and the session disagree: \(model.profileIssues)")
+        }
+        guard save("Kept") else { fail("A command that only writes a file was refused") }
+        context.session.targetLifetimeChanged()
+        guard tied().allSatisfy({ $0?.isEnabled == true }) else { fail("A management action stayed closed") }
         model.refreshFromHost()
         wait("the offline report") { !model.connected && value("enabled") == .bool(false) }
 

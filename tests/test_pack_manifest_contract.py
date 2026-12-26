@@ -639,6 +639,20 @@ class PackManifestContractTests(unittest.TestCase):
                     fewer["commands"] = [rule for rule in fewer["commands"] if rule["name"] != missing]
                     manifest.write_text(json.dumps(fewer), encoding="utf-8")
                     verify_refused(f"management.{entry} needs the commands {missing}.")
+            # Replacing a damaged save is optional, but takes both of its commands.
+            recovery = [{"name": "save_editor_" + name, "timeoutSeconds": 30.0, "requiresTrustedTarget": False,
+                         "supportsOfflineIntent": False, "requiresTargetOwnership": False}
+                        for name in ("preview_recovery", "confirm_recovery")]
+            for present, missing in [recovery, recovery[::-1]]:
+                with self.subTest(missing=missing["name"]):
+                    partial = json.loads(sealed)
+                    partial["commands"].append(present)
+                    manifest.write_text(json.dumps(partial), encoding="utf-8")
+                    verify_refused(f"management.saveEditor needs the commands {missing['name']}.")
+            complete = json.loads(sealed)
+            complete["commands"] += recovery
+            manifest.write_text(json.dumps(complete), encoding="utf-8")
+            self.run_tool("verify-pack", pack)
             saveless = json.loads(sealed)
             del saveless["saveManagement"]
             manifest.write_text(json.dumps(saveless), encoding="utf-8")

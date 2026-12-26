@@ -134,6 +134,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         fileprivate static let saveEditorCommands = [
             "inventory", "open", "target", "query", "detail", "stage", "unstage", "review", "cancel", "apply", "close",
         ].map { "save_editor_" + $0 }
+        /// A Save Editor can also replace a damaged save. Without these commands Core does not offer it.
+        package static let saveRecoveryCommands = ["save_editor_preview_recovery", "save_editor_confirm_recovery"]
     }
 
     /// The numbers an editor accepts. The Worker still validates every edit.
@@ -576,6 +578,9 @@ extension GamePackWorkbench {
         }
         if let editor = management?.saveEditor {
             try offers("saveEditor", Management.saveEditorCommands)
+            if !commands.isDisjoint(with: Management.saveRecoveryCommands) {
+                try offers("saveEditor", Management.saveRecoveryCommands)
+            }
             for name in editor.icons.values { try icon(name) }
         }
         try require(!sections.isEmpty, "declare at least one section.")
