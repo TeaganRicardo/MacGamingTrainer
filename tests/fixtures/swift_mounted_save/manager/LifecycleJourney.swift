@@ -626,7 +626,13 @@ enum LifecycleJourney {
                 fail("an unconfirmed backup lost its receipt, replayed the write, or blocked the game target")
             }
             receiptSession.stop()
-            _ = waitUntil(1.0) { !receiptSession.isStarted }
+            _ = waitUntil(1.0) { !receiptSession.isStarted && !receiptSession.currentStatus.backendAvailable }
+            // The player can clear the warning although the worker is gone.
+            if receiptSession.currentStatus.backendAvailable || !context.canOpenSaveManagementFromHost {
+                fail("a lost worker hid the unconfirmed write")
+            }
+            receipts.acknowledgeUnconfirmedWrite(id: receipts.unconfirmedWrites[0].id)
+            if context.canOpenSaveManagementFromHost { fail("Save Management opened without a worker or a warning") }
         }
 
         model.backup()

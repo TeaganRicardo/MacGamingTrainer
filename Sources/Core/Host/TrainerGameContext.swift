@@ -190,6 +190,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &subscriptions)
+        // A change of the game can wait for the player to clear the last unconfirmed write.
+        saveManager.$unconfirmedWrites.map(\.isEmpty).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &subscriptions)
         // A change of the game can wait for its last tool window to close.
         toolWindows.$hasOpenWindows.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -374,7 +378,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     }
 
     private var saveManagementUnavailableReason: TrainerTextToken? {
+        // An unconfirmed write can be cleared without the Worker. Otherwise one that
+        // no longer starts could never give way to its update.
         let status = backendStatus
+        if !terminationRequested, !status.busy, !saveManager.unconfirmedWrites.isEmpty { return nil }
         if !status.backendAvailable { return .init(key: "host.backend.error.unavailable") }
         if !status.protocolCompatible { return .init(key: "host.backend.error.protocolMismatch") }
         if terminationRequested || !model.canAcceptManagementActionsFromHost {
@@ -739,6 +746,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     fileprivate let runningTargetNeedsRestart: () -> Bool
     fileprivate let launchIsPending: () -> Bool
     fileprivate let hasOpenToolWindows: () -> Bool
+    fileprivate let hasUnconfirmedSaveWrite: () -> Bool
     fileprivate let ownsToolWindow: (NSWindow) -> Bool
     fileprivate let targetIsRunning: () -> Bool
     private let backendStatusValue: () -> TrainerBackendStatus
@@ -775,6 +783,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         launchIsPending = { context.services.launch.isPending }
         restartLock = { context.restartLock }
         hasOpenToolWindows = { context.toolWindows.hasOpenWindows }
+        hasUnconfirmedSaveWrite = { !context.saveManager.unconfirmedWrites.isEmpty }
         ownsToolWindow = context.toolWindows.owns
         targetIsRunning = { context.targetMonitor.refresh(); return context.services.targetObservation.isRunning }
         backendStatusValue = { context.backendStatus }
@@ -878,6 +887,9 @@ package enum TrainerGameHold: Equatable {
     case quitting, changing, targetRestartRequired, connected, busy, toolWindow, editing
     /// The running game may hold code that only its exit replaces.
     case gameRunning
+    /// The player has not cleared the warning about a save write with an unknown
+    /// outcome. Only this version's Save Management shows it.
+    case saveUnconfirmed
 }
 
 @MainActor
@@ -969,6 +981,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         guard let game = contexts.first(where: { $0.id == id }) else { return nil }
         if game.runningTargetNeedsRestart() { return .targetRestartRequired }
         if game.connected { return .connected }
+        if game.hasUnconfirmedSaveWrite() { return .saveUnconfirmed }
         if game.hasOpenToolWindows() { return .toolWindow }
         if !game.canTerminate || game.launchIsPending() { return .busy }
         // The Host window and its sheets show the selected game's page. A tool
@@ -1018,7 +1031,8 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             if old.runningTargetNeedsRestart() { return .targetRestartRequired }
             if old.connected { return .connected }
             // The next version would not know that the game is about to appear, and could open it again.
-            return old.canTerminate && !old.launchIsPending() ? nil : .busy
+            // Nor would it know of a save write that the player still has to check.
+            return old.canTerminate && !old.launchIsPending() && !old.hasUnconfirmedSaveWrite() ? nil : .busy
         }
         if let refusal = stopRefusal() { completion(refusal); return }
         changingGames = true

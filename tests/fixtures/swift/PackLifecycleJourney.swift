@@ -228,6 +228,45 @@ private func coldStart(_ packs: URL) throws {
     try store.recordTrial(other.version, previous: nil)
     _ = app.restart()
     checkBoth(since: start)
+    // A folder that cannot be read is not an empty one: every game and its copies stay, also at launch.
+    var seen = app.log.count
+    func unlisted() -> Bool { app.log[seen...].contains { $0.contains("folder not listed") } }
+    func allow(_ permissions: Int) throws {
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: store.directory.path)
+    }
+    let games = app.application.contexts.map { ObjectIdentifier($0) }
+    // The names can be read, but not what they stand for.
+    try allow(0o600)
+    app.install("damaged")
+    app.wait("the items that cannot be read") { unlisted() }
+    try allow(0o755)
+    guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("Unreadable items removed a game") }
+    // Nor does a removal that was waiting go on from what the folder held before.
+    let item = store.directory.appendingPathComponent("reference_pack.mgtpack")
+    let note = app.context()!.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
+        TrainerToolWindowContent { Text("note") }
+    }
+    try FileManager.default.removeItem(at: item)
+    app.wait("the removal that waits") { app.status() == .removing(hold: .toolWindow) }
+    seen = app.log.count
+    try allow(0o300)
+    app.install("damaged")
+    app.wait("the folder that cannot be listed") { unlisted() }
+    app.library.remove(app.row(Journey.other)!)
+    guard app.library.notice?.key == "host.modules.removeFailed",
+          FileManager.default.fileExists(atPath: store.directory.appendingPathComponent("other_pack.mgtpack").path) else {
+        fail("The player removed an item that could not be looked at")
+    }
+    note.close()
+    app.settle(0.5)
+    guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("An unreadable folder removed a game") }
+    try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: item)
+    seen = app.log.count
+    _ = app.restart()
+    guard unlisted(), app.copies.count == 1 else { fail("An unreadable folder removed a copy at launch") }
+    try allow(0o755)
+    app.becomeActive()
+    checkBoth(since: seen)
     app.quit()
 }
 
@@ -317,7 +356,19 @@ private func changes(_ app: Journey, game: String) throws {
     app.setGold(14)
     app.wait("the running request") { held(by: .busy) }
     app.wait("the edited page again") { held(by: .editing) && app.value("gold") == .integer(14) }
+
+    // The Worker is lost during a save write. The game keeps its version until the player has cleared that warning.
+    app.wait("the idle Worker before the write") { !first.backendStatus.busy }
+    first.saveManager.backup()
+    first.session.restart()
     page.makeFirstResponder(nil)
+    app.wait("the unconfirmed write") { held(by: .saveUnconfirmed) && first.session.isRunning && !first.backendStatus.busy }
+    // Outlast the last look for the end of the edit, so that only the player's click lets the update go on.
+    app.settle(1.1)
+    guard app.context() === first, held(by: .saveUnconfirmed), first.saveManager.unconfirmedWrites.count == 1 else {
+        fail("The update took an unconfirmed write with it")
+    }
+    first.saveManager.acknowledgeUnconfirmedWrite(id: first.saveManager.unconfirmedWrites[0].id)
 
     // Screen, texts and Worker change together, and only for this game.
     app.wait("version 2") { app.version() == "2.0.0" && app.status() == .installed && app.value("gifts") == .integer(0) }
