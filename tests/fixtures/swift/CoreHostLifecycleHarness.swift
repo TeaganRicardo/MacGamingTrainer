@@ -336,6 +336,37 @@ private func verifyTextFieldLifecycle() {
     print("trainer_text_field_lifecycle_ok")
 }
 
+/// A menu shows its title, not one of its rows, until something is picked.
+/// Assistive tools must be told the same.
+@MainActor
+private func verifyMenuReportsShownTitle() {
+    recordPhase("menu-title.start")
+    func menu(_ title: String, picked: Bool) -> TrainerNestedPopupButton {
+        TrainerNestedPopupButton(title: TrainerPopupLabel(primary: title), entries: [
+            .item(id: "first", label: TrainerPopupLabel(primary: "First"), enabled: true, selected: false, toolTip: nil),
+            .item(id: "second", label: TrainerPopupLabel(primary: "Second"), enabled: true, selected: picked, toolTip: nil),
+        ], menuTitle: "Fixture menu") { _ in }
+    }
+    let host = NSHostingView(rootView: menu("Choose one", picked: false))
+    host.frame = NSRect(x: 0, y: 0, width: 200, height: 40)
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 200, height: 40),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.contentView = nil; window.close() }
+    func button(in view: NSView) -> NSPopUpButton? {
+        (view as? NSPopUpButton) ?? view.subviews.lazy.compactMap(button).first
+    }
+    // The cell is the element AppKit hands to assistive tools.
+    func reported() -> String? { button(in: host)?.cell?.accessibilityValue() as? String }
+    host.layoutSubtreeIfNeeded()
+    check(reported() == "Choose one", "An unpicked menu reported \(reported() ?? "nothing") instead of its shown title")
+    host.rootView = menu("Second", picked: true)
+    host.layoutSubtreeIfNeeded()
+    check(reported() == "Second", "A picked menu reported \(reported() ?? "nothing") instead of its shown title")
+    recordPhase("menu-title.complete")
+}
+
 @main
 struct Runner {
     @MainActor
@@ -345,6 +376,7 @@ struct Runner {
         switch raw[1] {
         case "text-field":
             verifyRetainedHostPages()
+            verifyMenuReportsShownTitle()
             verifyTextFieldLifecycle()
             return
         case "game-set":
