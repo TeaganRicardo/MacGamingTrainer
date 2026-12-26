@@ -148,6 +148,9 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                              *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
             output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
         )
+        # The executable has no App bundle. It reads Core's own texts beside itself.
+        for language in ("en", "zh-CN"):
+            shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", base / f"{language}.lproj")
         scopes = (*inputs, "all") if inputs.keys() == all_inputs.keys() else tuple(inputs)
         for scope in scopes:
             games = tuple(inputs) if scope == "all" else (scope,)
