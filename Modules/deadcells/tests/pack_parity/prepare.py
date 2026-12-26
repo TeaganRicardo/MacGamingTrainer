@@ -2,9 +2,11 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 from deadcells_save_vectors import check_scalar_edit, scalar_slot
 from fixtures.offline_contract import pak
+from test_deadcells_live_commands import build_live_commands_fixture
 
 
 def prepare(*, home: Path, module: Path, pack: Path) -> None:
@@ -22,6 +24,15 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
     fixtures.mkdir()
     (fixtures / "input.pak").write_bytes(pak(json.dumps({"sheets": [{"name": "hero", "lines": [{"props": {"heroLife": 100}}]}]}).encode(), 0))
     (fixtures / "export").mkdir()
+
+    peer = fixtures / "live-peer"
+    peer.mkdir()
+    binary = build_live_commands_fixture(peer)
+    (peer / "config.json").write_text(json.dumps({
+        "binary": str(binary), "protocol": manifest["moduleProtocolVersion"],
+        "python": sys.executable, "script": str(module / "tests/fixtures/PackLivePeer.py"),
+    }))
+    (peer / "target.json").write_text(json.dumps({"running": False}))
 
 
 def verify(*, home: Path, module: Path, pack: Path) -> None:

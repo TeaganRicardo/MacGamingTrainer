@@ -171,5 +171,6 @@ enum DeadCellsPackAssertions {
         wait("the offline Workshop window closes") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
         DeadCellsPackOfflineNumeric.run(model: model, context: context, localization: localization)
         DeadCellsPackNativeLayout.run(model: model, context: context, localization: localization)
+        try DeadCellsPackLiveJourney.run(home: home, signed: context)
     }
 }
