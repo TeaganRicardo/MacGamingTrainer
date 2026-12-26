@@ -533,11 +533,28 @@ struct DeclaredPackJourney {
                 && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b2")
         }
         guard repeatCalls() == beforeRepeat else { fail("Changing a group wrote to the Worker") }
+        let previousTarget = model.actionIntent(repeatRow)
         pick("b1", "trainer.input.repeatChoice")
         let repeatGeneration = model.controlGeneration(repeatRow.id)
+        guard model.actionIntent(repeatRow) != previousTarget,
+              model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b1") else {
+            fail("The native picker did not select Beta 1")
+        }
+        var acceptedPreviousTarget: Bool?
+        model.perform(repeatRow, intent: previousTarget, generation: repeatGeneration) { acceptedPreviousTarget = $0 }
+        guard acceptedPreviousTarget == false, repeatCalls() == beforeRepeat, !context.session.currentStatus.busy else {
+            fail("The old Beta 2 action reached the Worker")
+        }
+        // Selecting a menu item updates the model synchronously; the mounted
+        // button still owns its previously rendered intent until SwiftUI updates.
+        wait("the mounted Beta 1 selection and action") {
+            picked("trainer.input.repeatChoice") == "Beta 1"
+                && model.actionIntent(repeatRow).picks["repeatChoice"] == "b1"
+                && control("trainer.action.repeatTarget")?.enabled == true
+        }
         for count in 1...2 {
             press("trainer.action.repeatTarget")
-            wait("the repeated target receipt") {
+            wait("the repeated target receipt \(count)") {
                 value("repeatTarget") == .integer(Int64(count)) && value("repeatChoice") == .string("b1")
                     && value("repeatGroup") == .string("beta") && !context.session.currentStatus.busy
             }
