@@ -272,7 +272,3 @@ extension TrainerTextField.Completion {
     }
 }
 
-extension TrainerSemanticIcon {
-    /// A pack is validated before it loads, so its icon names are known.
-    static func declared(_ name: String) -> TrainerSemanticIcon { TrainerSemanticIcon(rawValue: name) ?? .question }
-}
