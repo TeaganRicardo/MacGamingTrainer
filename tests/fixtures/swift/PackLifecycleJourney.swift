@@ -670,7 +670,7 @@ private func launch(_ app: Journey, game: String) throws {
     }
     func actions() -> [String] { commands().filter { $0 != "status" } }
     app.install("v1")
-    app.wait("the second game") { app.status() == .installed && app.version() == "1.0.0" }
+    app.wait("the pack beside a connected game") { app.status() == .installed && app.version() == "1.0.0" }
     let untouched = try otherFiles(), sent = actions(), lifecycle = context.session.lifecycleID
     try FileManager.default.copyItem(at: app.pack("v2"), to: modules.appendingPathComponent("copied.mgtpack"))
     app.wait("the update beside a connected game") { app.version() == "2.0.0" && app.status() == .installed && app.value("gifts") == .integer(0) }
