@@ -31,8 +31,10 @@ game speed changes owned by this session. Disconnect also releases these effects
 Numeric lock targets restore only for the same loaded save instance, including
 after a worker reconnect. A different instance clears the targets before they
 can be written; ordinary switches and rates keep their reconnect behavior.
-The instance receipt is local to a running game, not a persistent slot identity.
-It requires the game's loaded-state readback and distinguishes both the save
+The instance receipt is local to a running game, not a persistent slot identity,
+so closing the game ends the numeric locks. After a restart the player locks
+values again, even in the same save.
+The receipt requires the game's loaded-state readback and distinguishes both the save
 object and its identity hash. When a reset leaves a recoverable numeric-lock
 plan, the existing native tick observes only that save identity until the
 plan is resolved or discarded; an idle trainer without such a receipt

@@ -888,6 +888,7 @@ def check_pack_workbench(binary, work):
         packet(action_reply, 129, 1)
         state = report(action_reply)
         assert state["controls"]["rapidFire"]["value"] and state["controls"]["rapidFire"]["dormant"] and not state["controls"]["rapidFire"]["active"]
+        assert state["shortcutFeedback"] == "deferred"
         read = h.ok("pack_status")
         assert [call["call"] for call in read["calls"]] == ["observe"] and read["calls"][0]["attaching"] is False
         state = report(read)
