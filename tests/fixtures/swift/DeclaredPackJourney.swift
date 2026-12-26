@@ -2397,8 +2397,15 @@ struct DeclaredPackJourney {
         wait("the shortcut settings") { window.attachedSheet != nil }
         model.performShortcut("disableAll")
         guard value("speed") == .real(0.6), !context.session.currentStatus.busy else { fail("A shortcut acted behind its settings") }
-        model.shortcutSettingsPresented = false
-        wait("the closed settings") { window.attachedSheet == nil }
+        context.pageVisibility.setVisible(false)
+        wait("the hidden page's shortcut settings to close") { !model.shortcutSettingsPresented && window.attachedSheet == nil }
+        context.pageVisibility.setVisible(true)
+        var late: [TrainerHotkeyFeedback] = []
+        model.performShortcut("increaseGameSpeed", play: { late.append($0) })
+        guard context.session.currentStatus.busy else { fail("The speed shortcut was not sent") }
+        context.session.invalidateTargetObservation()
+        wait("the reply to an ended observation") { !context.session.currentStatus.busy }
+        guard late.isEmpty else { fail("An ended observation was announced: \(late)") }
         model.performShortcut("disableAll")
         wait("Disable All") { value("speed") == .integer(1) && value("enabled") == .bool(false) }
 

@@ -100,7 +100,22 @@ def check_plugin(worker, root):
         return worker_exchange(worker, manifest, home,
                                [dict(command=name, id=str(i)) for i, name in enumerate(commands)])
 
+    # What the pack's page offers in each setup state.
+    for library in declaration["nativeLibraries"]:
+        shutil.copy2(MODULE / library["source"], module / library["source"])
+    pack_manifest, pack_worker = seal_fixture_pack(module, declaration, worker, name="SetupPack")
+    launchable, conflicting, newer = ("daveTheDiver.status.launchable", "daveTheDiver.status.conflict",
+                                      "daveTheDiver.status.newerBackupRecord")
+
+    def offers(prepare, restore, *issues, launch="launchOwned"):
+        reply, = worker_exchange(pack_worker, pack_manifest, home, [dict(command="status", id="page")])
+        page = reply["result"]["workbench"]
+        found = [page["controls"][id].get("issue", {}).get("key") for id in ("prepare", "restore")]
+        assert (found, [row["text"]["key"] for row in page["currentIssues"]]) == ([prepare, restore], list(issues)), page
+        assert page["connectionMode"] == launch and "launch" not in page["sessionIssues"], page
+
     # 1. Stock executable: prepare debug signature without touching Unity settings or installing a plug-in.
+    offers(None, launchable)
     before, = run("status")
     assert before["result"]["preparation"] == "stock" and before["result"]["canLaunch"], before
     assert not before["result"]["liveAvailable"] and not before["result"]["connected"], before
@@ -109,6 +124,7 @@ def check_plugin(worker, root):
     assert setup["ok"] and again["ok"], (setup, again)
     assert setup["result"]["preparation"] == "prepared" and setup["result"]["canLaunch"], setup
     assert again["result"]["preparation"] == "prepared", again
+    offers(launchable, None)
     assert not plugin.exists() and settings.read_bytes() == original
     assert executable.read_bytes() != stock_bytes
     ent_out = subprocess.run(
@@ -167,6 +183,7 @@ def check_plugin(worker, root):
     legacy_backup.write_bytes(original)
     settings.write_bytes(prepared_settings)
     plugin.write_bytes(b"plugin-1")
+    offers("host.preparation.error.newerRecord", "host.preparation.error.newerRecord", newer)
     newer_status, *refused = run("status", "prepare", "restore")
     assert newer_status["result"]["preparation"] == "newer", newer_status
     assert all(not reply["ok"] and reply["error"]["presentation"] == "host.preparation.error.newerRecord"
@@ -372,6 +389,7 @@ def check_plugin(worker, root):
     foreign_bytes = executable.read_bytes()
     conflict_status, = run("status")
     assert conflict_status["result"]["preparation"] == "conflict", conflict_status
+    offers(conflicting, conflicting, conflicting)
     prepare, restore = run("prepare", "restore")
     assert prepare["error"]["presentation"] == "host.preparation.error.noMatchingBackup", prepare
     assert restore["error"]["presentation"] == "host.preparation.error.noOriginalBackup", restore
@@ -387,6 +405,7 @@ def check_plugin(worker, root):
     plugin.write_bytes(b"plugin-1")
     legacy_status, = run("status")
     assert legacy_status["result"]["preparation"] == "repair", legacy_status
+    offers(None, None, conflicting)
     legacy_restore, = run("restore")
     assert legacy_restore["ok"] and legacy_restore["result"]["preparation"] == "stock", legacy_restore
     assert settings.read_bytes() == original and not plugin.exists()
@@ -664,7 +683,8 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         # determine the toggle/notice; no optimistic frontend success.
         enabled = report(ask("set_feature", feature="oxygen", enabled=True))
         assert enabled["controls"]["oxygen"]["active"] is True and enabled["shortcutFeedback"] == "completed"
-        assert report(ask("set_feature", feature="oxygen", enabled=False))["controls"]["oxygen"]["active"] is False
+        released = report(ask("set_feature", feature="oxygen", enabled=False))
+        assert released["controls"]["oxygen"]["active"] is False and released["shortcutFeedback"] == "completed"
         frozen = report(ask("set_feature", feature="freezeFish", enabled=True))
         assert frozen["controls"]["freezeFish"]["active"] is True
         assert ask("status")["ok"] and ask("status")["ok"]

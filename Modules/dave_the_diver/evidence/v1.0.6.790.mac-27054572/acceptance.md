@@ -285,12 +285,15 @@ amount before its switch activates. Previous balances, supply floors and
 report locks must stay with their original owner. A failed release stops
 the transition.
 
-The [mounted UI journey](../../tests/fixtures/DaveWorkbench.swift) holds
-a read in flight, keeps the current draft through a same-scene update,
-then checks that loading clears the old draft. It exercises zero versus
-missing gold, waiting versus active oxygen, restaurant controls, a second
-dive and stopping reads on disconnect and quit. The worker rejects stale
-numeric edits and locks before dispatch. Scene reads do not scan saves.
+The mounted journey of the former built-in page (`DaveWorkbench.swift`,
+removed with #2077) held a read in flight, kept the current draft through a
+same-scene update, then checked that loading clears the old draft. It
+exercised zero versus missing gold, waiting versus active oxygen, restaurant
+controls, a second dive and stopping reads on disconnect and quit. The
+[pack page journey](../../tests/fixtures/DavePackHost.swift) keeps a typed
+value through a new reading of the same save and drops it together with its
+reading, tool or save. The worker rejects stale numeric edits and locks
+before dispatch. Scene reads do not scan saves.
 The confirmed-snapshot model (#2183) refreshes on connection, eligible MGT
 activation, manual refresh and command replies, not on periodic scene or
 startup queries. Game-side maintenance still runs while MGT is in the

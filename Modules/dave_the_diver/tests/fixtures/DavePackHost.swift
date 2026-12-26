@@ -338,8 +338,10 @@ private struct DavePackHost {
             precondition(step(9) == 400410)
             model.refreshFromHost()
             waitForPack("entry protection") { model.control("oxygen")?.active == false && model.ready }
-            model.performShortcut("oxygen")
+            var heard: [TrainerHotkeyFeedback] = []
+            model.actual.performShortcut("oxygen", play: { heard.append($0) })
             waitForPack("still protected") { model.desired("oxygen") && model.control("oxygen")?.dormant == true && model.ready }
+            precondition(heard == [.deferred], "a switch that waits for the end of the protection was announced as \(heard)")
             precondition(step(7) == 0 && step(8) == 33)
             precondition(step(10) == 400410)
             // The protection drops and maintenance arms the switch without a second click.
@@ -709,6 +711,14 @@ private struct DavePackHost {
         precondition(window.makeFirstResponder(nil) && step(41) == writes)
         let requestsAfterDrafts = try requestCount(log, "set_value")
         precondition(requestsAfterDrafts == requestsBeforeDrafts, "retired numeric draft dispatched")
+
+        let kept = draft("250", in: fieldID(.swimSpeed))
+        let readsBeforeReturn = try requestCount(log, "status")
+        model.hostDidBecomeActive()
+        waitForPack("a reading after returning to the trainer") { (try? requestCount(log, "status")) != readsBeforeReturn && probe.ready }
+        precondition(kept.string == "250" && field(fieldID(.swimSpeed))?.currentEditor() === kept, "returning to the trainer dropped a typed value")
+        _ = draft("130", in: fieldID(.swimSpeed))
+        precondition(window.makeFirstResponder(nil) && step(41) == writes)
 
         // Real resource picker and save ownership, not a test-injected count.
         let prefix = "trainer.resource.ownedItems"

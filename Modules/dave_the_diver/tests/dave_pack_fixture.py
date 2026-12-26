@@ -77,8 +77,10 @@ def seal_fixture_pack(directory, declaration, worker, *, name):
             actual = MODULE / relative
         destination = pack / resource["destination"]
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.name == "dave_the_diver.installed_source_hashes.json":
-            actual = directory / destination.name
+        fixture = directory / destination.name
+        if destination.name == "dave_the_diver.installed_source_hashes.json" or (
+                destination.name == "dave_the_diver.unity_plugin.json" and fixture.exists()):
+            actual = fixture
         shutil.copy2(actual, destination)
     (pack / "native").mkdir()
     shutil.copy2(directory / "native/libMGTCommandMailbox.dylib", pack / "native/libMGTCommandMailbox.dylib")
