@@ -493,7 +493,69 @@ class PackRootResolutionTests(unittest.TestCase):
             return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
                                "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
         case .status: break"""), encoding="utf-8")
-            build(source, pack)
+            # Exercise the actual independently built and extracted candidate
+            # rather than a second compilation just to verify delivery.
+            candidates = tmp / "candidates"
+            env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
+            # The standalone route, unlike build.sh, cannot assume its
+            # caller has exported the correct linker SDK environment.
+            env.pop("SDKROOT", None)
+            prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
+                                       "pack", str(source), str(candidates)], cwd=ROOT, env=env,
+                                      check=False, capture_output=True, text=True)
+            self.assertEqual(prepared.returncode, 0,
+                             f"Release candidate wrapper failed ({prepared.returncode})\n"
+                             f"stdout:\n{prepared.stdout}\nstderr:\n{prepared.stderr}")
+            receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
+            print(receipt_line)
+            receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
+            archive = Path(receipt["archive"])
+            self.assertEqual(receipt["id"], "reference_pack")
+            self.assertEqual(receipt["version"], json.loads((source / "module.json").read_bytes())["packVersion"])
+            self.assertEqual(receipt["bytes"], archive.stat().st_size)
+            self.assertEqual(receipt["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+            subprocess.run(["shasum", "-a", "256", "-c", archive.name + ".sha256"],
+                           cwd=candidates, check=True, capture_output=True)
+            extracted = tmp / "extracted-candidate"
+            subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
+            pack.parent.mkdir(parents=True)
+            (extracted / "reference_pack.pack").rename(pack)
+
+            # Reuse the signed extracted Worker, without another compile or
+            # archive, to prove both exact linked version checks fail closed.
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
+            for options, expected in [
+                (["--linked-sdk", "1.0"], "expected minimum 26.0, SDK 1.0"),
+                (["--linked-sdk", sdk, "--minimum-macos", "99.0"], f"expected minimum 99.0, SDK {sdk}"),
+            ]:
+                with self.subTest(incorrect_build_version=expected):
+                    refused = subprocess.run([str(build_tool), "verify-pack", str(pack), "--module-dir", str(source),
+                                              *options], cwd=ROOT, capture_output=True, text=True)
+                    self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                    self.assertIn("Linked SDK/minimum mismatch", refused.stderr)
+                    self.assertIn("observed minimum", refused.stderr)
+                    self.assertIn(expected, refused.stderr)
+
+            # A hash-consistent but unsigned Worker is not a deliverable pack.
+            # Re-seal its file inventory, then demand that extracted ZIP
+            # verification reject it without replacing the known-good archive.
+            unsigned = tmp / "unsigned.pack"
+            shutil.copytree(pack, unsigned)
+            manifest = json.loads((unsigned / "pack.json").read_bytes())
+            subprocess.run(["codesign", "--remove-signature", str(unsigned / manifest["worker"]["path"])],
+                           check=True, capture_output=True)
+            emit = [str(build_tool), "emit-pack-manifest", "--manifest", str(source / "module.json"),
+                    "--pack-dir", str(unsigned), "--worker", manifest["worker"]["path"]]
+            for arch in manifest["worker"]["architectures"]:
+                emit += ["--arch", arch]
+            subprocess.run(emit, cwd=ROOT, check=True, capture_output=True)
+            refused = subprocess.run([str(build_tool), "verify-pack", str(unsigned), "--module-dir", str(source),
+                                      "--archive", str(archive), "--linked-sdk", sdk, "--probe-local-worker"],
+                                     cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0, refused.stdout)
+            self.assertIn("codesign", refused.stderr)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), receipt["sha256"])
+
             other = tmp / "second_pack"
             shutil.copytree(source, other)
             for file in [path for path in other.rglob("*") if path.is_file()]:
