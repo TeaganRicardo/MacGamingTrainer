@@ -175,6 +175,41 @@ struct DeclaredPackJourney {
             field(dynamicAmount, in: host)?.stringValue == "3" && resourceCommands("read_dynamic") == observations + 2
         }
 
+
+        // A different Worker deliberately repeats the old version string and
+        // immediately reports a reading, but has a different native address.
+        // Last-known names may stay visible; its first version-only receipt
+        // cannot authorize a write from the old catalog.
+        let replacement = resourceTrace.deletingLastPathComponent().appendingPathComponent("resource-replacement")
+        try! "4".write(to: replacement, atomically: true, encoding: .utf8)
+        let beforeReplacement = resourceCommands("read_dynamic")
+        let beforeReplacementEdits = resourceCommands("set_resource")
+        wait("Worker can restart") { context.backendRestartAllowed }
+        context.restartBackend()
+        wait("same-version replacement requires the directory; first read failed") {
+            resourceCommands("read_dynamic") == beforeReplacement + 1 &&
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v4" &&
+            model.resourceReading(dynamic, item: "runtime") == nil &&
+            field(dynamicAmount, in: host)?.isEnabled == false && !context.session.currentStatus.busy
+        }
+        guard model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(304) else {
+            fail("Detached display directory unexpectedly vanished")
+        }
+        model.setResource(dynamic, item: "runtime", to: 100, generation: model.resourceGeneration(dynamic, item: "runtime"))
+        guard resourceCommands("set_resource") == beforeReplacementEdits else { fail("Unverified old native address dispatched") }
+        model.refreshFromHost()
+        wait("replacement directory and reading verified") {
+            resourceCommands("read_dynamic") == beforeReplacement + 2 &&
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(1304) &&
+            field(dynamicAmount, in: host)?.isEnabled == true
+        }
+        type("18", dynamicAmount)
+        wait("replacement command uses the new native address") {
+            model.resourceReading(dynamic, item: "runtime")?.value == .integer(18) &&
+            resourceCommands("set_resource") == beforeReplacementEdits + 1
+        }
+        try! FileManager.default.removeItem(at: replacement)
+
         wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
         guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The declared page was not rendered")
