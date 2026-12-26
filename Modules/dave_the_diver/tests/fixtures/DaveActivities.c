@@ -385,6 +385,23 @@ static unsigned ruleIndex(uint32_t offset) {
     exit(1);
 }
 
+static void menuPortions(Scene *scene) {
+    unsigned first = ruleIndex(0x220c498), last = ruleIndex(0x220c4b0);
+    DaveFrame service = {.actor = 52, .profile = 1, .region = RESTAURANT};
+    assert(last == first + 6);
+    simulated[last] = 0;
+    assert(!ruleReady(DAVE_MENU) && ruleReady(DAVE_WASABI));
+    assert(!applyEffects(scene, service, DAVE_MENU) && !ruleOwned[first]);
+    simulated[last] = rules[last].original;
+    assert(applyEffects(scene, service, DAVE_MENU | DAVE_WASABI));
+    for (unsigned i = first; i <= last; ++i) assert(ruleOwned[i] && rules[i].feature == DAVE_MENU);
+    assert(applyEffects(scene, service, DAVE_WASABI));
+    for (unsigned i = first; i <= last; ++i) assert(!ruleOwned[i] && simulated[i] == rules[i].original);
+    assert(ruleOwned[ruleIndex(0x21d7594)]);
+    assert(applyEffects(scene, service, DAVE_MENU));
+    assert(applyEffects(scene, (DaveFrame){0}, 0) && !ruleOwned[first] && !ruleOwned[last]);
+}
+
 static void catches(Scene *scene) {
     unsigned crab = ruleIndex(0x1d857a8);
     unsigned staff = ruleIndex(0x21d7594), kitchen = ruleIndex(0x21d765c);
@@ -475,6 +492,7 @@ int main(void) {
     cargo(&scene);
     tools(&scene);
     restaurant(&scene);
+    menuPortions(&scene);
     catches(&scene);
     fishingBindings();
     guardBindings();

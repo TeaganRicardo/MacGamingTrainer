@@ -71,7 +71,7 @@ struct DaveWorkbenchFixture {
         // Later controls follow the original ones, so existing shortcut chords stay put.
         let service = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
         let original = quick + fishing + service
-        precondition(DaveTheDiverCheats.restaurantToggles.map(\.id) == service + ["perfectServiceResult"])
+        precondition(DaveTheDiverCheats.restaurantToggles.map(\.id) == service + ["perfectServiceResult", "keepMenuPortions"])
         precondition(DaveTheDiverCheats.commonToggles.map(\.id) == quick)
         precondition(DaveTheDiverCheats.fishingToggles.map(\.id) == fishing)
         precondition(Set(command.prefix(original.count).map(\.rawValue)) == Set(original))
@@ -92,6 +92,9 @@ struct DaveWorkbenchFixture {
             let tools = search.search(battery, strings)
             precondition(tools.contains { $0.id == "daveTheDiver.search.infiniteItems" &&
                 $0.title == (language == .en ? "Unlimited Tools" : "无限工具") })
+            let portions = search.search(language == .en ? "fixed menu" : "定量菜单", strings)
+            precondition(portions.contains { $0.id == "daveTheDiver.search.keepMenuPortions" &&
+                $0.sectionID == DaveTheDiverGameModule.restaurant.id })
             let fields = search.search("", strings)
             let speedIndex = fields.firstIndex { $0.id == "daveTheDiver.search.gameSpeed" }!
             let prefix = "daveTheDiver.search."

@@ -59,7 +59,8 @@ enum DaveTheDiverCheats {
         feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff)
     ]
     private static let perfectService = feature(.perfectServiceResult, .starBase)
-    static let restaurantToggles = serviceToggles + [perfectService]
+    private static let keepPortions = feature(.keepMenuPortions, .box)
+    static let restaurantToggles = serviceToggles + [perfectService, keepPortions]
     // These rules follow their switch in every scene, on land as well.
     static let gainToggles = [
         DaveGain.moneyMultiplier: feature(.moneyMultiplier, .coin), .itemMultiplier: feature(.itemMultiplier, .box)
@@ -80,7 +81,7 @@ enum DaveTheDiverCheats {
     static let fishingToggles = diveToggles.filter { fishingIDs.contains($0.id) }
     // This order allocates default shortcut chords. The original switches keep theirs.
     static let toggles = diveToggles + serviceToggles + [perfectService] + farmToggles
-        + DaveGain.allCases.map { gainToggles[$0]! } + [keepMaterials]
+        + DaveGain.allCases.map { gainToggles[$0]! } + [keepMaterials, keepPortions]
     static let catalog = TrainerCheatCatalog(definitions: toggles + farmActions
         + DaveValue.allCases.map(\.definition) + DaveGain.allCases.map(\.rate))
 

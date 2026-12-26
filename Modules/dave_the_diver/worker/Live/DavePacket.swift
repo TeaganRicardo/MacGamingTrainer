@@ -6,7 +6,7 @@ extension DaveLive {
     static let features: [String: UInt32] = [
         "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64,
         "weightless": 128, "stealth": 256, "perfectCatch": 512, "infiniteWasabi": 1024,
-        "infiniteStamina": 2048, "patientCustomers": 4096,
+        "infiniteStamina": 2048, "patientCustomers": 4096, "keepMenuPortions": 8192,
         "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17,
         "moneyMultiplier": 1 << 18, "itemMultiplier": 1 << 19,
         "noMaterialConsume": 1 << 20, "perfectServiceResult": 1 << 21, "fishFarmIgnoreDensity": 1 << 22
@@ -26,7 +26,7 @@ extension DaveLive {
     private static let edit: UInt32 = 0x8000_0000
     private static let featureMask = features.values.reduce(0, |)
     private static let actionMask = actions.values.reduce(0, |)
-    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult"]
+    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult", "keepMenuPortions"]
         .reduce(UInt32.zero) { $0 | features[$1]! }
     // These rules belong to the process, not to a scene.
     private static let sharedMask = ["moneyMultiplier", "itemMultiplier", "noMaterialConsume", "fishFarmIgnoreDensity"]

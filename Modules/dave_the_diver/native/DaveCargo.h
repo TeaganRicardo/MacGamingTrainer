@@ -188,6 +188,7 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     bool released = true;
     if (changedOwner || !(mask & DAVE_TOOLS)) released &= setRule(DAVE_TOOLS, false);
     if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
+    if (changedOwner || !(mask & DAVE_MENU)) released &= setRule(DAVE_MENU, false);
     if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
     if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) released &= setPerfectService(false);
     if (changedOwner || !(mask & DAVE_WEIGHT)) {
@@ -241,6 +242,7 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     if ((changed & mask & DAVE_TOOLS) && !setRule(DAVE_TOOLS, true)) return false;
     // Completing a fight can award the first catch synchronously.
     if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;
+    if ((changed & mask & DAVE_MENU) && !setRule(DAVE_MENU, true)) return false;
     if ((changed & mask & DAVE_WASABI) && !setRule(DAVE_WASABI, true)) return false;
     if ((changed & mask & DAVE_PERFECT_SERVICE) && !setPerfectService(true)) return false;
     if ((mask & DAVE_HARPOON) && f.harpoonFight && !finishHarpoon(s->player)) {

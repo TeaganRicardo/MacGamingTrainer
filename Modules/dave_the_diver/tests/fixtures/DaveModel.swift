@@ -33,6 +33,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
         ["moneyMultiplier", "toggle", "set_feature", "", "moneyMultiplier"],
         ["itemMultiplier", "toggle", "set_feature", "", "itemMultiplier"],
         ["noMaterialConsume", "toggle", "set_feature", "", "noMaterialConsume"],
+        ["keepMenuPortions", "toggle", "set_feature", "", "keepMenuPortions"],
         ["waterCrops", "one_shot", "water_crops", "", ""],
         ["ripenCrops", "one_shot", "ripen_crops", "", ""],
         ["breedFish", "one_shot", "breed_fish", "", ""],
@@ -270,6 +271,15 @@ func verifyCheatCatalog(searchIDs: [String]) {
             model.performShortcut("patientCustomers")
             waitFor("enter service without activating MGT") { model.active == ["patientCustomers"] && model.hostActionsEnabled }
             precondition(step(13) == 4096 && model.bounds(.wasabi).upperBound == 12)
+            model.performShortcut("noMaterialConsume")
+            waitFor("material costs only") { model.active.contains("noMaterialConsume") && model.hostActionsEnabled }
+            precondition(step(40) == 1)
+            model.performShortcut("keepMenuPortions")
+            waitFor("keep listed portions") { model.active.contains("keepMenuPortions") && model.hostActionsEnabled }
+            precondition(step(40) == 1)
+            model.performShortcut("noMaterialConsume")
+            waitFor("keep portions alone") { model.active == ["patientCustomers", "keepMenuPortions"] && model.hostActionsEnabled }
+            precondition(step(40) == 1)
             model.setValue(.wasabi, 13)
             precondition(model.hostActionsEnabled && step(17) == 5100)
             let service: [(DaveValue, Double)] = [(.wasabi, 9), (.stamina, 0.75), (.serving, 420), (.likes, 86),
@@ -290,7 +300,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
             model.disableAll()
             waitFor("release restaurant effects") { model.active.isEmpty && model.hostActionsEnabled }
             _ = step(16)
-            precondition(step(17) == 8050 && step(13) == 0)
+            precondition(step(17) == 8050 && step(13) == 0 && step(40) == 0)
             _ = step(18)
             model.refreshFromHost()
             waitFor("return to dive") { model.values[.oxygenLevel] == 40 && model.hostActionsEnabled }
@@ -575,7 +585,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
             localization.language = language
             let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
             for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
-                                     ("condiment", "infiniteWasabi")] {
+                                     ("condiment", "infiniteWasabi"), ("portions", "keepMenuPortions")] {
                 let query = localization.string("daveTheDiver.search." + alias, language: alternate)
                 precondition(search.search(query, localization).contains { $0.id == "daveTheDiver.search." + feature },
                              "alternate-language alias missing: \(alias) in \(language)")

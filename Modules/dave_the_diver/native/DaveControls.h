@@ -12,7 +12,8 @@ enum {
     INVALID_PACKET = -1000, READBACK_FAILED = -1001,
     PROTECTION = DAVE_OXYGEN | DAVE_DAMAGE,
     PERIODIC = DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
-    EFFECTS = DAVE_WEIGHT | DAVE_TOOLS | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | DAVE_PERFECT_SERVICE | PERIODIC,
+    EFFECTS = DAVE_WEIGHT | DAVE_TOOLS | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI |
+              DAVE_MENU | DAVE_PERFECT_SERVICE | PERIODIC,
     // Owned by one scene, and released with it.
     SCENE_TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA,
     // Owned by the process. Never part of `active`.
@@ -108,7 +109,7 @@ static DaveFlags sceneControls(DaveFrame f) {
         mask &= ~DAVE_WASABI;
     if (metrics(f) & (1u << SPEED)) mask |= DAVE_SPEED;
     if (f.buffs && (metrics(f) & (1u << POWER))) mask |= DAVE_POWER;
-    if (f.region != RESTAURANT) mask &= ~DAVE_PERFECT_SERVICE;
+    if (f.region != RESTAURANT) mask &= ~(DAVE_MENU | DAVE_PERFECT_SERVICE);
     // The two tool metrics are mutually exclusive. An empty battery can
     // still be edited, but cannot activate the rule until it has charge.
     uint32_t tool = f.metrics & ((1u << ITEMS) | (1u << BATTERY));

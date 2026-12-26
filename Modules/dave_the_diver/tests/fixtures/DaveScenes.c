@@ -280,6 +280,27 @@ static void sendPlanWithLocks(DaveFlags action, float speed, float money, float 
     puts(reply);
 }
 
+static void fixedMenu(void) {
+    world = diving(51, 3);
+    // The old battery bit must never activate a restaurant rule on a dive.
+    world.supported |= DAVE_MENU;
+    command(DAVE_PLAN | DAVE_MENU, false, 1, true);
+    CHECK(requested == DAVE_MENU && !active && !running && !shared);
+    world = (DaveFrame){.region = RESTAURANT, .actor = 52, .profile = 11, .saveObject = 1};
+    CHECK(maintain() && !active && !running);
+    world.supported = DAVE_MENU;
+    CHECK(maintain() && active == DAVE_MENU && running == DAVE_MENU && !shared);
+    observe();
+    world.supported = 0;
+    CHECK(maintain() && !running && !active && requested == DAVE_MENU);
+    observe();
+    world.supported = DAVE_MENU;
+    CHECK(maintain() && active == DAVE_MENU);
+    world = diving(53, 3);
+    CHECK(maintain() && !running && !active && requested == DAVE_MENU);
+    command(DAVE_RESET, true, 0, true);
+}
+
 static void unlimitedTools(void) {
     world = diving(50, 3);
     command(DAVE_PLAN | DAVE_TOOLS, false, 1, true);
@@ -642,6 +663,7 @@ int main(void) {
     disconnectedSave();
     weightAndCapacity();
     unlimitedTools();
+    fixedMenu();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);

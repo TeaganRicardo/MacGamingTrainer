@@ -45,6 +45,17 @@ static const DaveRule rules[] = {
     // SubHelperItemInventory.ConsumeBatterySubHelper keeps the current
     // charge through its usual write and UI update (fmov s0, s8).
     {DAVE_TOOLS, 0x1d9c010, 0x1e203900, 0x1e204100},
+    // SushiBarMenuManager.Order, after slot, cookability and queue checks.
+    // The verified Place enum is Main 0, Branch 1. Debit Place | isAutoCooking
+    // from nowPlateCount, clamped at zero. Restock only automatic slots
+    // at zero, then let Order handle the save, queue and sale normally.
+    {DAVE_MENU, 0x220c498, 0x51000709, 0x3940a90a}, // ldrb w10, [x8, #0x2a]
+    {DAVE_MENU, 0x220c49c, 0x0aa97d2a, 0x2a0a0289}, // orr w9, w20, w10
+    {DAVE_MENU, 0x220c4a0, 0xb900190a, 0x6b090309}, // subs w9, w24, w9
+    {DAVE_MENU, 0x220c4a4, 0x3940a90a, 0x0aa97d29}, // bic w9, w9, w9, asr #31
+    {DAVE_MENU, 0x220c4a8, 0x7100055f, 0xb9001909}, // str w9, [x8, #0x18]
+    {DAVE_MENU, 0x220c4ac, 0x7a400920, 0x7a41d940}, // ccmp w10, #1, #0, le
+    {DAVE_MENU, 0x220c4b0, 0x5400024c, 0x54000241}, // b.ne past AddMenu
     // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
     // Store the finished five-star rating there, exactly as the game would.
     {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // fmov s0, #5

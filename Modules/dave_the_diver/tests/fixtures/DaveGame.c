@@ -21,7 +21,7 @@ static const DaveFlags sharable = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CON
 static DaveFlags shared;
 static float moneyNow = 1, itemsNow = 1;
 static int32_t ore = 4;
-static int jobs, refusals;
+static int jobs, refusals, menuPortions = 2;
 static DaveFrame readFrame(DaveFlags locks) {
     (void)locks;
     DaveFrame f = frame;
@@ -188,7 +188,7 @@ int fixtureStep(int step) {
             frame.actor = 7; frame.region = RESTAURANT; frame.report = 44;
             frame.metrics |= (1u << WASABI) | (1u << STAMINA) | (1u << LIKES) | (1u << SERVING);
             frame.metrics |= (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES);
-            frame.supported = DAVE_PATIENCE | DAVE_WASABI;
+            frame.supported = DAVE_PATIENCE | DAVE_WASABI | DAVE_MENU;
             frame.value[WASABI] = 5; frame.max_wasabi = 12;
             frame.value[STAMINA] = 1; frame.value[SERVING] = 100;
             break;
@@ -237,6 +237,7 @@ int fixtureStep(int step) {
             }
             break;
         case 39: return (int)frame.value[ITEMS];
+        case 40: return (running & DAVE_MENU) ? menuPortions : --menuPortions;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
     if (!loading) MGTDaveUpdate();

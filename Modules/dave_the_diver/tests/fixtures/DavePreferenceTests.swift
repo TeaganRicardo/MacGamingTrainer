@@ -176,6 +176,10 @@ final class FixtureContracts: XCTestCase {
             var oldResident = observation
             oldResident[0] = 0xdb
             XCTAssertThrowsError(try DaveLive.Snapshot(oldResident, request: read))
+            let portions = DaveLive.features["keepMenuPortions"]!
+            var wrongRegion = observation
+            wrongRegion[7] |= portions
+            XCTAssertThrowsError(try DaveLive.Snapshot(wrongRegion, request: read))
             var tool = observation
             let unlimited = DaveLive.features["infiniteItems"]!
             for index in [7, 8, 18] { tool[index] |= unlimited }
@@ -317,6 +321,9 @@ final class FixtureContracts: XCTestCase {
                 return (request, try DaveLive.Snapshot(words, request: request))
             }
             let frames = receipts.map(\.frame)
+            let menu = try XCTUnwrap(DaveLive.features["keepMenuPortions"])
+            XCTAssertTrue(frames.contains { $0.active == menu && $0.region == 2 })
+            XCTAssertTrue(frames.contains { $0.requested == menu && $0.region == 1 && $0.available & menu == 0 })
             // A later worker proves a lost command with the checks of a live reply, and only
             // for a command that sends this kind of packet.
             let settings: Set<SelectedWorkerCommand> = [.setFeature, .setGameSpeed, .setMultiplier]
