@@ -58,13 +58,13 @@ enum BuildPackBuilder {
         }
         try MGTBuildManifest.validateSupportedBuild(raw, module: moduleDir)
 
-        let frontend = try MGTModuleManifestContract.object(raw["frontend"] ?? [:], "frontend")
-        let architectures = try resolveArchitectures(requestedArchitectures, frontend: frontend)
+        let platform = try MGTBuildManifest.workerPlatform(raw)
+        let architectures = try platform.resolvedArchitectures(requestedArchitectures)
         #if !os(macOS)
         try MGTBuildManifest.check(architectures == [BuildIO.hostArchitecture],
             "Portable Worker builds support only the current host architecture.")
         #endif
-        let minimumMacOS = try minimumMacOS(frontend: frontend, requested: requestedMinimumMacOS)
+        let minimumMacOS = try platform.resolvedMinimum(requestedMinimumMacOS)
 
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         try MGTBuildManifest.check(
@@ -251,34 +251,6 @@ enum BuildPackBuilder {
         )
 
         return try installPackDirectory(from: stageDir, to: cleanOutput, tempRoot: tempRoot, id: stagedManifest.id)
-    }
-
-    static func minimumMacOS(frontend: [String: Any], requested: String?) throws -> String {
-        if let requested, !requested.isEmpty {
-            _ = try MGTBuildManifest.version(requested, "minimum-macos")
-            return requested
-        }
-        if let rawMin = frontend["minimumMacOS"] {
-            return try MGTBuildManifest.version(rawMin, "frontend.minimumMacOS")
-        }
-        return "26.0"
-    }
-
-    private static func resolveArchitectures(_ requested: [String], frontend: [String: Any]) throws -> [String] {
-        let candidate: [String]
-        if !requested.isEmpty {
-            candidate = requested
-        } else if let rawDeclared = frontend["architectures"], !(rawDeclared is NSNull) {
-            let declared = try MGTBuildManifest.arches(rawDeclared, "frontend.architectures")
-            candidate = declared.isEmpty ? [BuildIO.hostArchitecture] : declared
-        } else {
-            candidate = [BuildIO.hostArchitecture]
-        }
-        let valid = Set(["arm64", "x86_64"])
-        guard !candidate.isEmpty, Set(candidate).count == candidate.count, candidate.allSatisfy(valid.contains) else {
-            throw BuildToolError("Worker architectures must contain unique arm64/x86_64 values.")
-        }
-        return candidate
     }
 
     private static func contains(_ directory: URL, _ candidate: URL) -> Bool {

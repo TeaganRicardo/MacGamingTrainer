@@ -40,11 +40,14 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     metadata = raw.get("metadata")
     if metadata != "commands.json":
         raise CommandMetadataError("commandContract.metadata must be commands.json.")
-    frontend = manifest.get("frontend")
-    swift_module = frontend.get("swiftModule") if isinstance(frontend, dict) else None
-    if not isinstance(swift_module, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", swift_module):
-        raise CommandMetadataError("frontend.swiftModule must be a Swift module identifier.")
-    enum_name = raw.get("enumName", f"{swift_module}Command")
+    default_enum = "PackCommand"
+    if "frontend" in manifest:
+        frontend = manifest["frontend"]
+        swift_module = frontend.get("swiftModule") if isinstance(frontend, dict) else None
+        if not isinstance(swift_module, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", swift_module):
+            raise CommandMetadataError("frontend.swiftModule must be a Swift module identifier.")
+        default_enum = f"{swift_module}Command"
+    enum_name = raw.get("enumName", default_enum)
     if not isinstance(enum_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", enum_name):
         raise CommandMetadataError("commandContract.enumName must be a Swift type identifier.")
     timeout = raw.get("defaultTimeoutSeconds", 6.0)

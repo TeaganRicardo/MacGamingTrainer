@@ -136,7 +136,7 @@ enum BuildPackManifest {
         }
 
         let cleanWorkerPath = try MGTModuleManifestContract.relative(workerRelativePath, "worker path")
-        let effectiveArches = try resolvedArchitectures(architectures, manifest: raw)
+        let effectiveArches = try MGTBuildManifest.workerPlatform(raw).resolvedArchitectures(architectures)
         let signingIdentifier = try BuildSigning.workerIdentifier(rawManifest: raw, id: id)
 
         let fileEntries = try collectFiles(in: resolvedPack)
@@ -182,27 +182,6 @@ enum BuildPackManifest {
             return try GamePackValidator.validatePack(at: resolvedPack)
         }
         return manifest
-    }
-
-    private static func resolvedArchitectures(_ requested: [String], manifest: [String: Any]) throws -> [String] {
-        let candidate: [String]
-        if !requested.isEmpty {
-            candidate = requested
-        } else if let frontend = manifest["frontend"] as? [String: Any],
-                  let declared = frontend["architectures"] as? [String], !declared.isEmpty {
-            candidate = declared
-        } else {
-            #if arch(arm64)
-            candidate = ["arm64"]
-            #else
-            candidate = ["x86_64"]
-            #endif
-        }
-        let valid = Set(["arm64", "x86_64"])
-        guard !candidate.isEmpty, Set(candidate).count == candidate.count, candidate.allSatisfy(valid.contains) else {
-            throw BuildToolError("Worker architectures must contain unique arm64/x86_64 values.")
-        }
-        return candidate
     }
 
     private static func collectFiles(in root: URL) throws -> [GamePackManifest.FileEntry] {

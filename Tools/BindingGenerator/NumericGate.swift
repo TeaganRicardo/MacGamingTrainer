@@ -110,6 +110,27 @@ enum NumericGate {
               let contract = manifest["commandContract"] as? [String: Any] else {
             throw GenerationError("\(declaration.path): expected manifest ID '\(id)' and commandContract.")
         }
+        let metadata = module.appendingPathComponent("commands.json")
+        if manifest["frontend"] == nil {
+            let capabilities = try MGTBuildManifest.hostCapabilities(raw: manifest)
+            guard let capabilities else { throw GenerationError("A standalone pack requires hostCapabilities.") }
+            guard contract["sharedNumericEditorInventory"] == nil else {
+                throw GenerationError("A standalone pack must not declare a frontend numeric editor inventory.")
+            }
+            // The native Worker compiles this rendered binding, not a
+            // checked-in SwiftUI command enum. Check its source declarations
+            // and coverage without recreating an unused frontend file.
+            let (_, rendered) = try commands(metadata, manifest: manifest)
+            if let output {
+                try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(rendered.utf8).write(to: output, options: .atomic)
+            }
+            if let portable {
+                try checkCoverage(root: root, scope: id, contract: contract, metadata: metadata,
+                                  generated: nil, declaresWorkbench: capabilities["workbench"] != nil, portable: portable)
+            }
+            return
+        }
         guard let frontend = manifest["frontend"] as? [String: Any],
               let source = frontend["sourceDirectory"] as? String, !source.hasPrefix("/") else {
             throw GenerationError("frontend.sourceDirectory must be a relative path.")
@@ -119,7 +140,6 @@ enum NumericGate {
         guard MGTBuildManifest.within(folder, module), FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
             throw GenerationError("frontend.sourceDirectory must exist inside the module.")
         }
-        let metadata = module.appendingPathComponent("commands.json")
         let (enumName, rendered) = try commands(metadata, manifest: manifest, worker: false)
         let generated = output ?? folder.appendingPathComponent("Generated/\(enumName).generated.swift")
         if check {
@@ -144,12 +164,12 @@ enum NumericGate {
         if let portable {
             let isCore = relative(declaration, to: root) == "ContractFixtures/reference_module/module.json"
             try checkCoverage(root: root, scope: isCore ? "core" : id, contract: contract, metadata: metadata,
-                              generated: generated, portable: portable)
+                              generated: generated, declaresWorkbench: false, portable: portable)
         }
     }
 
     private static func checkCoverage(root: URL, scope: String, contract: [String: Any], metadata: URL,
-                                      generated: URL, portable: Set<String>) throws {
+                                      generated: URL?, declaresWorkbench: Bool, portable: Set<String>) throws {
         let actual: Inventory
         if let filename = contract["portableNumericTest"] as? String {
             let parent = scope == "core" ? "tests" : "Modules/\(scope)/tests"
@@ -161,7 +181,7 @@ enum NumericGate {
             guard portable.contains(test) else {
                 throw GenerationError("\(test): expected a portable numeric test, got platform 'macos' (excluded from the Linux plan).")
             }
-            actual = try sourceInventory(root: root, generated: generated)
+            actual = try generated.map { try sourceInventory(root: root, generated: $0) } ?? [:]
         } else {
             let rows = try MGTMetadataJSON.decode(Data(contentsOf: metadata)) as? [[String: Any]] ?? []
             let ids = rows.flatMap { $0["controls"] as? [[String: Any]] ?? [] }
@@ -169,8 +189,11 @@ enum NumericGate {
             if !ids.isEmpty {
                 throw GenerationError("\(ids.joined(separator: ", ")): expected commandContract.portableNumericTest, got no portable numeric fixture.")
             }
-            actual = try sourceInventory(root: root, generated: generated)
-            if let path = actual.keys.sorted().first, let kind = actual[path]?.keys.sorted().first {
+            if declaresWorkbench {
+                throw GenerationError("A declared workbench requires commandContract.portableNumericTest in its module scope.")
+            }
+            actual = try generated.map { try sourceInventory(root: root, generated: $0) } ?? [:]
+            if let generated, let path = actual.keys.sorted().first, let kind = actual[path]?.keys.sorted().first {
                 let frontend = generated.deletingLastPathComponent().deletingLastPathComponent()
                 let filename = relative(frontend.appendingPathComponent(path), to: root)
                 throw GenerationError("\(filename): \(kind): expected commandContract.portableNumericTest for a custom numeric editor, got none.")
@@ -180,6 +203,7 @@ enum NumericGate {
             }
         }
 
+        guard generated != nil else { return }
         let key = "sharedNumericEditorInventory"
         let raw = contract[key, default: [:]]
         guard let table = raw as? [String: [String: Any]] else {

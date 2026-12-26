@@ -59,6 +59,8 @@ class BuildRequirements:
     process_time_warp: bool = False
     lua_scripts: tuple = ()
     swift_worker: bool = False
+    architectures: tuple = ()
+    minimum_macos: str = "26.0"
 
 
 @dataclass(frozen=True)
@@ -71,7 +73,7 @@ class NativeLibrary:
 @dataclass(frozen=True)
 class BuildManifest:
     runtime: GameModuleManifest
-    frontend: FrontendBuildSpec
+    frontend: Optional[FrontendBuildSpec]
     app: AppBuildSpec
     requirements: BuildRequirements
     app_resources: tuple
@@ -236,38 +238,53 @@ def load_manifest(game_id: str) -> BuildManifest:
         raise ManifestError(str(error)) from error
 
     executable = app_executable()
-    frontend = raw.get('frontend')
-    if not isinstance(frontend, dict):
-        raise ManifestError('frontend must be an object.')
-    raw_source_directory = _safe_relative_path(frontend.get('sourceDirectory'), 'frontend.sourceDirectory')
-    swift_module = frontend.get('swiftModule')
-    if not isinstance(swift_module, str) or not _SWIFT_TYPE_RE.fullmatch(swift_module):
-        raise ManifestError('frontend.swiftModule must be a Swift module identifier.')
-    frontend_path = (module_dir / raw_source_directory).resolve()
-    if not frontend_path.is_dir() or module_dir not in frontend_path.parents:
-        raise ManifestError('frontend.sourceDirectory must exist inside the game module.')
-    source_directory = frontend_path.relative_to(resolved_root).as_posix()
-    module_type = frontend.get('moduleType')
-    if not isinstance(module_type, str) or not _SWIFT_TYPE_RE.fullmatch(module_type):
-        raise ManifestError('frontend.moduleType must be a Swift type identifier.')
-    arches = frontend.get('architectures', [])
-    if not isinstance(arches, list) or any(not isinstance(item, str) or item not in _SUPPORTED_SWIFT_ARCHES for item in arches):
-        raise ManifestError('frontend.architectures may contain only arm64/x86_64.')
-    if len(set(arches)) != len(arches):
-        raise ManifestError('frontend.architectures contains duplicates.')
-    minimum_macos = frontend.get('minimumMacOS')
-    if not isinstance(minimum_macos, str) or not _MACOS_VERSION_RE.fullmatch(minimum_macos):
-        raise ManifestError('frontend.minimumMacOS must look like 26.0 or 26.4.1.')
-    frontend_spec = FrontendBuildSpec(
-        source_directory, module_type, tuple(arches), minimum_macos, swift_module
-    )
-    if swift_module.casefold() in {name.casefold() for name in _RESERVED_SWIFT_MODULES}:
-        raise ManifestError(
-            'frontend.swiftModule must be a Swift module name other than '
-            + ' or '.join(sorted(_RESERVED_SWIFT_MODULES)) + '.'
+    frontend_spec = None
+    if 'frontend' in raw:
+        if 'architectures' in req or 'minimumMacOS' in req:
+            raise ManifestError('Worker platform cannot be declared in both frontend and buildRequirements.')
+        frontend = raw['frontend']
+        if not isinstance(frontend, dict):
+            raise ManifestError('frontend must be an object.')
+        raw_source_directory = _safe_relative_path(frontend.get('sourceDirectory'), 'frontend.sourceDirectory')
+        swift_module = frontend.get('swiftModule')
+        if not isinstance(swift_module, str) or not _SWIFT_TYPE_RE.fullmatch(swift_module):
+            raise ManifestError('frontend.swiftModule must be a Swift module identifier.')
+        frontend_path = (module_dir / raw_source_directory).resolve()
+        if not frontend_path.is_dir() or module_dir not in frontend_path.parents:
+            raise ManifestError('frontend.sourceDirectory must exist inside the game module.')
+        source_directory = frontend_path.relative_to(resolved_root).as_posix()
+        module_type = frontend.get('moduleType')
+        if not isinstance(module_type, str) or not _SWIFT_TYPE_RE.fullmatch(module_type):
+            raise ManifestError('frontend.moduleType must be a Swift type identifier.')
+        arches = frontend.get('architectures', [])
+        if not isinstance(arches, list) or any(not isinstance(item, str) or item not in _SUPPORTED_SWIFT_ARCHES for item in arches):
+            raise ManifestError('frontend.architectures may contain only arm64/x86_64.')
+        if len(set(arches)) != len(arches):
+            raise ManifestError('frontend.architectures contains duplicates.')
+        minimum_macos = frontend.get('minimumMacOS')
+        if not isinstance(minimum_macos, str) or not _MACOS_VERSION_RE.fullmatch(minimum_macos):
+            raise ManifestError('frontend.minimumMacOS must look like 26.0 or 26.4.1.')
+        frontend_spec = FrontendBuildSpec(
+            source_directory, module_type, tuple(arches), minimum_macos, swift_module
         )
-    if frontend_spec.swift_module == module_type:
-        raise ManifestError('frontend.moduleType must differ from its Swift module name.')
+        if swift_module.casefold() in {name.casefold() for name in _RESERVED_SWIFT_MODULES}:
+            raise ManifestError(
+                'frontend.swiftModule must be a Swift module name other than '
+                + ' or '.join(sorted(_RESERVED_SWIFT_MODULES)) + '.'
+            )
+        if frontend_spec.swift_module == module_type:
+            raise ManifestError('frontend.moduleType must differ from its Swift module name.')
+
+    else:
+        if runtime.host_capabilities is None or 'commandContract' not in raw:
+            raise ManifestError('A module without a frontend must declare hostCapabilities and commandContract for a standalone pack.')
+        arches = req.get('architectures', [])
+        if (not isinstance(arches, list) or any(not isinstance(item, str) or item not in _SUPPORTED_SWIFT_ARCHES for item in arches)
+                or len(set(arches)) != len(arches)):
+            raise ManifestError('buildRequirements.architectures must contain unique arm64/x86_64 values.')
+        minimum_macos = req.get('minimumMacOS', '26.0')
+        if not isinstance(minimum_macos, str) or not _MACOS_VERSION_RE.fullmatch(minimum_macos):
+            raise ManifestError('buildRequirements.minimumMacOS must be a macOS version.')
 
     app_spec = app_spec_from_manifest(raw, runtime.id, runtime.display_name, executable)
 
@@ -354,6 +371,8 @@ def load_manifest(game_id: str) -> BuildManifest:
         process_time_warp=process_time_warp,
         lua_scripts=tuple(lua_scripts),
         swift_worker=True,
+        architectures=tuple(arches),
+        minimum_macos=minimum_macos,
     )
 
     native_libraries = []
@@ -417,13 +436,13 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
         }} if manifest.command_contract is not None else {}),
         'moduleDirectory': manifest.module_directory,
         'manifestPath': manifest.manifest_relative_path,
-        'frontend': {
+        **({'frontend': {
             'sourceDirectory': manifest.frontend.source_directory,
             'swiftModule': manifest.frontend.swift_module,
             'moduleType': manifest.frontend.module_type,
             'architectures': list(manifest.frontend.architectures),
             'minimumMacOS': manifest.frontend.minimum_macos,
-        },
+        }} if manifest.frontend is not None else {}),
         'app': {
             'bundleIdentifier': manifest.app.bundle_identifier,
             'displayName': manifest.app.display_name,
@@ -434,6 +453,8 @@ def normalized_manifest(manifest: BuildManifest) -> dict:
             'processTimeWarp': manifest.requirements.process_time_warp,
             'debuggerEntitlement': manifest.requirements.debugger_entitlement,
             'entitlements': manifest.requirements.entitlements,
+            **({'architectures': list(manifest.requirements.architectures),
+                'minimumMacOS': manifest.requirements.minimum_macos} if manifest.frontend is None else {}),
             **({'luaScripts': list(manifest.requirements.lua_scripts)} if manifest.requirements.lua_scripts else {}),
         },
         'appResources': [

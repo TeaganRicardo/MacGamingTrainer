@@ -336,7 +336,8 @@ def check_shared_numeric_editor_inventory(contract: dict, actual: dict[str, dict
 def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec: CommandContractSpec) -> None:
     data = read_json(manifest)
     contract = data["commandContract"]
-    generated = generated_output_path(manifest, data, spec)
+    pure = "frontend" not in data
+    generated = None if pure else generated_output_path(manifest, data, spec)
     if spec.portable_numeric_test is None:
         values = [
             control["id"]
@@ -348,7 +349,9 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
             raise CommandMetadataError(
                 f"{', '.join(values)}: expected commandContract.portableNumericTest, got no portable numeric fixture."
             )
-        inventory = frontend_numeric_inventory(root, generated)
+        if pure and data["hostCapabilities"].get("workbench"):
+            raise CommandMetadataError("A declared workbench requires commandContract.portableNumericTest in its module scope.")
+        inventory = frontend_numeric_inventory(root, generated) if generated is not None else {}
         if inventory:
             path, counts = next(iter(inventory.items()))
             kind = next(iter(counts))
@@ -380,7 +383,18 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
         if test in selected("macos"):
             raise CommandMetadataError(f"{test}: expected a portable numeric test, got platform 'macos'.")
         raise CommandMetadataError(f"{test}: expected a tracked portable numeric test in {scope}, got no tracked entry point.")
-    check_shared_numeric_editor_inventory(contract, frontend_numeric_inventory(root, generated))
+    if generated is not None:
+        check_shared_numeric_editor_inventory(contract, frontend_numeric_inventory(root, generated))
+
+
+def render_source_commands(path: Path, manifest: dict, spec: CommandContractSpec) -> tuple[str, Path | None]:
+    pure = "frontend" not in manifest
+    if pure:
+        if not isinstance(manifest.get("hostCapabilities"), dict):
+            raise CommandMetadataError("A standalone pack requires hostCapabilities.")
+        if "sharedNumericEditorInventory" in manifest["commandContract"]:
+            raise CommandMetadataError("A standalone pack must not declare a frontend numeric editor inventory.")
+    return render_manifest_commands(path, manifest, spec, worker=pure), None if pure else generated_output_path(path, manifest, spec)
 
 
 def check_scoped_bindings(root: Path, scope: str, *, require_portable_numeric: bool = False) -> list[str]:
@@ -401,10 +415,9 @@ def check_scoped_bindings(root: Path, scope: str, *, require_portable_numeric: b
             spec = parse_command_contract(manifest)
             if spec is None:
                 raise CommandMetadataError("commandContract is required for structured control declarations.")
-            expected = render_manifest_commands(path, manifest, spec)
-            target = generated_output_path(path, manifest, spec)
-            actual = target.read_text(encoding="utf-8") if target.is_file() else None
-            if expected != actual:
+            expected, target = render_source_commands(path, manifest, spec)
+            actual = target.read_text(encoding="utf-8") if target is not None and target.is_file() else None
+            if target is not None and expected != actual:
                 actual_lines = actual.splitlines(keepends=True) if actual is not None else []
                 number, want, found = next(
                     (line, want, found)
@@ -453,8 +466,9 @@ def main(argv: list[str] | None = None) -> int:
             if not targets:
                 raise CommandMetadataError("No game modules declare commandContract.")
             for gid in targets:
-                rendered = render_commands(gid)
-                target = default_output_path(gid)
+                rendered, target = render_source_commands(*_module(gid))
+                if target is None:
+                    continue
                 if args.check:
                     if not target.is_file() or target.read_text(encoding="utf-8") != rendered:
                         raise CommandMetadataError(f"{target.relative_to(ROOT)} is missing or out of date.")
@@ -465,10 +479,14 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.game_id:
             parser.error("Provide <game_id> [output] or --all.")
-        rendered = render_commands(args.game_id)
-        target = Path(args.output) if args.output else default_output_path(args.game_id)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(rendered, encoding="utf-8")
+        path, manifest, spec = _module(args.game_id)
+        if spec is None:
+            raise CommandMetadataError(f"Game module {args.game_id!r} does not declare commandContract.")
+        rendered, default_target = render_source_commands(path, manifest, spec)
+        target = Path(args.output) if args.output else default_target
+        if target is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(rendered, encoding="utf-8")
     except (ModuleInventoryError, OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 2

@@ -34,8 +34,7 @@ enum BuildPackArtifact {
                 throw BuildToolError("Pack source requires a real module directory and module.json.")
             }
             let raw = try MGTBuildManifest.json(source.appendingPathComponent("module.json"))
-            let minimumMacOS = try BuildPackBuilder.minimumMacOS(
-                frontend: MGTModuleManifestContract.object(raw["frontend"] ?? [:], "frontend"), requested: minimum)
+            let minimumMacOS = try MGTBuildManifest.workerPlatform(raw).resolvedMinimum(minimum)
             if let sdk {
                 _ = try MGTBuildManifest.version(sdk, "linked-sdk")
             }

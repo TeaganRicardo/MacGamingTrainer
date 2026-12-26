@@ -43,6 +43,43 @@ extension MGTModuleManifestContract {
         try check(matches(result, macPattern), "\(field) must be a macOS version.")
         return result
     }
+    /// A bundled frontend owns its legacy build platform; a pure source pack
+    /// owns the Worker platform directly. There cannot be two declarations.
+    /// Missing architectures mean the native build host, as before.
+    struct WorkerPlatform {
+        let minimumMacOS: String
+        let architectures: [String]
+
+        func resolvedMinimum(_ requested: String?) throws -> String {
+            if let requested, !requested.isEmpty { return try MGTBuildManifest.version(requested, "minimum-macos") }
+            return minimumMacOS
+        }
+
+        func resolvedArchitectures(_ requested: [String]) throws -> [String] {
+            #if arch(arm64)
+            let host = "arm64"
+            #else
+            let host = "x86_64"
+            #endif
+            let selected = requested.isEmpty ? (architectures.isEmpty ? [host] : architectures) : requested
+            return try MGTBuildManifest.arches(selected, "Worker architectures", nonempty: true)
+        }
+    }
+
+    static func workerPlatform(_ raw: Object) throws -> WorkerPlatform {
+        let requirements = try object(raw["buildRequirements"] ?? Object(), "buildRequirements")
+        let owner: Object, name: String
+        if let frontend = raw["frontend"] {
+            try check(requirements["minimumMacOS"] == nil && requirements["architectures"] == nil,
+                      "Worker platform cannot be declared in both frontend and buildRequirements.")
+            owner = try object(frontend, "frontend"); name = "frontend"
+        } else {
+            owner = requirements; name = "buildRequirements"
+        }
+        return WorkerPlatform(minimumMacOS: try version(owner["minimumMacOS"] ?? "26.0", name + ".minimumMacOS"),
+                              architectures: try arches(owner["architectures"], name + ".architectures"))
+    }
+
     static func app(_ raw: Object, id: String, displayName: String, executable: String) throws -> Object {
         let a = try object(raw["app"] ?? Object(), "app")
         try check(a["executable"] == nil, "app.executable is owned by Info.plist CFBundleExecutable.")
@@ -129,11 +166,20 @@ extension MGTModuleManifestContract {
         var result = try publicMetadata(raw: raw)
         try check(result["id"] as? String == id, "Module id must match its directory.")
         let executable = try appExecutable(root)
-        let f = try object(raw["frontend"], "frontend")
-        let source = try resolved(module, f["sourceDirectory"], "frontend.sourceDirectory", directory: true)
-        let swift = try string(f["swiftModule"], "frontend.swiftModule"), type = try string(f["moduleType"], "frontend.moduleType")
-        try check(matches(swift, swiftPattern) && matches(type, swiftPattern) && swift != type && !["trainercore", "trainerapp"].contains(swift.lowercased()), "Invalid or reserved frontend Swift module/type.")
-        result["frontend"] = ["sourceDirectory": repoRelative(source, root), "swiftModule": swift, "moduleType": type, "architectures": try arches(f["architectures"], "frontend.architectures"), "minimumMacOS": try version(f["minimumMacOS"], "frontend.minimumMacOS")]
+        let platform = try workerPlatform(raw)
+        var defaultEnum = "PackCommand"
+        if let frontend = raw["frontend"] {
+            let f = try object(frontend, "frontend")
+            let source = try resolved(module, f["sourceDirectory"], "frontend.sourceDirectory", directory: true)
+            let swift = try string(f["swiftModule"], "frontend.swiftModule"), type = try string(f["moduleType"], "frontend.moduleType")
+            try check(matches(swift, swiftPattern) && matches(type, swiftPattern) && swift != type && !["trainercore", "trainerapp"].contains(swift.lowercased()), "Invalid or reserved frontend Swift module/type.")
+            _ = try version(f["minimumMacOS"], "frontend.minimumMacOS")
+            result["frontend"] = ["sourceDirectory": repoRelative(source, root), "swiftModule": swift, "moduleType": type, "architectures": platform.architectures, "minimumMacOS": platform.minimumMacOS]
+            defaultEnum = swift + "Command"
+        } else {
+            try check(try hostCapabilities(raw: raw) != nil && raw["commandContract"] != nil,
+                      "A module without a frontend must declare hostCapabilities and commandContract for a standalone pack.")
+        }
         result["app"] = try app(raw, id: id, displayName: result["displayName"] as! String, executable: executable)
         let req = try object(raw["buildRequirements"], "buildRequirements")
         try check(try bool(req["swiftWorker"], false, "swiftWorker"), "buildRequirements.swiftWorker must be true.")
@@ -143,6 +189,10 @@ extension MGTModuleManifestContract {
         let entitlement = try string(req["entitlements"] ?? "", "entitlements")
         try check(!debug || !entitlement.isEmpty, "debuggerEntitlement requires an entitlements file.")
         var buildReq: Object = ["swiftWorker": true, "debuggerEntitlement": debug, "processTimeWarp": timewarp, "entitlements": entitlement.isEmpty ? "" : try repoRelative(resolved(module, entitlement, "entitlements"), root)]
+        if raw["frontend"] == nil {
+            buildReq["architectures"] = platform.architectures
+            buildReq["minimumMacOS"] = platform.minimumMacOS
+        }
         var prereqs = Set<String>()
         for item in try array(req["testPrerequisites"], "testPrerequisites") {
             let name = try string(item, "testPrerequisite")
@@ -175,7 +225,7 @@ extension MGTModuleManifestContract {
         if let c = raw["commandContract"] {
             let c = try object(c, "commandContract")
             try check(Set(c.keys).isSubset(of: ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory"]) && c["metadata"] as? String == "commands.json", "Invalid commandContract fields.")
-            let e = try string(c["enumName"] ?? swift + "Command", "enumName")
+            let e = try string(c["enumName"] ?? defaultEnum, "enumName")
             let n = c["defaultTimeoutSeconds"] as? NSNumber ?? (c["defaultTimeoutSeconds"] == nil ? NSNumber(value: 6.0) : NSNumber(value: Double.nan))
             try check(matches(e, swiftPattern) && CFGetTypeID(n) != CFBooleanGetTypeID() && isValidCommandTimeout(n.doubleValue), "Invalid commandContract enum or timeout.")
             if let p = c["portableNumericTest"], !(p is NSNull) { try check(matches(try string(p, "portableNumericTest"), "test_[A-Za-z0-9_]+\\.py"), "Invalid portableNumericTest.") }
@@ -186,6 +236,9 @@ extension MGTModuleManifestContract {
         if let capabilities = try hostCapabilities(raw: raw) {
             if let icon = capabilities["sidebarIconResource"] as? String {
                 try check(resourceSources[icon] != nil, "hostCapabilities.sidebarIconResource must name an appResources destination.")
+            }
+            if let workbench = capabilities["workbench"] as? String {
+                try check(resourceSources[workbench] != nil, "hostCapabilities.workbench must name an appResources destination.")
             }
             result["hostCapabilities"] = capabilities
         }
@@ -262,7 +315,12 @@ extension MGTModuleManifestContract {
                   "Selection modules must be unique.")
         let modules = try ids.map { try loadModule(root: root, id: $0) }
         if let swiftWorker { try check(ids.contains(swiftWorker), "Swift worker is not in the selected App: \(swiftWorker)") }
-        let fronts = modules.map { $0["frontend"] as! Object }
+        let fronts = try modules.map { module -> Object in
+            guard let frontend = module["frontend"] as? Object else {
+                throw MGTManifestError("\(module["id"]!): standalone pack has no bundled App frontend.")
+            }
+            return frontend
+        }
         let gameNames = fronts.map { $0["swiftModule"] as! String }, types = fronts.map { $0["moduleType"] as! String }, dirs = fronts.map { $0["sourceDirectory"] as! String }
         try check(Set(gameNames.map { $0.lowercased() }).count == gameNames.count, "Duplicate Swift module name.")
         try check(Set(types).count == types.count && Set(dirs).count == dirs.count, "Product modules must have distinct frontend types and directories.")

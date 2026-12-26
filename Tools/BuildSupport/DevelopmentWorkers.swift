@@ -235,8 +235,7 @@ enum BuildDevelopmentWorkers {
             // without changing size or mtime. A cold input identity drops this.
             fixtureFlags += ["-module-cache-path", cache.appendingPathComponent("objects/ModuleCache").path]
             #if os(macOS)
-            let frontend = try MGTBuildManifest.object(manifest["frontend"], "frontend")
-            let minimum = try text(frontend["minimumMacOS"], "minimumMacOS")
+            let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
             linkFlags = ["-target", "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"]
             if let sdk = ProcessInfo.processInfo.environment["SDKROOT"], !sdk.isEmpty {
                 linkFlags += ["-sdk", sdk]
