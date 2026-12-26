@@ -130,3 +130,9 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 ```
 
 Drop `/tmp/reference_pack` on the App. A game built into the App takes precedence over a pack with the same ID.
+
+### Independent maximum and lock on a metric
+
+A vital can declare `maximumEdit: {id, count, action}`. When present its maximum comes from the named control’s `value`, not from the current control’s `maximum`. It owns its own draft, bounds, admission, opaque binding and receipt. Without it, `maximum` stays a read-only label. Count and percent metrics may report a numeric `minimum` in command units (e.g. 0.01 for 1% on a factor). Counts may also report integer `capacity`. Narrower live limits apply to both text and commands. An unrepresentable floor does not authorize an edit.
+
+A numeric card can declare `lock: {id, action}` instead of referencing a feature row. The lock reports a separate Boolean `value` (confirmed selection), `active` (actual effect), optional `issue` and `binding`. Both forms render a single lock button, never an additional toggle row. Omitted controls are unavailable, not zero or off; changing a binding invalidates interactions intended for its previous owner.

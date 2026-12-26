@@ -249,6 +249,66 @@ struct DeclaredPackJourney {
         apply(collidingInput)
         guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
         func idle(_ what: String) { if context.session.currentStatus.busy { fail("\(what) was dispatched") } }
+        guard case .metrics(let metrics, _) = model.workbench.sections[0].groups[0],
+              let itemVital = metrics.first(where: { $0.id == "itemVital" }),
+              let maximum = itemVital.maximumEdit, let lock = itemVital.lock else { fail("Missing independent metric controls") }
+        apply(observed)
+        wait("feature-linked count and percentage locks") {
+            nativeAccessibilityControls(host).filter { $0.role == "AXButton" && $0.identifier == "trainer.lock.enabled" }.count >= 2
+        }
+        var noInteger = observed
+        noInteger.controls[maximum.id]?.minimum = .real(100.2)
+        apply(noInteger)
+        guard model.maximumIssue(maximum) == .capacityTooLow else { fail("A whole editor had no valid integer") }
+        model.set(maximum, to: 100.5, title: itemVital.title, generation: model.controlGeneration(maximum.id))
+        idle("An integer maximum with no whole number")
+        apply(observed)
+        model.set(maximum, to: 6.5, title: itemVital.title, generation: model.controlGeneration(maximum.id))
+        idle("A fractional integer maximum")
+        guard maximum.count.accepts(6, capacity: nil, floor: .real(5.5)) else { fail("The first valid integer was refused") }
+        let oldMax = model.controlGeneration(maximum.id), oldLock = model.controlGeneration(lock.id)
+        var rebound = observed
+        rebound.controls[maximum.id]?.binding = ["slot": .string("side")]
+        rebound.controls[lock.id]?.binding = ["slot": .string("side")]
+        apply(rebound)
+        model.set(maximum, to: 31, title: itemVital.title, generation: oldMax)
+        model.toggle(lock, title: itemVital.title, generation: oldLock)
+        idle("An edit for another item")
+        var absent = observed
+        absent.controls.removeValue(forKey: maximum.id)
+        absent.controls.removeValue(forKey: lock.id)
+        apply(absent)
+        guard model.maximumIssue(maximum) != nil, !model.lockPresentation(lock).supported,
+              model.reading(itemVital) == .integer(5) else { fail("Missing controls stole or synthesized a reading") }
+        var wideMaximum = observed
+        wideMaximum.controls[maximum.id]?.value = .unsigned(.max)
+        apply(wideMaximum)
+        guard model.reading(maximum.id)?.numberText == String(UInt64.max),
+              model.maximumIssue(maximum) == .precision else { fail("A maximum lost digits or stayed writable") }
+        apply(observed)
+        var fractionFloor = observed
+        fractionFloor.controls["power"]?.minimum = .real(1.125)
+        apply(fractionFloor)
+        if case .metrics(let cards, _) = model.workbench.sections[0].groups[0],
+           let power = cards.first(where: { $0.id == "power" }), case .percent(let percent)? = power.edit?.bounds {
+            guard (try? percent.parse("110", floor: .real(1.125))) == nil,
+                  (try? percent.parse("113", floor: .real(1.125))) == 1.13 else { fail("Factor floor compared in display units") }
+            model.set(power, to: 1.1, generation: model.controlGeneration(power.id))
+            idle("A percentage below the live floor")
+        } else { fail("Missing percent card") }
+        apply(observed)
+        type("5", "Equipped Item.maximum")
+        idle("A maximum below the Worker's fractional floor")
+        type("31", "Equipped Item.maximum")
+        wait("independent maximum receipt") { model.reading(maximum.id) == .integer(31) && !context.session.currentStatus.busy }
+        guard model.reading(itemVital) == .integer(5) else { fail("Setting a maximum changed current") }
+        press("trainer.lock.itemLock")
+        wait("independent lock receipt") { model.state?.controls[lock.id]?.value == .bool(true) && !context.session.currentStatus.busy }
+        guard model.state?.controls[lock.id]?.active == false, model.reading(maximum.id) == .integer(31) else { fail("Lock replaced a numeric reading") }
+        press("trainer.lock.itemLock")
+        wait("released independent lock") { model.state?.controls[lock.id]?.value == .bool(false) && !context.session.currentStatus.busy }
+        type("20", "Equipped Item.maximum")
+        wait("restored maximum") { model.state == observed && !context.session.currentStatus.busy }
         // A number that an editor would round shows every digit, and is neither edited nor sent.
         let luck = row("luck"), setLevel = row("setLevel")
         guard let power = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in

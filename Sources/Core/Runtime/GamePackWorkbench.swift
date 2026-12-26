@@ -218,7 +218,33 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             }
         }
 
+        public struct MaximumEdit: Decodable, Hashable, Sendable {
+            public let id: String
+            public let count: Count
+            public let action: Action
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, count, action }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                count = try f.decode(Count.self, forKey: .count)
+                action = try f.decode(Action.self, forKey: .action)
+            }
+        }
+
+        public struct Lock: Decodable, Hashable, Sendable {
+            public let id: String
+            public let action: Action
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, action }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                action = try f.decode(Action.self, forKey: .action)
+            }
+        }
+
         public let id: String
+        public let maximumEdit: MaximumEdit?
+        public let lock: Lock?
         public let style: Style
         public let title: String
         /// Only for the percent style: the lock button of another card has its own help.
@@ -229,11 +255,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// The switch this card's lock button repeats.
         public let feature: String?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature, maximumEdit, lock }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try fields.decode(String.self, forKey: .id)
+            maximumEdit = try fields.decodeStrictOptional(MaximumEdit.self, forKey: .maximumEdit)
+            lock = try fields.decodeStrictOptional(Lock.self, forKey: .lock)
             style = try fields.decodeStrictOptional(Style.self, forKey: .style) ?? .count
             title = try fields.decode(String.self, forKey: .title)
             help = try fields.decodeStrictOptional(String.self, forKey: .help)
@@ -633,9 +661,19 @@ extension GamePackWorkbench {
                         if let tint = metric.tint {
                             try require(TrainerMetricTint(rawValue: tint) != nil, "unknown tint \(tint).")
                         }
+                        if let maximum = metric.maximumEdit {
+                            try require(metric.style == .vital, "Only vital cards have a maximum.")
+                            try control(maximum.id)
+                            try bounds(maximum.count.minimum, maximum.count.maximum, for: maximum.id)
+                            try action(maximum.action, for: maximum.id, hasValue: true)
+                        }
+                        if let lock = metric.lock {
+                            try require(metric.feature == nil, "A card cannot have two locks.")
+                            try control(lock.id)
+                            try action(lock.action, for: lock.id, hasValue: true)
+                        }
                         if let feature = metric.feature {
                             try require(toggleIDs.contains(feature), "\(metric.id) names the unknown switch \(feature).")
-                            try require(metric.style != .percent, "\(metric.id) has no place for a switch.")
                         }
                         try require(metric.help == nil || metric.style == .percent, "\(metric.id) has no place for help.")
                         var isPercent = false

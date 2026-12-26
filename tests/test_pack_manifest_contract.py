@@ -517,7 +517,14 @@ class PackManifestContractTests(unittest.TestCase):
                 plan["workbenchVersion"] = 2
                 plan["layout"] = {}
 
+            max_edit = {"id": "maxHealth", "count": {"minimum": 1, "maximum": 200},
+                        "action": {"command": "set_value", "valueParam": "value"}}
+            lock = {"id": "ownLock", "action": {"command": "set_enabled", "valueParam": "value"}}
             refusals = {
+                "Only vital cards have a maximum": lambda plan: metric(plan).update(maximumEdit=max_edit),
+                "A card cannot have two locks": lambda plan: metric(plan).update(lock=lock),
+                "maxHealth needs a valueParam": lambda plan: metric(plan, 2).update(
+                    maximumEdit={**max_edit, "action": {"command": "set_value"}}),
                 "Unsupported workbenchVersion 2": newer,
                 "Unknown field in pack: color": lambda plan: metric(plan).update(color="red"),
                 "Unknown workbench row kind slider": lambda plan: row(plan).update(kind="slider"),
@@ -557,7 +564,6 @@ class PackManifestContractTests(unittest.TestCase):
                 "invalid String value gauge": lambda plan: metric(plan).update(style="gauge"),
                 "health must use the percent style and percent bounds together": lambda plan: metric(plan, 2).update(style="percent"),
                 "power must use the percent style and percent bounds together": lambda plan: metric(plan, 4).pop("edit"),
-                "power has no place for a switch": lambda plan: metric(plan, 4).update(feature="enabled"),
                 "gold has no place for help": lambda plan: metric(plan).update(help="referencePack.power.help"),
                 "Unknown workbench count next to percent":
                     lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
@@ -605,6 +611,17 @@ class PackManifestContractTests(unittest.TestCase):
                 refused = self.run_tool("verify-pack", pack, check=False)
                 self.assertNotEqual(refused.returncode, 0, refused.stdout)
                 self.assertIn(reason, refused.stderr)
+
+            plan = json.loads(original)
+            metric(plan, 2).update(maximumEdit=max_edit, lock=lock)
+            metric(plan, 4).update(lock={**lock, "id": "powerLock"})
+            reseal(workbench, json.dumps(plan))
+            self.run_tool("verify-pack", pack)
+
+            metric(plan, 4).pop("lock")
+            metric(plan, 4).update(feature="enabled")
+            reseal(workbench, json.dumps(plan))
+            self.run_tool("verify-pack", pack)
 
             for reason, change in refusals.items():
                 with self.subTest(reason=reason):

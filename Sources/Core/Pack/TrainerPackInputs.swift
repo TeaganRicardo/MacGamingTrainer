@@ -159,9 +159,17 @@ extension BackendValue {
 
 extension GamePackWorkbench.Count {
     /// Nil if the capacity leaves no number to set.
-    func bounds(capacity: Int?) -> ClosedRange<Double>? {
+    func bounds(capacity: Int?, floor: BackendValue? = nil) -> ClosedRange<Double>? {
         let highest = min(maximum, capacity.map(Self.number(notAbove:)) ?? maximum)
-        return highest < minimum ? nil : minimum ... highest
+        guard floor == nil || floor?.number != nil else { return nil }
+        let lowest = max(minimum, floor?.number ?? minimum)
+        let first = whole ? lowest.rounded(.up) : lowest
+        let last = whole ? highest.rounded(.down) : highest
+        return last < first ? nil : first ... last
+    }
+
+    func accepts(_ value: Double, capacity: Int?, floor: BackendValue?) -> Bool {
+        (!whole || value.rounded() == value) && bounds(capacity: capacity, floor: floor)?.contains(value) == true
     }
 
     /// A `Double` has no room for every large integer, and rounding up would allow more than the capacity.
@@ -170,14 +178,14 @@ extension GamePackWorkbench.Count {
         return Int(exactly: number).map { $0 <= capacity } == true ? number : number.nextDown
     }
 
-    func rejection(capacity: Int? = nil) -> TrainerTextToken {
-        bounds(capacity: capacity).map { TrainerCountField.rejection($0, whole: whole) } ?? .capacityTooLow
+    func rejection(capacity: Int? = nil, floor: BackendValue? = nil) -> TrainerTextToken {
+        bounds(capacity: capacity, floor: floor).map { TrainerCountField.rejection($0, whole: whole) } ?? .capacityTooLow
     }
 
-    func parse(_ text: String, capacity: Int? = nil, locale: Locale = .current) throws -> Double {
-        guard let bounds = bounds(capacity: capacity),
+    func parse(_ text: String, capacity: Int? = nil, floor: BackendValue? = nil, locale: Locale = .current) throws -> Double {
+        guard let bounds = bounds(capacity: capacity, floor: floor),
               let value = TrainerCountField.number(text, bounds: bounds, whole: whole, locale: locale) else {
-            throw TrainerPackRejection(reason: rejection(capacity: capacity))
+            throw TrainerPackRejection(reason: rejection(capacity: capacity, floor: floor))
         }
         return value
     }
@@ -217,10 +225,32 @@ extension GamePackWorkbench.Percent {
     /// A pack whose percentages the editor cannot hold does not open.
     var field: TrainerPercentField { editor! }
 
-    func parse(_ text: String) throws -> Double {
-        if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return reset }
-        do { return try field.parse(text) } catch let error as TrainerPercentField.InputError {
-            throw TrainerPackRejection(reason: field.rejection(error))
+    func floorIssue(_ floor: BackendValue?) -> TrainerTextToken? {
+        guard let floor else { return nil }
+        guard let number = floor.number else { return .precision }
+        guard let display = field.reading(floor)?.text, let lower = Decimal(string: display, locale: Locale(identifier: "en_US_POSIX")),
+              number.isFinite, lower <= field.bounds.upperBound else { return .capacityTooLow }
+        return nil
+    }
+
+    func accepts(_ value: Double, floor: BackendValue?) -> Bool {
+        guard let floor else { return true }
+        return floor.number.map { value >= $0 } == true
+    }
+
+    func parse(_ text: String, floor: BackendValue? = nil) throws -> Double {
+        let value: Double
+        if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = reset }
+        else {
+            do { value = try field.parse(text) } catch let error as TrainerPercentField.InputError {
+                throw TrainerPackRejection(reason: field.rejection(error))
+            }
         }
+        if let issue = floorIssue(floor) { throw TrainerPackRejection(reason: issue) }
+        if let floor, !accepts(value, floor: floor) {
+            throw TrainerPackRejection(reason: .init(key: "host.percent.range",
+                arguments: [field.reading(floor)!.text, field.bounds.upperBound.description]))
+        }
+        return value
     }
 }
