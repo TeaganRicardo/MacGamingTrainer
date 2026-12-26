@@ -380,8 +380,8 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     private var saveManagementUnavailableReason: TrainerTextToken? {
         // An unconfirmed write can be cleared without the Worker. Otherwise one that
         // no longer starts could never give way to its update.
-        if !terminationRequested, !saveManager.unconfirmedWrites.isEmpty { return nil }
         let status = backendStatus
+        if !terminationRequested, !status.busy, !saveManager.unconfirmedWrites.isEmpty { return nil }
         if !status.backendAvailable { return .init(key: "host.backend.error.unavailable") }
         if !status.protocolCompatible { return .init(key: "host.backend.error.protocolMismatch") }
         if terminationRequested || !model.canAcceptManagementActionsFromHost {

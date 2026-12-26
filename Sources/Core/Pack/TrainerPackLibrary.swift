@@ -39,6 +39,7 @@ package final class TrainerPackLibrary: ObservableObject {
     private var watcher: TrainerFolderWatcher?
     private var changes: Set<AnyCancellable> = []
 
+    private var lastDrop = 0
     private var items: [TrainerPackStore.Item] = []
     /// The last look could not list the folder. `items` is what was found before.
     private var unlisted = false
@@ -105,6 +106,8 @@ package final class TrainerPackLibrary: ObservableObject {
     package func install(_ sources: [URL]) {
         let store = store
         notice = nil
+        lastDrop += 1
+        let drop = lastDrop
         Task { [weak self] in
             for source in sources {
                 let problem = await Task.detached { () -> TrainerPackStore.Problem? in
@@ -113,7 +116,8 @@ package final class TrainerPackLibrary: ObservableObject {
                 guard let self else { return }
                 if let problem {
                     self.log("Game pack \(source.lastPathComponent) not installed: \(problem)")
-                    self.notice = problem.token(source.lastPathComponent)
+                    // A slow earlier drop does not talk over the last one.
+                    if drop == self.lastDrop { self.notice = problem.token(source.lastPathComponent) }
                 }
             }
             self?.scan()
