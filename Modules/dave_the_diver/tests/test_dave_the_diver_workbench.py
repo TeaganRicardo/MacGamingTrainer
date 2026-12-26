@@ -108,11 +108,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
     build_fixture_mailbox(directory, declaration, cold=False)
     manifest, packaged_worker = seal_fixture_pack(directory, declaration, worker, name="MountedDavePack")
     with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
+        phase = directory / "numeric-phase.txt"
         result = launch_fixture(
             [str(binary), str(manifest), FixtureWorker(str(packaged_worker)), str(home / "ui.log"), "numeric"],
             journey=NATIVE_NUMERIC_COVERAGE[0],
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
-                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous, MGT_DAVE_FIXTURE_MODE="pack"),
+                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous, MGT_DAVE_FIXTURE_MODE="pack",
+                     MGT_FIXTURE_PHASE_FILE=str(phase)),
+            phase_file=phase,
             budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,
             native_completion=NATIVE_NUMERIC_COVERAGE[1],
         )
