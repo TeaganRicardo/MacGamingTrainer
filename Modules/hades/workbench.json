@@ -669,37 +669,39 @@
                   "feature": "boonRarityEnabled"
                 },
                 "valueParam": "value"
-              }
-            },
-            {
-              "kind": "select",
-              "id": "boonRarityTarget",
-              "title": "hades.minimumRarity",
-              "icon": "starBase",
-              "action": {
-                "command": "set_boon_rarity",
-                "valueParam": "target"
-              }
-            },
-            {
-              "kind": "toggle",
-              "id": "forceLegendary",
-              "title": "hades.rarity.forceLegendary",
-              "icon": "crown",
-              "action": {
-                "command": "set_boon_rarity",
-                "valueParam": "forceLegendary"
-              }
-            },
-            {
-              "kind": "toggle",
-              "id": "forceDuo",
-              "title": "hades.rarity.forceDuo",
-              "icon": "twinStars",
-              "action": {
-                "command": "set_boon_rarity",
-                "valueParam": "forceDuo"
-              }
+              },
+              "options": [
+                {
+                  "kind": "toggle",
+                  "id": "forceLegendary",
+                  "title": "hades.rarity.forceLegendary",
+                  "icon": "crown",
+                  "action": {
+                    "command": "set_boon_rarity",
+                    "valueParam": "forceLegendary"
+                  }
+                },
+                {
+                  "kind": "toggle",
+                  "id": "forceDuo",
+                  "title": "hades.rarity.forceDuo",
+                  "icon": "twinStars",
+                  "action": {
+                    "command": "set_boon_rarity",
+                    "valueParam": "forceDuo"
+                  }
+                },
+                {
+                  "kind": "select",
+                  "id": "boonRarityTarget",
+                  "title": "hades.minimumRarity",
+                  "icon": "starBase",
+                  "action": {
+                    "command": "set_boon_rarity",
+                    "valueParam": "target"
+                  }
+                }
+              ]
             }
           ]
         },
@@ -858,7 +860,8 @@
                 "title": "hades.rarity",
                 "param": "rarity",
                 "dependsOn": "chaosBlessing",
-                "retainChoice": true
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
               },
               {
                 "kind": "number",
@@ -917,7 +920,8 @@
                 "title": "hades.rarity",
                 "param": "rarity",
                 "dependsOn": "exactTrait",
-                "retainChoice": true
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
               },
               {
                 "kind": "number",

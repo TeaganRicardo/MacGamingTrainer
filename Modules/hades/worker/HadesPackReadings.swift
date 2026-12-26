@@ -284,6 +284,11 @@ enum HadesPackReadings {
                 "binding": ["target": target, "forceDuo": duo] as Fields]
             result["forceDuo"] = ["value": duo, "active": ready && active["boonRarityEnabled"] == true && duo,
                 "binding": ["target": target, "forceLegendary": legendary] as Fields]
+            if features["boonRarityEnabled"] as? Bool != true {
+                for id in ["forceLegendary", "forceDuo"] {
+                    result[id]!["issue"] = ["key": "host.workbench.unavailable"]
+                }
+            }
         }
         if ownsHero, let target {
             result["openSellTraits"] = receipt["canOpenSellTraits"] as? Bool == true

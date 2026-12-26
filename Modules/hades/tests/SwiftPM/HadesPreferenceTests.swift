@@ -155,6 +155,13 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNotNil(controls["spawnPickup"]?["issue"])
         XCTAssertEqual((controls["forceLegendary"]?["binding"] as? [String: Any])?["target"] as? String, "Heroic")
         XCTAssertNil((controls["forceLegendary"]?["binding"] as? [String: Any])?["forceLegendary"])
+        XCTAssertNotNil(controls["forceLegendary"]?["issue"])
+        XCTAssertNotNil(controls["forceDuo"]?["issue"])
+        XCTAssertNil(controls["boonRarityTarget"]?["issue"])
+        var enabledFeatures = receipt["features"] as! [String: Any]
+        enabledFeatures["boonRarityEnabled"] = true
+        receipt["features"] = enabledFeatures
+        XCTAssertNil(HadesPackReadings.controls(receipt)["forceLegendary"]?["issue"])
         receipt["scene"] = "loading"
         receipt["heroReady"] = false
         let loading = HadesPackReadings.controls(receipt, rewards: rewards)
