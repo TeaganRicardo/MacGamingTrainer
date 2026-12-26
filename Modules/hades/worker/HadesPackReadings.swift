@@ -69,6 +69,46 @@ enum HadesPackReadings {
         }
     }
 
+    /// An acknowledged hub edit has the same next-run lifetime warning as
+    /// the incumbent controls. Inspect the admitted Hero and its exact trait,
+    /// not a name selected later or an unrelated replacement receipt.
+    static func successWarning(_ command: String, params: Fields, before: Fields, receipt: Fields,
+                               isEquipment: (String) -> Bool) -> String? {
+        guard ["house", "courtyard"].contains(before["scene"] as? String ?? ""),
+              let owner = (before["target"] as? [String: String])?["heroId"],
+              (params["target"] as? [String: String])?["heroId"] == owner,
+              (receipt["target"] as? [String: String])?["heroId"] == owner,
+              receipt["connected"] as? Bool == true else { return nil }
+        let temporary = "hades.warning.runOwnedReset"
+        switch command {
+        case "set_value":
+            switch params["field"] as? String {
+            case "health", "maxHealth": return before["healthLocked"] as? Bool == true ? nil : temporary
+            case "money": return before["moneyLocked"] as? Bool == true ? nil : temporary
+            case "rerolls": return before["rerollsLocked"] as? Bool == true ? nil : temporary
+            case "godGauge": return temporary
+            default: return nil
+            }
+        case "gain_resource":
+            return params["resource"] as? String == "Money" && before["moneyLocked"] as? Bool != true ? temporary : nil
+        case "spawn_reward":
+            return params["roomId"] == nil ? "hades.warning.spawnedRewardReset" : nil
+        case "add_trait":
+            guard let trait = params["trait"] as? String else { return nil }
+            return isEquipment(trait) ? nil : temporary
+        case "add_chaos_pair", "refresh_trait": return temporary
+        case "update_trait", "set_trait_level", "set_trait_rarity", "remove_trait", "expire_trait", "set_trait_uses":
+            guard let id = params["instanceId"] as? String,
+                  let trait = (before["traits"] as? [Fields])?.first(where: { ($0["instanceId"] as? String)?.utf8.elementsEqual(id.utf8) == true }),
+                  let name = trait["name"] as? String else { return nil }
+            if command == "set_trait_uses" {
+                return BackendFiles.integer(params["uses"]) == 0 && trait["canExpire"] as? Bool == true && isEquipment(name) ? nil : temporary
+            }
+            return isEquipment(name) ? nil : temporary
+        default: return nil
+        }
+    }
+
     /// Level and rarity are independent edits. Resolve the untouched component
     /// from the exact observed instance, never from an unrelated UI draft.
     static func traitComponentRequest(_ params: Fields, traits: [Fields], levelEdit: Bool) throws -> Fields {

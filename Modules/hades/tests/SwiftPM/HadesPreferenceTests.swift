@@ -315,6 +315,35 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "completed")
     }
 
+    func testPackSuccessfulHubWarningUsesExactHeroAndOwnedEffect() {
+        let target = ["heroId": "hero-A"]
+        var before: [String: Any] = ["scene": "house", "target": target, "connected": true,
+            "traits": [
+                ["instanceId": "equip", "name": "Keepsake", "canExpire": true],
+                ["instanceId": "boon", "name": "Boon", "canExpire": true],
+            ]]
+        let after: [String: Any] = ["connected": true, "target": target]
+        func warning(_ command: String, _ params: [String: Any], receipt: [String: Any]? = nil) -> String? {
+            HadesPackReadings.successWarning(command, params: params.merging(["target": target]) { a, _ in a },
+                                            before: before, receipt: receipt ?? after, isEquipment: { $0 == "Keepsake" })
+        }
+        XCTAssertEqual(warning("set_value", ["field": "health"]), "hades.warning.runOwnedReset")
+        before["healthLocked"] = true
+        XCTAssertNil(warning("set_value", ["field": "maxHealth"]))
+        XCTAssertEqual(warning("spawn_reward", [:]), "hades.warning.spawnedRewardReset")
+        XCTAssertNil(warning("spawn_reward", ["roomId": "run-room"]))
+        XCTAssertNil(warning("add_trait", ["trait": "Keepsake"]))
+        XCTAssertEqual(warning("add_trait", ["trait": "Boon"]), "hades.warning.runOwnedReset")
+        XCTAssertNil(warning("set_trait_level", ["instanceId": "equip"]))
+        XCTAssertEqual(warning("set_trait_level", ["instanceId": "boon"]), "hades.warning.runOwnedReset")
+        XCTAssertNil(warning("set_trait_uses", ["instanceId": "equip", "uses": 0]))
+        XCTAssertEqual(warning("set_trait_uses", ["instanceId": "equip", "uses": 2]), "hades.warning.runOwnedReset")
+        XCTAssertNil(warning("remove_trait", ["instanceId": "missing"]))
+        XCTAssertNil(warning("gain_resource", ["resource": "Money"], receipt: ["connected": true, "target": ["heroId": "hero-B"]]))
+        before["scene"] = "run"
+        XCTAssertNil(warning("gain_resource", ["resource": "Money"]))
+    }
+
     func testPermanentResourceStateBelongsToTheLoadedSaveNotTheActiveHero() {
         var receipt = HadesPreferences.detached(HadesPreferences.defaults)
         receipt["connected"] = true
