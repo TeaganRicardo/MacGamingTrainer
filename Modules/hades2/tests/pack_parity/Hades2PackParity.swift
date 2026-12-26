@@ -136,6 +136,45 @@ enum Hades2PackParity: MountedPackParityOwner {
         }
         journey.changeLanguage(.en)
         func reading(_ id: String) -> Double? { model.state?.controls[id]?.value?.number }
+        // Preserve the original expanded four-column metric geometry and long
+        // damage-factor draft, with the actual detached durable setting.
+        model.expandedSections.insert("values")
+        let metricIDs = ["damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange"].map { "trainer.metric." + $0 }
+        journey.type("375",in:metricIDs[0])
+        settled("precise initial damage factor") { reading("damageMultiplier") == 3.75 }
+        for language in TrainerPresentationLanguage.allCases {
+            journey.changeLanguage(language)
+            journey.wait("expanded native metric row") { metricIDs.allSatisfy { journey.field($0) != nil } }
+            let damage = journey.field(metricIDs[0])!
+            damage.scrollToVisible(damage.bounds)
+            func frames() -> [NSRect] {
+                journey.host.layoutSubtreeIfNeeded()
+                return metricIDs.map { id in let field = journey.field(id)!; return field.convert(field.bounds,to:journey.host) }
+            }
+            let resting = frames()
+            journey.require(resting[0].minX >= -1 && resting[3].maxX <= journey.host.bounds.width + 1 &&
+                zip(resting.prefix(4),resting.dropFirst().prefix(3)).allSatisfy { $0.0.maxX <= $0.1.minX + 1 },
+                "expanded native four-column row overflowed")
+            for text in ["9999.99","10000"] {
+                journey.require(journey.window.makeFirstResponder(damage), "damage draft could not focus")
+                let draft = damage.currentEditor() as! NSTextView
+                draft.insertText(text,replacementRange:NSRange(location:0,length:draft.string.utf16.count))
+                journey.require(draft.string == text && ceil((text as NSString).size(withAttributes:[.font:draft.font!]).width) <= draft.visibleRect.width,
+                                "wide damage draft clipped at minimum width")
+                journey.require(zip(resting,frames()).allSatisfy { abs($0.0.minY-$0.1.minY)<=1 && abs($0.0.height-$0.1.height)<=1 },
+                                "wide damage draft displaced a neighboring metric")
+                draft.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
+                journey.wait("wide damage draft cancelled") { damage.stringValue == "375" && reading("damageMultiplier") == 3.75 }
+            }
+            journey.type("1.5×",in:metricIDs[0])
+            journey.require(reading("damageMultiplier") == 3.75 &&
+                journey.field(metricIDs[0])?.toolTip == journey.localization.localized("host.percent.legacyFactor",arguments:["150"]),
+                "legacy damage factor ignored its localized numeric correction")
+        }
+        journey.changeLanguage(.en)
+        journey.type("100",in:metricIDs[0])
+        settled("damage factor restored") { reading("damageMultiplier") == 1 }
+        model.expandedSections.remove("values")
         for (id, other) in [("moneyMultiplier","resourceMultiplier"),("resourceMultiplier","moneyMultiplier")] {
             journey.wait("gain preset " + id) { journey.field(id)?.placeholderString == "200" }
             let unchanged = reading(other)
@@ -152,13 +191,45 @@ enum Hades2PackParity: MountedPackParityOwner {
         }
         journey.type("800",in:"trainer.speed.gameSpeed.field")
         settled("wide desired speed") { reading("gameSpeed") == 8 }
-        let speed = journey.field("trainer.speed.gameSpeed.field")!
-        journey.require(journey.window.makeFirstResponder(speed), "native speed did not focus")
-        let draft = speed.currentEditor() as! NSTextView
-        draft.insertText("1000",replacementRange:NSRange(location:0,length:draft.string.utf16.count))
-        journey.require(draft.string == "1000" && reading("gameSpeed") == 8, "four-digit speed draft did not remain local")
-        draft.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
-        journey.require(reading("gameSpeed") == 8, "cancelled speed dispatched")
+        func slider(_ view: NSView) -> NSView? {
+            if view.identifier?.rawValue == "trainer.speed.gameSpeed.slider" { return view }
+            return view.subviews.lazy.compactMap(slider).first
+        }
+        for language in TrainerPresentationLanguage.allCases {
+            journey.changeLanguage(language)
+            journey.wait("wide speed slider and field") {
+                journey.field("trainer.speed.gameSpeed.field")?.stringValue == "800" && slider(journey.host) != nil &&
+                journey.control("trainer.toggle.autoMiniGames")?.frame.isEmpty == false
+            }
+            let speed = journey.field("trainer.speed.gameSpeed.field")!
+            speed.scrollToVisible(speed.bounds)
+            func frames() -> [NSRect] {
+                journey.host.layoutSubtreeIfNeeded()
+                let control = slider(journey.host)!
+                return [journey.window.convertToScreen(speed.convert(speed.bounds,to:nil)),
+                        journey.window.convertToScreen(control.convert(control.bounds,to:nil)),
+                        journey.control("trainer.toggle.autoMiniGames")!.frame]
+            }
+            let resting = frames(), text = "1000%"
+            journey.require(journey.window.makeFirstResponder(speed), "native speed did not focus")
+            let draft = speed.currentEditor() as! NSTextView
+            draft.insertText(text,replacementRange:NSRange(location:0,length:draft.string.utf16.count))
+            journey.require(draft.string == text && reading("gameSpeed") == 8 &&
+                ceil((text as NSString).size(withAttributes:[.font:draft.font!]).width) <= draft.visibleRect.width,
+                "four-digit local speed draft clipped or dispatched")
+            let content = journey.window.convertToScreen(journey.host.convert(journey.host.bounds,to:nil))
+            journey.require(zip(resting,frames()).allSatisfy { idle, live in
+                !idle.isEmpty && !live.isEmpty && idle.minX >= content.minX - 1 && idle.maxX <= content.maxX + 1 &&
+                abs(idle.minX-live.minX)<=1 && abs(idle.minY-live.minY)<=1 && abs(idle.width-live.width)<=1 && abs(idle.height-live.height)<=1
+            },"wide speed editing displaced its slider or neighboring feature")
+            draft.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
+            journey.wait("wide speed draft cancelled") { speed.stringValue == "800" && reading("gameSpeed") == 8 }
+        }
+        journey.changeLanguage(.en)
+        for (text,factor) in [("0",0.0),("1000",10.0)] {
+            journey.type(text,in:"trainer.speed.gameSpeed.field")
+            settled("exact desired speed endpoint " + text) { reading("gameSpeed") == factor }
+        }
         journey.type("２３６％",in:"trainer.speed.gameSpeed.field")
         settled("full-width precise speed") { reading("gameSpeed") == 2.36 }
         journey.type("112.5",in:"trainer.speed.gameSpeed.field")
@@ -192,7 +263,8 @@ enum Hades2PackParity: MountedPackParityOwner {
         journey.require(members.value == nil,"query leaked raw typed text")
         editor.detail(members.id,baseline:members.baselineGeneration)
         journey.wait("actual typed table detail") { editor.editingRow?.id == members.id && editor.editingRow?.operations.contains("append") == true }
-        editor.stage(members.id,operation:"append",value:["key":["luaType":"string","value":"mounted-append"],"value":["luaType":"number","value":7]],
+        let append: [String:Any] = ["key":["luaType":"string","value":"mounted-append"],"value":["luaType":"number","value":7] as [String:Any]]
+        editor.stage(members.id,operation:"append",value:append,
                      workspace:editor.workspaceID,baseline:members.baselineGeneration)
         journey.wait("actual mixed-key append draft") { !editor.busy && editor.review.count == 1 && editor.canApply }
         for language in [TrainerPresentationLanguage.zhCN,.en] {
