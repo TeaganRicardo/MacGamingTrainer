@@ -76,6 +76,8 @@ struct DeadCellsPreferences {
     /// Whether writing this live field also changes a desired setting.
     static func tracks(field: String) -> Bool { featureByField[field] != nil }
 
+    static func desiredKey(forLiveField field: String) -> String? { featureByField[field] }
+
     /// Replace the desired setting that tracks an observed live field.
     @discardableResult
     mutating func syncObserved(field: String, value: Any) throws -> Bool {

@@ -3,6 +3,30 @@ import XCTest
 @testable import TrainerCore
 
 final class PortableControlTests: XCTestCase {
+    func testDeclaredPercentReceiptFeedbackAndPreciseRange() throws {
+        typealias Edit = GamePackWorkbench.Metric.Edit
+        let decoder = JSONDecoder()
+        let feedback = #""receiptFeedback":{"waiting":"sample.waiting","saved":"sample.saved","applied":"sample.applied"}"#
+        let action = #""action":{"command":"set","valueParam":"value"}"#
+        func edit(_ bounds: String, _ notice: String = "") throws -> Edit {
+            try decoder.decode(Edit.self, from: Data(("{" + bounds + "," + action + notice + "}").utf8))
+        }
+        let percent = try edit(#""percent":{"minimum":100,"maximum":2000,"step":100,"factor":true,"reset":1}"#, "," + feedback)
+        XCTAssertEqual(percent.receiptFeedback?.waiting, "sample.waiting")
+        XCTAssertEqual(percent.receiptFeedback?.saved, "sample.saved")
+        XCTAssertEqual(percent.receiptFeedback?.applied, "sample.applied")
+        guard case let .percent(declared) = percent.bounds, let field = declared.editor else { return XCTFail("percent edit") }
+        XCTAssertEqual(field.declaredRejection(.invalidStep), .init(key: "host.percent.steppedRange", arguments: ["100","2000","100","100","200"]))
+        XCTAssertEqual(field.declaredRejection(.outsideRange), field.declaredRejection(.invalidStep))
+        XCTAssertEqual(field.rejection(.invalidStep), .init(key: "host.percent.invalid"))
+        XCTAssertEqual(TrainerPercentField.wholeGameSpeed.declaredRejection(.outsideRange), .init(key: "host.percent.wholeRange", arguments: ["25","300"]))
+        XCTAssertEqual(TrainerPercentField.wholeGameSpeed.declaredRejection(.invalidStep), .init(key: "host.percent.wholeRange", arguments: ["25","300"]))
+        XCTAssertEqual(TrainerPercentField.wholeGameSpeed.declaredRejection(.legacyFactor(percent: "150")), .init(key: "host.percent.legacyFactor", arguments: ["150"]))
+        XCTAssertNil(try edit(#""count":{"minimum":0,"maximum":100}"#).receiptFeedback)
+        XCTAssertThrowsError(try edit(#""count":{"minimum":0,"maximum":100}"#, "," + feedback))
+        XCTAssertThrowsError(try edit(#""percent":{"minimum":0,"maximum":100}"#, #","receiptFeedback":{"waiting":"sample.waiting","saved":"sample.saved"}"#))
+    }
+
     func testNativePercentResetAndAddedPoints() throws {
         let decoder = JSONDecoder()
         func percent(_ reset: String) throws -> GamePackWorkbench.Percent {

@@ -9,7 +9,7 @@ DATA = Path(__file__).resolve().parents[2] / "data"
 
 
 def balances_save():
-    ids = [item["id"] for item in json.loads((DATA / "resource_catalog.json").read_bytes())]
+    ids = [item["id"] for item in json.loads((DATA / "resource_catalog.json").read_bytes())["items"]]
     balances = Entries([("MetaPoints", 10), ("GiftPoints", 2), ("GiftPoints", 3), ("LockKeys", True),
                         ("LockKeys", 8), (b"\x80", 14), ("Unknown", 1), ("SuperGems", -2), ("SuperLockKeys", 0)])
     game = {"Resources": balances, "LifetimeResourcesGained": dict.fromkeys(ids, 7),

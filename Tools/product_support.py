@@ -17,7 +17,7 @@ from module_support import (
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE, SWIFT_PACKAGE_NAME
 
 CORE_SWIFT_SOURCES = 'Sources/Core'
-APP_SWIFT_SOURCE = 'Sources/App.swift'
+APP_SWIFT_SOURCES = ['Sources/App.swift', 'Sources/ProductMigrations.swift']
 
 
 @dataclass(frozen=True)
@@ -96,7 +96,7 @@ def swift_layout(modules):
             *({'name': module.frontend.swift_module, 'role': 'game', 'gameID': module.id,
                'sources': [module.frontend.source_directory], 'dependencies': [SWIFT_CORE_MODULE]}
               for module in modules),
-            {'name': SWIFT_APP_MODULE, 'role': 'app', 'sources': [APP_SWIFT_SOURCE],
+            {'name': SWIFT_APP_MODULE, 'role': 'app', 'sources': APP_SWIFT_SOURCES,
              'dependencies': [SWIFT_CORE_MODULE, *games]},
         ],
     }
@@ -194,6 +194,8 @@ def swift_harness_resources(game_ids):
 
 def diagnostic_selection(module):
     """Build the standalone selection from one validated module."""
+    if module.frontend is None:
+        raise ManifestError(f'{module.id}: standalone pack has no bundled App frontend.')
     return BuildSelection(
         (module,), module.app,
         module.frontend.architectures or (platform.machine(),),
@@ -218,10 +220,13 @@ def _load_selection(selection):
         return diagnostic_selection(load_manifest(selection))
     raw = load_product_declaration()
     ids = [] if selection == ':core' else selection.split(',') if ',' in selection else raw.get('modules')
-    if (not isinstance(ids, list) or (not ids and selection != ':core')
+    if (not isinstance(ids, list)
             or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids)):
-        raise ManifestError('app.json modules must be a non-empty array of unique game IDs.')
+        raise ManifestError('app.json modules must be an array of unique game IDs.')
     modules = tuple(load_manifest(game_id) for game_id in ids)
+    for module in modules:
+        if module.frontend is None:
+            raise ManifestError(f'{module.id}: standalone pack has no bundled App frontend.')
     arches = raw.get('architectures')
     if (not isinstance(arches, list) or not arches or len(set(arches)) != len(arches)
             or any(arch not in ('arm64', 'x86_64') for arch in arches)):

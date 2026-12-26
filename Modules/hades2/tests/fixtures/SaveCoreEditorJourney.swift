@@ -3,6 +3,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import SwiftUI
+import TrainerCore
 
 private func require(_ condition: @autoclosure () -> Bool, _ message: String) {
     if !condition() { fatalError(message) }
@@ -34,7 +35,14 @@ enum SaveCoreEditorJourney {
     private static func session() throws -> TrainerBackendSession {
         let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
             executableURL: URL(fileURLWithPath: CommandLine.arguments[1]), argumentsPrefix: [])))
-        try session.start(descriptor: Hades2GameModule.descriptor,
+        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: base.appendingPathComponent("module.json"))) as! [String: Any]
+        let hello = try JSONSerialization.jsonObject(with: Data(contentsOf: base.appendingPathComponent("fixture-hello.json"))) as! [String: Any]
+        let target = manifest["targetApplication"] as! [String: Any]
+        let descriptor = GameModuleDescriptor(id:manifest["id"] as! String,displayName:manifest["displayName"] as! String,
+            targetProcessName:target["processName"] as! String,targetBundleIdentifier:target["bundleIdentifier"] as! String,
+            expectedHostProtocolVersion:hello["hostVersion"] as! Int,expectedModuleProtocolVersion:manifest["protocolVersion"] as! Int,
+            swiftWorker:true,supportsSaveManagement:true)
+        try session.start(descriptor: descriptor,
                           backendScriptURL: URL(fileURLWithPath: CommandLine.arguments[2]),
                           applyPayload: { _ in }, resetGameState: {}, log: { _ in })
         return session
@@ -81,9 +89,19 @@ enum SaveCoreEditorJourney {
         let defaults = InMemoryDefaults()
         defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
         localization = TrainerLocalizationStore(defaults: defaults)
-        localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
-            Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
-        }
+        let manifest = try JSONSerialization.jsonObject(with: Data(contentsOf:base.appendingPathComponent("module.json"))) as! [String:Any]
+        let prefix = (manifest["hostCapabilities"] as! [String:Any])["presentationKeyPrefix"] as! String
+        let tables = try Dictionary(uniqueKeysWithValues: TrainerPresentationLanguage.allCases.map { language in
+            let file = base.appendingPathComponent("hades2." + language.rawValue + ".json")
+            guard let entries = TrainerModuleStringTable.decodeTable(try Data(contentsOf:file)) else {
+                fatalError("Missing staged Hades II locale table: " + file.path)
+            }
+            return (language,entries)
+        })
+        let strings = TrainerModuleStringTable(tables:tables)
+        require(localization.registerModulePresentation(prefix:prefix) {
+            strings.string($0,language:$2,arguments:$1)
+        },"the actual standalone module presentation could not register")
         let session = try session()
         let written = try editAndApply(session)
         try editBackupAndRefuseMovedTarget(session, snapshot: written)

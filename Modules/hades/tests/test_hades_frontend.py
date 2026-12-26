@@ -628,7 +628,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-frontend-") as directory:
     world_catalog = json.loads((ROOT / "Modules/hades/data/world_catalog.json").read_text())
     catalog = {
         "catalog": [selected, *picker_entries, *equipment_entries, chaos_entry],
-        "resourceCatalog": json.loads((ROOT / "Modules/hades/data/resource_catalog.json").read_text()),
+        "resourceCatalog": json.loads((ROOT / "Modules/hades/data/resource_catalog.json").read_text())["items"],
         "traitNames": data["traitNames"],
         "worldRewards": list(world_catalog["rewards"].values()),
         "worldTerms": world_catalog["terms"],

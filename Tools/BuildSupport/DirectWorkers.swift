@@ -239,8 +239,7 @@ enum DirectWorkers {
             #if os(macOS)
             if target == nil {
                 let manifest = try MGTBuildManifest.loadModule(root: root, id: args[1])
-                let frontend = try MGTBuildManifest.object(manifest["frontend"], "frontend")
-                let minimum = try text(frontend["minimumMacOS"], "minimumMacOS")
+                let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
                 target = "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"
             }
             if target?.contains("-apple-macos") == true {

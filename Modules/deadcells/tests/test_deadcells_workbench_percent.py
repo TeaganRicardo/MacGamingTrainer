@@ -5,6 +5,7 @@ import csv
 from decimal import Decimal
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,8 +64,10 @@ def check_native_offline_percent(directory):
                         directory / lproj / "Host.strings")
     tables = directory / "Modules/deadcells"
     tables.mkdir(parents=True)
-    for locale in (MODULE / "frontend/Presentation/Localization").glob("deadcells.*.json"):
-        shutil.copyfile(locale, tables / locale.name)
+    manifest = json.loads((MODULE / "module.json").read_bytes())
+    for resource in manifest["appResources"]:
+        if resource["destination"] in ("deadcells.en.json", "deadcells.zh-CN.json"):
+            shutil.copyfile(MODULE / resource["source"], tables / resource["destination"])
     binary = build_offline_fixture("deadcells_workbench_percent",
         modules=harness_layout(("deadcells",), directory / "generated"), output=directory / "offline-percent",
         cwd=ROOT, harness_sources=[
@@ -77,7 +80,6 @@ def check_native_offline_percent(directory):
     )
     home = directory / "home"
     home.mkdir()
-    manifest = json.loads((MODULE / "module.json").read_bytes())
     result = launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(worker)], cwd=directory,
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_MODULE_RESOURCES_ROOT=str(directory),
@@ -94,9 +96,23 @@ def check_native_offline_percent(directory):
 
 if __name__ == "__main__":
     module = Path(__file__).resolve().parents[1]
-    cells = swift_enum_cases(module / "frontend/Views/DeadCellsValuesSection.swift", "LiveField")
+    workbench = json.loads((module / "workbench.json").read_bytes())
+    values = next(section for section in workbench["sections"] if section["id"] == "values")
+    declared = {metric["id"] for group in values["groups"] for metric in group.get("metrics", [])}
+    projection = (module / "worker/DeadCellsPackWorkbench.swift").read_text()
+    rows = dict(re.findall(r'Metric\("([^"]+)", "([^"]+)"', projection))
+    cells = {rows[id] for id in declared if id in rows}
+    assert set(rows).intersection(declared) == declared - {"ammo", "ammoSecondary", "movementSpeed", "damageMultiplier", "cellsMultiplier"}
+    cells.add("maxLife")
     equipment = {f"ammunition.{slot}.{part}" for slot in ("weapon1", "weapon2") for part in ("current", "capacity")}
     verify_readback_inventory(module, values=cells | equipment | {"movementSpeed", "damageMultiplier", "cellsMultiplier"})
+    # The bundled frontend still owns a separately compiled native page.
+    # Keep its readback inventory until the pack actually replaces it.
+    manifest = json.loads((module / "module.json").read_bytes())
+    if manifest.get("frontend"):
+        legacy_frontend = module / manifest["frontend"]["sourceDirectory"]
+        legacy_cells = swift_enum_cases(legacy_frontend / "Views/DeadCellsValuesSection.swift", "LiveField")
+        verify_readback_inventory(module, values=legacy_cells | equipment | {"movementSpeed", "damageMultiplier", "cellsMultiplier"})
     check_offline_matrix()
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-workbench-percent-") as temp:
         directory = Path(temp)

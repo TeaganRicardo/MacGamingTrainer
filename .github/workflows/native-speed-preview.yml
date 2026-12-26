@@ -75,7 +75,7 @@ jobs:
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true'
     runs-on: mgt-bitrise-mac
-    # Preserve the full original 28-minute XCTest budget after Python setup.
+    # Preserve the full original 28-minute XCTest budget.
     timeout-minutes: 32
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
@@ -87,7 +87,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: ./.github/actions/macos-python
       - name: Set Foundation's language for the hosted test job
         if: runner.environment == 'self-hosted' && env.MGT_MACOS_RUNNER_LABEL == 'mgt-bitrise-mac'
         run: |

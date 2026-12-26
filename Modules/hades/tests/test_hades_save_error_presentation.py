@@ -10,11 +10,12 @@ import tempfile
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
-LOCALIZATION = MODULE / "frontend/Presentation/Localization"
+LOCALIZATION = MODULE / "presentation/Localization"
 LANGUAGES = ("en", "zh-CN")
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(MODULE / "tests/fixtures")]
 from build_inputs import source_tree_entries
 from hades_save import build_save, container, lua
+from hades_pack_fixture import seal_hades_pack
 from macos_fixture_policy import launch_fixture
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
@@ -50,16 +51,12 @@ if __name__ == "__main__":
             harness_sources=[
                 ROOT / "Sources/Backend/Save/SaveFiles.swift",
                 MODULE / "worker/HadesSaveDocument.swift",
-                MODULE / "frontend/Presentation/HadesPresentation.swift",
+                MODULE / "worker/HadesSaveValue.swift",
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 harness,
             ],
             output=binary,
         )
-        resources = directory / "Modules/hades"
-        resources.mkdir(parents=True)
-        for language in LANGUAGES:
-            filename = f"hades.{language}.json"
-            shutil.copy2(LOCALIZATION / filename, resources / filename)
+        seal_hades_pack(MODULE, directory / "Hades.pack")
         launch_fixture([binary, directory], journey="hades.save_error_presentation", provisional=True, check=True)
     print("hades_save_error_presentation_ok (checksum, version, format; en and zh-CN)")

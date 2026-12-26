@@ -1,8 +1,9 @@
 
 let args = CommandLine.arguments
 if args.count == 4 && args[2] == "--game" {
-    let module = descriptors.first { $0.id == args[3] }!
-    precondition(URL(fileURLWithPath: args[1]).deletingLastPathComponent().lastPathComponent == module.id)
+    let location = try GamePackLocation.loadStandalonePack(at: URL(fileURLWithPath: args[1]).deletingLastPathComponent())
+    let module = try location.makeDescriptor()
+    precondition(gameIDs.contains(module.id) && args[3] == module.id)
     let identity = BackendProtocolExpectation(gameID: module.id,
         hostProtocolVersion: module.expectedHostProtocolVersion,
         moduleProtocolVersion: module.expectedModuleProtocolVersion)
@@ -70,20 +71,38 @@ precondition(Locale.current.region?.identifier == String(requestedLocale.suffix(
 precondition(Locale.preferredLanguages.first?.hasPrefix(String(requestedLocale.prefix(2))) == true)
 
 let root = URL(fileURLWithPath: args[1])
-let contents = root.appendingPathComponent("App/Contents")
+let packs = root.appendingPathComponent("packs")
+try FileManager.default.createDirectory(at: packs, withIntermediateDirectories: true)
+let buildTool = URL(fileURLWithPath: args[3])
+let sources = URL(fileURLWithPath: args[4])
 func wait(_ condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(6)
     while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     precondition(condition(), "request or shutdown did not settle")
 }
-for descriptor in descriptors {
-    let helper = contents.appendingPathComponent("Helpers/\(descriptor.id)-worker")
+for game in gameIDs {
+    let pack = packs.appendingPathComponent(game, isDirectory: true)
+    let worker = "worker/\(game)-worker"
+    let helper = pack.appendingPathComponent(worker)
+    try FileManager.default.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+    // Copy the watchdog-owned synthetic peer, then seal those exact bytes.
+    // The source fixture does not substitute for signed production Pack tests.
     try FileManager.default.copyItem(at: URL(fileURLWithPath: args[2]), to: helper)
+    let emit = Process()
+    emit.executableURL = buildTool
+    emit.arguments = ["emit-pack-manifest", "--manifest", sources.appendingPathComponent(game + "/module.json").path,
+                      "--pack-dir", pack.path, "--worker", worker]
+    try emit.run()
+    emit.waitUntilExit()
+    precondition(emit.terminationStatus == 0, "Synthetic outcome pack could not be sealed")
+    let location = try GamePackLocation.loadStandalonePack(at: pack)
+    let descriptor = try location.makeDescriptor()
     let sink = TrainerLogSink(gameID: descriptor.id, homeDirectory: root)
     sink.targetLifetimeChanged(running: true, identity: .init(
         processName: "Fixture", bundleIdentifier: "test.fixture", processIdentifier: 42))
     func run(_ commands: [String]) throws {
-        let session = TrainerBackendSession(bundledFor: descriptor, contentsURL: contents)
+        let session = try TrainerBackendSession(packLocation: location)
+        precondition(session.hasTargetOwnership)
         try session.start(descriptor: descriptor, applyPayload: { _ in }, resetGameState: {},
             log: { sink.append($0) }, backendLog: { sink.append($0, source: "BACKEND") },
             unscopedBackendLog: { sink.appendUnscopedBackend($0) })
@@ -91,7 +110,8 @@ for descriptor in descriptors {
             var done: Bool?
             session.send(command, params: ["value": "PRIVATE-param"], operation: "PRIVATE-operation",
                 operationArguments: ["PRIVATE-title"], announceSuccess: false,
-                timeout: command == "missing" ? 0.15 : 5, requiresTrustedTarget: false,
+                // Both timeout and trust come from the sealed Pack's command contract.
+                requiresTrustedTarget: false,
                 started: { if command == "retired" { session.invalidateTargetObservation() } },
                 completion: { done = $0 })
             if command == "missing" {

@@ -90,6 +90,8 @@ class PackManifestContractTests(unittest.TestCase):
                 module.mkdir(parents=True)
                 raw = {**reference, "id": game, "displayName": game.title(), "packVersion": version}
                 raw.pop("frontend", None)
+                if game == "alpha":
+                    raw["buildRequirements"] = {**raw["buildRequirements"], "minimumMacOS": "26.1", "architectures": ["arm64"]}
                 (module / "module.json").write_text(json.dumps(raw))
             tool_dir = repo / "Tools"
             tool_dir.mkdir()
@@ -240,6 +242,7 @@ if os.environ.get("FIXTURE_MODE") == "upload-failed":
             pack = json.loads(run("plan-independent-release", "pack", "alpha").stdout)
             self.assertEqual((core["tag"], core["build"], pack["tag"], pack["build"]),
                              ("v1.2.3+b2", "2", "pack-alpha-v1.10.0", ""))
+            self.assertEqual((pack["minimumMacOS"], pack["architectures"]), ("26.1", ["arm64"]))
             run("plan-independent-release", "pack", "beta", error="not higher")
             run("plan-independent-release", "pack", "../alpha", error="Expected core or pack")
             app["modules"] = ["alpha"]
@@ -486,7 +489,14 @@ done
 ''')
             compiler.chmod(0o755)
             args, environment = root / "args", root / "sdkroot"
-            invocation = [str(self.build_tool), "build-pack", "--module-dir", str(MODULE_DIRS["reference_pack"]),
+            module = root / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], module)
+            declaration = module / "module.json"
+            raw = json.loads(declaration.read_text())
+            self.assertNotIn("frontend", raw)
+            raw["buildRequirements"].update(minimumMacOS="26.1", architectures=[os.uname().machine])
+            declaration.write_text(json.dumps(raw))
+            invocation = [str(self.build_tool), "build-pack", "--module-dir", str(module),
                           "--output", str(root / "pack"), "--compiler", str(compiler), "--sdk", sdk, "--skip-sign"]
             env = {**os.environ, "SDKROOT": str(root / "incorrect-sdk"),
                    "MGT_TEST_ARGS": str(args), "MGT_TEST_ENV": str(environment)}
@@ -495,8 +505,40 @@ done
             flags = args.read_text().splitlines()
             self.assertEqual(flags[flags.index("-sdk") + 1], sdk)
             self.assertEqual(environment.read_text().strip(), sdk)
-            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.0")
+            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.1")
+            self.assertEqual(json.loads((root / "pack/pack.json").read_text())["worker"]["architectures"], [os.uname().machine])
             self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
+
+    def test_frontend_free_pack_platform_and_binding(self) -> None:
+        # Both the emitter and source verifier use the same pure pack platform.
+        # Inert payload is only a portable manifest test; the hosted native
+        # compiler-spy test above proves the actual compiler arguments.
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-platform-") as td:
+            root = Path(td)
+            source = root / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], source)
+            declaration = source / "module.json"
+            raw = json.loads(declaration.read_text())
+            self.assertNotIn("frontend", raw)
+            raw["buildRequirements"].update(minimumMacOS="26.1", architectures=["arm64"])
+            declaration.write_text(json.dumps(raw))
+            pack = root / "pack"
+            value = json.loads(self.stage_pack_tree("reference_pack", source, pack).read_text())
+            self.assertEqual(value["worker"]["architectures"], ["arm64"])
+            if sys.platform == "linux":
+                receipt = json.loads(self.run_tool("verify-pack", pack, "--module-dir", source).stdout)
+                self.assertEqual(receipt["minimumMacOS"], "26.1")
+            for bad in ({"architectures": ["arm64", "arm64"]}, {"minimumMacOS": "bad"}):
+                declaration.write_text(json.dumps({**raw, "buildRequirements": {**raw["buildRequirements"], **bad}}))
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", "worker/reference_pack-worker", check=False)
+                self.assertEqual(refused.returncode, 2)
+                self.assertEqual(json.loads((pack / "pack.json").read_text()), value)
+            declaration.write_text(json.dumps({**raw, "frontend": {"minimumMacOS": "26.0"}}))
+            refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                    "--worker", "worker/reference_pack-worker", check=False)
+            self.assertIn("both frontend and buildRequirements", refused.stderr)
+            self.assertEqual(json.loads((pack / "pack.json").read_text()), value)
 
     @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")
     def test_independent_pack_source_and_hello_contract(self) -> None:
@@ -1254,6 +1296,21 @@ done
                     # Matching hashes are not enough to make a valid declaration.
                     reseal(workbench, json.dumps(plan))
                     verify_refused(reason)
+
+            # Opt-in percent receipt labels are validated at the same seal boundary,
+            # without allowing a count card or an unlocalized module key.
+            sample = json.loads(original)
+            labels = {"waiting": "referencePack.gold", "saved": "referencePack.gold", "applied": "referencePack.gold"}
+            metric(sample, 4)["edit"]["receiptFeedback"] = labels
+            reseal(workbench, json.dumps(sample))
+            self.run_tool("verify-pack", pack)
+            labels["saved"] = "referencePack.missing"
+            reseal(workbench, json.dumps(sample))
+            verify_refused("referencePack.missing is not in both string tables")
+            labels["saved"] = "referencePack.gold"
+            metric(sample)["edit"]["receiptFeedback"] = labels
+            reseal(workbench, json.dumps(sample))
+            verify_refused("metric receipt feedback needs percentage bounds")
 
             # The complete offline tool in a pack with a different ID and two string tables.
             sample = json.loads(original)

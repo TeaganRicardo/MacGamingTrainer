@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="hades-owned-") as tmp:
     root = Path(tmp)
     target_flags = []
     if sys.platform == "darwin":
-        minimum = json.loads((module / "module.json").read_text())["frontend"]["minimumMacOS"]
+        minimum = json.loads((module / "module.json").read_text())["buildRequirements"]["minimumMacOS"]
         target_flags = ["-target", f"x86_64-apple-macosx{minimum}"]
     subprocess.run(["swiftc", *target_flags, fixtures / "OwnedPeer.swift", "-o", root / "Peer"],
                    check=True, timeout=90)

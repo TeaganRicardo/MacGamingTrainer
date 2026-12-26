@@ -36,6 +36,7 @@ private final class Journey {
     nonisolated static let game = "reference_pack", other = "other_pack"
     let packs: URL
     let defaults = InMemoryDefaults()
+    var protectedShortcutNamespaces: Set<String> = []
     var log: [String] = []
     var logged: ((String) -> Void)?
     var readManifest: @Sendable (URL) throws -> Data
@@ -66,7 +67,8 @@ private final class Journey {
         localization.language = .en
         application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         library = TrainerPackLibrary(application: application, store: TrainerPackStore(readManifest: readManifest),
-                                     defaults: defaults, trialSeconds: Self.trialSeconds) { [weak self] in
+                                     defaults: defaults, trialSeconds: Self.trialSeconds,
+                                     protectedShortcutNamespaces: protectedShortcutNamespaces) { [weak self] in
             self?.log.append($0)
             self?.logged?($0)
         }
@@ -285,9 +287,52 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("version 1") { app.value("gifts") == .integer(0) }
 
     // The other game's tool window keeps its editor until the end.
-    edit(in: other.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
+    let otherWindow = other.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
         TrainerToolWindowContent { Text("note") }
-    })
+    }
+    edit(in: otherWindow)
+
+    // The ordinary verified pack path also owns development replacements:
+    // the version is identical, the executable/fingerprint and actual receipt
+    // identify the candidate. A broken offer must return to that same content.
+    let original = app.context()!
+    func fingerprint() -> String? { app.library.store.lastActive(id: Journey.game)?.version.fingerprint }
+    guard let originalFingerprint = fingerprint() else { fail("No working development baseline") }
+    let originalSettings = try? Data(contentsOf: app.settings)
+    app.toggleEnabled()
+    app.wait("the running same-version development owner") { original.model.connected }
+    app.install("dev-same")
+    app.wait("the same-version update waits for the connected owner") {
+        app.status() == .updating(version: "1.0.0", hold: .connected)
+    }
+    guard app.context() === original, fingerprint() == originalFingerprint else {
+        fail("A same-version update bypassed the connected owner")
+    }
+    app.toggleEnabled()
+    app.wait("verified same-version development content") {
+        app.version() == "1.0.0" && app.status() == .installed && app.context() !== original &&
+            app.recorded("1.0.0") && fingerprint() != originalFingerprint && app.value("gifts") == .integer(0)
+    }
+    guard let developmentFingerprint = fingerprint() else { fail("No accepted development content") }
+    app.addGold()
+    app.wait("the actual replacement Worker receipt") { app.value("gifts") == .integer(2) }
+    app.install("dev-broken")
+    app.wait("broken same-version candidate returned to the accepted content") {
+        app.version() == "1.0.0" && app.status() == app.notStarted("1.0.0") &&
+            app.recorded("1.0.0") && fingerprint() == developmentFingerprint && app.value("gifts") == .integer(0)
+    }
+    app.addGold()
+    app.wait("the actual rollback Worker receipt") { app.value("gifts") == .integer(2) }
+    app.install("v1")
+    app.wait("restore the original working fixture before the normal lifecycle checks") {
+        app.version() == "1.0.0" && app.status() == .installed && app.recorded("1.0.0") &&
+            fingerprint() == originalFingerprint && app.value("gifts") == .integer(0) && app.copies.count == 1
+    }
+    guard (try? Data(contentsOf: app.settings)) == originalSettings else {
+        fail("A same-version development replacement changed the settings format")
+    }
+    guard app.context(Journey.other) === other, other.session.lifecycleID == otherLifecycle,
+          otherWindow.isVisible else { fail("Development replacement disturbed the other game or its tool window") }
     let first = app.context()!
 
     // An update for a newer App is refused. The version in use and its files stay as they are.
@@ -693,6 +738,31 @@ private func recovery(_ app: Journey) throws {
         fail("Accepted pack did not persist its layout migration")
     }
     verifyWorkingShortcuts()
+
+    // A trusted product migration can withhold an entire namespace (including
+    // reads) independently of the trial gate. Even a successful new greeting
+    // and the durable acceptance must not open that protected storage.
+    app.protectedShortcutNamespaces = [Journey.game]
+    app.defaults.set(1, forKey: versionKey)
+    app.defaults.set(attempted.payload, forKey: prefix + "retiredBinding")
+    let protectedPreferences = prefs()
+    func verifyProtected(_ milestone: String) {
+        guard let model = app.context()?.model, !model.shortcuts.store.canEdit,
+              model.shortcuts.store.chord(.init(rawValue: "enabled")) != original,
+              model.shortcuts.store.chord(.init(rawValue: "addGold")) != otherBinding,
+              model.setShortcut("enabled", chord: attempted) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
+              prefs() == protectedPreferences else {
+            fail("A protected shortcut namespace was opened: " + milestone)
+        }
+    }
+    _ = app.restart()
+    app.wait("the protected accepted version") { app.status() == .installed && app.recorded("5.0.0") }
+    verifyProtected("reopened active record")
+    // The newer-format settings were deliberately retained by the preceding
+    // rollback proof; v2 can greet without discarding those settings.
+    app.install("v2")
+    app.wait("the protected trial has been accepted") { app.status() == .installed && app.recorded("2.0.0") }
+    verifyProtected("durable acceptance")
 }
 
 /// A pack whose Worker starts its game. Nothing here depends on the game of the other journeys.
