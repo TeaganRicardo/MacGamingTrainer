@@ -19,6 +19,9 @@ struct WorkbenchState: Codable, Equatable {
 
     /// One option of a picker, in the order the Worker lists it.
     struct Choice: Codable, Equatable {
+        struct Identity: Hashable { let group: String?; let id: String }
+        var identity: Identity { .init(group: group, id: id) }
+
         var id: String
         /// The game's own name by language, such as "en" and "zh-CN".
         var names: [String: String]?
@@ -184,11 +187,8 @@ struct WorkbenchState: Codable, Equatable {
     }
 
     /// A group freeze changes which choice may be sent, even without a changed row binding.
-    func frozenChoices(_ id: String) -> [String: String] {
-        Dictionary(uniqueKeysWithValues: choices(id).compactMap {
-            guard $0.inputEnabled == false, let group = $0.group else { return nil }
-            return ($0.id, group)
-        })
+    func frozenChoices(_ id: String) -> Set<Choice.Identity> {
+        Set(choices(id).filter { $0.group != nil && $0.inputEnabled == false }.map(\.identity))
     }
 }
 

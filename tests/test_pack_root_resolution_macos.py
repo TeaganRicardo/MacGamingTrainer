@@ -522,6 +522,7 @@ class PackRootResolutionTests(unittest.TestCase):
     private var lease: (choice: String, amount: Int64)?
     private var targetCount: Int64 = 0
     private var lastTarget: String?
+    private var lastGroup: String?
     private var groupLocked = true"""),
                 ("        controls[\"health\"]?.maximum", """        controls["leaseAction"] = .init(binding: ["epoch": .integer(leaseEpoch)],
             button: lease == nil ? nil : .init("referencePack.lease.cancel"),
@@ -535,7 +536,7 @@ class PackRootResolutionTests(unittest.TestCase):
         controls["leaseAmount"] = .init(value: lease.map { .integer($0.amount) },
             selected: .integer(lease?.amount ?? 1), inputEnabled: lease == nil)
         controls["repeatTarget"] = .init(value: .integer(targetCount), binding: ["owner": .integer(42)])
-        controls["repeatGroup"] = .init(choices: [
+        controls["repeatGroup"] = .init(value: lastGroup.map { .string($0) }, choices: [
             .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"]),
             .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"]),
             .init(id: "locked", names: ["en": "Locked", "zh-CN": "锁定"])
@@ -543,6 +544,7 @@ class PackRootResolutionTests(unittest.TestCase):
         controls["repeatChoice"] = .init(value: lastTarget.map { .string($0) }, choices: [
             .init(id: "a1", names: ["en": "Alpha 1", "zh-CN": "甲一"], group: "alpha", selected: true),
             .init(id: "a2", names: ["en": "Alpha 2", "zh-CN": "甲二"], group: "alpha"),
+            .init(id: "b1", names: ["en": "Alpha Shared", "zh-CN": "甲共享"], group: "alpha"),
             .init(id: "b1", names: ["en": "Beta 1", "zh-CN": "乙一"], group: "beta"),
             .init(id: "b2", names: ["en": "Beta 2", "zh-CN": "乙二"], group: "beta", selected: true),
             .init(id: "b3", names: ["en": "Blocked", "zh-CN": "不可用"], group: "beta", enabled: false),
@@ -572,8 +574,9 @@ class PackRootResolutionTests(unittest.TestCase):
                 throw WorkerFailure("stale_action", "referencePack.error.changed")
             }
             let group = try option(params["group"], of: ["alpha", "beta", "locked"])
-            let options = group == "alpha" ? ["a1", "a2"] : group == "beta" ? ["b1", "b2"] : groupLocked ? ["c2"] : ["c1", "c2"]
+            let options = group == "alpha" ? ["a1", "a2", "b1"] : group == "beta" ? ["b1", "b2"] : groupLocked ? ["c2"] : ["c1", "c2"]
             lastTarget = try option(params["target"], of: options)
+            lastGroup = group
             if group == "locked" { groupLocked = false }
             targetCount += 1
         case .disableAll:\n"""),
