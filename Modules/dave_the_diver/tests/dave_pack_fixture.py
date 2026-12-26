@@ -34,7 +34,7 @@ def build_fixture_mailbox(module, declaration, *, cold):
 # The watchdog still owns the Worker process. The only test substitution is
 # its executable launcher; the verified manifest, admission, resources and
 # real process ownership remain the exact standalone session.
-def build_pack_host(directory, binary, profile):
+def build_pack_host(directory, binary, profile, *, legacy_mode):
     source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
     patched = directory / "FixtureBackendSession.swift"
     patched.write_text(source.read_text() + """
@@ -67,25 +67,28 @@ extension TrainerBackendSession {
             target = staged / name
             target.write_text(source.replace(before, after))
             return target
-        harness += [
-            entry("DaveModel.swift", "@main struct Main", "struct DaveLegacyModelJourney"),
-            entry("DaveWorkbench.swift", "@main\nstruct DaveWorkbenchFixture", "struct DaveWorkbenchFixture"),
-            entry("DavePackHost.swift", "@main @MainActor\nprivate struct DavePackHost", "@MainActor\nstruct DavePackHost"),
-            own / "DaveNumericFixture.swift", ROOT / "tests/fixtures/PercentPathExpectations.swift",
-        ]
+        harness.append(entry("DavePackHost.swift", "@main @MainActor\nprivate struct DavePackHost", "@MainActor\nstruct DavePackHost"))
+        if legacy_mode == "model":
+            harness.append(entry("DaveModel.swift", "@main struct Main", "struct DaveLegacyModelJourney"))
+            legacy_entry = "DaveLegacyModelJourney"
+        elif legacy_mode == "workbench":
+            harness += [entry("DaveWorkbench.swift", "@main\nstruct DaveWorkbenchFixture", "struct DaveWorkbenchFixture"),
+                        own / "DaveNumericFixture.swift", ROOT / "tests/fixtures/PercentPathExpectations.swift"]
+            legacy_entry = "DaveWorkbenchFixture"
+        else:
+            raise ValueError(f"Unknown legacy Dave fixture {legacy_mode}")
         dispatch = staged / "DaveFixtureMain.swift"
         dispatch.write_text("""import Foundation
 @main @MainActor struct DaveFixtureMain {
     static func main() throws {
         switch ProcessInfo.processInfo.environment["MGT_DAVE_FIXTURE_MODE"] {
-        case "legacy-model": try DaveLegacyModelJourney.main()
-        case "legacy-workbench": try DaveWorkbenchFixture.main()
+        case "legacy-__MODE__": try __ENTRY__.main()
         case "pack": try DavePackHost.main()
         default: preconditionFailure("Unknown Dave fixture journey")
         }
     }
 }
-""")
+""".replace("__MODE__", legacy_mode).replace("__ENTRY__", legacy_entry))
         harness.append(dispatch)
         build_offline_fixture(profile, games=(MODULE.name,), patched={source: patched}, output=binary,
                               harness_sources=harness)

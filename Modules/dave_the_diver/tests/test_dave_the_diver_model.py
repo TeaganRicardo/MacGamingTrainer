@@ -1128,7 +1128,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     binary = directory / "DaveHost"
-    build_pack_host(directory, binary, "dave_the_diver_pack_model")
+    build_pack_host(directory, binary, "dave_the_diver_pack_model", legacy_mode="model")
     live_target = declare_fixture_identity(directory, declaration, binary)
     build_fixture_mailbox(directory, declaration, cold=False)
     # The external Save byte and refusal checks are the same for both
