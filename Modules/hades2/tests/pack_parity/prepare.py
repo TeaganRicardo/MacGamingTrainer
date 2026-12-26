@@ -1,0 +1,28 @@
+"""Stage isolated real Hades II save data for the Core-only mounted pack."""
+from pathlib import Path
+import sys
+
+
+def prepare(home: Path, module: Path, pack: Path) -> None:
+    sys.path.insert(0, str(module / "tests" / "fixtures"))
+    try:
+        from hades2_save import document
+        root = home / "Library/Application Support/Supergiant Games/Hades II"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "Profile1.sav").write_bytes(document(12, "mounted-source"))
+        (root / "Profile2.sav").write_bytes(document(49, "mounted-target"))
+    finally:
+        sys.path.pop(0)
+
+
+def verify(home: Path, module: Path, pack: Path) -> None:
+    sys.path.insert(0, str(module / "tests" / "fixtures"))
+    try:
+        from hades2_save import document
+        from hades2_journey_reader import read_save
+        root = home / "Library/Application Support/Supergiant Games/Hades II"
+        assert (root / "Profile1.sav").read_bytes() == document(12, "mounted-source")
+        target = read_save(root / "Profile2.sav").roots[0]
+        assert target["GameState"]["Resources"]["MetaCurrency"] == 123
+    finally:
+        sys.path.pop(0)

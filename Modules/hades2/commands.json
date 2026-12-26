@@ -1,6 +1,7 @@
 [
   {"name": "scan", "timeoutSeconds": 40.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "status", "timeoutSeconds": 30.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "resource_status", "timeoutSeconds": 30.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "observe_status", "timeoutSeconds": 13.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "catalog", "timeoutSeconds": 10.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "reload_preferences", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},

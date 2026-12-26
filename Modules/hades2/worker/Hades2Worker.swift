@@ -314,7 +314,7 @@ final class Hades2Worker: WorkerAdapter {
         }
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         if declaredWorkbench, reply.payload["connected"] != nil {
-            if ["status", "connect", "observe_status", "scan"].contains(request.command) {
+            if ["status", "connect", "resource_status"].contains(request.command) {
                 // One resident catalog per verified generation; never poll in
                 // an idle Worker or consume an action's mutation deadline.
                 do { try observeWorkbenchCatalogIfNeeded(reply) }
@@ -331,7 +331,7 @@ final class Hades2Worker: WorkerAdapter {
             }
             let observation = completeWorkbenchObservation(reply)
             let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload),
-                ownerToken: workbenchMaterialOwner, forceCatalog: request.command == "status" || request.command == "scan")
+                ownerToken: workbenchMaterialOwner, forceCatalog: request.command == "resource_status")
             return Hades2PackWorkbench.Response(reply: observation, materials: materials, request: request)
         }
         switch SelectedWorkerCommand(rawValue: request.command) {
@@ -795,7 +795,7 @@ final class Hades2Worker: WorkerAdapter {
             return observed.matched
                 ? projectConnected(observed.reply, owner: latest?.owner, includeRecovery: false)
                 : observed.reply
-        case .status:
+        case .status, .resourceStatus:
             if case .waiting(let candidate) = session { return try admit(candidate) }
             guard let reader else {
                 previous = nil

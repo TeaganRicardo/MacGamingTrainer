@@ -24,7 +24,14 @@
     },
     "quit": {
       "command": "finish_session"
-    }
+    },
+    "passiveRefresh": {
+      "command": "observe_status"
+    },
+    "reacquire": {
+      "command": "reload_preferences"
+    },
+    "deferAutomaticConnectUntilReady": true
   },
   "management": {
     "profiles": {
@@ -48,7 +55,8 @@
         "relationships": "people",
         "flags": "flag",
         "dialogue": "book",
-        "discover": "question"
+        "discover": "question",
+        "investigate": "book"
       }
     },
     "maintenance": [
@@ -1813,10 +1821,7 @@
               "valueParam": "locked"
             },
             "refresh": {
-              "command": "status",
-              "offline": {
-                "command": "scan"
-              }
+              "command": "resource_status"
             },
             "lockedText": "hades2.vital.lockedSuffix"
           }
