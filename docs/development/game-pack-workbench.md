@@ -178,3 +178,23 @@ revive an old native callback; a changed binding or freeze state retires the
 row's editing generation. The Worker still owns all lease and command
 admission. A choice followed by a number uses the existing picker and fixed
 numeric editor in the same shared action row.
+
+
+### Observed session readiness and feedback
+
+A pack whose connection or launch availability depends on its Worker can declare
+`session.observedReadiness: true`. Its complete reports carry `connectionMode`
+(`attachable`, `launchOwned`, or `offlineOnly`) and may carry `sessionIssues`,
+a dictionary of localized refusal tokens keyed by the declared session roles
+`refresh`, `connect`, `disconnect`, `launch`, and `disableAll`. Before a current
+observation, the opted-in pack cannot authorize attachment or launch. Process
+lifetime and activation events can refresh readiness; an idle connected pack
+does not acquire a recurring timer. The Worker still verifies every actual command.
+
+A report may carry persistent `currentIssues` (`[{id,text}]`) and, on a successful
+action receipt, a `notice:{text,tone}` with `success` or `information`. Core presents
+these through its existing issue and feedback surface; a stale receipt never
+presents a notice or reauthorizes the connection. A metric may report
+`lockVisible:false` to omit the declared lock on that card when one linked
+feature is displayed on another current metric. A visibility change retires
+captured metric-control interactions. Other packs keep the existing defaults.

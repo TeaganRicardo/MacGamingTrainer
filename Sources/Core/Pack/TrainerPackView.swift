@@ -164,10 +164,13 @@ private struct TrainerPackMetrics: View {
     }
 
     private func feature(_ metric: GamePackWorkbench.Metric) -> TrainerMetricFeatureLock? {
+        guard model.state?.controls[metric.id]?.lockVisible != false else { return nil }
+        let metricGeneration = model.controlGeneration(metric.id)
         if let lock = metric.lock {
             let generation = model.controlGeneration(lock.id)
             return TrainerMetricFeatureLock(title: localization.string(metric.title), state: model.lockPresentation(lock),
                                            help: "", accessibilityIdentifier: "trainer.lock." + lock.id) {
+                guard model.controlGeneration(metric.id) == metricGeneration, model.state?.controls[metric.id]?.lockVisible != false else { return }
                 model.toggle(lock, title: metric.title, generation: generation)
             }
         }
@@ -177,7 +180,10 @@ private struct TrainerPackMetrics: View {
             title: localization.string(row.title), state: model.togglePresentation(row),
             help: row.help.map { localization.string($0) } ?? "",
             accessibilityIdentifier: "trainer.lock.\(row.id)"
-        ) { model.toggle(row, generation: generation) }
+        ) {
+            guard model.controlGeneration(metric.id) == metricGeneration, model.state?.controls[metric.id]?.lockVisible != false else { return }
+            model.toggle(row, generation: generation)
+        }
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {

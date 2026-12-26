@@ -77,8 +77,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let quit: Action?
         /// Gives a replacement Worker the `settings` that the last one reported.
         public let restore: Action?
+        /// Wait for the Worker’s observed readiness rather than assuming attachment.
+        public let observedReadiness: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit, restore }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit, restore, observedReadiness }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -89,6 +91,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
             restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
+            observedReadiness = try fields.decodeStrictOptional(Bool.self, forKey: .observedReadiness) ?? false
         }
     }
 
@@ -686,6 +689,7 @@ extension GamePackWorkbench {
         }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
         try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
+        try require(!session.observedReadiness || session.connect != nil, "observedReadiness needs connect and disconnect.")
         func offers(_ name: String, _ needed: [String]) throws {
             let missing = needed.filter { !commands.contains($0) }
             try require(missing.isEmpty, "management.\(name) needs the commands \(missing.joined(separator: ", ")).")
