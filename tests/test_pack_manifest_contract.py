@@ -892,6 +892,28 @@ done
             reseal(workbench, json.dumps(mixed))
             verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
 
+            from fixtures.pack_choice_editor import declaration
+            def editor_plan():
+                result = json.loads(original)
+                result["sections"][1]["groups"].append(declaration())
+                return result
+            valid_editor = editor_plan()
+            reseal(workbench, json.dumps(valid_editor))
+            self.run_tool("verify-pack", pack)
+            for change, reason in [
+                (lambda e: e["inputs"][0].update(dependsOn="editSubject"), "needs an earlier choice"),
+                (lambda e: e.update(searchInput="editLevel"), "Editor search needs a choice input"),
+                (lambda e: e["actions"][0]["inputIDs"].remove("editSource"), "omits a dependent input's owner"),
+                (lambda e: e["actions"][0].update(subject="editLevel"), "needs a required selected subject"),
+                (lambda e: e["actions"][0].update(changes=["editSubject"]), "invalid edited input IDs"),
+                (lambda e: e["inputs"][3].update(retainChoice=True), "can retain only a dependent choice"),
+                (lambda e: e["inputs"].append(dict(e["inputs"][0], id="sixth")), "one to five inputs"),
+            ]:
+                editor = editor_plan()
+                change(editor["sections"][1]["groups"][-1]["editor"])
+                reseal(workbench, json.dumps(editor))
+                verify_refused(reason)
+
             for low, high in [(0, 1000), (10, 500)]:
                 declared = json.loads(original)
                 own(declared, "speed")["percent"] = {"minimum": low, "maximum": high, "step": None, "factor": True, "reset": 1}
