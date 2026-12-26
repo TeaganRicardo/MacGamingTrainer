@@ -162,16 +162,40 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                                 "percentLegacyFactor", "previewedRules", "previewExample", "lastExport", "exportedRules"]
         }
 
+        /// Work on the files of a game that is not running, such as preparing its signature.
+        public struct Maintenance: Decodable, Hashable, Sendable, Identifiable {
+            /// A control of its own: the Worker reports whether there is anything to do.
+            public let id: String
+            public let title: String
+            public let icon: String
+            public let action: Action
+            /// What the player agrees to before Core sends the action. Without it Core does not ask.
+            public let confirm: String?
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, action, confirm }
+
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try fields.decode(String.self, forKey: .id)
+                title = try fields.decode(String.self, forKey: .title)
+                icon = try fields.decode(String.self, forKey: .icon)
+                action = try fields.decode(Action.self, forKey: .action)
+                confirm = try fields.decodeStrictOptional(String.self, forKey: .confirm)
+            }
+        }
+
         public let fileTransform: FileTransform?
+        public let maintenance: [Maintenance]
         public let profiles: Sheet?
         public let diagnostics: Sheet?
         public let saveEditor: SaveEditor?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor, fileTransform }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor, fileTransform, maintenance }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             fileTransform = try fields.decodeStrictOptional(FileTransform.self, forKey: .fileTransform)
+            maintenance = try fields.decodeStrictOptional([Maintenance].self, forKey: .maintenance) ?? []
             profiles = try fields.decodeStrictOptional(Sheet.self, forKey: .profiles)
             diagnostics = try fields.decodeStrictOptional(Sheet.self, forKey: .diagnostics)
             saveEditor = try fields.decodeStrictOptional(SaveEditor.self, forKey: .saveEditor)
@@ -302,8 +326,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let edit: Edit?
         /// The switch this card's lock button repeats.
         public let feature: String?
+        /// Other words the player may search for.
+        public let searchTerms: [String]
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature, maximumEdit, lock }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature, maximumEdit, lock, searchTerms }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -317,6 +343,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             tint = try fields.decodeStrictOptional(String.self, forKey: .tint)
             edit = try fields.decodeStrictOptional(Edit.self, forKey: .edit)
             feature = try fields.decodeStrictOptional(String.self, forKey: .feature)
+            searchTerms = try fields.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
         }
     }
 
@@ -377,9 +404,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let destructive: Bool
         /// For a select: list the choices by name, as for an input.
         public let sorted: Bool
+        /// Other words the player may search for.
+        public let searchTerms: [String]
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms
         }
 
         public init(from decoder: Decoder) throws {
@@ -392,6 +421,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
             destructive = try fields.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
             sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
+            searchTerms = try fields.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             let name = try fields.decode(String.self, forKey: .kind)
             let own: Set<CodingKeys>
             switch name {
@@ -413,7 +443,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 kind = .speed
             default: throw unknown("row kind \(name)", in: decoder)
             }
-            let allowed = own.union([.kind, .id, .title, .help, .icon, .action])
+            let allowed = own.union([.kind, .id, .title, .help, .icon, .action, .searchTerms])
             if let extra = fields.allKeys.first(where: { !allowed.contains($0) }) {
                 throw unknown("\(extra.rawValue) for \(name)", in: decoder)
             }
@@ -695,10 +725,19 @@ extension GamePackWorkbench {
             try require(MGTModuleManifestContract.matches(id, identifier), "invalid control ID \(id).")
             try require(controlIDs.insert(id).inserted, "duplicate control ID \(id).")
         }
+        for entry in self.management?.maintenance ?? [] {
+            try control(entry.id)
+            try text(entry.title)
+            try text(entry.confirm)
+            try icon(entry.icon)
+            try action(entry.action, for: entry.id, hasValue: false)
+            try require(entry.action.offline == nil, "\(entry.id) only runs without the game and needs no offline request.")
+        }
         func row(_ row: Row) throws {
             try control(row.id)
             try text(row.title)
             try text(row.help)
+            for term in row.searchTerms { try text(term) }
             try icon(row.icon)
             try action(row.action, for: row.id, hasValue: row.kind.sendsValue, inputs: row.inputs)
             if case .action(let button, _) = row.kind { try text(button) }
@@ -731,6 +770,7 @@ extension GamePackWorkbench {
                         try control(metric.id)
                         try text(metric.title)
                         try text(metric.help)
+                        for term in metric.searchTerms { try text(term) }
                         try icon(metric.icon)
                         if let tint = metric.tint {
                             try require(TrainerMetricTint(rawValue: tint) != nil, "unknown tint \(tint).")

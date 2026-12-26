@@ -468,15 +468,64 @@ private func launch(_ app: Journey, game: String) throws {
     app.wait("the first report") { starts() == .integer(0) }
     idle("the launch button", "host.launchGame")
 
+    // Work on the stopped game's files waits for its end. Core looks for the game itself before it sends anything.
+    let work = model.workbench.management!.maintenance[0], quitFirst = "host.workbench.quitFirst"
+    guard model.unavailableReason(work) == nil else { fail("The stopped game cannot be worked on") }
+    let beforeGame = model.controlGeneration(work.id)
+    model.ask(work, generation: beforeGame)
+    guard let unseenQuestion = model.management.confirming else { fail("Missing stopped-game question") }
+    let unseen = Process()
+    unseen.executableURL = URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-launched")
+    unseen.standardOutput = FileHandle.nullDevice
+    unseen.standardError = FileHandle.nullDevice
+    try unseen.run()
+    guard !context.services.targetObservation.isRunning else { fail("The bare process was announced") }
+    model.answerMaintenance(unseenQuestion.id, approved: true)
+    guard context.services.targetObservation.isRunning, model.unavailableReason(work)?.key == quitFirst else { fail("The running game was not found") }
+    unseen.terminate()
+    unseen.waitUntilExit()
+    app.wait("the end of the unseen game") { !running() }
+    idle("the launch button after the unseen game", "host.launchGame")
+    app.wait("the stopped game's work") { model.unavailableReason(work) == nil }
+
+    model.ask(work, generation: beforeGame)
+    model.answerMaintenance(unseenQuestion.id, approved: true)
+    guard model.management.confirming == nil, model.controlGeneration(work.id) != beforeGame,
+          !commands().contains("forget_skills") else { fail("An offline menu outlived a game process") }
+
     // A second click before the game appears starts nothing.
+    model.ask(work, generation: model.controlGeneration(work.id))
+    guard let beforeLaunch = model.management.confirming else { fail("The work on the stopped game does not ask") }
     let click = model.launchActionFromHost!
     click()
     click()
     guard context.services.launch.isPending, !card.primaryActionEnabled else { fail("A launch under way can be repeated") }
+    guard model.unavailableReason(work)?.key == quitFirst else { fail("The game's files can change during its launch") }
+    model.answerMaintenance(beforeLaunch.id, approved: true)
     app.wait("the running game") { running() && !context.services.launch.isPending }
+    guard model.management.confirming == nil, model.unavailableReason(work)?.key == quitFirst,
+          !commands().contains("forget_skills") else { fail("The running game's files can change: \(commands())") }
     if !model.connected { idle("the connect button", "host.connectGame"); card.performPrimaryAction() }
     app.wait("the connected game") { model.connected && starts() == .integer(1) }
     idle("the disconnect button", "host.disconnectGame")
+    // An offline request may already have left Core when the game starts.
+    // Bypass the menu: the Worker itself must recheck before changing the file.
+    var denied: BackendFailure?
+    context.session.send(commandName: "forget_skills", connected: false, operation: "late maintenance",
+                         reply: { denied = $0.failure })
+    app.wait("the Worker's stopped-game check") { denied != nil && !context.backendStatus.busy }
+    guard denied?.code == "game_running", commands().filter({ $0 == "forget_skills" }).count == 1 else {
+        fail("A late request was not refused by the Worker: \(String(describing: denied))")
+    }
+    let reports = commands().filter { $0 == "status" }.count
+    model.refresh()
+    app.wait("a fresh skill report after refusal") {
+        commands().filter { $0 == "status" }.count > reports && !context.backendStatus.busy
+    }
+    idle("the confirmed skills", "host.disconnectGame")
+    guard model.state?.choices("skill").first(where: { $0.id == "strike" })?.enabled == false else {
+        fail("A rejected maintenance request erased a learned skill")
+    }
     click()
     app.settle(0.5)
     guard starts() == .integer(1) else { fail("A running game was started again") }

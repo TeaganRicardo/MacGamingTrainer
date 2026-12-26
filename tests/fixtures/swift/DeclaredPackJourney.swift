@@ -176,11 +176,12 @@ struct DeclaredPackJourney {
         // an owned plan, freezes both inputs, and renders Cancel from the Worker.
         let leaseRow = model.workbench.rows.first { $0.id == "leaseAction" }!
         let epoch = model.controlGeneration(leaseRow.id)
-        let leaseTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+        let commandTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
             .appendingPathComponent("admission-commands.txt")
-        func leaseCalls() -> Int {
-            (try! String(contentsOf: leaseTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "change_lease" }.count
+        func sent(_ command: String) -> Int {
+            (try! String(contentsOf: commandTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == command }.count
         }
+        func leaseCalls() -> Int { sent("change_lease") }
         let beforeLease = leaseCalls()
         wait("a choice and fixed number in the same row") {
             guard let menu = popup("trainer.input.leaseChoice", in: host),
@@ -776,6 +777,11 @@ struct DeclaredPackJourney {
             fail("Search and its control disagree: \(results)")
         }
 
+        // Other words find a control in both languages, and only the control that declares them.
+        for (query, id) in [("cash", "control.gold"), ("货币", "control.gold"), ("practice", "control.learnSkill"), ("练习", "control.learnSkill")] {
+            guard search.search(query, localization).map(\.id) == [id] else { fail("\(query) finds \(search.search(query, localization).map(\.id))") }
+        }
+
         // This program has no Host string table, so Host texts show as their keys.
         // Every number goes through its own card or row, in the unit the pack declared.
         type("50", "Health.current")
@@ -837,6 +843,92 @@ struct DeclaredPackJourney {
         pick("defense", "trainer.input.skillGroup")
         wait("the learned skill's note") {
             options("trainer.input.skill").map(\.title) == ["Block · Learned"] && options("trainer.input.skill")[0].isEnabled == false
+        }
+
+        // Work on the stopped game asks first, does nothing until the player agrees, and shows what is left to do.
+        let forget = model.workbench.management!.maintenance[0], forgetID = "trainer.management.maintenance.forgetSkills"
+        func alertButton(_ title: String) -> NSButton? {
+            func find(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.title == title { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return window.attachedSheet?.contentView.flatMap(find)
+        }
+        func answer(_ title: String) { alertButton(title)!.performClick(nil) }
+        func knows(_ skill: String) -> Bool { model.state?.choices("skill").first { $0.id == skill }?.enabled == false }
+        press(forgetID)
+        wait("the question") { alertButton("Forget Skills") != nil && alertButton("host.cancel") != nil }
+        guard nativeAccessibilityControls(window.attachedSheet!.contentView!).contains(where: { $0.text == "Every learned skill can be learned again." }) else {
+            fail("The question does not say what happens")
+        }
+        let canceled = model.management.confirming!, beforeForget = sent("forget_skills")
+        answer("host.cancel")
+        wait("the refused question") { window.attachedSheet == nil && model.management.confirming == nil }
+        model.answerMaintenance(canceled.id, approved: true)
+        idle("A refused question")
+        guard knows("block") else { fail("A refused question was sent") }
+
+        // Canceling or replacing the very same question must not transfer its approval.
+        let owner = model.controlGeneration(forget.id)
+        model.ask(forget, generation: owner)
+        let replaced = model.management.confirming!
+        model.ask(forget, generation: owner)
+        let current = model.management.confirming!
+        model.answerMaintenance(replaced.id, approved: true)
+        model.answerMaintenance(replaced.id, approved: false)
+        guard current.id != replaced.id, model.management.confirming?.id == current.id else { fail("A replaced question answered its successor") }
+        wait("the replacement question") { alertButton("Forget Skills") != nil }
+        context.pageVisibility.setVisible(false)
+        wait("the hidden page's question to close") { model.management.confirming == nil && window.attachedSheet == nil }
+        context.pageVisibility.setVisible(true)
+        model.answerMaintenance(current.id, approved: true)
+        idle("A hidden question")
+        guard sent("forget_skills") == beforeForget else { fail("A stale answer reached the Worker") }
+
+        // A question about earlier readings disappears with them, and its answer is not sent.
+        press(forgetID)
+        wait("the second question") { alertButton("Forget Skills") != nil }
+        let asked = model.management.confirming!
+        model.retireEdits()
+        wait("the retired question") { window.attachedSheet == nil }
+        model.answerMaintenance(asked.id, approved: true)
+        idle("A retired question")
+        // Replacing only the owner of a maintenance command retires its question
+        // and any menu item that was drawn for the previous owner.
+        let oldMenu = context.resolvedManagementCatalog(localization: localization)!.additionalMaintenance
+            .first { $0.id == "maintenance." + forget.id }!
+        let originalOwner = model.state!
+        var newOwner = originalOwner
+        newOwner.controls[forget.id]?.binding = ["slot": .string("other")]
+        press(forgetID)
+        wait("a question for the old slot") { alertButton("Forget Skills") != nil }
+        let oldQuestion = model.management.confirming!
+        apply(newOwner)
+        guard model.management.confirming == nil else { fail("The old slot's question remained open") }
+        apply(originalOwner)
+        wait("the retired slot's sheet") { window.attachedSheet == nil }
+        oldMenu.perform()
+        model.answerMaintenance(oldQuestion.id, approved: true)
+        guard model.management.confirming == nil, knows("block") else { fail("An old maintenance action revived") }
+        idle("An old maintenance action")
+        press(forgetID)
+        wait("the current question") { alertButton("Forget Skills") != nil }
+        let accepted = model.management.confirming!
+        answer("Forget Skills")
+        wait("the forgotten skills") { !knows("block") && window.attachedSheet == nil && control(forgetID)?.enabled == false }
+        let forgotten = model.state!
+        apply(originalOwner)
+        guard model.unavailableReason(forget) == nil, model.controlGeneration(forget.id) == accepted.generation else {
+            fail("The repeated approval did not have an eligible control")
+        }
+        model.answerMaintenance(accepted.id, approved: true)
+        idle("A second approval")
+        guard sent("forget_skills") == beforeForget + 1 else { fail("The command was not sent exactly once") }
+        apply(forgotten)
+        guard model.unavailableReason(forget)?.key == "referencePack.issue.noSkills" else { fail("Nothing to do is not explained") }
+        let managed = context.resolvedWorkbenchSearch(localization: localization)!.search("遗忘", localization)
+        guard managed.map(\.id) == ["management.maintenance.forgetSkills"], managed[0].unavailableReason == "No skill has been learned." else {
+            fail("Search does not find the work on the stopped game: \(managed)")
         }
 
         // One picker with headings, counts and names in order. The pick decides what its button says and does.
@@ -1125,10 +1217,6 @@ struct DeclaredPackJourney {
 
         // The same declared command may be admitted detached but refused live.
         // Count actual Worker invocations, including the workspace close.
-        let trace = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("admission-commands.txt")
-        func sent(_ command: String) -> Int {
-            (try! String(contentsOf: trace, encoding: .utf8)).split(separator: "\n").filter { $0 == command }.count
-        }
         guard let keptProfile = model.management.profiles.first, let manage = model.profileActions.manageNewer else {
             fail("Missing opaque profile action")
         }
@@ -1273,6 +1361,17 @@ struct DeclaredPackJourney {
             fail("An unanswered setting came back: \(String(describing: value("luck")))")
         }
 
+        // A termination barrier also closes questions if the page is still visible.
+        apply(originalOwner)
+        model.ask(forget, generation: model.controlGeneration(forget.id))
+        guard let lastQuestion = model.management.confirming else { fail("No question before quit") }
+        model.beginTerminationFromHost()
+        model.answerMaintenance(lastQuestion.id, approved: true)
+        model.ask(forget, generation: model.controlGeneration(forget.id))
+        guard model.management.confirming == nil, sent("forget_skills") == beforeForget + 1 else {
+            fail("Maintenance survived termination")
+        }
+        idle("A question during termination")
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true && !context.session.isStarted }

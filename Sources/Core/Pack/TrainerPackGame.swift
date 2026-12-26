@@ -19,25 +19,29 @@ enum TrainerPackGame: TrainerGameWorkbench {
         let management = model.workbench.sections.first { $0.groups.contains(.management) }
         return TrainerWorkbenchSearchCatalog(
             query: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
-            management: management.map { .init(sectionID: $0.id, titleKey: $0.title, resultIDPrefix: "management.") }
+            management: management.map {
+                .init(sectionID: $0.id, titleKey: $0.title, resultIDPrefix: "management.",
+                      aliasKeysByActionID: ["saveManagement": ["host.save.createBackup", "host.restore"],
+                                            "diagnostics": ["host.diagnostics.export"]])
+            }
         ) { query, localization in
             typealias Entry = (result: TrainerWorkbenchSearchCatalog.Result, keys: [String])
-            @MainActor func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
+            @MainActor func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?, _ terms: [String],
                                   _ icon: String, _ reason: TrainerTextToken?) -> Entry {
                 return (.init(id: "control." + id, title: localization.string(title), detail: localization.string(section.title),
                               icon: .declared(icon), sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
                               unavailableReason: reason.map { localization.string($0) }, onNavigate: {}),
-                        [title, section.title] + (help.map { [$0] } ?? []))
+                        [title, section.title] + (help.map { [$0] } ?? []) + terms)
             }
             @MainActor func entry(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row) -> Entry {
-                entry(section, row.id, row.title, row.help, row.icon, model.unavailableReason(row))
+                entry(section, row.id, row.title, row.help, row.searchTerms, row.icon, model.unavailableReason(row))
             }
             var entries: [Entry] = []
             for section in model.workbench.sections {
                 for group in section.groups {
                     switch group {
                     case .metrics(let metrics, _):
-                        entries += metrics.map { entry(section, $0.id, $0.title, $0.help, $0.icon, model.unavailableReason($0)) }
+                        entries += metrics.map { entry(section, $0.id, $0.title, $0.help, $0.searchTerms, $0.icon, model.unavailableReason($0)) }
                     case .rows(let rows): entries += rows.map { entry(section, $0) }
                     case .acquisition(let row): entries.append(entry(section, row))
                     case .management: break
@@ -73,6 +77,12 @@ enum TrainerPackGame: TrainerGameWorkbench {
                 }
             }]
         } ?? []
+        let maintenance: [TrainerManagementAction] = (offered?.maintenance ?? []).map { entry in
+            let generation = model.controlGeneration(entry.id)
+            return .init(id: "maintenance." + entry.id, title: localization.string(entry.title), icon: .declared(entry.icon),
+                         searchTitleKey: entry.title, searchUnavailableReason: { model.unavailableReason(entry) },
+                         enabled: { model.unavailableReason(entry) == nil }) { model.ask(entry, generation: generation) }
+        }
         return TrainerManagementCatalog(
             refresh: .init(.refreshStatus, localization: localization,
                            searchUnavailableReason: { model.canRefreshFromHost ? nil : model.refreshIssue },
@@ -88,7 +98,7 @@ enum TrainerPackGame: TrainerGameWorkbench {
                 : entry(.diagnostics, { model.issue(.diagnostics) }, action: model.openDiagnostics),
             saveEditor: offered?.saveEditor == nil ? nil : entry(.saveEditor, { model.saveEditorIssue }) {
                 toolWindows.open("save-editor", localization.string("host.saveEditor.title")) { model.makeSaveEditor() }
-            }, additionalMaintenance: tools
+            }, additionalMaintenance: tools + maintenance
         )
     }
 

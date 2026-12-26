@@ -8,7 +8,16 @@
   "management": {
     "profiles": {"help": "referencePack.profiles.help"},
     "diagnostics": {"help": "referencePack.diagnostics.help"},
-    "saveEditor": {"icons": {"purse": "coin"}}
+    "saveEditor": {"icons": {"purse": "coin"}},
+    "maintenance": [
+      {
+        "id": "forgetSkills",
+        "title": "referencePack.forgetSkills",
+        "icon": "undo",
+        "action": {"command": "forget_skills"},
+        "confirm": "referencePack.forgetSkills.confirm"
+      }
+    ]
   },
   "sections": [
     {
@@ -22,6 +31,7 @@
             {
               "id": "gold",
               "title": "referencePack.gold",
+              "searchTerms": ["referencePack.search.money"],
               "icon": "coin",
               "tint": "currency",
               "feature": "enabled",
@@ -171,6 +181,7 @@
               "kind": "action",
               "id": "learnSkill",
               "title": "referencePack.learnSkill",
+              "searchTerms": ["referencePack.search.training"],
               "icon": "book",
               "button": "referencePack.learnSkill.button",
               "inputs": [

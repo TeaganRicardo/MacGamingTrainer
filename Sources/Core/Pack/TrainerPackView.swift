@@ -4,10 +4,13 @@ import SwiftUI
 /// components as every other page.
 struct TrainerPackView: View {
     let model: TrainerPackModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
         @Bindable var sheets = model
+        let confirming = model.management.confirming
+        let question = confirming.map { localization.string($0.entry.title) } ?? ""
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ForEach(model.workbench.sections) { TrainerPackSection(model: model, section: $0) }
         }
@@ -18,8 +21,15 @@ struct TrainerPackView: View {
         .sheet(isPresented: $sheets.management.diagnosticsPresented) {
             TrainerPackDiagnostics(model: model, help: model.workbench.management?.diagnostics?.help ?? "")
         }
+        // Both buttons resolve their own question. SwiftUI can dismiss the alert before the action runs.
+        .alert(question, isPresented: .constant(confirming != nil), presenting: confirming) { asked in
+            Button(question) { model.answerMaintenance(asked.id, approved: true) }
+            Button(localization.string("host.cancel"), role: .cancel) { model.answerMaintenance(asked.id, approved: false) }
+        } message: { asked in
+            Text(asked.entry.confirm.map { localization.string($0) } ?? "")
+        }
         .trainerDismissOnPageHidden([$sheets.shortcutSettingsPresented, $sheets.management.profilesPresented,
-                                     $sheets.management.diagnosticsPresented])
+                                     $sheets.management.diagnosticsPresented], additional: model.cancelMaintenance)
     }
 }
 

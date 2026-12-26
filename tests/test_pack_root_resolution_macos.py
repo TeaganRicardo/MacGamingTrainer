@@ -303,6 +303,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 return json.dumps({"name": name, "timeoutSeconds": 6.0, "requiresTrustedTarget": trusted,
                                    "supportsOfflineIntent": False, "requiresTargetOwnership": True})
             launching = {
+                "private var learned: Set<String> = []": 'private var learned: Set<String> = ["strike"]',
                 "private var gifts": """private let directory: URL
     private var process: Process?
     private var live = false, wanted = false

@@ -47,6 +47,14 @@ final class TrainerPackModel: TrainerHostModel {
 
     var management = TrainerPackManagement()
 
+    /// A process can start and stop without ever connecting. Keep unrelated offline drafts.
+    func retireMaintenance() {
+        cancelMaintenance()
+        for entry in workbench.management?.maintenance ?? [] {
+            bindingRevisions[entry.id, default: 0] &+= 1
+        }
+    }
+
     var shortcuts: TrainerPackShortcuts
     var shortcutSettingsPresented = false
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -203,6 +211,7 @@ final class TrainerPackModel: TrainerHostModel {
         pendingToggles = [:]
         drafts = [:]
         searches = [:]
+        cancelMaintenance()
         generation &+= 1
     }
 
@@ -270,6 +279,10 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                 }
             }
+            if let question = management.confirming,
+               question.generation != controlGeneration(question.entry.id) || next.controls[question.entry.id]?.issue != nil {
+                cancelMaintenance()
+            }
             if next.waiting == true, !waiting { following.connects = true }
             settings = next.settings ?? settings
             if state != next {
@@ -322,7 +335,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.
-    private func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
+    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
         if let action, let issue = issue(action, afterBarrier: true) { return issue }
         guard let control = state?.controls[id] else { return .notReported }
         if let issue = control.issue { return issue.token }
@@ -498,7 +511,7 @@ final class TrainerPackModel: TrainerHostModel {
              interaction: .queuedEdit, announceSuccess: announceSuccess, completion: completion)
     }
 
-    private func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
+    func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
 
     /// `fields` go back to the Worker as it reported them.
     func send(
@@ -559,7 +572,7 @@ private extension GamePackWorkbench.Constant {
 }
 
 extension TrainerTextToken {
-    fileprivate static let busy = TrainerTextToken(key: "host.workbench.busy")
+    static let busy = TrainerTextToken(key: "host.workbench.busy")
     static let notReported = TrainerTextToken(key: "host.workbench.notReported")
     static let precision = TrainerTextToken(key: "host.workbench.precision")
     static let capacityTooLow = TrainerTextToken(key: "host.workbench.capacityTooLow")
