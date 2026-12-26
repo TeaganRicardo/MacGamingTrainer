@@ -183,7 +183,7 @@ enum BuildIndependentRelease {
     }
 
     // This is the future explicit main Release dispatch, not the ordinary
-    // legacy Release workflow or a CI build. Keep it unwired until cutover.
+    // Release workflow or a CI build. The owner decides when to connect it.
     private static func publish(_ target: Target, destination: String) throws {
         let env = ProcessInfo.processInfo.environment
         guard env["GITHUB_ACTIONS"] == "true", env["GITHUB_EVENT_NAME"] == "workflow_dispatch",

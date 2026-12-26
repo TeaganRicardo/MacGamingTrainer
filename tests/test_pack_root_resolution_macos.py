@@ -723,6 +723,11 @@ class PackRootResolutionTests(unittest.TestCase):
             live = !wanted
         case .disconnect:
             if exists("refuse") {{ throw WorkerFailure("busy", "referencePack.error.changed") }}
+            if exists("lost") {{ exit(3) }}
+            if exists("unsure") {{
+                live = false
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            }}
             // This game goes on loading without the App.
             wanted = exists("loading")
             live = false

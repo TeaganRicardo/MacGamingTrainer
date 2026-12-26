@@ -114,7 +114,7 @@ These are local offline results: the compiled synthetic Reference worker, dispos
 
 ### Native macOS checks
 
-On 2026-12-20 the following fixtures ran against production macOS views and disposable fixtures, **not target games**:
+On 2026-12-20 the following fixtures ran against production macOS views and disposable fixtures, **not target games**. The Hades, Hades II and Dead Cells entries among them, except `test_deadcells_save_refresh_macos.py` and `test_deadcells_workbench_percent.py`, were retired with the built-in frontends in #2077. The [four-pack test](../../tests/fixtures/swift/pack_parity/README.md) now drives the same controls in the built packs:
 
 ```sh
 python3 tests/test_reference_fixture_session_integration.py

@@ -14,8 +14,8 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
+    assert_no_global_defaults_mutation,
     check_command_contract_codegen,
-    check_module_fixture_preference_isolation,
     check_module_localization,
     check_module_layout,
     check_module_test_isolation,
@@ -100,14 +100,8 @@ for name in ("set_desired", "restore_desired", "disable_all", "load_profile"):
 # 3. Every key the module uses exists in English and Simplified Chinese.
 check_module_localization("deadcells", expected_namespace="deadcells", check_swift_cjk=True)
 
-# 4. Fixtures use in-memory preferences, and the module stays inside its own folder.
-check_module_fixture_preference_isolation(
-    "deadcells",
-    model_file="test_deadcells_model_flow.py",
-    harness_file="fixtures/ModelFlowJourney.swift",
-    model_ctor="DeadCellsModel",
-    defaults_label="defaults",
-)
+# 4. Fixtures leave global preferences alone, and the module stays inside its own folder.
+assert_no_global_defaults_mutation(ROOT / "Modules/deadcells/tests")
 assert not check_module_test_isolation(ROOT, "deadcells"), check_module_test_isolation(ROOT, "deadcells")
 assert not check_single_module_production_isolation(ROOT, "deadcells"), (
     check_single_module_production_isolation(ROOT, "deadcells")

@@ -5,7 +5,8 @@ Use this checklist for release work, not for every fix.
 ## Version and artifact
 
 - Update the product version and build number in [Info.plist](../../Info.plist). New games are a MINOR bump; fixes are PATCH. The build number must be greater than all existing release builds.
-- State the App architecture, minimum macOS version and included modules in the release notes. Read them from the packaged App and [app.json](../../app.json), not from the previous tag.
+- State the App architecture and minimum macOS version in the release notes, and that the App contains no games. Read them from the packaged App and [app.json](../../app.json), not from the previous tag.
+- The Release workflow publishes the Core App only. How packs are published is [not decided yet](#independent-publication-ready-for-the-final-release-switch), so agree on that before the first release without built-in games.
 - The manual Release workflow builds `main`, publishes the ZIP and its SHA-256, and tags it as `vX.Y.Z` or `vX.Y.Z+bN` for a later build of the same version. Never move or reuse a tag.
 
 The Host session manifest and diagnostics export record `appIdentity`: version/build, the
@@ -99,10 +100,8 @@ an existing ZIP only after verification succeeds.
 
 An unbundled module with a declared workbench and no legacy frontend is routed
 as an independent pack: its own build input change prepares only that pack.
-Shared/Core contract changes check all independent packs. Still-bundled games
-and standalone legacy frontends keep the existing App checks during migration.
-The current public Release workflow is unchanged; the final default Core/pack
-distribution switch waits for four-game parity. These are local integrity
+Shared/Core contract changes check all independent packs. The public Release
+workflow publishes only the Core App. These are local integrity
 checks, not publisher trust, notarization or a Gatekeeper/downloaded clean-Mac
 acceptance.
 
@@ -124,7 +123,7 @@ has an independent `pack-GAME_ID-vX.Y.Z` lineage and must advance its own
 manifest packVersion. Pack releases do not replace the repository's latest
 Core release. Bundled modules and the Reference fixture are not eligible.
 
-At cutover, the Release workflow's explicit main dispatch can invoke
+The Release workflow's explicit main dispatch can later invoke
 `publish-independent-release core OUTPUT_DIR` or
 `publish-independent-release pack GAME_ID OUTPUT_DIR` on that same native CLI.
 It prepares exactly one artifact using `prepare_release_artifact.sh`, rechecks
@@ -145,6 +144,6 @@ this command, retain the global serialized Release concurrency, extend the
 existing `release-tag-immutability` ruleset to `pack-*-v*` tags, and keep the exact
 verified ZIP and sidecar after any failed runner publication so same-byte
 manual recovery remains possible. The command is not connected to any
-current workflow; keep the existing bundled release until the four production
-packs and final distribution checks are accepted. This is publication plumbing,
+current workflow; the owner decides when, after the distribution checks in
+[#2077](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2077). This is publication plumbing,
 not an approval of the eventual signing or clean-Mac download path.

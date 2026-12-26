@@ -308,38 +308,6 @@ def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] =
     return supported
 
 
-def _fixture_arguments(source: str, constructor: str, label: str) -> list[str]:
-    """Read one top-level argument from each call to a fixture constructor."""
-    values: list[str] = []
-    for opener in re.finditer(rf"\b{re.escape(constructor)}\s*\(", source):
-        start = opener.end()
-        depth = 0
-        value = ""
-        argument_prefix = ""
-        for token in _SWIFT_CALL_TOKENS.finditer(source, start):
-            delimiter = token.group()
-            if depth == 0 and delimiter.startswith(("//", "/*")):
-                argument_prefix += source[start:token.start()] + " "
-                start = token.end()
-            elif depth == 0 and delimiter in {",", ")"}:
-                field = argument_prefix + source[start:token.start()]
-                name, _, argument = field.partition(":")
-                if name.strip() == label:
-                    value = argument.strip()
-                if delimiter == ")":
-                    break
-                argument_prefix = ""
-                start = token.end()
-            elif delimiter in {"(", "[", "{"}:
-                depth += 1
-            elif delimiter in {")", "]", "}"}:
-                depth -= 1
-        else:
-            value = ""
-        values.append(value)
-    return values
-
-
 def verify_command_swift_flags(
     swift_module_name: str, swift_sources: list[Path], test_source: Path, *,
     contract_file: Path | None = None, root: Path = ROOT,
@@ -374,39 +342,8 @@ def assert_no_global_defaults_mutation(directory: Path, *, exempt: tuple[str, ..
         )
 
 
-def check_module_fixture_preference_isolation(
-    game_id: str,
-    *,
-    model_file: str,
-    model_ctor: str,
-    defaults_label: str,
-    harness_file: str,
-    require_localization: bool = True,
-    root: Path = ROOT,
-) -> None:
-    module_tests = root / "Modules" / game_id / "tests"
-    assert_no_global_defaults_mutation(module_tests)
-    driver = (module_tests / model_file).read_text(encoding="utf-8")
-    source = (module_tests / harness_file).read_text(encoding="utf-8")
-    assert "InMemoryDefaults()" in source, f"{model_file}: fixture must construct InMemoryDefaults()"
-    models = _fixture_arguments(source, model_ctor, defaults_label)
-    assert models, f"{model_file}: fixture no longer exercises {model_ctor}"
-    # An ordinary Swift coercion requires an in-memory value at compile time,
-    # including when a shared variable is referenced from a nested scope.
-    in_memory = re.compile(r"InMemoryDefaults\s*\(\s*\)|[A-Za-z_][A-Za-z0-9_]*\s+as\s+InMemoryDefaults")
-    for value in models:
-        assert in_memory.fullmatch(value), f"{model_file}: {defaults_label} must use in-memory defaults, got {value!r}"
-    if require_localization:
-        localizations = _fixture_arguments(source, "TrainerLocalizationStore", "defaults")
-        assert localizations, f"{model_file}: fixture no longer constructs a localization store"
-        for value in localizations:
-            assert value == "InMemoryDefaults()", f"{model_file}: localization must use in-memory defaults, got {value!r}"
-    assert '"CFFIXED_USER_HOME"' in driver, f"{model_file}: fixture must isolate CFFIXED_USER_HOME"
-
-
 _FINDER_DUPLICATE_RE = re.compile(r"^(.+) [2-9]\d*$")
 _SWIFT_STORAGE_TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
-_SWIFT_CALL_TOKENS = re.compile(_SWIFT_STORAGE_TOKENS.pattern + r"|[(),{}\[\]]")
 _SHORTCUT_STORAGE_CALL_RE = re.compile(r"TrainerShortcutStorage(?:\s*<[^>]+>)?\s*\(")
 _SHORTCUT_STORAGE_RE = re.compile(
     r'TrainerShortcutStorage(?:\s*<[^>]+>)?\s*\(\s*moduleID\s*:\s*("([^"]+)"|([A-Za-z_][A-Za-z0-9_]*)\.descriptor\.id)'

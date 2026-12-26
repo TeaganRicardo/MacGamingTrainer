@@ -62,6 +62,9 @@ final class HadesPreferenceTests: XCTestCase {
         let found = exact.values.flatMap { lists[$0["list"] as! String]! }
         let equipment = try XCTUnwrap(found.first { $0["id"] as? String == "AchillesPatroclusAssistTrait" })
         XCTAssertTrue((equipment["help"] as? [String: String])?["en"]?.contains("… marks values") == true)
+        let variants = found.filter { ($0["id"] as! String).hasPrefix("BouldyBlessing_") }
+        XCTAssertEqual(Set(variants.flatMap { $0["detail"] as? [[String: Any]] ?? [] }.compactMap { $0["key"] as? String }),
+                       Set(["armor", "attack", "money", "ambiguity", "cast", "special", "speed"].map { "hades.bouldyVariant." + $0 }))
         XCTAssertEqual(lists["chaosCurses"]?.count, 13)
         let curse = try XCTUnwrap(lists["chaosCurses"]?.first)
         XCTAssertNotEqual(curse["enabled"] as? Bool, false)
@@ -88,6 +91,11 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(choices.map { $0["id"] as! String }, ["one", "two"])
         XCTAssertEqual(live["setTraitLevel"]?["allowedSubjects"] as? [String], ["one"])
         XCTAssertEqual(live["setTraitUses"]?["allowedSubjects"] as? [String], ["one"])
+        for id in ["currentLevel", "currentRarity"] {
+            let rows = try XCTUnwrap(live[id]?["variants"] as? [String: [String: Any]])
+            XCTAssertNil(rows["one"]?["issue"])
+            XCTAssertEqual((rows["two"]?["issue"] as? [String: Any])?["key"] as? String, "hades.limitation.duplicateName")
+        }
         let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
         XCTAssertEqual(current["one"]?["value"] as? Int, 4)
         XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)

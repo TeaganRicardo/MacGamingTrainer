@@ -2384,6 +2384,9 @@ struct DeclaredPackJourney {
         }
         model.performShortcut("increaseGameSpeed")
         wait("the faster game") { value("speed") == .real(0.6) }
+        guard context.services.feedback.notice?.text == .init(key: "host.hotkeys.speedTarget", arguments: ["60%"]) else {
+            fail("The speed shortcut did not name its result")
+        }
         guard model.setShortcut("addGold", chord: .controlOptionDigit(1)!) == .conflict(actionID: "enabled"),
               model.setShortcut("addGold", chord: .controlOptionDigit(9)!) == .applied,
               TrainerPackShortcuts(model.workbench, gameID: "reference_pack", defaults: defaults).store.overrides.map(\.key.rawValue) == ["addGold"] else {
@@ -2878,8 +2881,22 @@ struct DeclaredPackJourney {
                 fail("A verified effective speed stopped the held shortcut")
             }
         }
+        // A drag that began in this connection is released after its end.
+        func speedSlider() -> Binding<Double> {
+            TrainerTimeWarpRow.slider(
+                generation: model.controlGeneration(speedForReceipt.id), owner: { model.controlGeneration(speedForReceipt.id) },
+                value: { model.number(speedForReceipt.id) ?? 1 }, admitted: { model.unavailableReason(speedForReceipt) == nil },
+                set: { model.set(speedForReceipt, to: $0, generation: model.controlGeneration(speedForReceipt.id)) })
+        }
+        let connectedSlider = speedSlider()
         model.send("fixture_readiness",params:["mode":"offlineOnly","hide":false,"connected":false],operation:"detach speed fixture")
         wait("held speed fixture detached") { !model.connected && !context.session.currentStatus.busy }
+        let speedBeforeRelease = value("speed")
+        connectedSlider.wrappedValue = 1.4
+        idle("A drag released after its connection")
+        guard value("speed") == speedBeforeRelease else { fail("A drag wrote after its connection ended") }
+        speedSlider().wrappedValue = 1.4
+        wait("a drag of the present page") { value("speed") == .real(1.4) && !context.session.currentStatus.busy }
         model.set(speedForReceipt, to: 0.5, generation: model.controlGeneration(speedForReceipt.id))
         wait("the original profile speed") { value("speed") == .real(0.5) && !context.session.currentStatus.busy }
 

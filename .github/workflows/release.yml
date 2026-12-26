@@ -63,8 +63,7 @@ jobs:
           notes="$RUNNER_TEMP/release-notes.md"
           {
             jq -r '"Requires macOS \(.minimumMacOS) or later (\(.architectures | join(", "))).\n"' app.json
-            echo "Included games:"
-            for module in $(jq -r '.modules[]' app.json); do jq -r '"- \(.displayName)"' "Modules/$module/module.json"; done
+            echo "This App contains no games. Each game is a separate pack that you add to the running App."
             printf '\nSource: %s\n\nFull changelog: %s\n' "$GITHUB_SHA" \
               "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag"
           } > "$notes"

@@ -1,12 +1,8 @@
 {
-  "Modules/hades/tests/test_hades_workbench_availability.py": 170,
-  "Modules/hades2/tests/test_hades2_model_flow.py": 124,
-  "Modules/hades/tests/test_hades_frontend.py": 115,
   "Modules/hades/tests/test_hades_direct_session.py": 100,
   "Modules/hades/tests/test_hades_worker_catalog.py": 90,
   "Modules/hades2/tests/test_hades2_worker_reads.py": 90,
   "Modules/hades2/tests/test_hades2_save_journeys_macos.py": 72,
-  "Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py": 76,
   "tests/test_development_worker_macos.py": 63,
   "tests/test_mailbox_rendezvous_macos.py": 28,
   "tests/test_pack_root_resolution_macos.py": 27,

@@ -1109,6 +1109,11 @@ private func loading(_ app: Journey, game: String) throws {
     app.wait("the loaded game") { model.connected && !model.waiting && !context.backendStatus.busy }
     guard count("connect") == connects + 2 else { fail("Wrong connects: \(count("connect") - connects)") }
 
+    // The open page of a connected game asks for nothing by itself.
+    let asked = commands().count
+    app.settle(1.5)
+    guard commands().count == asked else { fail("An idle page sent \(commands()[asked...])") }
+
     // Settings that changed at once, as from a profile, still have to be applied to the connected game.
     try Data().write(to: data.appendingPathComponent("unapplied"))
     model.disableAll()
@@ -1281,6 +1286,37 @@ private func loading(_ app: Journey, game: String) throws {
     kill(pid_t(observed.processIdentifier!), SIGKILL)
     app.wait("the end of the locked game") { context.services.refreshTargetPresence(); return !observed.isRunning && !context.runningTargetNeedsRestart }
     set("unapplied", false)
+
+    // A disconnect may have happened when its answer is unknown, or lost with the Worker. Only reads follow, until the game restarts.
+    // Another Worker is first given the settings of the lost one.
+    for answer in ["unsure", "lost"] {
+        launchAndConnect(app, context)
+        let worker = context.session.lifecycleID
+        set(answer)
+        let sent = requests { card.performPrimaryAction() }
+        guard sent.first == "disconnect", sent.dropFirst().allSatisfy({ $0 == "status" || answer == "lost" && $0 == "restore_settings" }) else { fail("\(answer): Core sent \(sent)") }
+        app.wait("the lock after \(answer)") { context.runningTargetNeedsRestart && !context.backendStatus.busy }
+        guard (context.session.lifecycleID != worker) == (answer == "lost") else { fail("\(answer): the wrong Worker answers") }
+        guard !card.primaryActionEnabled, let reason = model.unavailableReason(setLevel) else { fail("\(answer) left the game usable") }
+        guard answer == "lost" || reason.key == "host.backend.admission.targetRestartRequired" else { fail("\(answer) says \(reason)") }
+        set(answer, false)
+        let asked = requests {
+            model.disconnectFromHost()
+            model.connectFromHost(reason: .manual)
+            card.performPrimaryAction()
+            signal(.runtimeReady)
+            model.refreshFromHost()
+        }
+        guard asked.allSatisfy({ $0 == "status" }), !model.connected else { fail("\(answer): Core sent \(asked) to a locked game") }
+        kill(pid_t(observed.processIdentifier!), SIGKILL)
+        app.wait("the end of the game after \(answer)") {
+            context.services.refreshTargetPresence()
+            return !observed.isRunning && !context.runningTargetNeedsRestart
+        }
+    }
+    launchAndConnect(app, context)
+    kill(pid_t(observed.processIdentifier!), SIGKILL)
+    app.wait("the end of the last game") { context.services.refreshTargetPresence(); return !observed.isRunning }
 }
 
 /// As the player does it with a game that is ready at once.

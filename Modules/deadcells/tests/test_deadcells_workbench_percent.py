@@ -1,29 +1,18 @@
 #!/usr/bin/env python3
-# mgt-test: both deadcells.offline_workbench_percent deadcells_multiplier_clears_pending_receipts_diagnostics_bilingual_ok
 """Dead Cells structured numeric inputs: declared UI units and untouched legacy storage."""
 import csv
 from decimal import Decimal
 import json
-import os
 import re
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from numeric_catalog_fixtures import verify_readback_inventory
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import harness_layout
 
-NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
-
-
-MODULE = ROOT / "Modules/deadcells"
-FIXTURES = Path(__file__).with_name("fixtures")
 
 def check_offline_matrix():
     # Keep the two domains distinct. Do not infer a percent from an arbitrary JSON key.
@@ -54,45 +43,6 @@ def check_offline_matrix():
                    for r in rows if r["surface"] == domain)
 
 
-def check_native_offline_percent(directory):
-    worker = directory / "offline-settings.py"
-    shutil.copyfile(FIXTURES / "OfflineWorkbenchPercentPeer.py", worker)
-    for language in ("en", "zh-CN"):
-        lproj = f"{language}.lproj"
-        (directory / lproj).mkdir()
-        shutil.copyfile(ROOT / "Resources/Localization" / lproj / "Host.strings",
-                        directory / lproj / "Host.strings")
-    tables = directory / "Modules/deadcells"
-    tables.mkdir(parents=True)
-    for locale in (MODULE / "data/localization").glob("deadcells.*.json"):
-        shutil.copyfile(locale, tables / locale.name)
-    binary = build_offline_fixture("deadcells_workbench_percent",
-        modules=harness_layout(("deadcells",), directory / "generated"), output=directory / "offline-percent",
-        cwd=ROOT, harness_sources=[
-            ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
-            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            ROOT / "tests/fixtures/swift/SpeedFeedbackFixture.swift",
-            FIXTURES / "OfflineWorkbenchPercentJourney.swift",
-        ],
-    )
-    home = directory / "home"
-    home.mkdir()
-    manifest = json.loads((MODULE / "module.json").read_bytes())
-    result = launch_fixture(
-        [str(binary), FixtureWorker(sys.executable), str(worker)], cwd=directory,
-        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_MODULE_RESOURCES_ROOT=str(directory),
-                 MGT_FIXTURE_HOST_PROTOCOL="6", MGT_FIXTURE_MODULE_PROTOCOL=str(manifest["protocolVersion"])),
-        journey=NATIVE_NUMERIC_COVERAGE[0], native_completion=NATIVE_NUMERIC_COVERAGE[1],
-        provisional=True, text=True, capture_output=True,
-    )
-    assert result.returncode == 0 and "deadcells_native_offline_numeric_no_write_ok" in result.stdout.splitlines(), (
-        result.stdout, result.stderr, (directory / "numeric-requests.jsonl").read_text()
-        if (directory / "numeric-requests.jsonl").exists() else "",
-    )
-    print(result.stdout.strip())
-
-
 if __name__ == "__main__":
     module = Path(__file__).resolve().parents[1]
     workbench = json.loads((module / "workbench.json").read_bytes())
@@ -112,5 +62,3 @@ if __name__ == "__main__":
             "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", str(directory / "swiftpm"),
             "--filter", "DeadCellsPreferenceTests",
         ], check=True)
-        if sys.platform == "darwin":
-            check_native_offline_percent(directory)
