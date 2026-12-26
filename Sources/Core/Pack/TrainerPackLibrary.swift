@@ -64,15 +64,18 @@ package final class TrainerPackLibrary: ObservableObject {
     private var logged: Set<String> = []
     /// Keeps the shortcuts of every pack.
     private let defaults: UserDefaults
+    private let protectedShortcutNamespaces: Set<String>
     /// How long a new version has to greet the Host before the previous one returns.
     private let trialSeconds: TimeInterval
 
     package init(application: TrainerApplicationCoordinator, store: TrainerPackStore = TrainerPackStore(),
                  defaults: UserDefaults = .standard, trialSeconds: TimeInterval = 15,
+                 protectedShortcutNamespaces: Set<String> = [],
                  log: @escaping (String) -> Void = { NSLog("%@", $0) }) {
         self.application = application
         self.store = store
         self.defaults = defaults
+        self.protectedShortcutNamespaces = protectedShortcutNamespaces
         self.trialSeconds = trialSeconds
         self.log = log
     }
@@ -294,7 +297,8 @@ package final class TrainerPackLibrary: ObservableObject {
 
     private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack) -> Bool {
         let id = version.manifest.id
-        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults)) {
+        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults,
+            shortcutStorageAllowed: !protectedShortcutNamespaces.contains(pack.identity.descriptor.id))) {
             log("Game pack \(version.item) not opened: \(id) \(version.manifest.packVersion), \(refusal).")
             return false
         }
@@ -326,7 +330,8 @@ package final class TrainerPackLibrary: ObservableObject {
     private func change(_ id: String, to pack: TrainerGamePack, _ done: String, record: @escaping () -> Bool,
                         completion: @escaping () -> Void) {
         changing = true
-        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults), record: record) { [self] refusal in
+        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults,
+            shortcutStorageAllowed: !protectedShortcutNamespaces.contains(pack.identity.descriptor.id)), record: record) { [self] refusal in
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }

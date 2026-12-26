@@ -109,7 +109,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
             src.is_relative_to(mod_dir) or src.is_relative_to(gen_dir / mod_name) for src in compiled[mod_name]
         ), f"{mod_name} compiled foreign sources: {compiled[mod_name]}"
     assert all(
-        src == ROOT / "Sources" / "App.swift" or src.is_relative_to(gen_dir / SWIFT_APP_MODULE)
+        src in {ROOT / "Sources" / "App.swift", ROOT / "Sources" / "ProductMigrations.swift"}
+        or src.is_relative_to(gen_dir / SWIFT_APP_MODULE)
         for src in compiled[SWIFT_APP_MODULE]
     )
 

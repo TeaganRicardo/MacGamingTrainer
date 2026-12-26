@@ -29,7 +29,7 @@ struct TrainerPackShortcuts {
     private let profileDefaults: [[String: HotkeyChord]]
     private let completeProfiles: [[String]]
 
-    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults) {
+    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults, storageAllowed: Bool = true) {
         var entries: [Entry] = []
         var dedicated: [TrainerPackShortcut: HotkeyChord] = [:], locked: [TrainerPackShortcut: HotkeyChord] = [:]
         for row in workbench.rows {
@@ -79,7 +79,7 @@ struct TrainerPackShortcuts {
             store = TrainerShortcutStore(orderedActions: actions,
                 defaultLayout: TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated), lockedActions: locked,
                 moduleID: gameID, defaults: defaults, storageVersion: layout.storageVersion, actionPrefix: layout.actionPrefix,
-                aliases: aliasMap, retired: layout.retired)
+                aliases: aliasMap, retired: layout.retired, storageAllowed: storageAllowed)
         } else {
             let actions = entries.map(\.action)
             aliases = [:]
@@ -87,7 +87,7 @@ struct TrainerPackShortcuts {
             completeProfiles = []
             store = TrainerShortcutStore(
                 orderedActions: actions, defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: actions, dedicated: dedicated),
-                lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults)
+                lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults, storageAllowed: storageAllowed)
             )
         }
         self.entries = entries
