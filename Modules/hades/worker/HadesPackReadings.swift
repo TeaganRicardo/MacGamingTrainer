@@ -58,11 +58,12 @@ enum HadesPackReadings {
             }
             guard HadesPreferences.toggles.contains(feature) else { return nil }
             guard let expected = params["value"] as? Bool, features[feature] as? Bool == expected else { return "unconfirmed" }
+            if !expected { return "disabled" }
             let active = (receipt["activeFeatures"] as? [String: Bool])?[feature]
             let dormant = (receipt["dormantFeatures"] as? [String: Bool])?[feature] == true
             if !ownerReady(feature, in: receipt) || dormant { return "deferred" }
             guard active == expected else { return "unconfirmed" }
-            return expected ? "enabled" : "disabled"
+            return "enabled"
         default:
             return nil
         }
@@ -448,7 +449,7 @@ enum HadesPackReadings {
         } else {
             detail = ["key": "host.status.awaitingDetect"]
         }
-        var report: Fields = ["connected": connected, "waiting": receipt["status"] as? String == "waiting", "status": ["key": status],
+        var report: Fields = ["connected": connected, "waiting": !connected && receipt["status"] as? String == "waiting", "status": ["key": status],
                               "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
         report["gameVersion"] = receipt["version"] as? String
         report["runtimeRevision"] = receipt["runtimeRevision"] as? String

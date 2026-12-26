@@ -131,6 +131,11 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["status"] = "waiting"
         let waiting = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
         XCTAssertEqual(waiting["waiting"] as? Bool, true)
+        receipt["connected"] = true
+        let connectedWaiting = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual(connectedWaiting["waiting"] as? Bool, false)
+        XCTAssertEqual((connectedWaiting["status"] as? [String: Any])?["key"] as? String, "host.status.awaitingScene")
+        receipt["connected"] = false
         receipt["status"] = "not_running"
         let stopped = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
         XCTAssertEqual(stopped["waiting"] as? Bool, false)
@@ -296,6 +301,13 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "unconfirmed")
         receipt["dormantFeatures"] = ["resourceMultiplierEnabled": true]
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
+        var disabled = HadesPreferences.detached(HadesPreferences.defaults)
+        let disable: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": false]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: disabled), "disabled")
+        disabled["connected"] = true
+        disabled["dormantFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: disabled), "disabled")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: receipt), "unconfirmed")
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "unconfirmed")
         var fields = receipt["features"] as! [String: Any]
         fields["gameSpeed"] = ["desired": 1.0, "actual": 1.0]

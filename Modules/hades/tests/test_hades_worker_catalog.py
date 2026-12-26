@@ -18,6 +18,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).par
 from build_swift_worker import build_worker
 from module_support import load_manifest
 from fixture_worker_build import stage_worker_runtime
+from build_support_fixture import compile_build_tool
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import portable_runtime_core_module
@@ -118,6 +119,43 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             cwd=root, check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS,
         )
 
+    # Both routes receive the same real compiled Worker. Only a validated
+    # sealed schema identity enables declaration reports, not its filename.
+    pack = root / "standalone"
+    pack.mkdir()
+    packed_worker = pack / "worker/hades-worker"
+    packed_worker.parent.mkdir()
+    shutil.copy2(binary, packed_worker)
+    source_manifest = manifest.source_path
+    declared = json.loads(source_manifest.read_bytes())
+    for resource in declared["appResources"]:
+        destination = pack / resource["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_manifest.parent / resource["source"], destination)
+    # This existing launch fixture remains detached, and never loads these
+    # native libraries. The mounted pack test builds/signs their real binaries.
+    for library in declared.get("nativeLibraries", []):
+        target = pack / "native" / library["filename"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"offline native fixture")
+    if declared.get("buildRequirements", {}).get("processTimeWarp"):
+        native = pack / "native"
+        native.mkdir(exist_ok=True)
+        (native / "libMGTTimeWarp.dylib").write_bytes(b"offline native clock fixture")
+        shutil.copy2(ROOT / "Native/ProcessTimeWarp/vendor/fishhook/LICENSE", native / "LICENSE.fishhook")
+    tool = compile_build_tool(root / "pack-tool")
+    subprocess.run([str(tool), "emit-pack-manifest", "--manifest", str(source_manifest),
+                    "--pack-dir", str(pack), "--worker", "worker/hades-worker"], cwd=ROOT, check=True)
+    renamed = (pack / "pack.json").rename(pack / "verified-standalone.json")
+    legacy_renamed = root / "legacy-runtime.json"
+    shutil.copy2(fixture, legacy_renamed)
+    for name, path, executable, declared_report in (
+        ("legacy-source", legacy_renamed, binary, False), ("renamed-sealed", renamed, packed_worker, True),
+    ):
+        isolated = root / name
+        isolated.mkdir()
+        reply = invoke(isolated, host, [{"id": "observed", "command": "status"}], worker=executable, module=path)["replies"][0]
+        assert reply["ok"] and ("workbench" in reply["result"]) is declared_report, reply
     profile = Path(__file__).with_name("hades_worker_profiles.py")
     launch_fixture([sys.executable, "-I", "-S", str(profile), str(host), FixtureWorker(str(binary)), str(fixture)],
                    cwd=root, check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS)
