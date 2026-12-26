@@ -364,10 +364,26 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public struct Edit: Decodable, Hashable, Sendable {
             public enum Bounds: Hashable, Sendable { case count(Count), percent(Percent) }
 
+            /// Optional module-owned feedback for a requested percentage and its
+            /// exact acknowledgement. Each key carries [declared title, percentage].
+            public struct ReceiptFeedback: Decodable, Hashable, Sendable {
+                public let waiting: String
+                public let saved: String
+                public let applied: String
+                private enum CodingKeys: String, CodingKey, CaseIterable { case waiting, saved, applied }
+                public init(from decoder: Decoder) throws {
+                    let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                    waiting = try fields.decode(String.self, forKey: .waiting)
+                    saved = try fields.decode(String.self, forKey: .saved)
+                    applied = try fields.decode(String.self, forKey: .applied)
+                }
+            }
+
             public let bounds: Bounds
             public let action: Action
+            public let receiptFeedback: ReceiptFeedback?
 
-            private enum CodingKeys: String, CodingKey, CaseIterable { case count, percent, action }
+            private enum CodingKeys: String, CodingKey, CaseIterable { case count, percent, action, receiptFeedback }
 
             public init(from decoder: Decoder) throws {
                 let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -378,6 +394,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                     bounds = .count(try fields.decode(Count.self, forKey: .count))
                 }
                 action = try fields.decode(Action.self, forKey: .action)
+                receiptFeedback = try fields.decodeStrictOptional(ReceiptFeedback.self, forKey: .receiptFeedback)
+                if receiptFeedback != nil, case .count = bounds {
+                    throw unknown("metric receipt feedback needs percentage bounds", in: decoder)
+                }
             }
         }
 
@@ -1368,6 +1388,9 @@ extension GamePackWorkbench {
                                 try require(!declared.resetsToNative, "\(metric.id) cannot clear a numeric card to a missing reading.")
                             }
                             try action(edit.action, for: metric.id, hasValue: true)
+                            if let feedback = edit.receiptFeedback {
+                                try text(feedback.waiting); try text(feedback.saved); try text(feedback.applied)
+                            }
                         }
                         try require(metric.style == .stat || isPercent == (metric.style == .percent),
                                     "\(metric.id) must use the percent style and percent bounds together.")

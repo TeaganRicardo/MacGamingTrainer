@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import TrainerCore
@@ -1776,8 +1777,40 @@ struct DeclaredPackJourney {
         guard value("arrows") == .integer(5), field("Arrows", in: host)?.toolTip == "host.count.range" else {
             fail("More than the capacity was accepted")
         }
+        var powerFeedback: [TrainerFeedbackNotice] = []
+        let feedbackObserver = context.feedback.$notice.compactMap { $0 }.sink {
+            if $0.text.key.hasPrefix("referencePack.power.") { powerFeedback.append($0) }
+        }
+        defer { feedbackObserver.cancel() }
+        let holdPower = metricTrace.deletingLastPathComponent().appendingPathComponent("hold-power-receipt")
+        try Data().write(to: holdPower)
         type("150%", "trainer.metric.power")
-        wait("the factor") { value("power") == .real(1.5) && field("trainer.metric.power", in: host)?.stringValue == "150" }
+        wait("the actual request is pending before the Worker releases its receipt") {
+            context.session.currentStatus.busy && powerFeedback.count == 1
+                && powerFeedback[0].tone == .information
+                && powerFeedback[0].text == .init(key: "referencePack.power.waiting", arguments: ["referencePack.power", "150%"])
+        }
+        try FileManager.default.removeItem(at: holdPower)
+        wait("the factor and exactly acknowledged feedback") {
+            value("power") == .real(1.5) && field("trainer.metric.power", in: host)?.stringValue == "150"
+                && powerFeedback.count == 2 && powerFeedback[1].tone == .success
+                && powerFeedback[1].text == .init(key: "referencePack.power.saved", arguments: ["referencePack.power", "150%"])
+                && !context.session.currentStatus.busy
+        }
+        let missingMark = powerFeedback.count
+        type("160%", "trainer.metric.power")
+        wait("transport success without a typed workbench is not a confirmed multiplier") {
+            !context.session.currentStatus.busy && model.hostCurrentIssues.contains { $0.text.key == "host.workbench.unreadable" }
+        }
+        guard powerFeedback.count == missingMark + 1 && powerFeedback.last?.tone == .information
+                 && context.feedback.notice?.text.key != "referencePack.power.waiting" else {
+            fail("Missing workbench receipt produced a success notice or retained pending feedback")
+        }
+        model.refreshFromHost()
+        wait("the current explicit observation can report the previous write") {
+            value("power") == .real(1.6) && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
+        }
+        guard powerFeedback.count == missingMark + 1 else { fail("A passive observation fabricated a multiplier receipt") }
         type("", "trainer.metric.power")
         wait("the reset multiplier") { value("power") == .integer(1) && field("trainer.metric.power", in: host)?.stringValue == "100" }
         guard field("trainer.percent.luck.field", in: host)?.stringValue == "", control("host.percent.restoreNative") == nil else {
@@ -1965,6 +1998,19 @@ struct DeclaredPackJourney {
         wait("the declared upper limit") { value("speed") == .integer(10) && !context.session.currentStatus.busy }
         model.set(speedRow, to: 10.1, generation: model.controlGeneration("speed"))
         idle("An out-of-range speed")
+        func valueWrites() -> Int {
+            (try! String(contentsOf: metricTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
+        }
+        let rejectedSpeedWrites = valueWrites()
+        type("1001%", "trainer.speed.speed.field")
+        wait("invalid speed restores confirmed text while retaining the rejection tooltip") {
+            field("trainer.speed.speed.field", in: host)?.stringValue == "1000"
+                && field("trainer.speed.speed.field", in: host)?.toolTip == "host.percent.range"
+        }
+        idle("An invalid native speed edit")
+        guard value("speed") == .integer(10), valueWrites() == rejectedSpeedWrites else {
+            fail("Invalid speed edit reached the Worker or replaced the confirmed text")
+        }
         type("", "trainer.speed.speed.field")
         wait("the declared reset") { value("speed") == .integer(1) && !context.session.currentStatus.busy }
         type("0", "trainer.speed.speed.field")

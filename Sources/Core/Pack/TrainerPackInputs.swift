@@ -693,7 +693,7 @@ extension GamePackWorkbench.Percent {
         if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = reset }
         else {
             do { value = try field.parse(text) } catch let error as TrainerPercentField.InputError {
-                throw TrainerPackRejection(reason: field.rejection(error))
+                throw TrainerPackRejection(reason: field.declaredRejection(error))
             }
         }
         if let issue = floorIssue(floor) { throw TrainerPackRejection(reason: issue) }

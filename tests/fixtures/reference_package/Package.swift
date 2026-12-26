@@ -26,7 +26,7 @@ let package = Package(
                     "Cheats/TrainerCheatDefinition.swift",
                     "Input/HotkeyChord.swift", "Input/TrainerShortcutStore.swift", "UI/TrainerSemanticIcon.swift",
                     "Runtime/BackendClient.swift", "Save/TrainerSaveRequest.swift", "Save/TrainerSaveTypes.swift",
-                    "Input/TrainerPercentField.swift", "UI/Primitives/TrainerSliderMapping.swift",
+                    "Input/TrainerPercentField.swift", "Input/TrainerPercentFieldFeedback.swift", "UI/Primitives/TrainerSliderMapping.swift",
                     "UI/TrainerPickerActionSizing.swift", "UI/TrainerFeedbackTiming.swift",
                     "UI/TrainerOrderedOptionReconciler.swift"]),
     .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: [.product(name: "BindingGenerator", package: "tools")]),
