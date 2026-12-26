@@ -451,7 +451,9 @@ class PackRootResolutionTests(unittest.TestCase):
             for original, lease in [
                 ("    private var learned: Set<String> = []", """    private var learned: Set<String> = []
     private var leaseEpoch: Int64 = 0
-    private var lease: (choice: String, amount: Int64)?"""),
+    private var lease: (choice: String, amount: Int64)?
+    private var targetCount: Int64 = 0
+    private var lastTarget: String?"""),
                 ("        controls[\"health\"]?.maximum", """        controls["leaseAction"] = .init(binding: ["epoch": .integer(leaseEpoch)],
             button: lease == nil ? nil : .init("referencePack.lease.cancel"),
             latched: lease?.choice == "alpha" ? true : nil)
@@ -463,6 +465,18 @@ class PackRootResolutionTests(unittest.TestCase):
             ], selected: .string(lease?.choice ?? "alpha"), inputEnabled: lease == nil)
         controls["leaseAmount"] = .init(value: lease.map { .integer($0.amount) },
             selected: .integer(lease?.amount ?? 1), inputEnabled: lease == nil)
+        controls["repeatTarget"] = .init(value: .integer(targetCount), binding: ["owner": .integer(42)])
+        controls["repeatGroup"] = .init(choices: [
+            .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"]),
+            .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"])
+        ], selected: .string("alpha"))
+        controls["repeatChoice"] = .init(value: lastTarget.map { .string($0) }, choices: [
+            .init(id: "a1", names: ["en": "Alpha 1", "zh-CN": "甲一"], group: "alpha", selected: true),
+            .init(id: "a2", names: ["en": "Alpha 2", "zh-CN": "甲二"], group: "alpha"),
+            .init(id: "b1", names: ["en": "Beta 1", "zh-CN": "乙一"], group: "beta"),
+            .init(id: "b2", names: ["en": "Beta 2", "zh-CN": "乙二"], group: "beta", selected: true),
+            .init(id: "b3", names: ["en": "Blocked", "zh-CN": "不可用"], group: "beta", enabled: false)
+        ], selected: .string("a1"))
         controls["health"]?.maximum"""),
                 ("        case .disableAll:\n", """        case .changeLease:
             guard params["epoch"] == .integer(leaseEpoch) else {
@@ -479,6 +493,13 @@ class PackRootResolutionTests(unittest.TestCase):
                 lease = (choice, amount)
             }
             leaseEpoch += 1
+        case .repeatTarget:
+            guard params["owner"] == .integer(42) else {
+                throw WorkerFailure("stale_action", "referencePack.error.changed")
+            }
+            let group = try option(params["group"], of: ["alpha", "beta"])
+            lastTarget = try option(params["target"], of: group == "alpha" ? ["a1", "a2"] : ["b1", "b2"])
+            targetCount += 1
         case .disableAll:\n"""),
             ]:
                 self.assertEqual(instrumented.count(original), 1)
@@ -500,20 +521,29 @@ class PackRootResolutionTests(unittest.TestCase):
                      "count": {"minimum": 1, "maximum": 10}},
                 ],
             })
+            equipment["groups"][0]["rows"].append({
+                "kind": "action", "id": "repeatTarget", "title": "referencePack.repeat.title", "icon": "gift",
+                "button": "referencePack.repeat.button", "action": {"command": "repeat_target"}, "retainsSelection": True,
+                "inputs": [
+                    {"id": "repeatGroup", "kind": "choice", "title": "referencePack.repeat.group", "param": "group"},
+                    {"id": "repeatChoice", "kind": "choice", "title": "referencePack.repeat.target", "param": "target"},
+                ],
+            })
             declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
             for language, texts in {
-                "en": ["Plan", "Apply plan", "Cancel plan", "Target", "Amount"],
-                "zh-CN": ["方案", "应用方案", "取消方案", "目标", "数量"],
+                "en": ["Plan", "Apply plan", "Cancel plan", "Target", "Amount", "Repeat", "Generate", "Group", "Reward"],
+                "zh-CN": ["方案", "应用方案", "取消方案", "目标", "数量", "重复", "生成", "类别", "奖励"],
             }.items():
                 strings = source / f"reference_pack.{language}.json"
                 table = json.loads(strings.read_bytes())
-                table["entries"].update(dict(zip(("referencePack.lease." + part for part in
-                    ("title", "apply", "cancel", "choice", "amount")), texts)))
+                table["entries"].update(dict(zip(
+                    ["referencePack.lease." + part for part in ("title", "apply", "cancel", "choice", "amount")]
+                    + ["referencePack.repeat." + part for part in ("title", "button", "group", "target")], texts)))
                 strings.write_text(json.dumps(table), encoding="utf-8")
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             rows.extend({**next(row for row in rows if row["name"] == "set_gold"), "name": name}
-                        for name in ("set_gifts", "change_lease"))
+                        for name in ("set_gifts", "change_lease", "repeat_target"))
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:

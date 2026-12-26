@@ -292,9 +292,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let action: Action
         /// Core assigns a global shortcut, which the player can change.
         public let shortcut: Bool
+        /// Keep valid action inputs for another invocation against the same owner.
+        public let retainsSelection: Bool
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, retainsSelection
         }
 
         public init(from decoder: Decoder) throws {
@@ -305,6 +307,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             icon = try fields.decode(String.self, forKey: .icon)
             action = try fields.decode(Action.self, forKey: .action)
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
+            retainsSelection = try fields.decodeStrictOptional(Bool.self, forKey: .retainsSelection) ?? false
             let name = try fields.decode(String.self, forKey: .kind)
             let own: Set<CodingKeys>
             switch name {
@@ -312,7 +315,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 own = [.shortcut]
                 kind = .toggle
             case "action":
-                own = [.button, .inputs, .shortcut]
+                own = [.button, .inputs, .shortcut, .retainsSelection]
                 kind = .action(button: try fields.decode(String.self, forKey: .button),
                                inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
             case "select":

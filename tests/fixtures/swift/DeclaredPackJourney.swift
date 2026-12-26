@@ -244,12 +244,90 @@ struct DeclaredPackJourney {
         wait("the row-wide cancellation") { !model.actionLatched(leaseRow) && !context.session.currentStatus.busy }
         guard leaseCalls() == beforeLease + 5 else { fail("A row-wide latch did not settle exactly once") }
 
+        // A reward picker has a Worker-owned default for each group; the
+        // first item is deliberately not Beta's default. Ordinary repeatable
+        // actions keep the player's actual choice across receipts.
+        let repeatRow = model.workbench.rows.first { $0.id == "repeatTarget" }!
+        func repeatCalls() -> Int {
+            (try! String(contentsOf: leaseTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "repeat_target" }.count
+        }
+        let beforeRepeat = repeatCalls()
+        guard repeatRow.retainsSelection, model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("a1") else {
+            fail("The initial group default was not honored")
+        }
+        pick("beta", "trainer.input.repeatGroup")
+        wait("the explicit default for Beta") {
+            picked("trainer.input.repeatChoice") == "Beta 2"
+                && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b2")
+        }
+        guard repeatCalls() == beforeRepeat else { fail("Changing a group wrote to the Worker") }
+        pick("b1", "trainer.input.repeatChoice")
+        let repeatGeneration = model.controlGeneration(repeatRow.id)
+        for count in 1...2 {
+            press("trainer.action.repeatTarget")
+            wait("the repeated target receipt") {
+                value("repeatTarget") == .integer(Int64(count)) && value("repeatChoice") == .string("b1")
+                    && !context.session.currentStatus.busy
+            }
+            guard model.controlGeneration(repeatRow.id) == repeatGeneration,
+                  model.drafts["repeatGroup"] == "beta", model.drafts["repeatChoice"] == "b1",
+                  repeatCalls() == beforeRepeat + count else { fail("A valid repeat selection was lost or replayed") }
+        }
+        var staleRepeat: BackendFailure?
+        context.session.send(commandName: "repeat_target", connected: false,
+                             params: ["owner": 41, "group": "beta", "target": "b1"], operation: "stale repeat",
+                             reply: { staleRepeat = $0.failure })
+        wait("the old repeat owner was rejected") { staleRepeat != nil && !context.session.currentStatus.busy }
+        guard staleRepeat?.code == "stale_action", value("repeatTarget") == .integer(2),
+              repeatCalls() == beforeRepeat + 3 else { fail("A repeated action crossed its owner") }
+
         let search = TrainerPackGame.workbenchSearch(model: model)!
         guard let observed = model.state else { fail("No confirmed workbench") }
         func apply(_ report: WorkbenchState) {
             let object = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(report))
             model.applyBackendPayload(["workbench": object])
         }
+        // Retention belongs to the exact row owner. A changed owner drops
+        // the group and item; it may not revive old callbacks after returning.
+        var changedRepeat = observed
+        changedRepeat.controls["repeatTarget"]?.binding?["owner"] = .integer(43)
+        apply(changedRepeat)
+        apply(observed)
+        guard model.drafts.isEmpty, model.controlGeneration(repeatRow.id) != repeatGeneration else {
+            fail("A retained selection crossed a changed owner")
+        }
+        model.perform(repeatRow, generation: repeatGeneration)
+        guard repeatCalls() == beforeRepeat + 3 else { fail("The stale retained action was sent") }
+        // No default, multiple defaults, and a disabled default must leave
+        // Beta without a submitted choice. Do not silently choose its first item.
+        var missingDefault = observed
+        missingDefault.controls["repeatChoice"]?.value = nil
+        let beta1 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b1" }!
+        let beta2 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b2" }!
+        let beta3 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b3" }!
+        for selection in [[], [beta1, beta2], [beta3]] {
+            var invalid = missingDefault
+            for index in [beta1, beta2, beta3] {
+                invalid.controls["repeatChoice"]?.choices?[index].selected = selection.contains(index)
+            }
+            apply(invalid)
+            model.choose("beta", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+            guard model.value(of: repeatRow.inputs[1], in: repeatRow) == nil,
+                  model.unavailableReason(repeatRow) != nil else { fail("An invalid group acquired a default") }
+            model.perform(repeatRow, generation: model.controlGeneration(repeatRow.id))
+            guard repeatCalls() == beforeRepeat + 3 else { fail("An invalid group default reached the Worker") }
+        }
+        // Search cannot hide the sole declared default and substitute another.
+        apply(missingDefault)
+        model.choose("beta", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        model.search("Beta 1", for: repeatRow.inputs[1], names: localization)
+        guard model.value(of: repeatRow.inputs[1], in: repeatRow) == nil else { fail("Search replaced a hidden default") }
+        model.perform(repeatRow, generation: model.controlGeneration(repeatRow.id))
+        guard repeatCalls() == beforeRepeat + 3 else { fail("A hidden group default was sent") }
+        model.drafts = [:]
+        model.searches["repeatChoice"] = nil
+        apply(observed)
+
         // A receipt may change only presentation, with exactly the same
         // values and bindings. Every such update must install, not be dropped
         // by state equality before the mounted control sees it.

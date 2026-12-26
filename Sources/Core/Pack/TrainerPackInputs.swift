@@ -15,14 +15,20 @@ extension TrainerPackModel {
 
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
-    /// The options shown. One with a `group` follows the choice input before it, and a panel's search hides some.
-    func choices(_ input: Input, in row: Row) -> [Choice] {
-        var shown = choices(input.id)
-        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.id) } }
-        guard shown.contains(where: { $0.group != nil }),
-              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return shown }
+    /// One with a `group` follows the choice input before it. Resolve the
+    /// group before search so hiding one default cannot make another unique.
+    private func groupedChoices(_ input: Input, in row: Row) -> [Choice] {
+        let available = choices(input.id)
+        guard available.contains(where: { $0.group != nil }),
+              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return available }
         let group = value(of: leader, in: row)
-        return shown.filter { $0.group == nil || group == .string($0.group!) }
+        return available.filter { $0.group == nil || group == .string($0.group!) }
+    }
+
+    func choices(_ input: Input, in row: Row) -> [Choice] {
+        var shown = groupedChoices(input, in: row)
+        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.id) } }
+        return shown
     }
 
     /// What the action would send for an input: the player's pick, else what the Worker reports.
@@ -37,8 +43,13 @@ extension TrainerPackModel {
                 guard let reported = control?.value else { return nil }
                 return options.contains(reported) ? reported : nil
             }
-            return [draft.map(BackendValue.string), control?.selected, control?.value]
-                .compactMap { $0 }.first(where: options.contains)
+            if let explicit = [draft.map(BackendValue.string), control?.selected, control?.value]
+                .compactMap({ $0 }).first(where: options.contains) { return explicit }
+            guard row.inputs.prefix(while: { $0 != input }).contains(where: { $0.kind == .choice }) else { return nil }
+            let defaults = groupedChoices(input, in: row).filter { $0.group != nil && $0.selected == true }
+            guard defaults.count == 1, let choice = defaults.first, choice.isEnabled,
+                  options.contains(.string(choice.id)) else { return nil }
+            return .string(choice.id)
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
             guard let draft else {
