@@ -1214,7 +1214,12 @@
               "action": {
                 "command": "toggle_world_occurrence"
               }
-            },
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
             {
               "kind": "action",
               "id": "generateChamberObject",
@@ -1235,7 +1240,12 @@
                 "command": "generate_chamber_object"
               },
               "retainsSelection": true
-            },
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
             {
               "kind": "percent",
               "id": "chaosGateChance",
@@ -1267,7 +1277,12 @@
               "searchTerms": [
                 "hades.chaosGate.probability"
               ]
-            },
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
             {
               "kind": "action",
               "id": "spawnOlympian",
