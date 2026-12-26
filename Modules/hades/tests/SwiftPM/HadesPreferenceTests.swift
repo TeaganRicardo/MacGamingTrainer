@@ -82,6 +82,71 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
     }
 
+    func testPackExitChoicesKeepPerDoorDefaultsAndOpaqueLease() throws {
+        let targets: [[String: Any]] = [
+            ["kind": "roomCategory", "id": "current", "acceptsReward": true],
+            ["kind": "roomCategory", "id": "shop", "acceptsReward": false],
+            ["kind": "reward", "id": "ZeusUpgrade"],
+            ["kind": "reward", "id": "AresUpgrade"],
+        ]
+        let room: [String: Any] = ["doors": [
+            ["doorToken": "old-door", "roomKind": "combat", "reward": "ZeusUpgrade", "targets": targets],
+            ["doorToken": "installed-door", "roomKind": "combat", "reward": "AresUpgrade", "targets": targets,
+             "activeLease": ["leaseToken": "exit:verified", "room": "current", "reward": "AresUpgrade"]],
+        ]]
+        let rewards: [String: [[String: Any]]] = ["olympian": [
+            ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
+            ["id": "AresUpgrade", "names": ["en": "Ares", "zh-CN": "阿瑞斯"]]
+        ]]
+        let projected = HadesPackReadings.exitControls(room, rewards: rewards)
+        XCTAssertEqual(projected.doors["selected"] as? String, "old-door")
+        let choices = try XCTUnwrap(projected.targets["choices"] as? [[String: Any]])
+        let first = choices.filter { $0["group"] as? String == "old-door" }
+        XCTAssertEqual(first.filter { $0["selected"] as? Bool == true }.map { $0["id"] as! String }, ["current>AresUpgrade"])
+        let lease = try XCTUnwrap(choices.first { $0["group"] as? String == "installed-door" })
+        XCTAssertEqual(lease["inputEnabled"] as? Bool, false)
+        XCTAssertEqual(lease["latched"] as? Bool, true)
+        let owner: [String: Any] = ["doorToken": "installed-door", "target": ["heroId": "hero"], "roomId": "room"]
+        let cancel = try HadesPackReadings.exitRequest(owner.merging(["choice": lease["id"]!]) { _, v in v })
+        XCTAssertEqual(cancel.command, "cancel_world_exit")
+        XCTAssertEqual(cancel.params["leaseToken"] as? String, "exit:verified")
+        XCTAssertEqual(cancel.params["doorToken"] as? String, "installed-door")
+        XCTAssertNil(cancel.params["choice"])
+        let apply = try HadesPackReadings.exitRequest(["doorToken": "old-door", "choice": "current>AresUpgrade"])
+        XCTAssertEqual(apply.command, "apply_world_exit")
+        XCTAssertEqual(apply.params["reward"] as? String, "AresUpgrade")
+    }
+
+    func testPackOccurrenceRetainsAndCancelsTheExactReportedLease() throws {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "one"]
+        receipt["world"] = ["roomId": "room-A", "occurrenceTargets": [
+            ["id": "npc:Sisyphus", "sourceId": "Sisyphus"], ["id": "shop:Charon", "sourceId": "Charon"]
+        ]] as [String: Any]
+        var controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["occurrenceChoice"]?["selected"] as? String, "npc:Sisyphus")
+        XCTAssertEqual(controls["applyWorldOccurrence"]?["latched"] as? Bool, false)
+        var world = try XCTUnwrap(receipt["world"] as? [String: Any])
+        world["occurrence"] = ["target": "shop:Charon", "leaseToken": "lease-A"]
+        receipt["world"] = world
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["occurrenceChoice"]?["value"] as? String, "shop:Charon")
+        XCTAssertEqual(controls["occurrenceChoice"]?["inputEnabled"] as? Bool, false)
+        XCTAssertEqual(controls["applyWorldOccurrence"]?["latched"] as? Bool, true)
+        let binding = try XCTUnwrap(controls["applyWorldOccurrence"]?["binding"] as? [String: Any])
+        XCTAssertEqual(binding["leaseToken"] as? String, "lease-A")
+        let cancel = HadesPackReadings.occurrenceRequest(binding.merging(["targetID": "shop:Charon"]) { _, v in v })
+        XCTAssertEqual(cancel.command, "cancel_world_occurrence")
+        XCTAssertNil(cancel.params["targetID"])
+        XCTAssertEqual(cancel.params["leaseToken"] as? String, "lease-A")
+        XCTAssertEqual(cancel.params["roomId"] as? String, "room-A")
+        XCTAssertEqual(HadesPackReadings.occurrenceRequest(["targetID": "npc:Sisyphus"]).command, "apply_world_occurrence")
+        receipt["heroReady"] = false
+        XCTAssertNil(HadesPackReadings.controls(receipt)["applyWorldOccurrence"]?["binding"])
+    }
+
     func testPackShortcutFeedbackUsesReceiptOwnerAndEffect() {
         var preferences = HadesPreferences.defaults
         preferences["resourceMultiplierEnabled"] = true

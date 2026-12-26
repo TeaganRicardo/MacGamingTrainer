@@ -120,6 +120,12 @@ final class HadesWorker: WorkerAdapter {
             return try commitDetached(HadesPreferences.defaults, reset: true)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profileCommand(action, params)
+        case .toggleWorldExit:
+            let operation = try HadesPackReadings.exitRequest(params)
+            return try dispatch(operation.command, params: operation.params, requestID: requestID)
+        case .toggleWorldOccurrence:
+            let operation = HadesPackReadings.occurrenceRequest(params)
+            return try dispatch(operation.command, params: operation.params, requestID: requestID)
         case .lockVital, .lockResource, .lockRerolls, .setValue, .setResource, .gainResource,
              .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
              .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence,

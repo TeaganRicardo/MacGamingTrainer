@@ -35,7 +35,7 @@ enum HadesPackReadings {
     static func shortcutFeedback(_ command: String, params: Fields, receipt: Fields) -> String? {
         guard let connected = receipt["connected"] as? Bool else { return nil }
         switch command {
-        case "apply_world_exit", "cancel_world_exit", "apply_world_occurrence", "cancel_world_occurrence":
+        case "apply_world_exit", "cancel_world_exit", "toggle_world_exit", "apply_world_occurrence", "cancel_world_occurrence", "toggle_world_occurrence":
             return "deferred"
         case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits":
             return "completed"
@@ -66,6 +66,142 @@ enum HadesPackReadings {
         default:
             return nil
         }
+    }
+
+    /// One stable button dispatches to the already-validated native commands.
+    /// Cancelling does not infer a replacement lease from an observation.
+    static func occurrenceRequest(_ params: Fields) -> (command: String, params: Fields) {
+        if params["leaseToken"] != nil {
+            var cancel = params
+            cancel.removeValue(forKey: "targetID")
+            return ("cancel_world_occurrence", cancel)
+        }
+        return ("apply_world_occurrence", params)
+    }
+
+    static func exitRequest(_ params: Fields) throws -> (command: String, params: Fields) {
+        var request = params
+        guard let choice = request.removeValue(forKey: "choice") as? String, !choice.isEmpty else {
+            throw WorkerFailure("invalid_value", "hades.error.invalidValue")
+        }
+        if choice.hasPrefix("cancel:") {
+            let token = String(choice.dropFirst("cancel:".count))
+            guard !token.isEmpty else { throw WorkerFailure("invalid_value", "hades.error.invalidValue") }
+            request["leaseToken"] = token
+            return ("cancel_world_exit", request)
+        }
+        let parts = choice.split(separator: ">", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let room = parts.first, !room.isEmpty, parts.count == 1 || !parts[1].isEmpty else {
+            throw WorkerFailure("invalid_value", "hades.error.invalidValue")
+        }
+        request["room"] = String(room)
+        if parts.count == 2 { request["reward"] = String(parts[1]) }
+        return ("apply_world_exit", request)
+    }
+
+    /// Per-door groups preserve the native default and exact installed lease.
+    static func exitControls(_ world: Fields, rewards: [String: [Fields]]) -> (doors: Fields, targets: Fields) {
+        let languages = ["en", "zh-CN"]
+        let rewardRows = rewards.values.flatMap { $0 }
+        func text(_ key: String, _ language: String) -> String { BackendFiles.localizedText(key, language) }
+        func roomName(_ room: String, _ language: String) -> String {
+            if room == "current" { return text("hades.worldActions.currentRoom", language) }
+            if ["combat", "miniboss", "story", "shop", "reprieve"].contains(room) {
+                return text("hades.worldActions.route." + room, language)
+            }
+            return text("hades.worldActions.unknownRoom", language)
+        }
+        func rewardName(_ reward: String, _ language: String) -> String {
+            let canonical = reward.hasSuffix("RunProgress") ? String(reward.dropLast("RunProgress".count)) : reward
+            if let names = rewardRows.first(where: { $0["id"] as? String == canonical })?["names"] as? [String: String],
+               let name = names[language] { return name }
+            let key = ["Story": "hades.worldActions.route.story", "Shop": "hades.worldActions.route.shop",
+                       "Boon": "hades.worldActions.boonReward"][canonical] ?? "hades.worldActions.unknownReward"
+            return text(key, language)
+        }
+        var doors = [Fields](), targets = [Fields]()
+        for (index, door) in (world["doors"] as? [Fields] ?? []).enumerated() {
+            guard let token = (door["doorToken"] ?? door["id"]) as? String else { continue }
+            let originalReward = door["reward"] as? String ?? ""
+            let actualRoom = door["roomKind"] as? String ?? ""
+            let doorNames = Dictionary(uniqueKeysWithValues: languages.map { language in
+                var metadata = [BackendFiles.localizedText("hades.worldActions.exitNumber", language, [String(index + 1)])]
+                if !actualRoom.isEmpty { metadata.append(roomName(actualRoom, language)) }
+                else if let room = door["roomName"] as? String, !room.isEmpty { metadata.append(roomName(room, language)) }
+                else { metadata.append(text("hades.worldActions.unknownTarget", language)) }
+                if originalReward.isEmpty { metadata.append(text("hades.worldActions.noReward", language)) }
+                else if originalReward != "Empty" && !(originalReward == "Story" && actualRoom == "story")
+                            && !(originalReward == "Shop" && actualRoom == "shop") {
+                    metadata.append(rewardName(originalReward, language))
+                }
+                return (language, metadata.joined(separator: " · "))
+            })
+            doors.append(["id": token, "names": doorNames])
+            let rows = door["targets"] as? [Fields] ?? []
+            let rooms = rows.filter { $0["kind"] as? String == "roomCategory" }
+            let offeredRewards = rows.filter { $0["kind"] as? String == "reward" }
+            func name(_ room: String, _ reward: String?, acceptsReward: Bool) -> [String: String] {
+                Dictionary(uniqueKeysWithValues: languages.map { language in
+                    let suffix = reward.map { rewardName($0, language) } ??
+                        (acceptsReward ? text("hades.worldActions.anyReward", language) : nil)
+                    return (language, roomName(room, language) + (suffix.map { " · " + $0 } ?? ""))
+                })
+            }
+            if let lease = door["activeLease"] as? Fields, let leaseToken = lease["leaseToken"] as? String,
+               let room = lease["room"] as? String {
+                let reward = lease["reward"] as? String
+                let accepts = rooms.first { $0["id"] as? String == room }?["acceptsReward"] as? Bool == true
+                targets.append(["id": "cancel:" + leaseToken, "group": token, "names": name(room, reward, acceptsReward: accepts),
+                               "selected": true, "latched": true, "inputEnabled": false,
+                               "button": ["key": "hades.worldActions.undo"]])
+                continue
+            }
+            var local = [Fields]()
+            var preferred: String?
+            func append(_ room: Fields, reward: Fields? = nil, any: Bool = false) {
+                let roomID = room["id"] as! String
+                let rewardID = reward?["id"] as? String
+                let accepts = room["acceptsReward"] as? Bool == true
+                let id = rewardID.map { roomID + ">" + $0 } ?? roomID
+                let enabled = room["enabled"] as? Bool != false && reward?["enabled"] as? Bool != false
+                var choice: Fields = ["id": id, "group": token, "names": name(roomID, rewardID, acceptsReward: accepts),
+                                      "enabled": enabled]
+                if let reason = (reward?["reason"] ?? room["reason"] ?? reward?["warning"] ?? room["warning"]) as? String {
+                    choice["detail"] = [["key": "hades.worldActions.unavailable." + reason]]
+                }
+                if enabled && preferred == nil && !any {
+                    let currentRoom = roomID == "current" || roomID == actualRoom || roomID == door["roomName"] as? String
+                    if currentRoom && accepts && rewardID != nil && rewardID != originalReward { preferred = id }
+                }
+                local.append(choice)
+            }
+            for room in rooms {
+                let id = room["id"] as! String
+                let accepts = room["acceptsReward"] as? Bool == true
+                if accepts {
+                    if room["enabled"] as? Bool == false { append(room); continue }
+                    if id != "current" { append(room, any: true) }
+                    for reward in offeredRewards { append(room, reward: reward) }
+                } else { append(room) }
+            }
+            if preferred == nil {
+                for room in rooms where room["enabled"] as? Bool != false {
+                    let id = room["id"] as! String
+                    if room["acceptsReward"] as? Bool == true {
+                        preferred = local.first { choice in
+                            choice["enabled"] as? Bool != false && (choice["id"] as? String)?.hasPrefix(id + ">") == true
+                        }?["id"] as? String
+                        if preferred == nil && id != "current" { preferred = id }
+                    } else { preferred = id }
+                    if preferred != nil { break }
+                }
+            }
+            for i in local.indices where local[i]["id"] as? String == preferred { local[i]["selected"] = true }
+            targets += local
+        }
+        var doorInput: Fields = ["choices": doors]
+        if let first = doors.first?["id"] { doorInput["selected"] = first }
+        return (doorInput, ["choices": targets])
     }
 
     static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:], gainChoices: [Fields] = [], chamberObjects: [Fields] = []) -> [String: Fields] {
@@ -149,6 +285,44 @@ enum HadesPackReadings {
             } else {
                 result[id] = ["issue": ["key": prefix + (world[reasonKey] as? String ?? fallback)]]
             }
+        }
+        if let world, ownsHero, let target, let roomID = world["roomId"] as? String, !roomID.isEmpty {
+            let exits = exitControls(world, rewards: rewards)
+            result["exitDoorChoice"] = exits.doors
+            result["exitTargetChoice"] = exits.targets
+            result["applyWorldExit"] = ["binding": ["target": target, "roomId": roomID] as Fields]
+            let lease = world["occurrence"] as? Fields
+            let current = lease?["target"] as? String
+            let token = lease?["leaseToken"] as? String
+            var choices: [Fields] = (world["occurrenceTargets"] as? [Fields] ?? []).map {
+                ["id": $0["id"]!, "title": ["key": "hades.occurrence.target." + ($0["sourceId"] as! String)],
+                 "section": ["key": ($0["kind"] as? String == "shop") ? "hades.occurrence.shop" : "hades.occurrence.characters"]]
+            }
+            if let current, !choices.contains(where: { $0["id"] as? String == current }),
+               let sourceID = current.split(separator: ":", maxSplits: 1).last {
+                choices.append(["id": current, "title": ["key": "hades.occurrence.target." + sourceID]])
+            }
+            var input: Fields = ["choices": choices]
+            var binding: Fields = ["target": target, "roomId": roomID]
+            var action: Fields = ["button": ["key": "hades.apply"], "latched": false]
+            if let current, let token {
+                input["value"] = current
+                input["inputEnabled"] = false
+                binding["leaseToken"] = token
+                action["button"] = ["key": "hades.cancel"]
+                action["latched"] = true
+            } else if let first = choices.first?["id"] { input["selected"] = first }
+            if binding["leaseToken"] == nil && choices.isEmpty {
+                action["issue"] = ["key": "hades.occurrence.noTarget"]
+            } else { action["binding"] = binding }
+            result["occurrenceChoice"] = input
+            result["applyWorldOccurrence"] = action
+        } else {
+            result["exitDoorChoice"] = ["choices": [Fields]()]
+            result["exitTargetChoice"] = ["choices": [Fields]()]
+            result["applyWorldExit"] = ["issue": unavailable]
+            result["occurrenceChoice"] = ["choices": [Fields]()]
+            result["applyWorldOccurrence"] = ["issue": unavailable]
         }
         if let world, ownsHero, let target, let roomID = world["roomId"] as? String, !roomID.isEmpty {
             let available = Set(world["objects"] as? [String] ?? [])
