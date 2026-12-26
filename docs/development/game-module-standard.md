@@ -137,6 +137,19 @@ The frontend-specific rules below govern existing bundled modules during the tra
    - Host architecture is governed by `app.json`; target game architecture and any injected C libraries belong in `supportedBuild`.
    - Build outputs publish atomically so a failed link, resource check, or `codesign --verify` never clobbers a previously working `.app` artifact in `dist/` until the new bundle is verified.
 
+4. **Independent Pack Artifact Naming** `[Hard review rule]`
+   - Use the manifest's stable lowercase `snake_case` `id` and independent `packVersion` (`MAJOR.MINOR.PATCH`), not the localized game name.
+
+   | Stage | Canonical name | Ownership |
+   | --- | --- | --- |
+   | Distribution and long-term archive | `MacGamingTrainer-<id>-<packVersion>-<revision>.zip` and matching `.zip.sha256` | Keep the verified ZIP and checksum together; the ZIP contains exactly one pack directory. |
+   | Extracted pack | `<id>.pack` | Drop this directory into the App or copy it into the Modules folder. |
+   | Installed item | `<id>.mgtpack` (default) | Core retains existing item names, including user renames, and disambiguates name collisions. |
+   | Active copy | `Modules/.active/<id>/<packVersion>-<fingerprint>/` | Core-owned verified working copy, not a distribution or backup archive. |
+
+   - Pack identity and replacement are determined by the verified `pack.json` manifest and content, never the folder or ZIP name. A different filename does not create a different game; no manual renaming is required for installation.
+   - Use the [independent artifact procedure](release-checklist.md#independent-local-candidates-2077) and [publication rules](release-checklist.md#independent-publication-ready-for-the-final-release-switch). The revision suffix is the short Git checkout revision, not proof of uncommitted content; it may be absent outside Git. Retain the exact ZIP checksum and source/build receipt for local candidates. Official releases use the independent immutable `pack-<id>-v<packVersion>` tag and a strictly increasing pack version.
+
 ---
 
 ## 5. Localization & Declarative Cheat Catalog Contract (`#828`, `#841`)
