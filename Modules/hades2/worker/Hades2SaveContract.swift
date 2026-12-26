@@ -68,8 +68,13 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
         case "save_editor_detail":
             return try dispatch(command, params: input) { codec, document, generation, _ in
-                guard let id = input["entryId"] as? String,
-                      let raw = try codec.contractEntry(id, document: document, generation: generation, language: language)
+                guard let id = input["entryId"] as? String else { throw codec.failure(.unknownDetail) }
+                if id.hasPrefix("investigate:") {
+                    var row = try codec.contractInvestigationDetail(id, file: document.file, language: language)
+                    row["baselineGeneration"] = generation
+                    return ["row": row]
+                }
+                guard let raw = try codec.contractEntry(id, document: document, generation: generation, language: language)
                     else { throw codec.failure(.unknownDetail) }
                 var row = codec.contractRow(raw, file: document.file, language: language, full: true)
                 row["baselineGeneration"] = generation
@@ -125,8 +130,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
 }
 
 extension Hades2SaveCodec {
-    /// Every page whose rows Core can show and edit. The tree browser, the
-    /// overview and the dialogue evidence page have no Core counterpart yet.
+    /// The shared editor's editable fields and evidence pages.
     static func contractDomains(_ language: String) -> [SaveObject] {
         [("entities", "hades2.worker.saveContract.all.content"),
          ("records", "hades2.saveEditor.workbench.section.records"),
@@ -137,7 +141,7 @@ extension Hades2SaveCodec {
          ("playerStats", "hades2.saveEditor.group.statistics"), ("quests", "hades2.worker.saveContract.quests.and.objectives"),
          ("arcana", "hades2.saveEditor.group.arcana"), ("weapons", "hades2.saveEditor.group.weapons"),
          ("relationships", "hades2.saveEditor.group.characters"), ("flags", "hades2.saveEditor.group.story"),
-         ("dialogue", "hades2.worker.saveDialogueReset.dialogue.history"), ("discover", "hades2.worker.saveContract.search.everything"),
+         ("dialogue", "hades2.worker.saveDialogueReset.dialogue.history"), ("investigate", "hades2.saveEditor.pack.investigation"), ("discover", "hades2.worker.saveContract.search.everything"),
         ].map { ["id": $0, "title": BackendFiles.localizedText($1, language)] }
     }
 
@@ -149,7 +153,7 @@ extension Hades2SaveCodec {
         let page = try project(file, params: params, pendingCount: pending, language: language, unpaged: true)
         if let entities = page["entities"] as? [SaveObject] {
             return entities.flatMap { entity in
-                (entity["items"] as! [SaveObject]).filter { $0["domain"] as? String != "investigate" }.map { raw in
+                (entity["items"] as! [SaveObject]).map { raw in
                     var row = raw
                     row["entityId"] = entity["id"]
                     row["entityName"] = entity["name"]
@@ -157,7 +161,20 @@ extension Hades2SaveCodec {
                 }
             }
         }
-        return (page["items"] as! [SaveObject]).filter { $0["domain"] as? String != "investigate" }
+        let items = page["items"] as! [SaveObject]
+        if domain == "investigate" {
+            return items.flatMap { raw -> [SaveObject] in
+                guard raw["canStage"] as? Bool == true, let stageID = raw["stageID"] as? String,
+                      stageID.hasPrefix("dialogueReset:") else { return [raw] }
+                var reset = Hades2SaveDialogueReset.row(String(stageID.dropFirst("dialogueReset:".count)),
+                                                        played: true, editable: true, zh: language == "zh-CN")
+                reset["entityId"] = raw["entityId"]
+                reset["entityName"] = raw["entityName"]
+                reset["group"] = raw["group"]
+                return [raw, reset]
+            }
+        }
+        return items
     }
 
     /// The baseline row behind any ID a query returned.
@@ -184,6 +201,23 @@ extension Hades2SaveCodec {
             "operations": !editable ? [] : kinds.contains("unset") ? ["set", "unset"] : ["set"],
         ]
         row["warning"] = editable ? raw["warning"] : Self.blockReason(raw, language)
+        if id.hasPrefix("investigate:") {
+            row["valueType"] = "string"
+            row["value"] = NSNull()
+            row["displayValue"] = Self.investigationStatus(raw["status"] as? String ?? "unknown", language)
+            row["hasDetail"] = true
+            row["warning"] = Self.investigationBlock(raw, language)
+            if let lines = raw["content"] as? [String], !lines.isEmpty {
+                row["content"] = lines.map { ["speaker": "", "text": $0] }
+            }
+            row["group"] = raw["group"] as? String ?? ""
+            row["groupId"] = row["group"]
+            return row
+        }
+        if id.hasPrefix("dialogueReset:"), editable {
+            row["rowAction"] = ["title": BackendFiles.localizedText("hades2.worker.saveScenes.reset.scene", language),
+                                "operation": "set", "value": false] as SaveObject
+        }
         var group = raw["group"] as? String ?? ""
         if Hades2SaveTypedText.owns(id) {
             if editable && kinds.contains("addMembership") {
@@ -222,6 +256,60 @@ extension Hades2SaveCodec {
         row["group"] = group
         row["groupId"] = group
         return row
+    }
+
+    private static func investigationStatus(_ value: String, _ language: String) -> String {
+        BackendFiles.localizedTextIfPresent("hades2.saveEditor.pack.evidence." + value, language) ?? value
+    }
+    private static func investigationBlock(_ raw: SaveObject, _ language: String) -> String? {
+        if let code = raw["blockReasonCode"] as? String {
+            return BackendFiles.localizedTextIfPresent("hades2.saveEditor.investigate.block." + code, language) ?? raw["reason"] as? String
+        }
+        return raw["reason"] as? String
+    }
+
+    /// The details are read-only. A native reset remains a separate row with
+    /// its physical dialogueReset identity and the existing verified write rule.
+    func contractInvestigationDetail(_ id: String, file: Hades2SaveDocument, language: String) throws -> SaveObject {
+        let detail = try investigationDetail(id, file: file, language: language)
+        let title = detail["scene"] as! String
+        let status = Self.investigationStatus(detail["status"] as! String, language)
+        var content: [SaveObject] = []
+        func line(_ title: String = "", _ value: String) { content.append(["speaker": title, "text": value]) }
+        func label(_ key: String) -> String { BackendFiles.localizedText("hades2.saveEditor.pack." + key, language) }
+        func tree(_ row: SaveObject, _ indent: Int) {
+            let evidence = Self.investigationStatus(row["evidence"] as? String ?? "unknown", language)
+            let observation = (row["observation"] as? String).map { " · " + $0 } ?? ""
+            line("", String(repeating: "  ", count: indent) + (row["text"] as! String) + " [" + evidence + observation + "]")
+            for child in row["children"] as! [SaveObject] { tree(child, indent + 1) }
+        }
+        line(label("source"), Self.investigationStatus(detail["sourceStatus"] as! String, language))
+        line(label("future"), Self.investigationStatus(detail["futureEligibility"] as! String, language))
+        if let block = Self.investigationBlock(detail, language) { line("", block) }
+        if let definitions = detail["definitions"] as? [SaveObject] {
+            for definition in definitions {
+                let file = definition["file"] as! String
+                let number = definition["line"] as! Int
+                line(label("definition"), "\(file):\(number)")
+                for requirement in definition["requirements"] as! [SaveObject] {
+                    if let scope = requirement["scope"] as? String { line("", scope) }
+                    tree(requirement["tree"] as! SaveObject, 0)
+                }
+            }
+        }
+        for entry in detail["lines"] as? [SaveObject] ?? [] {
+            let primary = entry[language == "zh-CN" ? "zhCN" : "en"] as! [String]
+            let alternate = entry[language == "zh-CN" ? "en" : "zhCN"] as! [String]
+            let speaker = entry["speaker"] as! String
+            line(label("cue"), entry["cueId"] as! String)
+            for text in primary.isEmpty ? alternate : primary { line(speaker, Hades2TextRendering.clean(text)) }
+        }
+        var result: SaveObject = ["id": id, "domain": "investigate", "name": title, "englishName": title,
+            "ownerId": "entry:" + id, "owner": "", "groupId": "investigate", "group": label("investigation"),
+            "valueType": "string", "value": NSNull(), "displayValue": status, "editable": false,
+            "operations": [String](), "choices": [SaveObject](), "hasDetail": true, "content": content]
+        result["warning"] = Self.investigationBlock(detail, language)
+        return result
     }
 
     func contractReview(_ reply: SaveObject, file: Hades2SaveDocument, language: String) -> SaveObject {

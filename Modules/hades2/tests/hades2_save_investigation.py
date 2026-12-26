@@ -164,14 +164,15 @@ def exercise(worker):
         original_target = target.read_bytes()
         def key(path):
             return {"rootId": "main", "relativePath": path.name}
-        def begin(state, *, root=None):
+        def begin(state, *, root=None, contract=False):
             nonlocal own
             if own:
                 send("close")
             own = {}
             root = {"GameState": state, "CurrentRun": {}} if root is None else root
             source.write_bytes(save_bytes([root]))
-            opened = send("open", source=key(source), target=key(target))
+            opened = (send("open", source=key(source), target=key(target), contract=1)
+                      if contract else send("open", source=key(source), target=key(target)))
             own = {k: opened[k] for k in ("workspaceId", "baselineGeneration")}
         def send(name, *, ok=True, **params):
             reply = session.send({"id": str(len(session.steps)), "command": "save_editor_" + name, "params": own | params})
@@ -379,6 +380,40 @@ def exercise(worker):
             send("query", ok=False, domain="entities", scope="story", search="Nemesis", language="zh-CN")
             ambiguous = one(SCENE)
             assert ambiguous["status"] == "ambiguous" and not ambiguous["canStage"]
+            # The real generic Save contract carries a read-only evidence row
+            # and the separately admitted native reset action, not a bool switch.
+            probe_source = source.read_bytes()
+            target.write_bytes(original_target)
+            begin(state, contract=True)
+            page = send("query", domain="investigate", query=SCENE, language="en", limit=100)
+            rows = {row["id"]: row for row in page["rows"]}
+            evidence = rows["investigate:" + SCENE]
+            action = rows["dialogueReset:" + SCENE]
+            assert evidence["hasDetail"] and not evidence["editable"] and evidence["operations"] == []
+            assert evidence["value"] is None and evidence["displayValue"] == "Recorded"
+            assert action["rowAction"] == {"title": "Reset scene", "operation": "set", "value": False}
+            for language, phrase in (("en", "My father has returned"), ("zh-CN", "我的父亲回来了")):
+                detail_row = send("detail", entryId=evidence["id"], language=language)["row"]
+                assert detail_row["id"] == evidence["id"] and detail_row["baselineGeneration"] == own["baselineGeneration"]
+                texts = [record["text"] for record in detail_row["content"]]
+                assert phrase in texts and any("TrueEndingFinale01" in value for value in texts)
+            original = source.read_bytes()
+            send("stage", ok=False, entryId=evidence["id"], operation="set", value=False)
+            send("stage", ok=False, entryId=action["id"], operation="set", value=True)
+            assert send("review")["count"] == 0
+            assert send("stage", entryId=action["id"], operation="set", value=False)["count"] >= 1
+            assert send("apply")["verified"] and source.read_bytes() == original
+            assert SCENE not in read_save(target).roots[0]["GameState"]["TextLinesRecord"]
+            begin(state, contract=True)
+            declare("f" * 64)
+            page = send("query", domain="investigate", query=SCENE, language="en", limit=100)
+            assert evidence["id"] in [row["id"] for row in page["rows"]]
+            assert action["id"] not in [row["id"] for row in page["rows"]]
+            send("stage", ok=False, entryId=action["id"], operation="set", value=False)
+            assert send("review")["count"] == 0
+            declare(checksum)
+            send("close")
+            source.write_bytes(probe_source)
         launch_fixture([worker, manifest, "investigation-evidence"], journey="hades2.investigation_evidence",
                        env=probe_environment(manifest), provisional=True, check=True)
         print("hades2_swift_investigation_authored_bilingual_conditions_physical_authority_and_page_bounds_ok", flush=True)

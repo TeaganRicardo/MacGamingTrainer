@@ -147,7 +147,7 @@ enum Hades2PackWorkbench {
         let version = string(state["version"]) ?? ""
         let detail: Text = version.isEmpty ? .init("host.status.awaitingDetect") : number(state["pid"])?.number.flatMap(Int.init(exactly:)).map {
             .init("host.status.versionDetailWithPID", arguments: [version, String($0)]) } ?? .init("host.status.versionDetail", arguments: [version])
-        return .init(connected: connected, waiting: state["status"] == .string("waiting"), status: status.map { .init($0) }, detail: detail, controls: controls)
+        return .init(connected: connected, waiting: !connected && state["status"] == .string("waiting"), status: status.map { .init($0) }, detail: detail, controls: controls)
     }
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration",
         "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",

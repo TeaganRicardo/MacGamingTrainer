@@ -5,6 +5,7 @@ import TrainerCore
 enum Hades2Command: String, TrainerCommandContract {
     case scan = "scan"
     case status = "status"
+    case resourceStatus = "resource_status"
     case observeStatus = "observe_status"
     case catalog = "catalog"
     case reloadPreferences = "reload_preferences"
@@ -74,6 +75,7 @@ enum Hades2Command: String, TrainerCommandContract {
         switch self {
         case .scan: return 40.0
         case .status: return 30.0
+        case .resourceStatus: return 30.0
         case .observeStatus: return 13.0
         case .catalog: return 10.0
         case .connect: return 90.0
