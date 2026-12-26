@@ -15,6 +15,7 @@ def test_handoff():
         repo = Path(temp)
         verifier = repo / "VerifyReleaseHandoff"
         subprocess.run(["swiftc", str(TOOL), str(TOOL.parent / "BuildSupport/MetadataJSON.swift"),
+                        str(TOOL.parent / "BuildSupport/ReleaseArchiveProof.swift"),
                         "-o", str(verifier)], check=True)
         product = {
             "app": {"displayName": "Example", "bundleIdentifier": "org.example.app"},
