@@ -503,10 +503,10 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(relative.clear.id), clearIssue(relative) == nil else { return }
         send(relative.clear.action, with: binding(relative.clear.id), operation: title, interaction: .queuedEdit)
     }
-    func resetNative(_ row: Row, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
+    func resetNative(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), case .percent(let percent) = row.kind,
               percent.resetsToNative, unavailableReason(row) == nil, state?.controls[row.id]?.value != .null else { completion?(false); return }
-        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit, completion: completion)
+        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit, reply: reply, completion: completion)
     }
     func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
         unavailableReason(paired.id, paired.action, hasReading: true)
@@ -524,8 +524,17 @@ final class TrainerPackModel: TrainerHostModel {
         if value == .null ? reported == .null : value.number != nil && reported?.number == value.number {
             performPaired(paired, generation: actionGeneration); return
         }
+        var confirmed = false
+        let receipt: (BackendReply) -> Void = { [weak self] reply in
+            guard let self, reply.success, self.services.session.acceptsCurrentReply(reply),
+                  self.services.targetObservation == target,
+                  let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any],
+                  let controls = report["controls"] as? [String: [String: Any]],
+                  let raw = controls[row.id]?["value"], let returned = try? BackendValue(raw) else { return }
+            confirmed = value == .null ? returned == .null : value.number != nil && returned.number == value.number
+        }
         let follow: (Bool) -> Void = { [weak self] success in
-            guard success else { return }
+            guard success, confirmed else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, page?.isVisible != false, self.services.targetObservation == target,
                       generation == self.controlGeneration(row.id), actionGeneration == self.controlGeneration(paired.id) else { return }
@@ -534,8 +543,8 @@ final class TrainerPackModel: TrainerHostModel {
                 self.performPaired(paired, generation: actionGeneration)
             }
         }
-        if value == .null { resetNative(row, generation: generation, completion: follow) }
-        else if let number = value.number { set(row, to: number, generation: generation, completion: follow) }
+        if value == .null { resetNative(row, generation: generation, reply: receipt, completion: follow) }
+        else if let number = value.number { set(row, to: number, generation: generation, reply: receipt, completion: follow) }
     }
     func multiplierIssue(_ multiplier: GamePackWorkbench.Multiplier) -> TrainerTextToken? {
         if let issue = unavailableReason(multiplier.id, multiplier.action, hasReading: reading(multiplier.id) != nil) { return issue }
