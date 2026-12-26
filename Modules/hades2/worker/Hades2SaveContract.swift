@@ -55,7 +55,11 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                     rows = try codec.contractRows(document.file, domain: domain, search: query.text,
                                                   pending: pending, language: language)
                 }
-                var page = query.page(rows) { raw in
+                // A page is cut between owners, so each raw row needs its owner first.
+                let owned = rows.map { raw -> SaveObject in
+                    raw.merging(["ownerId": raw["entityId"] as? String ?? "entry:" + (raw["id"] as! String)]) { $1 }
+                }
+                var page = query.page(owned) { raw in
                     var row = codec.contractRow(raw, file: document.file, language: language)
                     row["baselineGeneration"] = generation
                     row["domain"] = domain

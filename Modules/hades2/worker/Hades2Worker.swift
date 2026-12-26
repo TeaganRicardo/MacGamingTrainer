@@ -46,6 +46,8 @@ final class Hades2Worker: WorkerAdapter {
     private let declaredWorkbench: Bool
     private var workbenchMaterials = Hades2PackMaterials()
     private var workbenchLastNotice: BackendValue?
+    /// The exit and the effect that the player changed last. The page stays on them.
+    private var workbenchPicks: Object = [:]
     private var workbenchCatalog: (owner: ObjectIdentifier, generation: String, fields: Object)?
     private var workbenchBrowsableCatalog: (version: String, rows: [Object])?
 
@@ -357,7 +359,7 @@ final class Hades2Worker: WorkerAdapter {
 
     private func completeWorkbenchObservation(_ reply: WorkerReply) -> WorkerReply {
         guard reply.payload["connected"] != nil else { return reply }
-        var complete = reply.payload
+        var complete = reply.payload.merging(workbenchPicks) { $1 }
         if complete["desiredFeatures"] == nil, let profiles { complete = profiles.observation().payload.merging(complete) { _, observed in observed } }
         return WorkerReply(workbenchCatalogOverlay(complete), target: reply.target)
     }
@@ -1156,6 +1158,9 @@ final class Hades2Worker: WorkerAdapter {
                 .setTraitLevel, .setTraitRarity, .setTraitRemainingUses, .expireTrait, .removeTrait, .advanceTraitLifecycle].contains(action) {
                 let raw = workbenchCatalogOverlay(reader?.lastRawState ?? [:])
                 let (nativeCommand, native) = try Hades2PackScenes.parameters(action.rawValue, params: commandParams, current: Hades2PackWorkbench.inputFields(raw))
+                for (input, pick) in [("doorToken", "workbenchExit"), ("subject", "workbenchTrait")] {
+                    if let id = commandParams[input] { workbenchPicks[pick] = id }
+                }
                 action = SelectedWorkerCommand(rawValue: nativeCommand)!
                 commandParams = native
             }

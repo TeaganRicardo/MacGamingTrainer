@@ -241,7 +241,7 @@ enum Hades2PackWorkbench {
     }
 
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeImageRequired",
-        "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
+        "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
         "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]

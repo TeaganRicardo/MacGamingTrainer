@@ -98,6 +98,7 @@ class CoreContract(SwiftSaveCase):
                     page = self.page(domain, offset=offset, limit=7, language=language)
                     seen += [row["id"] for row in page["rows"]]
                     owners.append({row["ownerId"] for row in page["rows"]})
+                    assert len(owners[-1]) <= 7, (domain, "the page ignores its limit")
                     offset = page["nextOffset"]
                     if offset >= page["total"]:
                         break

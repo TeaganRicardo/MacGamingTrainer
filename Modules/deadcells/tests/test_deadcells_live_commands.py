@@ -860,6 +860,11 @@ def check_pack_workbench(binary, work):
         assert options["weapon1"]["names"] == options["weapon2"]["names"]
         assert options["weapon1"]["detail"][-1]["arguments"] == ["1"] and options["weapon2"]["detail"][-1]["arguments"] == ["2"]
         assert not h.fail("pack_select_equipment", "stale_run", control="equippedSlot", value="weapon2", **old_slot_owner)["calls"]
+        overlay.loadout[1]["itemId"] = "FrostBow"
+        overlay.fields.update(infiniteAmmo=True, gameTimeS=734.283333333358)
+        bow = report(h.ok("pack_status"))["controls"]
+        assert bow["infiniteAmmo"]["active"] and bow["levelTime"]["value"] == 734.28
+        overlay.fields.update(infiniteAmmo=False, gameTimeS=7.25)
         overlay.loadout[1] = None
         state = report(h.ok("pack_status"))
         assert not h.fail("pack_action", "invalid_value", control="setModifier", id="add:Fire", **state["controls"]["setModifier"]["binding"])["calls"]
@@ -874,7 +879,7 @@ def check_pack_workbench(binary, work):
         written = action(state, "gold", value=87)
         packet(written, 1, 87)
         state = report(written)
-        assert state["controls"]["gold"]["value"] == 87
+        assert state["controls"]["gold"]["value"] == 87 and state["shortcutFeedback"] == "completed"
         written = action(state, "ammo", value=5)
         packet(written, 171, 5, target=2)
         state = report(written)
@@ -934,6 +939,7 @@ def check_pack_workbench(binary, work):
         disabled = h.ok("pack_disable_all")
         packet(disabled, 101, run=13)
         state = report(disabled)
+        assert state["shortcutFeedback"] == "completed"
         assert not state["controls"]["infiniteHealth"]["active"] and not state["settings"]["infiniteHealth"]
         assert not h.ok("pack_quit")["calls"]
     finally:
@@ -1166,7 +1172,7 @@ def check_pack_launch_readiness(binary, work):
         page = launch["result"]["workbench"]
         assert launch["target"] == {"kind": "independent"}
         assert not page["connected"] and not page.get("waiting", False)
-        assert page["status"] == {"key": "deadcells.status.launching"}
+        assert "status" not in page  # Only the Host knows when a launch attempt ends.
         assert "value" not in page["controls"]["gold"]
         assert [call["call"] for call in launch["calls"]] == ["launch"], launch
         h.overlay.no_game = False

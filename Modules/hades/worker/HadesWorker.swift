@@ -59,7 +59,13 @@ final class HadesWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        let params = request.moduleParameters()
+        var params = request.moduleParameters()
+        if declaredWorkbench, request.command == "set_boon_rarity" {
+            // The page sends the one setting that changed. A quick second click must not undo the first.
+            if loadedPreferences == nil { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
+            params = ["target": preferences["boonRarityTarget"]!, "forceLegendary": preferences["boonForceLegendary"]!,
+                      "forceDuo": preferences["boonForceDuo"]!].merging(params) { $1 }
+        }
         let selection = declaredWorkbench ? selectedTrait(command: request.command, params: params) : nil
         let hub: [String: Any]? = declaredWorkbench ? session?.observation.flatMap { observation in
             ["house", "courtyard"].contains(observation.scene) ? observation.sceneReply().payload : nil

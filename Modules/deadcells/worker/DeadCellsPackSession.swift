@@ -54,10 +54,12 @@ final class DeadCellsPackSession {
         }
     }
 
-    private func report(_ prefs: DeadCellsPreferences, extra: Fields = [:], scope: BackendTargetScope? = nil) -> WorkerReply {
+    private func report(_ prefs: DeadCellsPreferences, extra: Fields = [:], scope: BackendTargetScope? = nil,
+                        feedback: String? = nil) -> WorkerReply {
         let page = workbench(prefs)
-        var payload = extra
-        payload["workbench"] = page.report
+        var payload = extra, state = page.report
+        state["shortcutFeedback"] = feedback
+        payload["workbench"] = state
         let target = scope ?? (page.pid.map { .process($0) } ?? .observation)
         return WorkerReply(payload, scope: target)
     }
@@ -118,7 +120,6 @@ final class DeadCellsPackSession {
         case "pack_launch":
             try ensureEmpty(params)
             let reply = try send(controller, "live_launch", [:], requestID: request.id, prefs: &prefs)
-            statusKey = "deadcells.status.launching"
             return report(prefs, scope: .init(evidence: reply.target))
         case "pack_disconnect", "pack_quit":
             try ensureEmpty(params)
@@ -136,7 +137,7 @@ final class DeadCellsPackSession {
             try ensureEmpty(params)
             guard ready else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
             _ = try send(controller, "live_disable", ["resetDesired": true], requestID: request.id, prefs: &prefs)
-            return report(prefs)
+            return report(prefs, feedback: "completed")
         case "pack_reset_desired":
             try ensureEmpty(params)
             guard !ready else { throw DeadCellsPreferences.invalid }
@@ -165,7 +166,8 @@ final class DeadCellsPackSession {
             let action = try admitted(params, prefs: prefs)
             let (command, arguments) = try nativeAction(action)
             _ = try send(controller, command, arguments, requestID: request.id, prefs: &prefs)
-            return report(prefs)
+            // Core checks a speed against the coefficient that the game reports.
+            return report(prefs, feedback: action.id == "gameSpeed" ? nil : "completed")
         default: throw DeadCellsPreferences.invalid
         }
     }

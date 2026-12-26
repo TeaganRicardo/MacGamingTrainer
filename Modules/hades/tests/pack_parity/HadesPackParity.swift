@@ -78,7 +78,10 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.wait("the actual rarity setting is persisted") { value(rarity.id) == .bool(true) && settled() }
         journey.wait("the independent rarity checkbox is enabled") { model.unavailableReason(legendary) == nil }
         journey.press("trainer.option.forceLegendary")
-        journey.wait("force Legendary receipt") { value("forceLegendary") == .bool(true) && settled() }
+        journey.press("trainer.option.forceDuo")
+        journey.wait("both quick force clicks") { value("forceLegendary") == .bool(true) && value("forceDuo") == .bool(true) && settled() }
+        journey.press("trainer.option.forceDuo")
+        journey.wait("force Duo off again") { value("forceDuo") == .bool(false) && settled() }
         journey.pick("Epic", in: "trainer.select.boonRarityTarget")
         journey.wait("minimum rarity receipt") { value("boonRarityTarget") == .string("Epic") && settled() }
         journey.require(value("forceLegendary") == .bool(true) && value("forceDuo") == .bool(false),
