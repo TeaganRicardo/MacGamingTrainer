@@ -28,6 +28,11 @@ static const DaveRule rules[] = {
     {DAVE_CATCH,  0x1d857a8, 0x1a800108, 0x52800068}, // csel w8, w8, w0, eq -> mov w8, #3
     {DAVE_WASABI, 0x21d7594, 0x12800002, 0x4b0103e2}, // SushiBarStaff.StartCook
     {DAVE_WASABI, 0x21d765c, 0x12800002, 0x4b0103e2}, // OperationData.UsingWasabiInCooking
+    // Compare the overload threshold to itself for pickup admission. On
+    // refresh take the game's normal under-limit path, including removal of
+    // any existing slow and overload icon. Leave both cargo readings alone.
+    {DAVE_WEIGHT, 0x1f64330, 0xbd402e60, 0xbd404260}, // LootBox.CheckOverloadedState
+    {DAVE_WEIGHT, 0x1f66c1c, 0x5400026c, 0xd503201f}, // LootBox.RefreshOverweight
     // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
     // Store the finished five-star rating there, exactly as the game would.
     {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // fmov s0, #5

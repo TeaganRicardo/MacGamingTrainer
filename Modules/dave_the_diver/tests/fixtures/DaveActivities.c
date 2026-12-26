@@ -94,7 +94,9 @@ static void writeField(Object *target, Field *field, void *input) {
 static Object customers[4], player, signalManager;
 static float limit = 185, weightOffset = 5, threshold, energy;
 static int tips = 700, sales = 210, portions = 9, refreshes;
-static bool hidden, rejectSignal, skipRefresh;
+static bool hidden, rejectSignal, skipRefresh, stillOverweight;
+static unsigned limitWrites;
+static unsigned ruleIndex(uint32_t offset);
 static Method getLimit, setMaximum, getGold, setGold, setEnergy, identify;
 static Method getLoaded, getSave;
 static uint8_t loadedState;
@@ -123,10 +125,11 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
     if (m == &getGold) return number(&balance, o->number);
     if (m == &setGold) o->number = *(int32_t *)args[0];
     else if (m == &getLimit) return decimal(limit);
-    else if (m == &setMaximum) limit = *(float *)args[0] + weightOffset;
+    else if (m == &setMaximum) { ++limitWrites; limit = *(float *)args[0] + weightOffset; }
     else if (m == a->limitOffset) return decimal(weightOffset);
-    else if (m == a->setOffset) weightOffset = *(float *)args[0];
+    else if (m == a->setOffset) { ++limitWrites; weightOffset = *(float *)args[0]; }
     else if (m == a->refresh) { if (!skipRefresh) threshold = 200 + weightOffset; ++refreshes; }
+    else if (m == a->overweight) return number(&boolean, stillOverweight);
     else if (m == a->threshold) return decimal(threshold);
     else if (m == a->set[TIPS] || m == a->set[OTHER_SALES]) {
         assert(*(int32_t *)args[0] == a->main && o);
@@ -181,7 +184,7 @@ static void prepare(void) {
     signalManager.type = &signalType;
 #define STUB(field) static Method field; gameAPI.field = &field
     STUB(focusedTool); STUB(duration); STUB(usesBattery); STUB(hash);
-    STUB(toInt); STUB(fromInt); STUB(limitOffset); STUB(setOffset); STUB(refresh); STUB(threshold);
+    STUB(toInt); STUB(fromInt); STUB(limitOffset); STUB(setOffset); STUB(refresh); STUB(threshold); STUB(overweight);
     STUB(update); STUB(findAll); STUB(length); STUB(at); STUB(customerPlace); STUB(waitFood);
     STUB(waitDrink); STUB(waitSpeed); STUB(setWaitSpeed);
 #undef STUB
@@ -203,11 +206,20 @@ static void cargo(Scene *scene) {
     skipRefresh = true;
     assert(!editActivity(scene, f, LOAD_LIMIT, 321) && limit == 250.5f && weightOffset == 70.5f);
     skipRefresh = false;
+    const unsigned edits = limitWrites;
+    const int before = refreshes;
     assert(applyEffects(scene, f, DAVE_WEIGHT));
-    assert(limit == highCapacity && threshold > limit);
-    f.value[LOAD_LIMIT] = limit;
-    assert(applyEffects(scene, f, DAVE_WEIGHT | DAVE_STEALTH) && hidden);
+    if (limit != 250.5f || weightOffset != 70.5f || limitWrites != edits) {
+        fprintf(stderr, "Ignore Weight changed capacity to %.1f, offset to %.1f\n", limit, weightOffset);
+        exit(1);
+    }
+    unsigned pickup = ruleIndex(0x1f64330), debuff = ruleIndex(0x1f66c1c);
+    assert(refreshes == before + 1 && threshold == 270.5f);
+    assert(*ruleWords[pickup] == 0xbd404260 && *ruleWords[debuff] == 0xd503201f);
+    assert(applyEffects(scene, f, DAVE_WEIGHT | DAVE_STEALTH) && hidden && refreshes == before + 1);
     assert(applyEffects(scene, f, DAVE_STEALTH) && hidden && limit == 250.5f && weightOffset == 70.5f);
+    assert(refreshes == before + 2 && limitWrites == edits);
+    assert(!ruleOwned[pickup] && !ruleOwned[debuff]);
     assert(applyEffects(scene, f, 0) && !hidden);
     rejectSignal = true;
     assert(!applyEffects(scene, f, DAVE_STEALTH) && !hidden && !effects.mask);
@@ -216,6 +228,13 @@ static void cargo(Scene *scene) {
     limit = f.value[LOAD_LIMIT] = 305;
     weightOffset = 10;
     assert(applyEffects(scene, f, 0) && limit == 305 && weightOffset == 10);
+    stillOverweight = true;
+    assert(!applyEffects(scene, f, DAVE_WEIGHT) && !ruleOwned[pickup] && !ruleOwned[debuff]);
+    stillOverweight = false;
+    assert(applyEffects(scene, f, DAVE_WEIGHT));
+    int lastRefresh = refreshes;
+    assert(applyEffects(scene, (DaveFrame){0}, 0) && refreshes == lastRefresh && limitWrites == edits);
+    assert(!ruleOwned[pickup] && !ruleOwned[debuff]);
 }
 
 static void restaurant(Scene *scene) {
@@ -308,11 +327,7 @@ static void catches(Scene *scene) {
     unsigned crab = ruleIndex(0x1d857a8);
     unsigned staff = ruleIndex(0x21d7594), kitchen = ruleIndex(0x21d765c);
     DaveFrame f = {.actor = 3, .profile = 1, .region = DIVING};
-    assert(!ruleReady(DAVE_CATCH));
-    for (unsigned i = 0; i < RULE_COUNT; ++i) {
-        simulated[i] = rules[i].original;
-        ruleWords[i] = &simulated[i];
-    }
+    writes = 0;
     assert(ruleReady(DAVE_CATCH) && ruleReady(DAVE_WASABI));
     simulated[0] = rules[0].enabled;
     assert(!ruleReady(DAVE_CATCH) && ruleReady(DAVE_WASABI));
@@ -387,11 +402,16 @@ int main(void) {
     Scene scene = {.loot = allocate(NULL), .save = allocate(NULL), .signal = &signalManager, .player = &player,
                    .movement = allocate(NULL), .grater = allocate(NULL), .staminaMax = 73};
     scene.owner[GOLD] = allocate(NULL);
-    cargo(&scene);
-    restaurant(&scene);
 #ifdef __APPLE__
     ruleSections();
 #endif
+    assert(!ruleReady(DAVE_CATCH));
+    for (unsigned i = 0; i < RULE_COUNT; ++i) {
+        simulated[i] = rules[i].original;
+        ruleWords[i] = &simulated[i];
+    }
+    cargo(&scene);
+    restaurant(&scene);
     catches(&scene);
     fishingBindings();
     guardBindings();

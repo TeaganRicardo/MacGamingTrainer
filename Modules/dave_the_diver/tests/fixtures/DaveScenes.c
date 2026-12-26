@@ -280,6 +280,25 @@ static void sendPlanWithLocks(DaveFlags action, float speed, float money, float 
     puts(reply);
 }
 
+static void weightAndCapacity(void) {
+    world = diving(49, 3);
+    world.supported |= DAVE_WEIGHT;
+    daveRecord(&world, LOAD_LIMIT, 155);
+    observe();
+    command(DAVE_LOCK | LOAD_LIMIT, true, 0, true);
+    uint32_t limitBit = 1u << LOAD_LIMIT;
+    float target[] = {155};
+    unsigned previous = writes;
+    sendPlanWithLocks(DAVE_PLAN | DAVE_WEIGHT, 1, 1, 1, saveToken, limitBit, target, 1, true);
+    CHECK((active & DAVE_WEIGHT) && locked == limitBit && writes == previous);
+    command(DAVE_EDIT | LOAD_LIMIT, false, 190, true);
+    CHECK(locked == limitBit && world.value[LOAD_LIMIT] == 190);
+    world.value[LOAD_LIMIT] = 175;
+    CHECK(maintain() && world.value[LOAD_LIMIT] == 190);
+    command(DAVE_RESET, true, 0, true);
+    CHECK(!running && !locked && world.value[LOAD_LIMIT] == 190);
+}
+
 static void savedLocks(void) {
     // Saved locks follow scene changes, update when edited, clear on Reset/Disconnect,
     // and restore atomically via an extended DAVE_PLAN from title screen or live scenes.
@@ -584,6 +603,7 @@ int main(void) {
     replacedSave();
     savedLocks();
     disconnectedSave();
+    weightAndCapacity();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);

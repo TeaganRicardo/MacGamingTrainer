@@ -330,6 +330,7 @@ EXPORT void UnityPluginUnload(void) {
     if (pthread_main_np() && runtime.read) {
         bool released = setRule(DAVE_CATCH, false);
         released &= setRule(DAVE_WASABI, false);
+        released &= setRule(DAVE_WEIGHT, false);
         released &= setPerfectService(false);
         shareRules(0, 1, 1);
         if (!released) process_tainted = 1;

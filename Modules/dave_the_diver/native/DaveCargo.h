@@ -1,10 +1,8 @@
 static struct {
     uint64_t actor;
     DaveFlags mask;
-    float originalLimit, originalOffset, appliedOffset;
     uint32_t profile;
 } effects;
-static const float highCapacity = 9999;
 
 static bool readFloat(Object *target, const Method *getter, float *out) {
     return target && readValue(getter, target, out, sizeof(*out)) && isfinite(*out);
@@ -69,13 +67,14 @@ static void readCargo(Scene *s, DaveFrame *f) {
     if (!box) return;
     s->loot = box;
     float value, offset, threshold;
-    if ((!s->locks || (s->locks & DAVE_WEIGHT)) && a->set[LOAD_LIMIT] && a->setOffset && a->refresh && a->threshold &&
-        readFloat(box, a->threshold, &threshold) && threshold >= 0 && readFloat(box, a->limitOffset, &offset) &&
+    if ((!s->locks || (s->locks & DAVE_WEIGHT)) && a->refresh &&
+        readFloat(box, a->threshold, &threshold) && threshold >= 0 &&
         readFloat(box, a->get[LOAD_LIMIT], &value) && value > 0) {
-        daveRecord(f, LOAD_LIMIT, value);
-        bool locked = owned && (effects.mask & DAVE_WEIGHT);
-        if (locked ? matches(LOAD_LIMIT, value, highCapacity) && offset == effects.appliedOffset
-                   : value < highCapacity) f->supported |= DAVE_WEIGHT;
+        if (a->set[LOAD_LIMIT] && a->setOffset && readFloat(box, a->limitOffset, &offset))
+            daveRecord(f, LOAD_LIMIT, value);
+        bool overweight;
+        if (ruleReady(DAVE_WEIGHT) && readValue(a->overweight, box, &overweight, sizeof(overweight)) &&
+            (!owned || !(effects.mask & DAVE_WEIGHT) || !overweight)) f->supported |= DAVE_WEIGHT;
     }
     if (!s->locks || (s->locks & DAVE_CATCH)) {
         if (ruleReady(DAVE_CATCH)) f->supported |= DAVE_CATCH;
@@ -189,6 +188,14 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
     if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
     if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) released &= setPerfectService(false);
+    if (changedOwner || !(mask & DAVE_WEIGHT)) {
+        bool restored = setRule(DAVE_WEIGHT, false);
+        // Re-evaluate the actual load only for the same diver. The next
+        // scene owns its own load and must never get a stale refresh.
+        if (restored && !changedOwner && (effects.mask & DAVE_WEIGHT) && s->loot)
+            restored = invoke(gameAPI.refresh, s->loot, NULL);
+        released &= restored;
+    }
     if (!released) return false;
     if (frozenCount && (changedOwner || !(mask & DAVE_FREEZE)) && !freezeFish(false)) return false;
     if (waitingCount && (changedOwner || !(mask & DAVE_PATIENCE)) && !patientGuests(false)) return false;
@@ -200,21 +207,6 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     }
     DaveFlags changed = effects.mask ^ mask;
     if (changed & mask & DAVE_FREEZE) removedStops = 0;
-    if (changed & DAVE_WEIGHT) {
-        float current = f.value[LOAD_LIMIT], offset;
-        if (mask & DAVE_WEIGHT) {
-            if (!readFloat(s->loot, gameAPI.limitOffset, &offset)) return false;
-            effects.originalLimit = current;
-            effects.originalOffset = offset;
-            effects.appliedOffset = offset + (highCapacity - current);
-            if (!setLimit(s->loot, current, highCapacity)) return false;
-        } else if (matches(LOAD_LIMIT, current, highCapacity) && s->loot) {
-            if (!readFloat(s->loot, gameAPI.limitOffset, &offset)) return false;
-            if (offset == effects.appliedOffset &&
-                !changeLimit(s->loot, effects.originalLimit, effects.originalOffset)) return false;
-        }
-        effects.mask ^= DAVE_WEIGHT;
-    }
     if (changed & DAVE_STEALTH) {
         bool enabling = (mask & DAVE_STEALTH) != 0;
         if (!s->signal || !s->player) return false;
@@ -234,6 +226,15 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     if ((mask & DAVE_PATIENCE) && !patientGuests(true)) {
         if (changed & mask & DAVE_PATIENCE) patientGuests(false);
         return false;
+    }
+    if (changed & mask & DAVE_WEIGHT) {
+        if (!s->loot || !setRule(DAVE_WEIGHT, true)) return false;
+        bool overweight;
+        if (!invoke(gameAPI.refresh, s->loot, NULL) ||
+            !readValue(gameAPI.overweight, s->loot, &overweight, sizeof(overweight)) || overweight) {
+            (void)setRule(DAVE_WEIGHT, false);
+            return false;
+        }
     }
     // Completing a fight can award the first catch synchronously.
     if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;

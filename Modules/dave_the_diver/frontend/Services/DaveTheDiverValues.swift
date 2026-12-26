@@ -50,9 +50,6 @@ extension DaveTheDiverModel {
         if readOnly.contains(key) { return .init(key: "daveTheDiver.status.currencyReadOnly") }
         if let issue = unavailableReason(.setValue) { return issue }
         guard connected else { return connectionDetailText }
-        if key == .carryCapacity && active.contains("weightless") {
-            return .init(key: "daveTheDiver.status.capacityLocked")
-        }
         if values[key] != nil { return nil }
         switch key {
         case .itemCount: return .init(key: "daveTheDiver.status.items")

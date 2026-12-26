@@ -13,7 +13,7 @@ typedef struct {
     Class *balance, *place, *analytics, *today;
     const Method *room, *changing, *save, *playerInfo, *sns, *sushi, *hash, *toInt, *fromInt;
     const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions, *tutorialDone;
-    const Method *limitOffset, *setOffset, *refresh, *threshold, *player;
+    const Method *limitOffset, *setOffset, *refresh, *threshold, *overweight, *player;
     const Method *findAll, *length, *at, *waitFood, *waitDrink, *waitSpeed, *setWaitSpeed, *customerPlace, *staffPlace;
     const Method *get[METRIC_COUNT], *set[METRIC_COUNT];
     int32_t lobby, restaurant, title, main, camouflage;
@@ -148,6 +148,7 @@ static void bindActivities(const Image *game, const Image *core, Class *object, 
     a->limitOffset = method(a->loot, "get_WeightParameter", false, a->single, NULL);
     a->setOffset = method(a->loot, "set_WeightParameter", false, a->empty, a->single);
     a->refresh = method(a->loot, "RefreshOverweight", false, a->empty, NULL);
+    a->overweight = method(a->loot, "get_isOverweightState", false, a->boolean, NULL);
     a->threshold = method(a->loot, "get_overloadedThreshold", false, a->single, NULL);
     a->tool = engine.class_from_name(game, "", "SubHelperSpecData");
     a->toolSlot = engine.class_from_name(game, "", "SubHelperSlotData");

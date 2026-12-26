@@ -96,7 +96,6 @@ static bool ready(DaveFrame f) {
 static uint32_t metrics(DaveFrame f) {
     if (!ready(f)) return 0;
     if (!runtime.scale || (f.value[SPEED] != 1 && !(active & DAVE_SPEED))) f.metrics &= ~(1u << SPEED);
-    if (active & DAVE_WEIGHT) f.metrics &= ~(1u << LOAD_LIMIT);
     return f.metrics;
 }
 
@@ -334,7 +333,6 @@ static bool validLockValue(DaveMetric key, float value) {
 static bool canApplyLock(DaveFrame f, DaveMetric key, float value) {
     uint32_t bit = 1u << key;
     if (!hasSave(f) || !validLockValue(key, value) || !(metrics(f) & bit) || (f.readOnly & bit)) return false;
-    if (key == LOAD_LIMIT && (active & DAVE_WEIGHT)) return false;
     if (key == POWER && !f.buffs) return false;
     if ((key == TIPS || key == OTHER_SALES) && !f.report) return false;
     return true;
@@ -385,7 +383,7 @@ static bool keepValues(DaveFrame f) {
             releases |= LOST_REPORT;
             continue;
         }
-        if (!(f.metrics & bit) || (f.readOnly & bit) || (key == LOAD_LIMIT && (active & DAVE_WEIGHT)) ||
+        if (!(f.metrics & bit) || (f.readOnly & bit) ||
             (key == POWER && f.buffs != buffs)) {
             locked &= ~bit;
             pausedLocks |= bit;
@@ -407,10 +405,6 @@ static bool applyPlan(DaveFrame f) {
     observeSave(f);
     if (!ready(f)) return true;
     DaveFlags changes = (active & SCENE_TOGGLES) ^ (requested & sceneControls(f));
-    if (changes & requested & DAVE_WEIGHT) {
-        locked &= ~(1u << LOAD_LIMIT);
-        pausedLocks |= 1u << LOAD_LIMIT;
-    }
     while (changes) {
         DaveFlags bit = changes & (0u - changes);
         changes &= ~bit;

@@ -165,9 +165,13 @@ func verifyCheatCatalog(searchIDs: [String]) {
                 waitFor("dive action " + key) { model.active.contains(key) && model.hostActionsEnabled }
             }
             let fishing: Int32 = 256 | 512 | (1 << 15) | (1 << 16)
-            precondition(step(13) == (fishing | 128) && model.valueReason(.carryCapacity) != nil)
+            precondition(step(13) == (fishing | 128) && model.valueReason(.carryCapacity) == nil)
+            precondition(model.values[.carryCapacity] == 250.5)
+            model.setValue(.carryCapacity, 275)
+            waitFor("edit while ignoring weight") { model.values[.carryCapacity] == 275 && model.hostActionsEnabled }
+            precondition(model.active.contains("weightless"))
             model.performShortcut("weightless")
-            waitFor("release capacity") { model.values[.carryCapacity] == 250.5 && model.hostActionsEnabled }
+            waitFor("release weight") { model.values[.carryCapacity] == 275 && !model.active.contains("weightless") && model.hostActionsEnabled }
             precondition(step(13) == fishing)
             let diveGeneration = model.editGeneration
             _ = step(14)
