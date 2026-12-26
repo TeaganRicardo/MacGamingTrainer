@@ -257,7 +257,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 (module / "resident.txt").write_text("in-game code 1", encoding="utf-8")
                 raw = json.loads((module / "module.json").read_text(encoding="utf-8"))
                 raw["packVersion"] = version
-                raw["targetApplication"] = {"processName": game.name, "executablePathSuffix": "game/" + game.name}
+                # Other worktrees can be running identically named stand-ins. Both Core and
+                # the Worker must observe only the executables in this journey's directory.
+                raw["targetApplication"] = {"processName": game.name,
+                                            "executablePathSuffix": game.relative_to(tmp.parent).as_posix()}
                 raw["appResources"].append({"source": "resident.txt", "destination": "resident.txt"})
                 raw["hostCapabilities"]["residentResources"] = ["resident.txt"]
                 (module / "module.json").write_text(json.dumps(raw), encoding="utf-8")

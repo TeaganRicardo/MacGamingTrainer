@@ -514,7 +514,9 @@ private func launch(_ app: Journey, game: String) throws {
     context.session.send(commandName: "forget_skills", connected: false, operation: "late maintenance",
                          reply: { denied = $0.failure })
     app.wait("the Worker's stopped-game check") { denied != nil && !context.backendStatus.busy }
-    guard denied?.code == "game_running", commands().filter({ $0 == "forget_skills" }).count == 1 else {
+    guard denied?.code == "game_running", denied?.presentation == "host.backend.error.gameRunning",
+          denied?.presentationArguments == [context.services.descriptor.displayName],
+          commands().filter({ $0 == "forget_skills" }).count == 1 else {
         fail("A late request was not refused by the Worker: \(String(describing: denied))")
     }
     let reports = commands().filter { $0 == "status" }.count
