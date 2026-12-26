@@ -126,7 +126,10 @@ private final class Journey {
         wait("the idle Worker") { context()!.backendStatus.busy == false }
         return context()!.model.controlGeneration(control)
     }
-    func addGold() { context()!.model.perform(row(control: "addGold"), picks: [], generation: generation("addGold")) }
+    func addGold() {
+        let model = context()!.model, action = row(control: "addGold")
+        model.perform(action, intent: model.actionIntent(action), generation: generation("addGold"))
+    }
     func toggleEnabled() { context()!.model.toggle(row(control: "enabled"), generation: generation("enabled")) }
     /// An edit made while a request is under way. The control's generation is the current one.
     func setGoldBehindRequest(_ amount: Double, in game: String) {

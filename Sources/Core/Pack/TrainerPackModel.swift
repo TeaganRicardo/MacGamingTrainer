@@ -260,7 +260,8 @@ final class TrainerPackModel: TrainerHostModel {
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
-                        || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
+                        || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
+                        || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
                         // An input that goes and comes back may belong to another item, like its action.
                         let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                         bindingRevisions[owner, default: 0] &+= 1
@@ -414,10 +415,10 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
-    /// A button passes the picks it was drawn with, and does nothing once others apply.
-    func perform(_ row: Row, picks: [Pick], generation: UInt64, keepingInputs: Bool = false,
+    /// A button passes its rendered intent. A late click cannot apply a different action.
+    func perform(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool = false,
                  completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(row.id), picks == self.picks(in: row), unavailableReason(row) == nil else {
+        guard generation == controlGeneration(row.id), intent == actionIntent(row), unavailableReason(row) == nil else {
             completion?(false)
             return
         }

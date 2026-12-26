@@ -137,7 +137,7 @@ struct DeclaredPackJourney {
         let unrelatedGeneration = model.controlGeneration("enabled")
         editor.selectAll(nil)
         editor.insertText("777", replacementRange: editor.selectedRange())
-        model.perform(addGold, picks: model.picks(in: addGold), generation: model.controlGeneration(addGold.id))
+        model.perform(addGold, intent: model.actionIntent(addGold), generation: model.controlGeneration(addGold.id))
         wait("a new gold binding") { model.reading(gold) == .integer(150) }
         guard model.controlGeneration(gold.id) != staleGeneration,
               model.controlGeneration("enabled") == unrelatedGeneration else { fail("Control identity changed incorrectly") }
@@ -172,12 +172,192 @@ struct DeclaredPackJourney {
         model.set(gifts, to: 2, generation: model.controlGeneration(gifts.id))
         wait("the restored reading") { shows(gold: "150", gifts: "2") && !context.session.currentStatus.busy }
 
-        let search = TrainerPackGame.workbenchSearch(model: model)!
-        guard let observed = model.state else { fail("No confirmed workbench") }
+        // A choice and a number share a native action row. Applying it installs
+        // an owned plan, freezes both inputs, and renders Cancel from the Worker.
+        let leaseRow = model.workbench.rows.first { $0.id == "leaseAction" }!
+        let epoch = model.controlGeneration(leaseRow.id)
+        let leaseTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        func leaseCalls() -> Int {
+            (try! String(contentsOf: leaseTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "change_lease" }.count
+        }
+        let beforeLease = leaseCalls()
+        wait("a choice and fixed number in the same row") {
+            guard let menu = popup("trainer.input.leaseChoice", in: host),
+                  let number = field("trainer.input.leaseAmount", in: host) else { return false }
+            let menuFrame = menu.convert(menu.bounds, to: host), numberFrame = number.convert(number.bounds, to: host)
+            return abs(menuFrame.midY - numberFrame.midY) < 4 && menuFrame.maxX < numberFrame.minX
+                && menuFrame.width > numberFrame.width
+        }
+        pick("beta", "trainer.input.leaseChoice")
+        type("7", "trainer.input.leaseAmount")
+        wait("the chosen target and amount") {
+            model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta")
+                && model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7)
+        }
+        guard leaseCalls() == beforeLease, !model.actionIntent(leaseRow).latched, model.unavailableReason(leaseRow) == nil,
+              options("trainer.input.leaseChoice").first(where: { $0.representedObject as? String == "refused" })?.isEnabled == false else {
+            fail("Selection wrote a plan or admitted a refused choice")
+        }
+        press("trainer.action.leaseAction")
+        wait("the installed, frozen plan") {
+            model.actionIntent(leaseRow).latched && model.unavailableReason(leaseRow) == nil
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == false
+                && field("trainer.input.leaseAmount", in: host)?.isEnabled == false
+                && control("trainer.action.leaseAction")?.text == "Cancel plan"
+                && control("trainer.action.leaseAction")?.enabled == true
+        }
+        guard leaseCalls() == beforeLease + 1,
+              model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta"),
+              model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7) else {
+            fail("The cancel action lost its confirmed input")
+        }
+        let frozen = model.controlGeneration(leaseRow.id)
+        model.choose("alpha", for: leaseRow.inputs[0], in: leaseRow, generation: frozen)
+        model.type("9", for: leaseRow.inputs[1], in: leaseRow, generation: frozen)
+        model.perform(leaseRow, intent: model.actionIntent(leaseRow), generation: epoch)
+        guard model.drafts["leaseChoice"] == nil, model.drafts["leaseAmount"] == nil,
+              leaseCalls() == beforeLease + 1 else { fail("A frozen input or stale callback changed the plan") }
+        var staleLease: BackendFailure?
+        context.session.send(commandName: "change_lease", connected: false,
+                             params: ["epoch": 0, "choice": "beta", "amount": 7], operation: "stale plan",
+                             reply: { staleLease = $0.failure })
+        wait("the Worker refused the stale plan") { staleLease != nil && !context.session.currentStatus.busy }
+        guard staleLease?.code == "stale_action", model.actionIntent(leaseRow).latched,
+              leaseCalls() == beforeLease + 2 else { fail("The stale plan cancelled the current lease") }
+        press("trainer.action.leaseAction")
+        wait("the same owner cancelled its plan") {
+            !model.actionIntent(leaseRow).latched && !context.session.currentStatus.busy
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == true
+                && field("trainer.input.leaseAmount", in: host)?.isEnabled == true
+                && control("trainer.action.leaseAction")?.text == "Apply plan"
+        }
+        guard leaseCalls() == beforeLease + 3 else { fail("Plan application or cancellation was replayed") }
         func apply(_ report: WorkbenchState) {
             let object = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(report))
             model.applyBackendPayload(["workbench": object])
         }
+        // With the very same inputs and owner, a receipt can change what a click means.
+        // Hold a numeric draft through the changes, then submit it with the current button.
+        let beforePresentation = model.state!
+        let leaseGeneration = model.controlGeneration(leaseRow.id)
+        model.type("6", for: leaseRow.inputs[1], in: leaseRow, generation: leaseGeneration)
+        var changed = beforePresentation
+        func refusePreviousButton(_ reason: String) {
+            let previous = model.actionIntent(leaseRow)
+            apply(changed)
+            guard model.controlGeneration(leaseRow.id) == leaseGeneration,
+                  previous.picks == model.actionIntent(leaseRow).picks, model.unavailableReason(leaseRow) == nil else {
+                fail("The owner, selection or availability changed with " + reason)
+            }
+            var accepted: Bool?
+            model.perform(leaseRow, intent: previous, generation: leaseGeneration) { accepted = $0 }
+            guard accepted == false, !context.session.currentStatus.busy, leaseCalls() == beforeLease + 3,
+                  model.drafts["leaseAmount"] == "6" else { fail("A stale click survived " + reason) }
+        }
+        changed.controls["leaseAction"]?.button = .init("referencePack.lease.cancel")
+        refusePreviousButton("a row label change")
+        changed.controls["leaseAction"]?.latched = true
+        refusePreviousButton("a row latch change")
+        changed.controls["leaseChoice"]?.choices?[0].button = .init("referencePack.lease.apply")
+        changed.controls["leaseChoice"]?.choices?[0].destructive = true
+        refusePreviousButton("a role change")
+        wait("the row title over the chosen title") {
+            control("trainer.action.leaseAction")?.text == "Cancel plan" && model.actionIntent(leaseRow).role == .destructive
+        }
+        changed = beforePresentation
+        changed.controls["leaseChoice"]?.choices?[0].latched = true
+        apply(changed)
+        changed = beforePresentation
+        refusePreviousButton("a choice latch change")
+        wait("the current apply button") { control("trainer.action.leaseAction")?.text == "Apply plan" }
+        // The same renderer also reads a row-wide latch, rather than the
+        // chosen option's latch. Apply the reported default plan and cancel it.
+        press("trainer.action.leaseAction")
+        wait("the row-wide latch") {
+            model.state?.controls["leaseAction"]?.latched == true && model.actionIntent(leaseRow).latched
+                && model.state?.controls["leaseAmount"]?.value == .integer(6)
+                && model.unavailableReason(leaseRow) == nil && !context.session.currentStatus.busy
+        }
+        press("trainer.action.leaseAction")
+        wait("the row-wide cancellation") { !model.actionIntent(leaseRow).latched && !context.session.currentStatus.busy }
+        guard leaseCalls() == beforeLease + 5 else { fail("A row-wide latch did not settle exactly once") }
+
+        let search = TrainerPackGame.workbenchSearch(model: model)!
+        guard let observed = model.state else { fail("No confirmed workbench") }
+        // A receipt may change only presentation, with exactly the same
+        // values and bindings. Every such update must install, not be dropped
+        // by state equality before the mounted control sees it.
+        var presentation = observed
+        presentation.controls["leaseAction"]?.button = .init("referencePack.lease.cancel")
+        apply(presentation)
+        wait("a label-only receipt") { control("trainer.action.leaseAction")?.text == "Cancel plan" }
+        presentation.controls["leaseAction"]?.latched = true
+        apply(presentation)
+        guard model.actionIntent(leaseRow).latched else { fail("A latch-only receipt was dropped") }
+        presentation.controls["leaseChoice"]?.inputEnabled = false
+        apply(presentation)
+        wait("a freeze-only receipt") {
+            !model.canChoose(leaseRow.inputs[0], in: leaseRow)
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == false
+                && model.unavailableReason(leaseRow) != nil
+        }
+        apply(observed)
+        wait("a presentation-only restoration") {
+            !model.actionIntent(leaseRow).latched && control("trainer.action.leaseAction")?.text == "Apply plan"
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == true
+        }
+
+        // The Worker may freeze/unfreeze the same owner. A native callback
+        // captured before the freeze cannot mutate the thawed input.
+        let thawedGeneration = model.controlGeneration(leaseRow.id)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: thawedGeneration)
+        model.type("8", for: leaseRow.inputs[1], in: leaseRow, generation: thawedGeneration)
+        var freeze = observed
+        freeze.controls["leaseChoice"]?.inputEnabled = false
+        freeze.controls["leaseChoice"]?.value = .string("beta")
+        freeze.controls["leaseChoice"]?.selected = .string("alpha")
+        freeze.controls["leaseAmount"]?.inputEnabled = false
+        freeze.controls["leaseAmount"]?.value = .integer(7)
+        freeze.controls["leaseAmount"]?.selected = .integer(1)
+        apply(freeze)
+        guard model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta"),
+              model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7),
+              model.startText(leaseRow.inputs[1]) == "7" else { fail("A suggested default replaced a frozen receipt") }
+        // A mere suggestion is not a value acknowledged by the installed
+        // plan; the Host must not send it as a replacement cancellation.
+        freeze.controls["leaseChoice"]?.value = nil
+        freeze.controls["leaseAmount"]?.value = nil
+        freeze.controls["leaseAction"]?.latched = true
+        apply(freeze)
+        guard model.value(of: leaseRow.inputs[0], in: leaseRow) == nil,
+              model.value(of: leaseRow.inputs[1], in: leaseRow) == nil,
+              model.startText(leaseRow.inputs[1]).isEmpty, model.unavailableReason(leaseRow) != nil else {
+            fail("An unacknowledged frozen value became an actionable suggestion")
+        }
+        model.perform(leaseRow, intent: model.actionIntent(leaseRow), generation: model.controlGeneration(leaseRow.id))
+        guard leaseCalls() == beforeLease + 5, !context.session.currentStatus.busy else {
+            fail("A cancellation with no confirmed input reached the Worker")
+        }
+        apply(observed)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: thawedGeneration)
+        model.type("8", for: leaseRow.inputs[1], in: leaseRow, generation: thawedGeneration)
+        guard model.controlGeneration(leaseRow.id) != thawedGeneration, model.drafts.isEmpty,
+              leaseCalls() == beforeLease + 5 else { fail("A thaw revived a retired input") }
+
+        // An action whose current lease belongs to just one selectable option
+        // (not the entire row) follows the actual pick, not the stale option.
+        var chosenLease = observed
+        let option = chosenLease.controls["leaseChoice"]!.choices!.firstIndex { $0.id == "beta" }!
+        chosenLease.controls["leaseChoice"]?.choices?[option].latched = true
+        apply(chosenLease)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: model.controlGeneration(leaseRow.id))
+        guard model.actionIntent(leaseRow).latched else { fail("The selected plan did not become reversible") }
+        model.choose("alpha", for: leaseRow.inputs[0], in: leaseRow, generation: model.controlGeneration(leaseRow.id))
+        guard !model.actionIntent(leaseRow).latched, leaseCalls() == beforeLease + 5 else { fail("An unrelated option took the plan's latch") }
+        model.drafts = [:]
+        apply(observed)
+
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }
             return result?.isAvailable == false && result?.unavailableReason == localization.string(reason)
@@ -242,7 +422,7 @@ struct DeclaredPackJourney {
         pickFine(drawn)
         guard model.drafts.isEmpty else { fail("A pick for the earlier item was accepted") }
         pickFine(model.controlGeneration(quality.id))
-        model.perform(quality, picks: model.picks(in: quality), generation: drawn)
+        model.perform(quality, intent: model.actionIntent(quality), generation: drawn)
         guard model.drafts == ["quality": "fine"], !context.session.currentStatus.busy else { fail("A stale button was dispatched") }
         // A button does only what it showed. A pick made since is not sent by an earlier click.
         let changeCharm = row("changeCharm")
@@ -251,14 +431,14 @@ struct DeclaredPackJourney {
         }
         func refusesEarlierClick(_ row: GamePackWorkbench.Row, _ earlier: String, then later: String) {
             choose(earlier, in: row)
-            let drawn = (picks: model.picks(in: row), generation: model.controlGeneration(row.id))
+            let drawn = (intent: model.actionIntent(row), generation: model.controlGeneration(row.id))
             choose(later, in: row)
-            guard drawn.picks.last?.choice == earlier, model.picks(in: row).last?.choice == later,
+            guard drawn.intent.picks[row.inputs.last!.id] == earlier, model.actionIntent(row).picks[row.inputs.last!.id] == later,
                   model.controlGeneration(row.id) == drawn.generation, model.unavailableReason(row) == nil else {
-                fail("Wrong picks for \(row.id): \(model.picks(in: row))")
+                fail("Wrong picks for \(row.id): \(model.actionIntent(row).picks)")
             }
             var performed: Bool?
-            model.perform(row, picks: drawn.picks, generation: drawn.generation) { performed = $0 }
+            model.perform(row, intent: drawn.intent, generation: drawn.generation) { performed = $0 }
             guard performed == false, !context.session.currentStatus.busy, model.drafts[row.inputs.last!.id] == later else {
                 fail("A click for \(earlier) sent \(later)")
             }
@@ -266,12 +446,12 @@ struct DeclaredPackJourney {
         refusesEarlierClick(changeCharm, "add:frost", then: "remove:ember")
         refusesEarlierClick(takeItem, "bow", then: "sword")
         // Another count or name is still the same pick.
-        let removing = model.picks(in: changeCharm)
+        let removing = model.actionIntent(changeCharm)
         var counted = observed
         counted.controls["charm"]!.choices![0].count = 7
         counted.controls["charm"]!.choices![0].title = .init("referencePack.charm.echo")
         apply(counted)
-        guard model.picks(in: changeCharm) == removing, removing.map(\.destructive) == [true] else { fail("A count changed what was picked") }
+        guard model.actionIntent(changeCharm) == removing, removing.destructive else { fail("A count changed what was picked") }
         apply(observed)
         // Only one picker of an ordinary action can say what its button does.
         let act = WorkbenchState.Text("referencePack.charm.add")
@@ -306,7 +486,7 @@ struct DeclaredPackJourney {
         second.controls["skill"]!.choices![0].destructive = true
         apply(second)
         choose("strike", in: row("learnSkill"))
-        guard model.picked(in: row("learnSkill"))?.destructive == true else { fail("The second picker did not change the button") }
+        guard model.actionIntent(row("learnSkill")).destructive else { fail("The second picker did not change the button") }
         apply(observed)
         model.drafts = [:]
         pickFine(model.controlGeneration(quality.id))
@@ -426,8 +606,8 @@ struct DeclaredPackJourney {
             model.set(power, to: 1.5, generation: model.controlGeneration("power"))
             model.set(row("speed"), to: 0.5, generation: model.controlGeneration("speed"))
             model.type("7", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel"))
-            model.perform(setLevel, picks: model.picks(in: setLevel), generation: model.controlGeneration("setLevel"))
-            model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
+            model.perform(setLevel, intent: model.actionIntent(setLevel), generation: model.controlGeneration("setLevel"))
+            model.perform(takeItem, intent: model.actionIntent(takeItem), generation: model.controlGeneration("takeItem"))
             guard model.drafts.isEmpty else { fail("A number without an exact text was edited") }
             idle("A rounded number")
         }
@@ -439,7 +619,7 @@ struct DeclaredPackJourney {
         guard model.unavailableReason(takeItem)?.key == "host.count.range", model.value(of: takeItem.inputs[0], in: takeItem) == nil else {
             fail("A level outside its bounds can be sent")
         }
-        model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
+        model.perform(takeItem, intent: model.actionIntent(takeItem), generation: model.controlGeneration("takeItem"))
         idle("A level outside its bounds")
         model.type("50", for: takeItem.inputs[0], in: takeItem, generation: model.controlGeneration("takeItem"))
         guard model.unavailableReason(takeItem) == nil else { fail("A usable level was refused") }
@@ -454,7 +634,7 @@ struct DeclaredPackJourney {
         type("sword", "host.workbench.searchChoices")
         wait("the hidden suggestion") { picked("trainer.input.item") == "host.workbench.choose" && control("trainer.action.takeItem")?.enabled == false }
         guard unavailable("takeItem", reason: "host.workbench.chooseFirst") else { fail("A hidden item can be taken") }
-        model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
+        model.perform(takeItem, intent: model.actionIntent(takeItem), generation: model.controlGeneration("takeItem"))
         idle("A hidden item")
         type("", "host.workbench.searchChoices")
         wait("the shown suggestion") { picked("trainer.input.item") == "Bow" && control("trainer.action.takeItem")?.enabled == true }
@@ -469,7 +649,7 @@ struct DeclaredPackJourney {
             fail("A refused quality can be sent")
         }
         wait("no picked quality") { picked("trainer.input.takeQuality") == "host.workbench.choose" }
-        model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
+        model.perform(takeItem, intent: model.actionIntent(takeItem), generation: model.controlGeneration("takeItem"))
         idle("A refused quality")
         apply(observed)
         model.drafts = [:]
@@ -488,7 +668,7 @@ struct DeclaredPackJourney {
         guard model.controlGeneration("setLevel") != earlier, model.drafts == ["takeLevel": "9"] else { fail("An input kept its owner: \(model.drafts)") }
         _ = window.makeFirstResponder(nil)
         model.type("7", for: setLevel.inputs[0], in: setLevel, generation: earlier)
-        model.perform(setLevel, picks: model.picks(in: setLevel), generation: earlier)
+        model.perform(setLevel, intent: model.actionIntent(setLevel), generation: earlier)
         wait("the reported level") { field("trainer.input.level", in: host)?.stringValue == "1" }
         guard model.drafts == ["takeLevel": "9"] else { fail("An earlier edit reached the new input: \(model.drafts)") }
         idle("An earlier level")
@@ -580,7 +760,7 @@ struct DeclaredPackJourney {
               model.unavailableReason(gold)?.key == "host.workbench.unreadable",
               model.unavailableReason(addGold)?.key == "host.workbench.unreadable" else { fail("A colliding binding was accepted") }
         model.set(gold, to: 12, generation: model.controlGeneration(gold.id))
-        model.perform(addGold, picks: model.picks(in: addGold), generation: model.controlGeneration(addGold.id))
+        model.perform(addGold, intent: model.actionIntent(addGold), generation: model.controlGeneration(addGold.id))
         guard !context.session.currentStatus.busy else { fail("A colliding binding was dispatched") }
         model.refreshFromHost()
         wait("the real report after refused writes") {
@@ -662,15 +842,15 @@ struct DeclaredPackJourney {
         func menu(_ id: String) -> [String] { popup(id, in: host)?.itemArray.map(\.title).filter { !$0.isEmpty } ?? [] }
         func button(_ id: String) -> String? { control("trainer.action.\(id)")?.label }
         guard menu("trainer.input.charm").suffix(5) == ["On This Item", "Ember ×2", "Available", "Echo", "Frost"],
-              button("changeCharm") == "Change", model.picked(in: changeCharm) == nil, model.buttonRole(changeCharm) == nil else {
+              button("changeCharm") == "Change", model.actionIntent(changeCharm).picks.isEmpty, model.actionIntent(changeCharm).role == nil else {
             fail("Wrong charms: \(menu("trainer.input.charm")), \(String(describing: button("changeCharm")))")
         }
         pick("remove:ember", "trainer.input.charm")
-        wait("the removing button") { button("changeCharm") == "Remove" && model.buttonRole(changeCharm) == .destructive }
+        wait("the removing button") { button("changeCharm") == "Remove" && model.actionIntent(changeCharm).role == .destructive }
         press("trainer.action.changeCharm")
         wait("one charm less") { menu("trainer.input.charm").contains("Ember") && button("changeCharm") == "Change" }
         pick("add:frost", "trainer.input.charm")
-        wait("the adding button") { button("changeCharm") == "Add" && model.buttonRole(changeCharm) == nil }
+        wait("the adding button") { button("changeCharm") == "Add" && model.actionIntent(changeCharm).role == nil }
         press("trainer.action.changeCharm")
         wait("one charm more") { menu("trainer.input.charm").suffix(5) == ["On This Item", "Ember", "Frost", "Available", "Echo"] }
 
@@ -753,7 +933,7 @@ struct DeclaredPackJourney {
             fail("An edit or a held key outlived its profile: \(model.drafts)")
         }
         typeLevel()
-        model.perform(setLevel, picks: model.picks(in: setLevel), generation: captured.0)
+        model.perform(setLevel, intent: model.actionIntent(setLevel), generation: captured.0)
         model.set(gold, to: 1, generation: captured.1)
         idle("An action captured before the profile")
         // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
@@ -888,10 +1068,10 @@ struct DeclaredPackJourney {
         shown.controls["addGold"]?.subject?.id = "chest"
         apply(shown)
         var opened: Bool?
-        model.perform(addGold, picks: [], generation: forVault) { opened = $0 }
+        model.perform(addGold, intent: model.actionIntent(addGold), generation: forVault) { opened = $0 }
         guard opened == false, !context.session.currentStatus.busy else { fail("A button acted on another subject") }
         opened = nil
-        model.perform(addGold, picks: [], generation: model.controlGeneration("addGold")) { opened = $0 }
+        model.perform(addGold, intent: model.actionIntent(addGold), generation: model.controlGeneration("addGold")) { opened = $0 }
         wait("the action on the current subject") { opened != nil }
         guard context.session.currentStatus.error == "referencePack.error.changed" else { fail("The action on the current subject was not sent") }
         // Without a binding the Worker could not tell the subjects apart. A subject that cannot be acted on needs none.

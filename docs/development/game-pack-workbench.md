@@ -35,7 +35,7 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 | Row `kind` | Does |
 | --- | --- |
 | `toggle` | Switches a feature. |
-| `action` | Sends one request with a `button`. It may take one input, or two choices. `"destructive": true` marks one that takes something away. |
+| `action` | Sends one request with a `button`. It may take one input, two choices, or a choice followed by a number. `"destructive": true` marks one that takes something away. |
 | `select` | Sends a choice as soon as it is picked. |
 | `percent` | Replaces the game's own percentage. Clearing it sends `reset`. |
 | `speed` | Sets the game speed from 25% to 300%, as a factor. It is alone in its group and appears once. |
@@ -152,3 +152,23 @@ Catalog input is `{source}`; it returns `{sourcePath,rules}`. A rule has `id,cat
 A vital can declare `maximumEdit: {id, count, action}`. When present its maximum comes from the named control’s `value`, not from the current control’s `maximum`. It owns its own draft, bounds, admission, opaque binding and receipt. Without it, `maximum` stays a read-only label. Count and percent metrics may report a numeric `minimum` in command units (e.g. 0.01 for 1% on a factor). Counts may also report integer `capacity`. Narrower live limits apply to both text and commands. An unrepresentable floor does not authorize an edit.
 
 A numeric card can declare `lock: {id, action}` instead of referencing a feature row. The lock reports a separate Boolean `value` (confirmed selection), `active` (actual effect), optional `issue` and `binding`. Both forms render a single lock button, never an additional toggle row. Omitted controls are unavailable, not zero or off; changing a binding invalidates interactions intended for its previous owner.
+
+### Installed action plans
+
+A one-shot action can report a localized button label (`Control.button`) and a
+`latched` state, for example while an installed plan can be cancelled. When the
+state belongs to a particular option, the action uses the last choice input's
+selected option's `latched` state. A row-wide label or latch overrides the
+corresponding option field. Either the row or the chosen option can mark the
+button as destructive. A click is refused if the selected IDs, effective label,
+destructive role or latch have changed since the button was drawn. Numeric
+drafts stay editable through a presentation change. An input
+may set `inputEnabled: false` to freeze its acknowledged `value` without
+making the action itself unavailable. A suggested `selected` default is not
+an acknowledged value: without a reported value the action cannot be sent.
+This permits cancellation using the same value and opaque row binding.
+A frozen input does not accept drafts or
+revive an old native callback; a changed binding or freeze state retires the
+row's editing generation. The Worker still owns all lease and command
+admission. A choice followed by a number uses the existing picker and fixed
+numeric editor in the same shared action row.

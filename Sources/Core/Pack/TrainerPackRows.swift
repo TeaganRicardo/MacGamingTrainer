@@ -32,21 +32,22 @@ struct TrainerPackRow: View {
             TrainerPackPercentRow(model: model, row: row, percent: percent, reason: reason, generation: generation)
                 .id(generation)
                 .environment(\.trainerDraftGeneration, generation)
-        case .action(let button, let inputs):
+        case .action(_, let inputs):
+            let intent = model.actionIntent(row)
             let hint = reason ?? help
-            if inputs.count == 2 {
-                TrainerDualPickerActionRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: hint) {
+            if inputs.count == 2 && inputs.allSatisfy({ $0.kind == .choice }) {
+                TrainerDualPickerActionRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: intent.latched, helpText: hint) {
                     TrainerPackInput(model: model, row: row, input: inputs[0], role: .layoutAllocated)
                 } secondPicker: {
                     TrainerPackInput(model: model, row: row, input: inputs[1], role: .layoutAllocated)
                 } shortcut: {
                     TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
                 } action: {
-                    action(button, enabled: reason == nil, hint: hint)
+                    action(intent, enabled: reason == nil, hint: hint)
                 }
             } else {
-                TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: hint,
-                                         layout: inputs.isEmpty ? .natural : .pickerAction) {
+                TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: intent.latched, helpText: hint,
+                                         layout: inputs.first?.kind == .choice ? .pickerAction : .natural) {
                     if inputs.isEmpty, let subject = model.state?.controls[row.id]?.subject {
                         Text(localization.label(of: subject).plainText)
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
@@ -54,28 +55,25 @@ struct TrainerPackRow: View {
                     }
                     ForEach(inputs) { TrainerPackInput(model: model, row: row, input: $0, role: .rowAction) }
                     TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
-                    action(button, enabled: reason == nil, hint: hint)
+                    action(intent, enabled: reason == nil, hint: hint)
                 }
             }
         case .speed: EmptyView() // In a card of its own.
         }
     }
 
-    private func action(_ button: String, enabled: Bool, hint: String) -> some View {
-        let generation = model.controlGeneration(row.id), picks = model.picks(in: row), picked = model.picked(in: row)
-        return TrainerSecondaryActionButton(title: localization.string(picked?.button?.token ?? .init(key: button)), enabled: enabled,
-                                            helpText: hint, role: model.buttonRole(row)) {
-            model.perform(row, picks: picks, generation: generation)
+    private func action(_ intent: TrainerPackModel.ActionIntent, enabled: Bool, hint: String) -> some View {
+        let generation = model.controlGeneration(row.id)
+        return TrainerSecondaryActionButton(title: localization.string(intent.button), enabled: enabled, latched: intent.latched,
+                                            subduedLatched: true, helpText: hint, role: intent.role) {
+            model.perform(row, intent: intent, generation: generation)
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
     }
 }
 
-extension TrainerPackModel {
-    /// What the row declares, or what the current pick would do.
-    func buttonRole(_ row: Row) -> ButtonRole? {
-        row.destructive || picked(in: row)?.destructive == true ? .destructive : nil
-    }
+extension TrainerPackModel.ActionIntent {
+    var role: ButtonRole? { destructive ? .destructive : nil }
 }
 
 /// Options the Worker listed, by the game's own names.
@@ -155,7 +153,7 @@ private struct TrainerPackInput: View {
                               reason: model.unavailableReason(row).map { localization.string($0) }) {
                 model.choose($0, for: input, in: row, generation: generation)
             }
-            .trainerPicker(role, state: choices.isEmpty ? .unavailable : .interactive)
+            .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
             let start = model.startText(input)
             TrainerNumberField(
@@ -258,11 +256,11 @@ struct TrainerPackAcquisition: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        if case .action(let button, let inputs) = row.kind, let item = inputs.last {
+        if case .action(_, let inputs) = row.kind, let item = inputs.last {
             let reason = model.unavailableReason(row).map { localization.string($0) }
             let choices = model.choices(item, in: row)
             let search = Binding(get: { model.searches[item.id]?.text ?? "" }, set: { model.search($0, for: item, names: localization) })
-            let generation = model.controlGeneration(row.id), picks = model.picks(in: row)
+            let generation = model.controlGeneration(row.id), intent = model.actionIntent(row)
             TrainerAcquisitionPanel(
                 title: localization.string(row.title), icon: .declared(row.icon), search: search,
                 searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
@@ -283,10 +281,12 @@ struct TrainerPackAcquisition: View {
                         identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
                     ) { model.choose($0, for: item, in: row, generation: generation) }
-                    .trainerPicker(.expanding, state: choices.isEmpty ? .unavailable : .interactive)
-                    TrainerSecondaryActionButton(title: localization.string(button), enabled: reason == nil, widthRole: .compactRow,
+                    .trainerPicker(.expanding, state: model.canChoose(item, in: row) ? .interactive : .unavailable)
+                    let title = localization.string(intent.button)
+                    TrainerSecondaryActionButton(title: title, enabled: reason == nil, latched: intent.latched,
+                                                 subduedLatched: true, widthRole: .compactRow,
                                                  helpText: reason ?? row.help.map { localization.string($0) }) {
-                        model.perform(row, picks: picks, generation: generation, keepingInputs: true)
+                        model.perform(row, intent: intent, generation: generation, keepingInputs: true)
                     }
                     .accessibilityIdentifier("trainer.action.\(row.id)")
                 }

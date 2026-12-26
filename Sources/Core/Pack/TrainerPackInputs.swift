@@ -13,12 +13,13 @@ extension TrainerPackModel {
         var found: Set<String>?
     }
 
-    /// A pick as the action's button shows it: what it sends and what that does.
-    struct Pick: Equatable {
-        let input: String
-        let choice: String
-        let button: WorkbenchState.Text?
-        let destructive: Bool?
+    /// A rendered button must still mean the same thing when its callback arrives.
+    /// Numeric drafts remain live until submission.
+    struct ActionIntent: Equatable {
+        let picks: [String: String]
+        let button: TrainerTextToken
+        let destructive: Bool
+        let latched: Bool
     }
 
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
@@ -37,40 +38,60 @@ extension TrainerPackModel {
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
         let control = state?.controls[input.id]
+        let draft = control?.inputEnabled == false ? nil : drafts[input.id]
         switch input.kind {
         case .choice:
             let options = choices(input, in: row).filter(\.isEnabled).map { BackendValue.string($0.id) }
-            return [drafts[input.id].map(BackendValue.string), control?.selected, control?.value]
+            if control?.inputEnabled == false {
+                guard let reported = control?.value else { return nil }
+                return options.contains(reported) ? reported : nil
+            }
+            return [draft.map(BackendValue.string), control?.selected, control?.value]
                 .compactMap { $0 }.first(where: options.contains)
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
-            guard let draft = drafts[input.id] else {
+            guard let draft else {
                 return (try? count.parse(text, locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
             }
             return (try? count.parse(draft)).map(BackendValue.init(number:))
         }
     }
 
-    func picks(in row: Row) -> [Pick] {
-        row.inputs.filter { $0.kind == .choice }.compactMap { input in
+    func actionIntent(_ row: Row) -> ActionIntent {
+        guard case .action(let fallback, let inputs) = row.kind else { preconditionFailure("Expected an action row") }
+        let control = state?.controls[row.id]
+        var picks: [String: String] = [:]
+        var owner: Choice?, last: Choice?
+        for input in inputs where input.kind == .choice {
             let value = value(of: input, in: row)
-            return choices(input, in: row).first { .string($0.id) == value }.map {
-                Pick(input: input.id, choice: $0.id, button: $0.button, destructive: $0.destructive)
-            }
+            last = choices(input, in: row).first { .string($0.id) == value }
+            picks[input.id] = last?.id
+            // Only one picker can change the button. The last picker owns the plan.
+            if last?.decides == true { owner = last }
         }
-    }
-
-    /// The pick that says what the action does, if any does. Only one input can.
-    func picked(in row: Row) -> Pick? {
-        picks(in: row).first { $0.button != nil || $0.destructive != nil }
+        return ActionIntent(picks: picks, button: control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
+                            destructive: row.destructive || owner?.destructive == true,
+                            latched: control?.latched ?? last?.latched ?? false)
     }
 
     /// The number an input starts with, as text.
     func startText(_ input: Input) -> String { state?.controls[input.id]?.start?.numberText ?? "" }
 
+    /// An installed plan can freeze an input without preventing its action
+    /// from receiving the reported value, for example to undo that very plan.
+    private func inputEnabled(_ input: Input) -> Bool {
+        guard let control = state?.controls[input.id] else { return false }
+        return control.issue == nil && control.inputEnabled != false
+    }
+
+    func canChoose(_ input: Input, in row: Row) -> Bool {
+        inputEnabled(input) && !choices(input, in: row).isEmpty
+    }
+
     /// Whether the player can change a number. One that the editor would round is only shown.
     func canEdit(_ input: Input) -> Bool {
-        guard case .number(let count) = input.kind, let start = state?.controls[input.id]?.start else { return false }
+        guard inputEnabled(input), case .number(let count) = input.kind,
+              let start = state?.controls[input.id]?.start else { return false }
         return count.holds(start)
     }
 
@@ -84,7 +105,7 @@ extension TrainerPackModel {
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !row.inputs.isEmpty && row.inputs.allSatisfy { input in
+        !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
             guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
@@ -92,7 +113,7 @@ extension TrainerPackModel {
     }
 
     func choose(_ choice: String, for input: Input, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id),
+        guard generation == controlGeneration(row.id), canChoose(input, in: row),
               choices(input, in: row).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
         drafts[input.id] = choice
         dropMissingChoices()
@@ -187,7 +208,7 @@ extension WorkbenchState {
 
 extension WorkbenchState.Control {
     /// What an input shows before the player changes it.
-    var start: BackendValue? { selected ?? value }
+    var start: BackendValue? { inputEnabled == false ? value : selected ?? value }
 }
 
 extension WorkbenchState.Choice {

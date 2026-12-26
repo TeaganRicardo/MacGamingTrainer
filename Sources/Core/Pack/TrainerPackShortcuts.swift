@@ -97,7 +97,7 @@ extension TrainerPackModel {
         switch entry.target {
         case .disableAll: disableAll(completion: feedback)
         case .row(let row) where row.kind == .toggle: toggle(row, generation: controlGeneration(row.id), completion: feedback)
-        case .row(let row): perform(row, picks: picks(in: row), generation: controlGeneration(row.id), completion: feedback)
+        case .row(let row): perform(row, intent: actionIntent(row), generation: controlGeneration(row.id), completion: feedback)
         case .speed(let row, let decreasing):
             let finish = { (success: Bool) in
                 feedback(success)
