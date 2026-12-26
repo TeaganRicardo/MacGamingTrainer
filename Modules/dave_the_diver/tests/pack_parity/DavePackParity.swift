@@ -74,6 +74,12 @@ enum DavePackParity {
         journey.require(toolAlias.contains { $0.id == "control.infiniteItems" && $0.title == "无限工具" },
                         "legacy bilingual tool alias omitted")
         journey.changeLanguage(.en)
+        // Paired values remain searchable as themselves, not aliases for the
+        // surrounding card or switch.
+        let searchIDs = Set(search.search("", journey.localization).map(\.id))
+        journey.require(["oxygenCapacity", "magazine", "moneyMultiplierRate", "itemMultiplierRate"].allSatisfy {
+            searchIDs.contains("control." + $0)
+        }, "paired value search destinations lost")
         let generation = model.generation
         context.restartBackend()
         settled("real persisted Dave choices after Worker restart") {
