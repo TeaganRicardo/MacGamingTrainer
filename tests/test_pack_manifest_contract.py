@@ -122,6 +122,7 @@ class PackManifestContractTests(unittest.TestCase):
 set -euo pipefail
 case "$1" in
     build-pack)
+        [[ "$6" == --sdk && -n "$7" ]]
         mkdir -p "$5"
         printf '%s' '{"id":"reference_pack","packVersion":"1.0.0"}' > "$5/pack.json"
         ;;
@@ -140,6 +141,9 @@ esac
                 uname = base / "uname"
                 uname.write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
                 uname.chmod(0o755)
+                xcrun = base / "xcrun"
+                xcrun.write_text("#!/bin/sh\n[ \"$*\" = '--sdk macosx --show-sdk-path' ] || exit 2\nprintf '/fixture/MacOSX.sdk\\n'\n")
+                xcrun.chmod(0o755)
             revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
             output = base / "candidates"
             output.mkdir()

@@ -126,7 +126,8 @@ def verify_real_core_only_build(root, build_tool):
                PYTHONDONTWRITEBYTECODE="1")
     candidates = root / "core-candidates"
     prepared = subprocess.run(["bash", "Tools/prepare_release_artifact.sh", "core", str(candidates)],
-                              cwd=source, env=env, check=True, capture_output=True, text=True)
+                              cwd=source, env=env, capture_output=True, text=True)
+    assert prepared.returncode == 0, prepared.stdout + prepared.stderr
     receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
     print(receipt_line)
     receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))

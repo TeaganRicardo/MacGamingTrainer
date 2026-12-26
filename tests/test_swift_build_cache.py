@@ -223,21 +223,31 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         declaration["frontend"]["minimumMacOS"] = "25.8"
         self.declaration.write_text(json.dumps(declaration))
         compiler = self.root / "argv-swiftc"
-        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\n')
+        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\nprintf "%s" "${SDKROOT:-}" > "$ARGV_LOG.sdk"\n')
         compiler.chmod(0o755)
         tool = subprocess.check_output(["bash", ROOT / "Tools/BuildSupport/run.sh", "--tool-path"], text=True).strip()
         log, sdk = self.root / "argv", str(self.root / "Standalone.sdk")
 
-        def flags(*options):
+        def flags(*options, inherited_sdk=sdk):
+            env = dict(os.environ, ARGV_LOG=str(log))
+            if inherited_sdk is None:
+                env.pop("SDKROOT", None)
+            else:
+                env["SDKROOT"] = inherited_sdk
             subprocess.run([tool, "build-swift-worker", self.project, GAME, self.worker / "output",
-                            "--compiler", compiler, "--typecheck", *options], check=True,
-                           env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk))
+                            "--compiler", compiler, "--typecheck", *options], check=True, env=env)
             return log.read_text().splitlines()
 
         default = flags()
         if sys.platform == "darwin":
             self.assertEqual(default[default.index("-target") + 1], f"{platform.machine()}-apple-macosx25.8")
             self.assertEqual(default[default.index("-sdk") + 1], sdk)
+            self.assertEqual(Path(str(log) + ".sdk").read_text(), sdk)
+            resolved = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            without_inherited = flags(inherited_sdk=None)
+            self.assertEqual(without_inherited[without_inherited.index("-sdk") + 1], resolved)
+            self.assertEqual(Path(str(log) + ".sdk").read_text(), resolved,
+                             "Swift clang linker did not receive the chosen SDKROOT")
         else:
             self.assertNotIn("-target", default)
             self.assertNotIn("-sdk", default)

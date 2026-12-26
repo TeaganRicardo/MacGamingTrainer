@@ -18,6 +18,7 @@ if [[ -z "$verifier" ]]; then verifier="$(bash Tools/BuildSupport/run.sh --tool-
 [[ -x "$verifier" ]] || { echo "Missing native build tool: $verifier" >&2; exit 2; }
 export MGT_BUILD_TOOL="$verifier"
 sdk="${MGT_PACKAGING_SDK:-$(xcrun --sdk macosx --show-sdk-version)}"
+sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/mgt-release-candidate.XXXXXX")"
 stage=""
 trap 'rm -rf "$scratch"; [[ -z "$stage" ]] || rm -rf "$stage"' EXIT
@@ -57,7 +58,7 @@ if [[ "$kind" == core ]]; then
         --linked-sdk "$sdk" --verify-host-selection --probe-local-swift-workers \
         --require-python-free --require-lldb-free
 else
-    "$verifier" build-pack --module-dir "$module" --output "$scratch/pack"
+    "$verifier" build-pack --module-dir "$module" --output "$scratch/pack" --sdk "$sdk_path"
     build_seconds=$((SECONDS-started))
     id="$(jq -er '.id' "$scratch/pack/pack.json")"
     version="$(jq -er '.packVersion' "$scratch/pack/pack.json")"
