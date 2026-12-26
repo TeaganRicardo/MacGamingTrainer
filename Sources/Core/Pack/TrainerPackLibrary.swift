@@ -29,7 +29,7 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     @Published package private(set) var rows: [Row] = []
-    /// Why the last dropped item was not installed.
+    /// Why an item of the last drop was not installed.
     @Published package var notice: TrainerTextToken?
     @Published package var isPresented = false
 
@@ -99,6 +99,7 @@ package final class TrainerPackLibrary: ObservableObject {
 
     package func install(_ sources: [URL]) {
         let store = store
+        notice = nil
         Task { [weak self] in
             for source in sources {
                 let problem = await Task.detached { () -> TrainerPackStore.Problem? in
@@ -108,7 +109,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 if let problem {
                     self.log("Game pack \(source.lastPathComponent) not installed: \(problem)")
                     self.notice = problem.token(source.lastPathComponent)
-                } else { self.notice = nil }
+                }
             }
             self?.scan()
         }

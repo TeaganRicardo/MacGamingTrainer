@@ -287,7 +287,8 @@ class PackRootResolutionTests(unittest.TestCase):
             live_set = 'case .liveSet: throw WorkerFailure("not_running", "referencePack.error.notRunning")'
             worker = (ROOT / "ContractFixtures/reference_pack/worker/ReferencePackWorker.swift").read_text(encoding="utf-8")
             set_enabled = "            enabled = value\n"
-            for text in (set_gold, opening, live_set, set_enabled, "private var gifts", "connected: false", "gifts += 1"):
+            settings = "    private let profiles: ReferencePackProfiles\n"
+            for text in (set_gold, opening, live_set, set_enabled, "private var gifts", "connected: false", "gifts += 1", settings):
                 self.assertEqual(worker.count(text), 1, text)
             observed = {
                 # A new Worker gets the setting back, but not the connection.
@@ -300,7 +301,14 @@ class PackRootResolutionTests(unittest.TestCase):
             older = {opening: opening + """
                 let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
                 if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }"""}
-            second = {"gifts += 1": "gifts += 2", '"Add Gold"': '"Add More Gold"'}
+            # Version 2 keeps its gifts in settings of a newer format, and reads them back.
+            second = {'"Add Gold"': '"Add More Gold"', settings: "    private let settings: URL\n" + settings,
+                      opening: opening + """
+        settings = dataDirectory.appendingPathComponent("settings.json")
+        gifts = (try? JSONDecoder().decode([String: Int64].self, from: Data(contentsOf: settings)))?["gifts"] ?? 0""",
+                      "gifts += 1": r"""gifts += 2
+            try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("{\"schemaVersion\":2,\"gifts\":\(gifts)}".utf8).write(to: settings, options: .atomic)"""}
             # Another game, which its Worker starts and connects to. It counts the starts as gifts and has no Save Editor.
             def rule(name: str, trusted: bool) -> str:
                 return json.dumps({"name": name, "timeoutSeconds": 6.0, "requiresTrustedTarget": trusted,
@@ -384,7 +392,7 @@ class PackRootResolutionTests(unittest.TestCase):
             }
             with ThreadPoolExecutor(3) as pool:
                 list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
-            for name in ("damaged", "broken", "resident", "redeclared", "moved"):
+            for name in ("damaged", "incompatible", "broken", "resident", "redeclared", "moved"):
                 shutil.copytree(packs / "v2", packs / name)
             for name in ("taking", "launching", "relaunching"):
                 shutil.copytree(packs / "other", packs / name)
@@ -393,6 +401,9 @@ class PackRootResolutionTests(unittest.TestCase):
                 variant(name, source(name, version, launching | {
                     "reference_pack": "other_pack", "referencePack.": "otherPack.", game.name: launched.name}))
             (packs / "damaged/workbench.json").unlink()
+            newer = json.loads((packs / "incompatible/pack.json").read_text(encoding="utf-8"))
+            newer["requiredCoreCapabilities"].append("workbench_v99")
+            (packs / "incompatible/pack.json").write_text(json.dumps(newer), encoding="utf-8")
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
             (packs / "resident/resident.txt").write_text("in-game code 2", encoding="utf-8")
