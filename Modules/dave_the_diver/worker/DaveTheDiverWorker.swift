@@ -11,8 +11,9 @@ final class DaveTheDiverWorker: WorkerAdapter {
     init(dataDirectory: URL) throws {
         live = try DaveLive(directory: dataDirectory)
         saves = try CoreSaveService(dataDirectory: dataDirectory, provider: DaveTheDiverSaves())
-        if WorkerConfiguration.manifestURL.lastPathComponent == "pack.json" {
-            let resource = WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent("dave_the_diver.item_catalog.json")
+        let manifest = WorkerConfiguration.manifestURL
+        if try BackendFiles.moduleManifest(at: manifest)["packSchemaVersion"] != nil {
+            let resource = manifest.deletingLastPathComponent().appendingPathComponent("dave_the_diver.item_catalog.json")
             packProjection = try DavePackProjection(resource: resource)
         }
     }
@@ -21,8 +22,19 @@ final class DaveTheDiverWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.managementReply(request.command, fields: request.params)
         }
-        var reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id,
+        var reply: WorkerReply
+        do {
+            reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id,
                                  connectBy: request.replyDeadline(timeout: SelectedWorkerCommand.connect.timeout))
+        } catch let failure as WorkerFailure {
+            // The old page asked for status after these definite refusals. Ask
+            // through the error's actual workbench report, not another game
+            // operation inside the refused request or any idle timer.
+            if failure.code == "not_ready" || failure.code == "settings_unavailable" {
+                packProjection?.observeDefiniteRefusal()
+            }
+            throw failure
+        }
         if let report = packProjection?.workbench(live.packEvidence, command: SelectedWorkerCommand(rawValue: request.command),
                                                    receipt: reply, params: request.params) {
             var payload = reply.payload

@@ -64,6 +64,8 @@ struct DavePackInventory {
         }
     }
 
+    mutating func markStale() { stale = true }
+
     func report(catalog: DavePackCatalog) -> BackendFields {
         var items = BackendFields()
         if let counts {
@@ -130,6 +132,8 @@ struct DavePackProjection {
     init(resource: URL) throws {
         catalog = try JSONDecoder().decode(DavePackCatalog.self, from: Data(contentsOf: resource))
     }
+
+    mutating func observeDefiniteRefusal() { inventory.markStale() }
 
     static func text(_ key: String, _ arguments: [String] = []) -> BackendValue {
         .object(["key": .string(key), "arguments": .array(arguments.map(BackendValue.string))])

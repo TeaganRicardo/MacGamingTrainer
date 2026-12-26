@@ -663,6 +663,15 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         assert rows["inventory/1015001"]["value"] == 4
         assert rows["ingredients/1020201"]["value"] == 0
         assert inventory["binding"] == {"generation": gen} and inventory["resource"]["refreshNeeded"] is False
+        refused = ask("set_item_count", store="ingredients", item=1023001, count=3, generation=gen)
+        assert not refused["ok"] and refused["error"]["code"] == "not_ready", refused
+        owner = refused["state"]["workbench"]["controls"]["ownedItems"]
+        assert owner["resource"]["refreshNeeded"] is True, refused
+        # This is the explicit follow-up from Core: first observe the owner,
+        # then read the current items. The refused number never becomes stock.
+        gen = ask("status")["result"]["generation"]
+        retained = report(ask("observe_items"))["controls"]["ownedItems"]
+        assert retained["resource"]["refreshNeeded"] is False and retained["resource"]["items"]["ingredients/1023001"]["value"] == 12
         edited = report(ask("set_item_count", store="inventory", item=1015001, count=5000, generation=gen))
         assert edited["controls"]["ownedItems"]["resource"]["items"]["inventory/1015001"]["value"] == 99
         assert report(ask("set_item_count", store="inventory", item=1015001, count=4, generation=gen))[

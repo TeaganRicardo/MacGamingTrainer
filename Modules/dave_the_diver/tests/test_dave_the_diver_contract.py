@@ -159,6 +159,16 @@ def check_declared_pack(root, worker, declaration):
     assert report(final)["controls"]["gameSpeed"]["value"] == 1
     assert report(final)["controls"]["moneyMultiplierRate"]["value"] == 2
     assert report(final)["controls"]["keepMenuPortions"]["value"] is False
+
+    # RuntimePackJSON uses the validated schema marker even under a different
+    # filename. Moving the exact manifest must not silently select legacy.
+    alternate = pack / "verified.json"
+    manifest.rename(alternate)
+    try:
+        renamed, = worker_exchange(binary, alternate, home, [dict(id="renamed", command="status")])
+        assert report(renamed)["connectionMode"] == "offlineOnly", renamed
+    finally:
+        alternate.rename(manifest)
     print("dave_declared_pack_worker_ok")
 
 
@@ -182,7 +192,7 @@ def check_inventory(root):
     assert hello["result"]["game"]["saveManagement"] == {
         "supported": True, "hotBackup": False, "restorePolicy": "stoppedOnly", "stagedRestore": False,
     }
-    assert not status["result"]["connected"]
+    assert not status["result"]["connected"] and "workbench" not in status["result"]
     assert [item["status"] for item in status["result"]["saveSources"]] == ["unknown", "unknown"]
     assert not connect["ok"] and not edit["ok"]
     assert not status["result"]["liveAvailable"] and not status["result"]["canLaunch"]
