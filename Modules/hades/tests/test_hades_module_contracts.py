@@ -99,6 +99,7 @@ for selection in ("hades", "all"):
         for asset in data.iterdir():
             assert asset.read_bytes() == (ROOT / "Modules/hades/data" / asset.name).read_bytes()
         assert not (backend.parent / "resource_catalog.json").exists()
+        assert (backend.parent / "workbench.json").read_bytes() == (ROOT / "Modules/hades/workbench.json").read_bytes()
 
 # HadesManagement Profile manager uses Core's TrainerProfileManagerView directly.
 mg_source = (ROOT / "Modules/hades/frontend/Views/HadesManagementViews.swift").read_text(encoding="utf-8")

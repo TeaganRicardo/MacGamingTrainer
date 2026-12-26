@@ -49,7 +49,8 @@
     ],
     "presentationKeyPrefix": "hades.",
     "residentResources": ["backend/runtime.lua", "data/world_catalog.json"],
-    "sidebarIconResource": "SidebarIcon.icns"
+    "sidebarIconResource": "SidebarIcon.icns",
+    "workbench": "workbench.json"
   },
   "saveManagement": {
     "roots": [
@@ -88,6 +89,10 @@
     }
   ],
   "appResources": [
+    {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
     {
       "source": "runtime/hades.lua",
       "destination": "backend/runtime.lua"
