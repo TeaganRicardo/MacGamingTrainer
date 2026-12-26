@@ -35,6 +35,7 @@ enum DavePackParity: MountedPackParityOwner {
             "disableAll": TrainerHotkeyLayout.disableAllChord
         ])
         journey.require(actions.allSatisfy { model.shortcutText($0) == layout[$0]?.displayText }, "legacy shortcut chords shifted")
+        verifyShortcutMigration(model.workbench, journey: journey)
 
         journey.wait("visible oxygen card and unavailable gold lock") {
             journey.shows("Oxygen") && journey.control("trainer.lock.goldLock")?.enabled == false
@@ -57,6 +58,7 @@ enum DavePackParity: MountedPackParityOwner {
               let item = search.search("", journey.localization).first(where: { $0.id == "control.itemCount" }) else {
             journey.fail("missing expandable Dave values destination")
         }
+        verifySearch(search, journey: journey)
         search.reveal(item, navigate: { _ in })
         journey.wait("one shared tool lock") { journey.control("trainer.lock.infiniteItems") != nil }
         journey.require(!model.expandedSections.isEmpty, "search did not reveal collapsed metrics")
@@ -114,5 +116,93 @@ enum DavePackParity: MountedPackParityOwner {
         // reset; the module's Worker owns this combined quit operation.
         journey.press("trainer.lock.oxygen")
         settled("desired setting before global quit") { value("oxygen") == .bool(true) }
+    }
+
+    /// The legacy storage names survive as data understood by the same actual
+    /// Core shortcut store, including a retired slot and future-version refusal.
+    private static func verifyShortcutMigration(_ workbench: GamePackWorkbench, journey: MountedPackParity) {
+        let defaults = InMemoryDefaults(), prefix = "dave_the_diver.shortcut."
+        let old = prefix + "infiniteBattery"
+        let tools = TrainerPackShortcut(rawValue: "infiniteItems")
+        let harpoon = TrainerPackShortcut(rawValue: "autoHarpoon")
+        let custom = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
+        let preferred = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
+        func shortcuts() -> TrainerPackShortcuts {
+            TrainerPackShortcuts(workbench, gameID: "dave_the_diver", defaults: defaults)
+        }
+        let original = shortcuts()
+        journey.require(original.store.chord(harpoon).keyLabel == "0" && original.store.chord(tools).keyLabel == "W",
+                        "the retired battery slot shifted the default shortcuts")
+        defaults.set(custom.payload, forKey: old)
+        var migrated = shortcuts()
+        journey.require(migrated.store.chord(tools) == custom && defaults.object(forKey: old) == nil &&
+                        shortcuts().store.chord(tools) == custom, "the legacy battery shortcut was lost")
+        journey.require(migrated.store.set(tools, chord: preferred) == .applied, "canonical shortcut assignment failed")
+        defaults.set(custom.payload, forKey: old)
+        migrated = shortcuts()
+        journey.require(migrated.store.chord(tools) == preferred && migrated.store.reset(),
+                        "the legacy alias displaced the canonical shortcut")
+        journey.require(shortcuts().store.chord(tools) == original.store.chord(tools), "reset did not restore the physical layout")
+        defaults.set(2, forKey: prefix + "layoutVersion")
+        defaults.set(custom.payload, forKey: old)
+        journey.require(!shortcuts().store.canEdit && defaults.object(forKey: old) != nil &&
+                        defaults.object(forKey: prefix + "infiniteItems") == nil,
+                        "an unknown storage version was rewritten")
+    }
+
+    private static func verifySearch(_ search: TrainerWorkbenchSearchCatalog, journey: MountedPackParity) {
+        let context = journey.context("dave_the_diver"), model = context.model
+        let localization = journey.localization
+        let expected = [
+            "oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth",
+            "perfectCatch", "autoHarpoon", "freezeFish", "infiniteItems", "infiniteWasabi", "infiniteStamina",
+            "patientCustomers", "perfectServiceResult", "fishFarmIgnoreDensity", "moneyMultiplier",
+            "itemMultiplier", "noMaterialConsume", "keepMenuPortions", "waterCrops", "ripenCrops", "breedFish",
+            "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "swimSpeed", "drones", "traps", "depthBonus",
+            "hitGrace", "breathTime", "gameSpeed", "carryCapacity", "gold", "bei", "chefFlame", "followers",
+            "wasabi", "stamina", "lootPrice", "cargoPrice", "research", "trust", "serving", "likes", "charm",
+            "tips", "otherSales", "battery", "damageMultiplier", "itemCount", "moneyMultiplierRate", "itemMultiplierRate"
+        ]
+        for language in TrainerPresentationLanguage.allCases {
+            journey.changeLanguage(language)
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            let results = search.search("", localization)
+            let ids = results.map(\.id)
+            journey.require(Set(ids).count == ids.count &&
+                            expected.allSatisfy { ids.contains("control." + $0) } &&
+                            results.allSatisfy(\.canNavigate), "a Dave workbench destination was duplicated or lost")
+            for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
+                                     ("condiment", "infiniteWasabi"), ("portions", "keepMenuPortions")] {
+                let query = localization.string("daveTheDiver.search." + alias, language: alternate)
+                journey.require(search.search(query, localization).contains { $0.id == "control." + feature },
+                                "alternate-language alias missing: " + alias)
+            }
+            let goldKey = "daveTheDiver.metric.gold"
+            let query = localization.string(goldKey, language: alternate) + " " + localization.string("daveTheDiver.section.values")
+            let gold = search.search(query, localization).first { $0.id == "control.gold" }
+            journey.require(gold?.title == localization.string(goldKey) && gold?.isAvailable == false &&
+                            gold?.canNavigate == true && gold?.unavailableReason?.isEmpty == false,
+                            "offline Gold lost its navigable reason")
+            let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+            let projected = results.filter { $0.sectionID == "management" }
+            journey.require(projected.map(\.id) == actions.map { "management." + $0.id },
+                            "search management inventory disagrees with the rendered actions")
+            for (result, action) in zip(projected, actions) {
+                journey.require(result.title == action.title && result.icon == action.icon &&
+                                result.isAvailable == action.isEnabled && result.canNavigate &&
+                                result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }),
+                                "management search disagrees with action " + action.id)
+                guard let key = action.searchTitleKey else { journey.fail("management search key absent: " + action.id) }
+                journey.require(search.search(localization.string(key, language: alternate), localization).contains { $0.id == result.id },
+                                "alternate-language management search missing " + action.id)
+                search.query.wrappedValue = result.title
+                search.reveal(result, navigate: { journey.require($0 == "management", "incorrect management section") })
+                journey.require(search.query.wrappedValue.isEmpty, "management detour retained the query")
+            }
+            journey.require(!context.session.currentStatus.busy && !model.management.diagnosticsPresented &&
+                            !model.shortcutSettingsPresented && model.management.confirming == nil,
+                            "navigation performed a management action")
+        }
+        journey.changeLanguage(.en)
     }
 }
