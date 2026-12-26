@@ -998,6 +998,56 @@ def check_pack_mutation_group_retention(binary, work):
     print("deadcells_pack_mutation_group_retention_receipts_ok")
 
 
+def check_pack_preference_refusal(binary, work):
+    """A definitely refused preference apply still confirms the run it just read."""
+    fixture = work / "preference-refusal"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        h.overlay.waiting_for_profile = True
+        waiting = h.ok("pack_connect")
+        assert waiting["result"]["workbench"]["waiting"] and not waiting["result"]["workbench"]["connected"]
+        h.overlay.waiting_for_profile = False
+        h.overlay.force_outcome[142] = "blocked"
+        rejected = h.fail("pack_connect", "blocked")
+        assert [call["call"] for call in rejected["calls"]] == ["observe", "perform"]
+        assert rejected["calls"][1]["operation"] == 142 and h.overlay.fields["lifeLock"] is False
+        page = rejected["state"]["workbench"]
+        assert rejected["stateTarget"] == {"kind": "process", "pid": 1234}
+        assert page["connected"] and page["waiting"] and page["controls"]["gold"]["value"] == 606
+        assert page["settings"]["infiniteHealth"] and not page["controls"]["infiniteHealth"]["active"]
+        # The retained desired plan is unapplied; ordinary readings and
+        # actions are already owned by the confirmed run. A refresh cannot
+        # silently repeat the preference mutation.
+        counter = h.ok("pack_status")
+        assert [call["call"] for call in counter["calls"]] == ["observe"]
+        owner = page["controls"]["gold"]["binding"]
+        written = h.ok("pack_action", control="gold", value=607, **owner)
+        assert written["result"]["workbench"]["controls"]["gold"]["value"] == 607
+        assert written["result"]["workbench"]["waiting"]
+        h.overlay.force_outcome.clear()
+        applied = h.ok("pack_connect")
+        assert applied["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+        assert not applied["result"]["workbench"].get("waiting", False)
+    finally:
+        h.close()
+
+    unknown = work / "preference-unknown"
+    unknown.mkdir()
+    h = Harness(binary, unknown)
+    try:
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        h.overlay.skip_effect.add(142)
+        failed = h.fail("pack_connect", "outcome_unknown")
+        assert [call["call"] for call in failed["calls"]] == ["observe", "perform"]
+        assert failed["calls"][1]["operation"] == 142
+        assert "state" not in failed and h.overlay.fields["lifeLock"] is False
+    finally:
+        h.close()
+    print("deadcells_pack_preference_refusal_receipts_ok")
+
+
 def check_health_preference_restore(binary, work):
     harness = Harness(binary, work)
     try:
@@ -1042,6 +1092,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     check_health_preference_restore(binary, work)
     check_pack_workbench(binary, work)
     check_pack_mutation_group_retention(binary, work)
+    check_pack_preference_refusal(binary, work)
 
     # --- Only a plain live_state may connect ----------------------------------
     harness = Harness(binary, work)
