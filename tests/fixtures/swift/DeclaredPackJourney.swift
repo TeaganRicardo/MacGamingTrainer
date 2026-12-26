@@ -984,7 +984,7 @@ struct DeclaredPackJourney {
         }
         apply(nested)
         model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: model.controlGeneration(leaseRow.id))
-        let rule = localization.localized("referencePack.readinessChanged"), heading = localization.localized("referencePack.lease.choice")
+        let rule = localization.string("referencePack.readinessChanged"), heading = localization.string("referencePack.lease.choice")
         wait("a submenu and its closed picker") { picked(leasePicker) == "Combat · Zeus · ⚠︎ " + rule }
         guard let top = popup(leasePicker, in: host)?.menu,
               let combat = top.items.first(where: { $0.title == "Combat" }), let places = combat.submenu, combat.isEnabled,

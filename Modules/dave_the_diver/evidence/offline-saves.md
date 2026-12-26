@@ -65,7 +65,8 @@ python3 Tools/validate_game_module.py --all
 python3 Tools/supported_build.py
 bash Tools/run_linux_checks.sh --scope dave_the_diver
 bash Tools/run_macos_checks.sh --scope dave_the_diver
-MGT_BUILD_OUTPUT_DIR="$(mktemp -d)" ./build.sh dave_the_diver
+tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
+"$tool" build-pack --module-dir Modules/dave_the_diver --output "$(mktemp -d)/dave_the_diver.mgtpack"
 ```
 
 The portable fixture covers identity drift, inventory, exclusions and read errors.

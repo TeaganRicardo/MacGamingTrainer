@@ -114,7 +114,7 @@ These are local offline results: the compiled synthetic Reference worker, dispos
 
 ### Native macOS checks
 
-On 2026-12-20 the following fixtures ran against production macOS views and disposable fixtures, **not target games**. The Hades, Hades II and Dead Cells entries among them, except `test_deadcells_save_refresh_macos.py` and `test_deadcells_workbench_percent.py`, were retired with the built-in frontends in #2077. The [four-pack test](../../tests/fixtures/swift/pack_parity/README.md) now drives the same controls in the built packs:
+On 2026-12-20 the following fixtures ran against production macOS views and disposable fixtures, **not target games**. The Hades, Hades II and Dead Cells entries among them, except `test_deadcells_save_refresh_macos.py`, were retired with the built-in frontends in #2077; `test_deadcells_workbench_percent.py` stays as a portable check. The [four-pack test](../../tests/fixtures/swift/pack_parity/README.md) now drives the same controls in the built packs:
 
 ```sh
 python3 tests/test_reference_fixture_session_integration.py
@@ -123,7 +123,6 @@ python3 Modules/hades/tests/test_hades_workbench_availability.py
 python3 Modules/hades/tests/test_hades_frontend.py
 python3 Modules/hades2/tests/test_hades2_workbench_percent_ui.py
 python3 Modules/deadcells/tests/test_deadcells_save_refresh_macos.py
-python3 Modules/deadcells/tests/test_deadcells_workbench_percent.py
 python3 Modules/deadcells/tests/test_deadcells_live_lifecycle_macos.py
 python3 Modules/dave_the_diver/tests/test_dave_the_diver_workbench.py
 ```

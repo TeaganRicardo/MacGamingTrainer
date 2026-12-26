@@ -308,27 +308,6 @@ def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] =
     return supported
 
 
-def verify_command_swift_flags(
-    swift_module_name: str, swift_sources: list[Path], test_source: Path, *,
-    contract_file: Path | None = None, root: Path = ROOT,
-) -> None:
-    from offline_xctest import run_offline_xctest
-    from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module, resolve_swiftc
-
-    run_offline_xctest(
-        "command_swift_flags",
-        modules=[
-            portable_runtime_core_module(root),
-            SwiftModule(swift_module_name, swift_sources, (SWIFT_CORE_MODULE,)),
-        ],
-        test_sources=[test_source],
-        methods=["testCommandFlags"],
-        inputs={"COMMANDS": contract_file} if contract_file is not None else None,
-        swiftc=resolve_swiftc(),
-        cwd=root,
-    )
-
-
 def assert_no_global_defaults_mutation(directory: Path, *, exempt: tuple[str, ...] = ()) -> None:
     for path in sorted(directory.glob("*.py")):
         if path.name in exempt:
