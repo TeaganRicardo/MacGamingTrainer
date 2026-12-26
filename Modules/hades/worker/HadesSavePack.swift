@@ -66,6 +66,9 @@ enum HadesSavePack {
                 if presented is SaveObject { field["valueType"] = "object" }
             }
             if editingRow {
+                if (field["operations"] as? [String])?.contains("append") == true {
+                    field["appendDefaults"] = ["key": "", "value": ""]
+                }
                 if domain == "advanced", field["hasChildren"] as? Bool == true {
                     field["navigation"] = field["id"]
                 }
