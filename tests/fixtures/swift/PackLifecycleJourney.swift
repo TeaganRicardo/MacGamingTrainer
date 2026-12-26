@@ -283,6 +283,17 @@ private func coldStart(_ packs: URL) throws {
         app.library.notice?.key == "host.modules.removeFailed" && app.status("saved.zip") == app.refused("damaged", "saved.zip")
     }
     guard FileManager.default.fileExists(atPath: saved.path) else { fail("The removal took something else") }
+    // A later drop has the last word, whichever of the two ends first.
+    try FileManager.default.removeItem(at: saved)
+    try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: false)
+    try Data("PK".utf8).write(to: zip)
+    app.library.remove(app.row("saved.zip")!)
+    app.library.install([zip])
+    app.wait("the later drop") { app.library.notice?.key == "host.modules.refused.archive" }
+    app.settle(0.5)
+    guard app.library.notice?.key == "host.modules.refused.archive", FileManager.default.fileExists(atPath: saved.path) else {
+        fail("An earlier removal replaced the notice of a later drop")
+    }
     app.library.remove(app.row("saved.zip")!)
     app.wait("the removed item") { app.row("saved.zip") == nil && !FileManager.default.fileExists(atPath: saved.path) }
     // The player removes version 1 in the moment that version 2 takes its place.
