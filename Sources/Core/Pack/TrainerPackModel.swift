@@ -215,6 +215,7 @@ final class TrainerPackModel: TrainerHostModel {
         pendingToggles = [:]
         drafts = [:]
         searches = [:]
+        retireEditorDrafts()
         cancelMaintenance()
         generation &+= 1
     }
@@ -286,9 +287,13 @@ final class TrainerPackModel: TrainerHostModel {
                 next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
             try next.check(for: workbench)
-            if next.connected != connected {
+            let connectedChanged = next.connected != connected
+            let oldScopes = connectedChanged ? [:] : editorInputScopes()
+            var retiredEditors = Set<String>()
+            if connectedChanged {
                 drafts = [:]
                 searches = [:]
+                retireEditorDrafts()
                 generation &+= 1
             }
             if let previous = state {
@@ -298,10 +303,24 @@ final class TrainerPackModel: TrainerHostModel {
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
                         || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
                         // An input that goes and comes back may belong to another item, like its action.
-                        let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
-                        bindingRevisions[owner, default: 0] &+= 1
-                        pendingToggles[owner] = nil
-                        dropDrafts(of: owner)
+                        if let editor = workbench.editors.first(where: { editor in
+                            editor.inputs.contains(where: { $0.id == id }) || editor.rows.contains(where: { $0.id == id })
+                        }) {
+                            if retiredEditors.insert(editor.id).inserted {
+                                for row in editor.rows {
+                                    bindingRevisions[row.id, default: 0] &+= 1
+                                    dropDrafts(of: row.id)
+                                }
+                                for input in editor.inputs where input.preference == nil {
+                                    retainedChoiceValues[input.preferenceKey] = nil
+                                }
+                            }
+                        } else {
+                            let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
+                            bindingRevisions[owner, default: 0] &+= 1
+                            pendingToggles[owner] = nil
+                            dropDrafts(of: owner)
+                        }
                     }
                 }
             }
@@ -312,10 +331,9 @@ final class TrainerPackModel: TrainerHostModel {
             if next.waiting == true, !waiting { following.connects = true }
             settings = next.settings ?? settings
             if state != next {
-                let oldScopes = editorInputScopes()
                 state = next
                 findChoices()
-                retireChangedEditorScopes(oldScopes)
+                retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
             }
             unreadableState = false
             askedAfterStaleReply = false
@@ -477,7 +495,7 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false)
             return
         }
-        if row.confirmAdjustment != nil, row.inputs.contains(where: { adjustedInputs.contains($0.id) }),
+        if row.confirmAdjustment != nil, needsAdjustmentReview(row),
            !reviewedAdjustments.contains(row.id) {
             reviewedAdjustments.insert(row.id)
             completion?(false)
@@ -490,7 +508,7 @@ final class TrainerPackModel: TrainerHostModel {
         reviewedAdjustments.remove(row.id)
         adjustedInputs.subtract(row.inputs.map(\.id))
         for input in row.inputs where input.retainChoice {
-            if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.id] = chosen }
+            if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.preferenceKey] = chosen }
         }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
         if !keepingInputs { dropDrafts(of: row.id) }
