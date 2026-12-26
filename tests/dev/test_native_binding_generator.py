@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools"))
 from swiftpm_bindings import generated  # noqa: E402
+from module_inventory import discover_module_ids  # noqa: E402
 
 
 def main():
@@ -33,11 +34,20 @@ def main():
             for selection in itertools.combinations(games, size):
                 cases.append(("TrainerApp", ROOT / "Sources", list(selection)))
         cases.append(("TrainerApp", ROOT / "Sources", list(reversed(games))))
-        for game in games:
+        # The static development graph still exposes each independent Worker
+        # after the product's bundled frontend selection becomes empty.
+        graph = json.loads(subprocess.check_output(["swift", "package", "--package-path", ROOT, "dump-package"], text=True))
+        products = {product["name"]: product["targets"] for product in graph["products"]}
+        targets = {target["name"]: target["path"] for target in graph["targets"] if "path" in target}
+        for game in discover_module_ids(ROOT):
             folder = ROOT / "Modules" / game
             module = json.loads((folder / "module.json").read_text())
-            name = module["frontend"]["swiftModule"]
-            cases.extend([(name, folder / "frontend", []), (name + "Worker", folder / "worker", [])])
+            worker, = products[game + "-worker"]
+            assert ROOT / targets[worker] == folder / "worker"
+            cases.append((worker, folder / "worker", []))
+            if module.get("frontend") is not None:
+                name = module["frontend"]["swiftModule"]
+                cases.append((name, folder / module["frontend"]["sourceDirectory"], []))
         cases.append(("ReferenceFixtureWorker", ROOT / "ContractFixtures/reference_module/worker", []))
         total = 0
         for index, (name, target, selection) in enumerate(cases):
