@@ -175,8 +175,20 @@ enum Hades2PackLiveJourney {
             model.refreshFromHost()
             settled("the refresh is answered") { reads() == before + 1 }
         }
-        refresh()
-        journey.require(options("worldExitDoor").isEmpty && options("currentRunTrait").isEmpty, "the run before the menu came back")
+        /// What the game says of the same run, and what the page shows after a refresh.
+        func stays(_ message: String, status: String, scene: String) {
+            change {
+                var state = $0["state"] as! [String: Any]
+                state["status"] = status
+                state["scene"] = scene
+                $0["state"] = state
+            }
+            refresh()
+            journey.require(options("worldExitDoor").isEmpty && options("currentRunTrait").isEmpty, message)
+        }
+        stays("the run before the menu came back", status: "ready", scene: "run")
+        stays("a loading run came back", status: "waiting", scene: "loading")
+        stays("the same run came back after it was seen loading", status: "ready", scene: "run")
         change { $0["generation"] = "C" }
         refresh()
         settled("the reloaded run without a ready line") { options("worldExitDoor") == ["B-d1", "B-d2"] && !options("currentRunTrait").isEmpty }
