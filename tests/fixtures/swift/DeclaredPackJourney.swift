@@ -839,7 +839,7 @@ struct DeclaredPackJourney {
         // the displayed value and a nested owner binding.
         func zero(_ token: String) {
             let json = """
-            {"result":{"workbench":{"connected":false,"controls":{
+            {"result":{"workbench":{"connected":false,"connectionMode":"offlineOnly","controls":{
               "gold":{"value":150,"binding":{"expectedGold":150,"owner":[\(token)]}},
               "gifts":{"value":\(token)}}}}}
             """
