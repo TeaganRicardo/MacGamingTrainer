@@ -144,6 +144,13 @@ final class TrainerPackModel: TrainerHostModel {
                 if next.controls[id]!.selected != nil {
                     next.controls[id]!.selected = try BackendValue(raw["selected"]!)
                 }
+                if next.controls[id]!.maximum != nil {
+                    let maximum = try BackendValue(raw["maximum"]!)
+                    guard maximum.numberText != nil else {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the maximum of \(id) is not a number"))
+                    }
+                    next.controls[id]!.maximum = maximum
+                }
                 if next.controls[id]!.binding != nil {
                     next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
@@ -336,6 +343,8 @@ final class TrainerPackModel: TrainerHostModel {
 
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
         guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
+        if case .count(let count) = edit.bounds,
+           count.bounds(capacity: state?.controls[metric.id]?.capacity)?.contains(value) != true { return }
         set(metric.id, edit.action, to: value, operation: metric.title)
     }
 

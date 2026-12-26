@@ -260,21 +260,23 @@ struct DeclaredPackJourney {
             (.real(1e-130), "0." + String(repeating: "0", count: 129) + "1", "0." + String(repeating: "0", count: 127) + "1"),
         ] {
             var wideRows = observed
-            for id in ["luck", "power", "level"] { wideRows.controls[id]?.value = value }
+            for id in ["luck", "power", "speed", "level"] { wideRows.controls[id]?.value = value }
             wideRows.controls["takeLevel"]?.selected = value
             wideRows.controls["item"]?.selected = .string("bow")
             apply(wideRows)
             wait("every digit of \(points)") {
                 field("trainer.percent.luck.field", in: host)?.stringValue == points && field("trainer.metric.power", in: host)?.stringValue == factor
+                    && field("trainer.speed.speed.field", in: host)?.stringValue == factor
                     && field("trainer.input.level", in: host)?.stringValue == points && field("trainer.input.takeLevel", in: host)?.stringValue == points
             }
-            for id in ["trainer.percent.luck.field", "trainer.metric.power", "trainer.input.level", "trainer.input.takeLevel"]
+            for id in ["trainer.percent.luck.field", "trainer.metric.power", "trainer.speed.speed.field", "trainer.input.level", "trainer.input.takeLevel"]
             where field(id, in: host)?.isEnabled != false { fail("\(id) can be edited at \(points)") }
-            for id in ["luck", "power", "setLevel", "takeItem"] where !unavailable(id, reason: "host.workbench.precision") {
+            for id in ["luck", "power", "speed", "setLevel", "takeItem"] where !unavailable(id, reason: "host.workbench.precision") {
                 fail("\(id) is available at \(points)")
             }
             model.set(luck, to: 40, generation: model.controlGeneration("luck"))
             model.set(power, to: 1.5, generation: model.controlGeneration("power"))
+            model.set(row("speed"), to: 0.5, generation: model.controlGeneration("speed"))
             model.type("7", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel"))
             model.perform(setLevel, generation: model.controlGeneration("setLevel"))
             model.perform(takeItem, generation: model.controlGeneration("takeItem"))
@@ -362,14 +364,48 @@ struct DeclaredPackJourney {
         wait("the closed card") { field("Health.current", in: host)?.isEnabled == false }
         model.set(health, to: 1, generation: model.controlGeneration("health"))
         idle("A number above its capacity")
+        // No `Double` holds this capacity. The number above it is refused, and the one below can still be sent.
+        guard let arrows = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
+            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "arrows" } } else { nil }
+        }), case .count(let arrowCount)? = arrows.edit?.bounds else { fail("No card with a capacity") }
+        for (capacity, below, above) in [(9_007_199_254_740_995, 9_007_199_254_740_994, "9007199254740996"),
+                                         (9_007_199_254_740_994, 9_007_199_254_740_994, "9007199254740996")] {
+            var quiver = observed
+            quiver.controls["arrows"]?.capacity = capacity
+            apply(quiver)
+            wait("every digit of the capacity \(capacity)") { text("/ \(capacity)") }
+            type(above, "Arrows")
+            guard field("Arrows", in: host)?.toolTip == "host.count.range" else { fail("\(above) was accepted for \(capacity)") }
+            model.set(arrows, to: Double(above)!, generation: model.controlGeneration("arrows"))
+            idle("\(above) for a capacity of \(capacity)")
+            guard (try? arrowCount.parse(String(below), capacity: capacity)) == Double(below) else { fail("\(below) was refused for \(capacity)") }
+        }
+        guard arrowCount.bounds(capacity: .max)!.upperBound == arrowCount.maximum else { fail("A wide capacity lowered the maximum") }
+        // The reference Worker has its own range, so it refuses the greatest number that Core lets through.
+        type("9007199254740994", "Arrows")
+        guard context.session.currentStatus.busy else { fail("The greatest number within the capacity was not sent") }
+        wait("the Worker's answer") { !context.session.currentStatus.busy }
+        apply(observed)
+        // The maximum of a vital keeps its digits too, and its neighbour is another reading.
+        for maximum in [BackendValue.integer(9_007_199_254_740_992), .integer(9_007_199_254_740_993), .unsigned(.max)] {
+            var vital = observed
+            vital.controls["health"]?.maximum = maximum
+            apply(vital)
+            wait("the maximum \(maximum)") { model.state?.controls["health"]?.maximum == maximum && text(maximum.numberText!) }
+        }
+        var unnamed = observed
+        unnamed.controls["health"]?.maximum = .string("120")
+        apply(unnamed)
+        guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"] else { fail("A maximum that is not a number was shown") }
+        apply(observed)
         // A report can change only what a control shows beside its value.
         var beside = observed
         beside.controls["arrows"]?.capacity = 30
-        beside.controls["health"]?.maximum = 120
+        beside.controls["health"]?.maximum = .integer(120)
         beside.controls["item"]?.choices?.removeLast()
         beside.controls["takeQuality"]?.selected = .string("rare")
         apply(beside)
-        guard model.state?.controls["arrows"]?.capacity == 30, model.state?.controls["health"]?.maximum == 120,
+        guard model.state?.controls["arrows"]?.capacity == 30, model.state?.controls["health"]?.maximum == .integer(120),
               model.choices("item").count == 2,
               model.value(of: takeItem.inputs[1], in: takeItem) == .string("rare") else { fail("A changed report was not shown") }
         apply(observed)

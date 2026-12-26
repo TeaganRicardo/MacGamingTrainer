@@ -42,7 +42,7 @@
               "icon": "charges",
               "tint": "reach",
               "edit": {
-                "count": {"minimum": 0, "maximum": 99},
+                "count": {"minimum": 0, "maximum": 10000000000000000},
                 "action": {"command": "set_value", "params": {"field": "arrows"}, "valueParam": "value"}
               }
             },

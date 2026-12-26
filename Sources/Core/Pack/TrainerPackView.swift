@@ -100,7 +100,7 @@ private struct TrainerPackMetrics: View {
         case .vital:
             TrainerVitalMetricCard(
                 title: title, icon: icon, tint: tint, current: draft,
-                maximum: .constant(control?.maximum.map(TrainerJSONNumericInput.plainNumberText) ?? ""),
+                maximum: .constant(control?.maximum?.numberText ?? ""),
                 focus: $focused, currentField: metric.id, onCurrentCommit: commit, maximumField: metric.id + ".maximum",
                 editable: editable, maximumEditable: false, feature: feature(metric), currentObserved: observed
             )

@@ -69,7 +69,7 @@ final class ReferencePackWorker: WorkerAdapter {
             "item": .init(choices: items),
         ]
         for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }
-        controls["health"]?.maximum = Self.ranges["health"]!.upperBound
+        controls["health"]?.maximum = BackendValue(number: Self.ranges["health"]!.upperBound)
         controls["arrows"]?.capacity = Int(Self.ranges["arrows"]!.upperBound)
         return WorkbenchState(
             connected: false, status: .init("referencePack.status.offline"), controls: controls,

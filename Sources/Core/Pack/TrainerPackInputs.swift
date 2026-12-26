@@ -160,8 +160,14 @@ extension BackendValue {
 extension GamePackWorkbench.Count {
     /// Nil if the capacity leaves no number to set.
     func bounds(capacity: Int?) -> ClosedRange<Double>? {
-        let highest = min(maximum, capacity.map(Double.init) ?? maximum)
+        let highest = min(maximum, capacity.map(Self.number(notAbove:)) ?? maximum)
         return highest < minimum ? nil : minimum ... highest
+    }
+
+    /// A `Double` has no room for every large integer, and rounding up would allow more than the capacity.
+    private static func number(notAbove capacity: Int) -> Double {
+        let number = Double(capacity)
+        return Int(exactly: number).map { $0 <= capacity } == true ? number : number.nextDown
     }
 
     func rejection(capacity: Int? = nil) -> TrainerTextToken {

@@ -60,14 +60,14 @@ struct WorkbenchState: Codable, Equatable {
         var list: String?
         /// What an input starts with when there is no `value` it would change.
         var selected: BackendValue?
-        /// The most a vital can hold.
-        var maximum: Double?
+        /// The most a vital can hold, a number with every digit the Worker reported.
+        var maximum: BackendValue?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: Double? = nil, capacity: Int? = nil) {
+             maximum: BackendValue? = nil, capacity: Int? = nil) {
             self.value = value
             self.active = active
             self.issue = issue
@@ -104,7 +104,7 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && lhs.maximum == rhs.maximum && lhs.capacity == rhs.capacity
+                && sameValue(lhs.maximum, rhs.maximum) && lhs.capacity == rhs.capacity
         }
     }
 
