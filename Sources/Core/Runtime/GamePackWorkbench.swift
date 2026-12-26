@@ -1400,8 +1400,9 @@ extension GamePackWorkbench {
                     try require(editor.catalog != nil || editor.refresh != nil, "\(editor.id) needs a resource catalog or a refresh command.")
                     if let refresh = editor.refresh {
                         try action(refresh, for: editor.id, hasValue: false)
-                        let other = [session.refresh, session.connect, session.disconnect, session.launch, session.disableAll, session.quit,
-                                     session.restore, editor.action, editor.lock].compactMap { $0 }
+                        let other = [session.refresh, session.passiveRefresh, session.connect, session.disconnect, session.launch, session.disableAll,
+                                     session.quit, session.restore, session.reacquire, session.runtimeReset,
+                                     self.management?.diagnostics?.passive, editor.action, editor.lock].compactMap { $0 }
                         let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))
                         let otherResources = resourceEditors.filter { $0.id != editor.id }.flatMap { [$0.action, $0.lock, $0.refresh].compactMap { $0 } }
                         let metricActions = sections.flatMap(\.groups).flatMap { group -> [Action] in

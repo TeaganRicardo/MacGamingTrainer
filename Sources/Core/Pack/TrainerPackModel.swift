@@ -184,6 +184,7 @@ final class TrainerPackModel: TrainerHostModel {
               !workbench.session.observedReadiness || connectionMode == .attachable else { return }
         if reason == .manual {
             following.disconnected = nil
+            following.runtimeReadiness = nil
             launchReadiness.cancel()
         }
         // macOS can report a launch late, after the player has connected and disconnected.
@@ -202,6 +203,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
               !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
+        following.runtimeReadiness = nil
         launchReadiness.cancel()
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
@@ -263,13 +265,22 @@ final class TrainerPackModel: TrainerHostModel {
         launchReadiness.observeRuntimeReset()
         following.signalled = false
         following.connects = false
+        following.runtimeReadiness = nil
         send(reacquire, operation: "host.refreshStatus", announceSuccess: false)
     }
 
     /// Waits behind the requests already sent.
     func refresh() {
         guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
-        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        if following.runtimeReadiness == .readyToRead {
+            // Let a reset or pre-readiness status already in the queue settle.
+            // Do not invalidate its admission just because readiness arrived.
+            guard !status.busy else { following.signalled = true; return }
+            following.runtimeReadiness = .reading
+        }
+        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, completion: { [weak self] _ in
+            if self?.following.runtimeReadiness == .reading { self?.following.runtimeReadiness = .readyToRead }
+        })
     }
 
     var disableAllIssue: TrainerTextToken? { workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true) }
@@ -306,6 +317,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func retire() {
         retireResourceCatalogAuthority()
+        following.runtimeReadiness = nil
         state = nil
         unreadableState = false
         management.checks = []
@@ -352,7 +364,13 @@ final class TrainerPackModel: TrainerHostModel {
                 self.refreshResources()
             }
         }
-        if workbench.session.observedReadiness, reply.success, !services.session.acceptsCurrentReply(reply),
+        if following.runtimeReadiness == .reading, reply.success,
+           reply.command == refreshAction.live.command, services.session.acceptsCurrentReply(reply),
+           reply.result?[WorkbenchState.payloadKey] != nil {
+            following.runtimeReadiness = nil
+        }
+        if (workbench.session.observedReadiness || following.runtimeReadiness != nil),
+           reply.success, !services.session.acceptsCurrentReply(reply),
            let payload = reply.result, payload[WorkbenchState.payloadKey] != nil {
             // Even an independent desired-setting acknowledgement cannot
             // restore the primary action for a retired process observation.
@@ -461,6 +479,15 @@ final class TrainerPackModel: TrainerHostModel {
                 next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
             try next.check(for: workbench)
+            if following.runtimeReadiness != nil, next.connected {
+                // Reset acknowledgements and same-process setting replies do
+                // not establish a new native scene. Keep their durable settings
+                // and session outcome, not the retired runtime controls.
+                next.controls = [:]
+                next.lists = nil
+                next.waiting = true
+                next.status = state?.status
+            }
             next.gameVersion = WorkbenchState.identityToken(next.gameVersion)
             next.runtimeRevision = WorkbenchState.identityToken(next.runtimeRevision)
             if next.connected {
@@ -557,6 +584,13 @@ final class TrainerPackModel: TrainerHostModel {
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         applyCommittedProfileShortcuts(payload)
+        if following.runtimeReadiness != nil {
+            if following.runtimeReadiness == .readyToRead {
+                following.signalled = true
+                askAfterSignal()
+            }
+            return
+        }
         guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
         if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }

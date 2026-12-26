@@ -13,6 +13,10 @@ struct TrainerPackFollowing {
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
     var connects = false
+    /// A connected log-driven module retired its prior scene. Only a fresh
+    /// reply after actual native readiness may restore those readings.
+    enum RuntimeReadiness { case awaiting, readyToRead, reading }
+    var runtimeReadiness: RuntimeReadiness?
     var search: Task<Void, Never>?
 
     struct Disconnected {
@@ -33,8 +37,20 @@ extension TrainerPackModel {
         lifecycle.onEvent = { [weak self] signal in
             guard let self, !following.ending else { return }
             let reset = signal == .runtimeReset && connected ? workbench.session.runtimeReset : nil
-            if signal.endsReadings { retireReadings() }
-            if let policy = workbench.session.deferAutomaticConnectUntilReady {
+            let policy = workbench.session.deferAutomaticConnectUntilReady
+            let followingConnectedLog = policy != nil && (connected || following.runtimeReadiness != nil)
+            if signal.endsReadings {
+                if followingConnectedLog {
+                    following.runtimeReadiness = .awaiting
+                    following.signalled = false
+                    following.connects = false
+                }
+                retireReadings()
+                if followingConnectedLog {
+                    state?.status = .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading")
+                }
+            }
+            if let policy {
                 if policy.ready.contains(signal.rawValue) { launchReadiness.observeRuntimeReady() }
                 if policy.reset.contains(signal.rawValue) { launchReadiness.observeRuntimeReset() }
             }
@@ -42,6 +58,16 @@ extension TrainerPackModel {
             // re-reads that generation. It is not a poll or a user edit.
             if let reset, issue(reset) == nil {
                 send(reset, operation: "host.refreshStatus", announceSuccess: false)
+            }
+            if followingConnectedLog {
+                // A menu signal can be a startup barrier release but not a
+                // connected scene read. The room/runtime completion is the
+                // only attached observation trigger declared by these sources.
+                guard let policy, policy.ready.contains(signal.rawValue),
+                      signal == .roomLoaded || signal == .runtimeReady else { return }
+                if following.runtimeReadiness != nil {
+                    following.runtimeReadiness = .readyToRead
+                }
             }
             following.signalled = true
             askAfterSignal()
@@ -53,9 +79,14 @@ extension TrainerPackModel {
             guard workbench.session.deferAutomaticConnectUntilReady != nil else { return }
             if available == nil {
                 launchReadiness.observeRuntimeReset()
-            } else if available == false, launchReadiness.isPending {
-                // No lifecycle source can answer; preserve the normal attach path.
-                launchReadiness.observeRuntimeReady()
+            } else if available == false {
+                // No lifecycle source can answer; preserve normal explicit
+                // and following observation routes when it cannot report.
+                if launchReadiness.isPending { launchReadiness.observeRuntimeReady() }
+                if following.runtimeReadiness != nil {
+                    following.runtimeReadiness = .readyToRead
+                    following.signalled = true
+                }
                 askAfterSignal()
             }
         }
@@ -67,6 +98,7 @@ extension TrainerPackModel {
         following.search?.cancel()
         following.signalled = false
         following.connects = false
+        following.runtimeReadiness = nil
         launchReadiness.cancel()
     }
 
@@ -88,7 +120,7 @@ extension TrainerPackModel {
             // All already-delivered lifecycle messages and the current
             // business receipt settle before a new native attachment.
             if consumeDeferredLaunchConnect() { return }
-            guard following.signalled else { return }
+            guard following.runtimeReadiness != .awaiting, following.signalled else { return }
             following.signalled = false
             // A signal can also have cancelled the question for the first report.
             if waiting || connected || state == nil || workbench.session.observedReadiness { refresh() }
@@ -120,7 +152,8 @@ extension TrainerPackModel {
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
     func connectAgain() -> Bool {
-        guard waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
+        guard following.runtimeReadiness == nil, (workbench.session.deferAutomaticConnectUntilReady == nil || !connected),
+              waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return false }
         send(connect, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
@@ -141,7 +174,9 @@ extension TrainerPackModel {
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = following.target
-        let readinessChanged = workbench.session.observedReadiness && previous != observation
+        let sameKnownProcess = workbench.session.deferAutomaticConnectUntilReady != nil && previous?.isRunning == true && observation.isRunning &&
+            observation.processIdentifier != nil && previous?.processIdentifier == observation.processIdentifier
+        let readinessChanged = workbench.session.observedReadiness && previous != observation && !sameKnownProcess
         following.target = observation
         if readinessChanged { retireObservedReadiness() }
         if let disconnected = following.disconnected {
@@ -152,12 +187,20 @@ extension TrainerPackModel {
                 following.disconnected = .init(process: observation.processIdentifier)
             }
         }
-        let sameKnownProcess = workbench.session.deferAutomaticConnectUntilReady != nil && previous?.isRunning == true && observation.isRunning &&
-            observation.processIdentifier != nil && previous?.processIdentifier == observation.processIdentifier
         if previous != observation {
             retireResourceCatalogAuthority()
-            if !sameKnownProcess { launchReadiness.targetLifetimeChanged() }
+            if !sameKnownProcess {
+                launchReadiness.targetLifetimeChanged()
+                following.runtimeReadiness = nil
+            }
             retireMaintenance()
+        }
+        if sameKnownProcess, connected, !status.requiresTargetRestart {
+            // The attached process and its last scene authority did not end.
+            // Retire draft callbacks for the notification, not the session or
+            // its pending native scene-readiness fence.
+            if previous != observation { retireEdits() }
+            return
         }
         // A definitive application launch notification can name a process
         // already discovered and observed. Keep that subscription's proof.
@@ -188,6 +231,7 @@ extension TrainerPackModel {
     }
 
     func hostDidBecomeActive() {
+        guard following.runtimeReadiness == nil else { return }
         if connected || waiting || workbench.session.observedReadiness && services.targetObservation.isRunning { refreshFromHost() }
     }
 
