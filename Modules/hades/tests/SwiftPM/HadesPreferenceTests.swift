@@ -553,6 +553,27 @@ final class HadesPreferenceTests: XCTestCase {
             commands: Set(commands.map { $0["name"] as! String }), prefix: "hades.", texts: Set(texts.keys))
     }
 
+    func testBilingualGlobalResourceSearchUsesActualDeclaredCatalog() throws {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let workbench = try declaredWorkbench()
+        let editor = try XCTUnwrap(workbench.resourceEditors.first { $0.id == "permanentResources" })
+        let catalog = try GamePackWorkbench.ResourceCatalog.validated(
+            Data(contentsOf: module.appendingPathComponent(try XCTUnwrap(editor.catalog))), editor: editor)
+        func matches(_ query: String, available: Bool = true) -> [TrainerPackSearchEntry.ResourceMatch] {
+            TrainerPackSearchEntry.resources(query, workbench: workbench, catalog: { $0.id == editor.id && available ? catalog : nil },
+                                             resolving: { [$0] })
+        }
+        let all = matches("")
+        XCTAssertEqual(all.map { $0.item.id }, ["MetaPoints", "Gems", "LockKeys", "GiftPoints", "SuperGems", "SuperGiftPoints", "SuperLockKeys"])
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
+        XCTAssertTrue(all.allSatisfy { $0.section.id == "resources" && $0.editor.id == editor.id })
+        XCTAssertTrue(matches("钥匙").contains { $0.item.id == "LockKeys" })
+        XCTAssertTrue(matches("Gem").contains { $0.item.id == "Gems" })
+        XCTAssertEqual(matches("LockKeys 钥匙").first { $0.item.id == "LockKeys" }?.id,
+                       all.first { $0.item.id == "LockKeys" }?.id)
+        XCTAssertTrue(matches("钥匙", available: false).isEmpty)
+    }
+
     func testReleasedShortcutSlotsConflictsAndPersistenceOnDeclaredPack() throws {
         let workbench = try declaredWorkbench()
         let defaults = InMemoryDefaults()
