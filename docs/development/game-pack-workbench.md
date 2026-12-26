@@ -130,3 +130,9 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 ```
 
 Drop `/tmp/reference_pack` on the App. A game built into the App takes precedence over a pack with the same ID.
+
+### Stable shortcut layout and outcomes
+
+A workbench may declare `shortcuts: {slots, storageVersion, actionPrefix?, aliases?, retired?}`. Slots list every shortcut action in its released physical order, plus `decreaseGameSpeed`, `increaseGameSpeed` and `disableAll` when offered. A null slot is vacant; the dedicated shortcuts do not consume a general slot. Omitting the declaration retains v1 page-order allocation. The stored layout version and optional `shortcut.action.` prefix preserve existing module-scoped preferences; canonical keys take precedence over aliases, and retired keys are cleaned only from a readable layout. Alias imports use the same action IDs in Profiles. An optional `legacyProfileDefaults` array of frozen action-to-chord tables identifies a released unversioned full Profile and avoids importing its derived defaults as custom overrides. Chords use keyCode/modifiers/keyLabel. No pack may read or write another namespace or an old global UserDefaults domain.
+
+For a command triggered by a shortcut, the Worker may put `shortcutFeedback` in that reply's workbench: `completed`, `enabled`, `disabled`, `deferred`, or `unconfirmed`. Core never treats a connected process as proof that an effect happened. Without an explicit outcome it can confirm a toggle only from the same receipt's matching desired and active Booleans; detached intent is deferred, and unknown outcomes have distinct feedback. Retired target replies stay silent.
