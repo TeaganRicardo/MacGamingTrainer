@@ -300,6 +300,8 @@ protocol DeadCellsLiveRoute: AnyObject {
     /// Read the connected game. Without a connection, `attaching` first connects
     /// to the running game; otherwise the read is `.stopped`.
     func observe(attaching: Bool) throws -> DeadCellsLiveRead
+    /// Whether this process is still the running game. Nothing reaches the game.
+    func runs(_ pid: Int32) -> Bool
     /// Write one plain field in the observed run and confirm it by readback.
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead
     /// Send one live command packet in the observed run and classify its receipt.

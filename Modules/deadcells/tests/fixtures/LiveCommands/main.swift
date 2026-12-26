@@ -83,6 +83,8 @@ final class FakeRoute: DeadCellsLiveRoute {
         }
     }
 
+    func runs(_ pid: Int32) -> Bool { pid == self.pid && exchange(["call": "runs"])["running"] as? Bool == true }
+
     func launch() throws { _ = exchange(["call": "launch"]) }
 
     func close() {}

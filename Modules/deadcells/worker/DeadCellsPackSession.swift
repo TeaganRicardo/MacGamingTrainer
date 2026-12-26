@@ -10,6 +10,10 @@ final class DeadCellsPackSession {
     private var descriptions: [String: [String: String]] = [:]
     private var loadedDescriptions = false
     private var statusKey: String?
+    /// The game process that will not answer again, and why. Only a restart of the game helps.
+    private var refusal: (pid: Int32, failure: WorkerFailure)?
+    /// The failure of this request ended the wait for a run.
+    private var endedWait: WorkerFailure?
     private let loadDescriptions: () throws -> [String: [String: String]]
 
     init(loadDescriptions: @escaping () throws -> [String: [String: String]]) { self.loadDescriptions = loadDescriptions }
@@ -28,6 +32,7 @@ final class DeadCellsPackSession {
     private func observe(_ reply: WorkerReply) {
         guard var next = reply.payload["live"] as? Fields else { return }
         let phase = next["phase"] as? String
+        refusal = nil
         let oldOwner = live?["pid"] as? Int == next["pid"] as? Int && live?["runId"] as? Int == next["runId"] as? Int
         if phase == "ready", oldOwner, let former = live,
            (former["permanentRunes"] as? Fields)?["profileGeneration"] as? Int == (next["permanentRunes"] as? Fields)?["profileGeneration"] as? Int,
@@ -67,6 +72,13 @@ final class DeadCellsPackSession {
                 state["shortcutFeedback"] = "deferred"
             }
         }
+        if let refusal {
+            state["currentIssues"] = [["id": "deadcells.runtime", "text": ["key": refusal.failure.presentation]] as Fields]
+        }
+        if let endedWait {
+            // Core shows the page of a failed request only with a warning.
+            state["notice"] = ["text": ["key": endedWait.presentation], "tone": "warning"] as Fields
+        }
         payload["workbench"] = state
         let target = scope ?? (page.pid.map { .process($0) } ?? .observation)
         return WorkerReply(payload, scope: target)
@@ -80,7 +92,7 @@ final class DeadCellsPackSession {
     }
 
     func errorState(_ reply: WorkerReply?, prefs: DeadCellsPreferences) -> WorkerErrorObservation? {
-        guard let reply else { return nil }
+        guard let reply else { return endedWait == nil ? nil : report(prefs).errorObservation }
         observe(reply)
         return report(prefs, scope: .init(evidence: reply.target)).errorObservation
     }
@@ -100,7 +112,16 @@ final class DeadCellsPackSession {
     private func observeGame(_ controller: DeadCellsLiveController?, attaching: Bool, requestID: String,
                              prefs: inout DeadCellsPreferences) throws -> WorkerReply {
         guard controller != nil else { live = nil; detached = false; return report(prefs) }
-        let reply = try send(controller, attaching ? "live_state" : "live_observe", [:], requestID: requestID, prefs: &prefs)
+        let reply: WorkerReply
+        do {
+            reply = try send(controller, attaching ? "live_state" : "live_observe", [:], requestID: requestID, prefs: &prefs)
+        } catch let failure as WorkerFailure where waiting && (failure.outcomeUnknown || failure.code == "restart_required") {
+            // A page that still waits would ask this process again at every signal.
+            // Core itself keeps the reason of an unknown outcome.
+            if !failure.outcomeUnknown, let pid = (live?["pid"] as? Int).flatMap(Int32.init(exactly:)) { refusal = (pid, failure) }
+            live = nil; statusKey = nil; endedWait = failure
+            throw failure
+        }
         // Attaching has performed a fresh, verified observation. Apply only
         // acknowledged durable settings to this exact run through the existing
         // journaled preference command; a failed apply remains unknown.
@@ -115,15 +136,17 @@ final class DeadCellsPackSession {
     func perform(_ request: WorkerInvocation, controller: DeadCellsLiveController?,
                  prefs: inout DeadCellsPreferences) throws -> WorkerReply {
         let params = request.moduleParameters()
+        endedWait = nil
         switch request.command {
         case "pack_status":
             try ensureEmpty(params)
+            if let refusal, controller?.runs(refusal.pid) != true { self.refusal = nil }
             if !detached, live != nil { return try observeGame(controller, attaching: false, requestID: request.id, prefs: &prefs) }
             return report(prefs)
         case "pack_connect":
             try ensureEmpty(params)
             if detached { live = nil; selectedSlot = nil }
-            detached = false; statusKey = nil
+            detached = false; statusKey = nil; refusal = nil
             return try observeGame(controller, attaching: true, requestID: request.id, prefs: &prefs)
         case "pack_launch":
             try ensureEmpty(params)
