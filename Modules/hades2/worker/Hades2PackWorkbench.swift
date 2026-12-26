@@ -7,8 +7,7 @@ enum Hades2PackWorkbench {
     typealias Control = WorkbenchState.Control
     typealias Text = WorkbenchState.Text
     static func declared(in manifest: [String: Any]) -> Bool {
-        let key = manifest["packSchemaVersion"] == nil ? "hostCapabilities" : "capabilities"
-        return (manifest[key] as? [String: Any])?["workbench"] is String
+        manifest["packSchemaVersion"] != nil && (manifest["capabilities"] as? [String: Any])?["workbench"] is String
     }
     static let generationBoundCommands: Set<String> = ["set_vital", "lock_vital", "set_resource", "lock_resource",
         "set_rerolls", "lock_rerolls", "set_counter", "lock_biome_time", "set_stat", "set_element", "lock_element", "open_sell_traits"]
@@ -148,13 +147,13 @@ enum Hades2PackWorkbench {
         let version = string(state["version"]) ?? ""
         let detail: Text = version.isEmpty ? .init("host.status.awaitingDetect") : number(state["pid"])?.number.flatMap(Int.init(exactly:)).map {
             .init("host.status.versionDetailWithPID", arguments: [version, String($0)]) } ?? .init("host.status.versionDetail", arguments: [version])
-        return .init(connected: connected, status: status.map { .init($0) }, detail: detail, controls: controls)
+        return .init(connected: connected, waiting: state["status"] == .string("waiting"), status: status.map { .init($0) }, detail: detail, controls: controls)
     }
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration",
         "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
-        "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
+        "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
     static func inputFields(_ raw: [String: Any]) throws -> BackendFields {
         if raw["connected"] == nil { return try raw.mapValues(BackendValue.init) }
         return try raw.filter { reportKeys.contains($0.key) }.mapValues(BackendValue.init)
@@ -162,14 +161,64 @@ enum Hades2PackWorkbench {
     struct Response: WorkerResponse {
         let reply: WorkerReply
         let materials: WorkbenchState.ResourceObservation
+        let request: WorkerInvocation
         func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-            let output = try Hades2PackWorkbench.fields(Hades2PackWorkbench.inputFields(reply.payload), materials: materials)
+            let output = try Hades2PackWorkbench.fields(Hades2PackWorkbench.inputFields(reply.payload), materials: materials, request: request)
             return try TypedWorkerReply(body: output, target: .init(evidence: reply.target)).encode(id: id, identity: identity)
         }
     }
-    static func fields(_ input: BackendFields, materials: WorkbenchState.ResourceObservation? = nil) throws -> BackendFields {
+    static func fields(_ input: BackendFields, materials: WorkbenchState.ResourceObservation? = nil,
+                       request: WorkerInvocation? = nil) throws -> BackendFields {
         guard let state = project(input, materials: materials) else { return input }
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
-        output[WorkbenchState.payloadKey] = try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)); return output
+        var report = object(try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)))
+        if let request, let feedback = shortcutFeedback(request, state: input) {
+            report["shortcutFeedback"] = .string(feedback)
+        }
+        output[WorkbenchState.payloadKey] = .object(report)
+        return output
+    }
+
+    /// Only this command's confirmed durable intent or matching native receipt
+    /// can determine feedback. A later observation may carry an earlier action.
+    static func shortcutFeedback(_ request: WorkerInvocation, state: BackendFields) -> String? {
+        let connected = state["connected"] == .bool(true)
+        let ready = connected && state["status"] == .string("ready")
+            && state["hasCurrentRuntimeObservations"] != .bool(false)
+        switch request.command {
+        case "set_desired":
+            guard let feature = string(request.params["feature"]), let requested = request.params["value"] else { return nil }
+            if feature == "gameSpeed" {
+                guard number(state["gameSpeed"])?.number == requested.number else { return "unconfirmed" }
+                if !connected { return "deferred" }
+                guard ready, object(state["featureErrorPresentations"])[feature] == nil,
+                      state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null,
+                      number(object(state["runtimeDiagnostics"])["gameSpeedAppliedValue"])?.number == requested.number else {
+                    return "unconfirmed"
+                }
+                return "completed"
+            }
+            guard case .bool(let enabled) = requested, object(state["desiredFeatures"])[feature] == requested else { return nil }
+            if !ready || object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
+            if object(state["activeFeatures"])[feature] == requested { return enabled ? "enabled" : "disabled" }
+            return "unconfirmed"
+        case "reset_desired": return connected ? "unconfirmed" : "deferred"
+        case "disable_all":
+            if !ready { return "deferred" }
+            let active = object(state["activeFeatures"])
+            return !active.isEmpty && active.values.allSatisfy { $0 == .bool(false) } ? "disabled" : "unconfirmed"
+        case "apply_world_exit", "apply_world_occurrence", "generate_gathering", "generate_chamber_facility", "generate_chaos_gate",
+             "mature_garden", "spawn_reward", "open_sell_traits":
+            let action = object(state["lastAction"])
+            let ownAction = string(action["requestId"]).map { $0.utf8.elementsEqual(request.id.utf8) } == true
+            let ownResult = string(state["requestId"]).map { $0.utf8.elementsEqual(request.id.utf8) } == true
+            guard ownAction || ownResult else { return "unconfirmed" }
+            switch ownAction ? string(action["outcome"]) : string(state["actionOutcome"]) {
+            case "accepted": return "deferred"
+            case "completed", "opened": return "completed"
+            default: return "unconfirmed"
+            }
+        default: return nil
+        }
     }
 }

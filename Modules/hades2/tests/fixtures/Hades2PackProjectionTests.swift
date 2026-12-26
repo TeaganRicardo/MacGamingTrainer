@@ -1,0 +1,170 @@
+import Foundation
+import XCTest
+
+extension FixtureContracts {
+    private func packFields(_ raw: String) throws -> BackendFields {
+        try Hades2PackWorkbench.inputFields(XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]))
+    }
+
+    func testDeclaredNumericAndResourceOwnership() throws {
+        var state = try packFields("""
+        {"connected":true,"status":"ready","scene":"run","version":"1","catalogGeneration":"G",
+         "hasCurrentRuntimeObservations":true,"health":27,"maxHealth":50,"healthLocked":true,
+         "desiredLocks":{"vitals":{"health":{"current":28,"max":50}}},"desiredFeatures":{"invincibility":true},
+         "activeFeatures":{"invincibility":false},"featureSupport":{"gameSpeed":true},"gameSpeed":1.125,
+         "runtimeDiagnostics":{"gameSpeedAppliedValue":1.0},"capabilities":{"setHealth":true,"setResource":true},
+         "gatheringProbabilities":{"flora":0},"chaosGateProbability":null,
+         "resources":[{"id":"Ash","name":"余烬","englishName":"Ash","count":0,"locked":false,
+           "sectionId":"currencies","sectionTitle":"货币","englishSectionTitle":"Currencies"},
+           {"id":"Money","name":"金币","englishName":"Gold","count":10}]}
+        """)
+        var materials = Hades2PackMaterials()
+        let first = materials.observe(state, ownerToken: "100:start")
+        let firstVersion = try XCTUnwrap(first.catalogVersion)
+        XCTAssertNotNil(first.catalog)
+        XCTAssertEqual(first.items["Ash"]?.value, .integer(0))
+        XCTAssertNil(first.items["Money"])
+        XCTAssertTrue(materials.admits("Ash", version: firstVersion, ownerToken: "100:start"))
+        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start"))
+        XCTAssertNil(materials.observe(state, ownerToken: "100:start").catalog)
+        XCTAssertNotNil(materials.observe(state, ownerToken: "100:start", forceCatalog: true).catalog)
+        let report = try XCTUnwrap(Hades2PackWorkbench.project(state, materials: first))
+        XCTAssertEqual(report.controls["health"]?.value, .integer(27))
+        XCTAssertEqual(report.controls["health"]?.maximum, .integer(50))
+        XCTAssertEqual(report.controls["healthLock"]?.value, .bool(true))
+        XCTAssertEqual(report.controls["healthLock"]?.active, false)
+        XCTAssertEqual(report.controls["invincibility"]?.value, .bool(true))
+        XCTAssertEqual(report.controls["invincibility"]?.active, false)
+        XCTAssertEqual(report.controls["gameSpeed"]?.readback?.value?.number, 1.0)
+        XCTAssertEqual(report.controls["gatheringFlora"]?.value, .integer(0))
+        XCTAssertEqual(report.controls["gatheringMining"]?.value, .null)
+        XCTAssertEqual(report.controls["chaosGateProbability"]?.value, .null)
+        state["health"] = .integer(28)
+        XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["healthLock"]?.active, true)
+        let replacement = materials.observe(state, ownerToken: "101:start")
+        XCTAssertNotEqual(replacement.catalogVersion, firstVersion)
+        XCTAssertNotNil(replacement.catalog)
+        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start"))
+        let unverified = materials.observe(state, ownerToken: nil)
+        XCTAssertTrue(unverified.items.isEmpty)
+        state["resources"] = .array([])
+        XCTAssertTrue(materials.observe(state, ownerToken: "101:start").items.isEmpty)
+        XCTAssertFalse(materials.admits("Ash", version: replacement.catalogVersion, ownerToken: "101:start"))
+        state["connected"] = .bool(false)
+        let detached = try XCTUnwrap(Hades2PackWorkbench.project(state))
+        XCTAssertNil(detached.controls["health"]?.value)
+        XCTAssertNotNil(detached.controls["health"]?.issue)
+        XCTAssertEqual(detached.controls["gameSpeed"]?.readback?.kind, .setting)
+        XCTAssertFalse(Hades2PackWorkbench.declared(in:["hostCapabilities":["workbench":"workbench.json"]]))
+        XCTAssertTrue(Hades2PackWorkbench.declared(in:["packSchemaVersion":1,"capabilities":["workbench":"workbench.json"]]))
+    }
+
+    func testDeclaredAcquisitionEvidence() throws {
+        var state = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"A","capabilities":{"acquireExactReward":true,"acquireChaosPair":true},
+         "nativeRarityOrder":["Common","Rare","Epic","Heroic"],
+         "rewards":[
+           {"id":"A","trait":"NativeA","name":"祝福甲","englishName":"Boon A","group":"exact","acquisitionMode":"ordinaryNative",
+             "sourceGroup":{"id":"god","title":"众神","englishTitle":"Gods"},"rarities":["Rare","Epic"],"supportsLevel":true},
+           {"id":"K","trait":"NativeK","name":"信物","englishName":"Keepsake","group":"exact","acquisitionMode":"keepsake",
+             "sourceGroup":{"id":"equip","title":"装备","englishTitle":"Equipment"},"rarities":[],"supportsLevel":false},
+           {"id":"Bless","trait":"BlessNative","name":"祝福","englishName":"Blessing","group":"exact","acquisitionMode":"chaosBlessing",
+             "rarities":["Rare"],"supportsLevel":false},
+           {"id":"Curse","trait":"CurseNative","name":"诅咒","englishName":"Curse","group":"exact","acquisitionMode":"chaosCurse"}]}
+        """)
+        let c = Hades2PackAcquisition.project(state, ready:true)
+        XCTAssertEqual(c["exactReward"]?.variants?["god"]?.choices?.map(\.id), ["A"])
+        XCTAssertEqual(c["exactRarity"]?.variants?["A"]?.selected, .string("Epic"))
+        XCTAssertEqual(c["exactRarity"]?.variants?["K"]?.omitted, true)
+        XCTAssertEqual(c["exactLevel"]?.variants?["K"]?.omitted, true)
+        XCTAssertEqual(c["forceExactBoon"]?.allowedSubjects, ["K"])
+        XCTAssertEqual(c["chaosRarity"]?.variants?["Bless"]?.value, .string("Rare"))
+        let exact = try XCTUnwrap(c["acquireExactBoon"]?.binding).mapValues(\.foundation).merging(
+            ["packGroup":"exact","source":"god","reward":"A","rarity":"Epic","level":8]) { _, new in new }
+        let native = try Hades2PackAcquisition.parameters(command:"spawn_reward",params:exact,state:state)
+        XCTAssertEqual(native["reward"] as? String, "A")
+        XCTAssertEqual(native["level"] as? Int, 8)
+        var bad = exact
+        bad["rarity"] = "Heroic"
+        XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:bad,state:state))
+        bad = exact; bad["source"] = "equip"
+        XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:bad,state:state))
+        let force = try XCTUnwrap(c["forceExactBoon"]?.binding).mapValues(\.foundation).merging(
+            ["packGroup":"forceExact","source":"equip","reward":"K"]) { _, new in new }
+        XCTAssertEqual(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:force,state:state)["force"] as? Bool,true)
+        var extra = force; extra["level"] = 1
+        XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:extra,state:state))
+        let chaos = try XCTUnwrap(c["acquireChaosPair"]?.binding).mapValues(\.foundation).merging(
+            ["blessing":"Bless","curse":"Curse","rarity":"Rare"]) { _, new in new }
+        let pair = try Hades2PackAcquisition.parameters(command:"acquire_chaos_pair",params:chaos,state:state)
+        XCTAssertEqual(pair["blessing"] as? String,"BlessNative")
+        XCTAssertEqual(pair["curse"] as? String,"CurseNative")
+        state["catalogGeneration"] = .string("B")
+        XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:exact,state:state))
+        XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"acquire_chaos_pair",params:chaos,state:state))
+        state["connected"] = .bool(false)
+        let detached = Hades2PackAcquisition.project(state, ready:false)
+        XCTAssertNotNil(detached["exactReward"]?.variants?["god"]?.choices)
+        XCTAssertNil(detached["acquireExactBoon"]?.binding)
+    }
+
+    func testDeclaredWorldAndTraitOwners() throws {
+        var state = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"A","capabilities":{"worldActions":true,"traitMutation":true},
+         "worldActions":{"exits":[
+           {"doorToken":"d1","ordinal":1,"roomName":"current","targets":[{"kind":"roomCategory","id":"current","acceptsReward":true},{"kind":"reward","id":"Boon"}],
+             "activeLease":{"room":"current","reward":"Boon","leaseToken":"L"}},
+           {"doorToken":"d2","ordinal":2,"roomName":"current","targets":[{"kind":"roomCategory","id":"current","acceptsReward":true},{"kind":"reward","id":"Boon"}]}]},
+         "currentRunTraits":[{"generationId":"g","runId":"run","instanceId":"i1","name":"Trait","family":"temporary",
+           "level":3,"sameNameCount":2,"rarity":"Rare","displayName":"祝福","englishName":"Boon",
+           "levelCapability":"increaseOne","rarityCapability":"setExact","availableRarities":["Rare","Epic"],
+           "remainingUses":3,"canSetRemainingUses":true,"canExpire":true,"removalCapability":"singleInstanceForce"}]}
+        """)
+        let c = Hades2PackScenes.project(state)
+        let choices = try XCTUnwrap(c["worldExitTarget"]?.choices)
+        let one = try XCTUnwrap(choices.first(where:{$0.group=="d1" && $0.selected == true}))
+        let two = try XCTUnwrap(choices.first(where:{$0.group=="d2" && $0.selected == true}))
+        XCTAssertEqual(one.latched,true)
+        XCTAssertEqual(two.latched,false)
+        let binding = try XCTUnwrap(c["applyWorldExit"]?.binding).mapValues(\.foundation)
+        let cancel = binding.merging(["doorToken":"d1","selection":one.id]) {_,new in new}
+        let admitted = try Hades2PackScenes.parameters("apply_world_exit",params:cancel,current:state)
+        XCTAssertEqual(admitted.0,"cancel_world_exit")
+        XCTAssertEqual(admitted.1["leaseToken"] as? String,"L")
+        XCTAssertThrowsError(try Hades2PackScenes.parameters("apply_world_exit",params:binding.merging(["doorToken":"d2","selection":one.id]){_,n in n},current:state))
+        let subject = try XCTUnwrap(c["currentRunTrait"]?.choices?.first?.id)
+        XCTAssertEqual(c["traitLevel"]?.variants?[subject]?.minimum,.integer(4))
+        let edit = try XCTUnwrap(c["set_trait_level"]?.binding).mapValues(\.foundation).merging(["subject":subject,"targetLevel":4]){_,n in n}
+        XCTAssertEqual(try Hades2PackScenes.parameters("set_trait_level",params:edit,current:state).1["instanceId"] as? String,"i1")
+        state["catalogGeneration"] = .string("B")
+        XCTAssertThrowsError(try Hades2PackScenes.parameters("set_trait_level",params:edit,current:state))
+        XCTAssertThrowsError(try Hades2PackScenes.parameters("apply_world_exit",params:cancel,current:state))
+    }
+
+    func testDeclaredShortcutReceipt() throws {
+        var state = try packFields("""
+        {"connected":true,"status":"ready","desiredFeatures":{"invincibility":true},"activeFeatures":{"invincibility":false},
+         "gameSpeed":1.125,"runtimeDiagnostics":{"gameSpeedAppliedValue":1.0},
+         "lastAction":{"requestId":"old","outcome":"completed"}}
+        """)
+        let feature = WorkerInvocation(id:"now",command:"set_desired",params:["feature":.string("invincibility"),"value":.bool(true)])
+        let speed = WorkerInvocation(id:"now",command:"set_desired",params:["feature":.string("gameSpeed"),"value":.real(1.125)])
+        let generate = WorkerInvocation(id:"now",command:"generate_gathering",params:[:])
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"unconfirmed")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"unconfirmed")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(generate,state:state),"unconfirmed")
+        state["lastAction"] = .object(["requestId":.string("now"),"outcome":.string("accepted")])
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(generate,state:state),"deferred")
+        state["lastAction"] = .object(["requestId":.string("now"),"outcome":.string("completed")])
+        state["activeFeatures"] = .object(["invincibility":.bool(true)])
+        state["runtimeDiagnostics"] = .object(["gameSpeedAppliedValue":.real(1.125)])
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(generate,state:state),"completed")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"enabled")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"completed")
+        let fields = try Hades2PackWorkbench.fields(state,request:speed)
+        XCTAssertEqual(Hades2PackWorkbench.object(fields["workbench"])["shortcutFeedback"],.string("completed"))
+        state["connected"] = .bool(false)
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"deferred")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"deferred")
+    }
+}

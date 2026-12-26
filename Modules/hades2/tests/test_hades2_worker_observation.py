@@ -2,6 +2,7 @@
 """Portable Worker observation, receipt parsing and official text-label contracts."""
 
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -120,11 +121,21 @@ def main():
         corpus.write_text(json.dumps({"names": names, "inputs": inputs, "expected": expected}, ensure_ascii=False),
                           encoding="utf-8")
         label_corpus, label_sources = prepare_text_label_fixture(directory)
+        locales = ROOT / "Modules/hades2/frontend/Presentation/Localization"
+        os.environ["MGT_WORKER_LOCALIZATION_FILES"] = json.dumps([str(locales / f"hades2.{language}.json")
+                                                                 for language in ("en", "zh-CN")])
+        worker = ROOT / "Modules/hades2/worker"
         run_offline_xctest("hades2_worker_read_contracts",
-                           methods=["testSpeedReceiptDelta", "testObservationReceipts", "testTextLabels"],
+                           methods=["testSpeedReceiptDelta", "testObservationReceipts", "testTextLabels",
+                                    "testDeclaredNumericAndResourceOwnership", "testDeclaredAcquisitionEvidence",
+                                    "testDeclaredWorldAndTraitOwners", "testDeclaredShortcutReceipt"],
                            inputs={"CORPUS": corpus, "LABEL_CORPUS": label_corpus}, test_sources=[
                                ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
-                               ROOT / "Modules/hades2/worker/Hades2PublishedState.swift", fixture, *label_sources,
+                               worker / "Hades2PublishedState.swift", fixture, *label_sources,
+                               ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
+                               ROOT / "Sources/Backend/State/BackendFiles.swift",
+                               *(worker / f"Hades2Pack{name}.swift" for name in ("Workbench", "Scenes", "Materials", "Acquisition")),
+                               Path(__file__).parent / "fixtures/Hades2PackProjectionTests.swift",
                            ])
         print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
         print("hades2_speed_receipt_delta_ok")

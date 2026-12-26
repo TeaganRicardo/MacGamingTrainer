@@ -325,14 +325,14 @@ final class Hades2Worker: WorkerAdapter {
                     var unavailable = reply.payload
                     unavailable["catalogIssue"] = ["key": failure.presentation, "arguments": failure.presentationArguments]
                     let observation = completeWorkbenchObservation(WorkerReply(unavailable, target: reply.target))
-                    let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload), forceCatalog: true)
-                    return Hades2PackWorkbench.Response(reply: observation, materials: materials)
+                    let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload), ownerToken: workbenchMaterialOwner, forceCatalog: true)
+                    return Hades2PackWorkbench.Response(reply: observation, materials: materials, request: request)
                 }
             }
             let observation = completeWorkbenchObservation(reply)
             let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload),
-                forceCatalog: request.command == "status" || request.command == "scan")
-            return Hades2PackWorkbench.Response(reply: observation, materials: materials)
+                ownerToken: workbenchMaterialOwner, forceCatalog: request.command == "status" || request.command == "scan")
+            return Hades2PackWorkbench.Response(reply: observation, materials: materials, request: request)
         }
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
@@ -341,6 +341,12 @@ final class Hades2Worker: WorkerAdapter {
         case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
+    }
+
+    private var workbenchMaterialOwner: String? {
+        guard let reader, reader.allowsTimeWarp,
+              let start = reader.latest.owner.nativeReceiptStartToken else { return nil }
+        return "\(reader.latest.owner.pid):\(start)"
     }
 
     private func completeWorkbenchObservation(_ reply: WorkerReply) -> WorkerReply {
@@ -1125,7 +1131,7 @@ final class Hades2Worker: WorkerAdapter {
             if declaredWorkbench && (action == .setResource || action == .lockResource),
                let resource = commandParams["resource"] as? String, resource != "Money" {
                 let version = commandParams.removeValue(forKey: "expectedResourceVersion") as? String
-                guard workbenchMaterials.admits(resource, version: version) else {
+                guard workbenchMaterials.admits(resource, version: version, ownerToken: workbenchMaterialOwner) else {
                     throw WorkerFailure("stale_action", "host.workbench.unavailable")
                 }
             }
@@ -1225,7 +1231,7 @@ final class Hades2Worker: WorkerAdapter {
         guard declaredWorkbench else { return reply.errorObservation }
         let observation = completeWorkbenchObservation(reply)
         guard let input = try? Hades2PackWorkbench.inputFields(observation.payload) else { return nil }
-        let materials = workbenchMaterials.observe(input)
+        let materials = workbenchMaterials.observe(input, ownerToken: workbenchMaterialOwner)
         guard let fields = try? Hades2PackWorkbench.fields(input, materials: materials),
               (try? JSONEncoder().encode(fields)) != nil else { return nil }
         return WorkerErrorObservation(fields: fields, target: .init(evidence: observation.target))
