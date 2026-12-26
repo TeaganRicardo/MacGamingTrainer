@@ -1,16 +1,17 @@
 """Build a SwiftPM probe and hand its executable to the existing watchdog."""
 
 import os
-import json
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "Tools"))
+from headless_worker import worker_fixture_localization_files
 
 
 def build_offline_save_provider(module_id: str, product: str, scratch: Path) -> Path:
-    tables = ROOT / "Modules" / module_id / "frontend/Presentation/Localization"
-    os.environ.setdefault("MGT_WORKER_LOCALIZATION_FILES", json.dumps([str(p) for p in tables.glob("*.json")]))
+    os.environ.setdefault("MGT_WORKER_LOCALIZATION_FILES", worker_fixture_localization_files(ROOT, module_id))
     package = ROOT / "Modules" / module_id / "tests/SwiftPMOfflineSave"
     options = ["swift", "build", "--package-path", str(package), "--scratch-path", str(scratch),
                "--configuration", "debug"]
