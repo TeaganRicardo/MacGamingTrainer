@@ -58,7 +58,8 @@ enum Hades2PackWorkbench {
         for id in ["invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
                    "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "boonRarityEnabled"] {
             controls[id] = .init(value: desired[id], active: live && active[id] == .bool(true),
-                issue: support[id] == .bool(false) ? .init("hades2.workbench.unsupported") : (desired[id] == nil ? unavailable : nil))
+                issue: support[id] == .bool(false) ? .init("hades2.workbench.unsupported") : (desired[id] == nil ? unavailable : nil),
+                dormant: object(state["dormantFeatures"])[id] == .bool(true))
         }
         for id in ["damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed"] {
             let issue: Text? = id == "gameSpeed" && connected && support[id] != .bool(true)
@@ -147,9 +148,93 @@ enum Hades2PackWorkbench {
         let version = string(state["version"]) ?? ""
         let detail: Text = version.isEmpty ? .init("host.status.awaitingDetect") : number(state["pid"])?.number.flatMap(Int.init(exactly:)).map {
             .init("host.status.versionDetailWithPID", arguments: [version, String($0)]) } ?? .init("host.status.versionDetail", arguments: [version])
-        return .init(connected: connected, waiting: !connected && state["status"] == .string("waiting"), status: status.map { .init($0) }, detail: detail, controls: controls)
+        let runtimeImageRequired = state["runtimeImageRequired"] == .bool(true)
+        var sessionIssues: [String: Text] = [:]
+        if !connected && runtimeImageRequired { sessionIssues["connect"] = .init("hades2.status.runtimeImageRequired") }
+        let revision = object(state["runtimeDiagnostics"])["revision"]
+        return .init(connected: connected, waiting: !connected && state["status"] == .string("waiting"),
+                     status: status.map { .init($0) }, detail: detail, controls: controls,
+                     connectionMode: .attachable, sessionIssues: sessionIssues,
+                     currentIssues: currentIssues(state, controls: controls, materials: materials),
+                     gameVersion: version.isEmpty ? nil : version, runtimeRevision: string(revision) ?? number(revision).map { String(describing: $0.foundation) })
     }
-    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration",
+    private static func currentIssues(_ state: BackendFields, controls: [String: Control],
+                                      materials: WorkbenchState.ResourceObservation?) -> [WorkbenchState.CurrentIssue] {
+        var issues: [WorkbenchState.CurrentIssue] = []
+        func append(_ id: String, _ text: Text, title: Text? = nil) {
+            issues.append(.init(id: id, text: text, title: title))
+        }
+        func strings(_ value: BackendValue?) -> [String] {
+            if case .array(let values) = value { return values.compactMap(string) }
+            return []
+        }
+        let warnings = strings(state["warnings"]), arguments = object(state["warningArguments"])
+        for (i, key) in warnings.enumerated() where !key.isEmpty {
+            append("warning.\(i)", .init(key, arguments: strings(arguments[key])))
+        }
+        let errors = object(state["featureErrors"]), presentations = object(state["featureErrorPresentations"])
+        for id in Set(errors.keys).union(presentations.keys).sorted() {
+            let report = object(presentations[id]), key = string(report["presentation"])
+            guard key != nil || string(errors[id]).map({ !$0.isEmpty }) == true else { continue }
+            let base = id.hasSuffix("Enabled") ? String(id.dropLast("Enabled".count)) : id
+            let title = id == "gameSpeed" ? "hades2.gameSpeed.title" : "hades2.feature." + base
+            append("runtime." + id, .init(key ?? "hades2.error.runtimeActionFailed", arguments: strings(report["arguments"])),
+                   title: BackendFiles.localizedTextIfPresent(title, "en") == nil ? nil : .init(title))
+        }
+        switch string(object(state["recovery"])["outcome"]) {
+        case "unknown": append("recovery", .init("host.backend.error.targetOutcomeUnknown"))
+        case "confirmed": append("recovery", .init("hades2.recovery.confirmed"))
+        case "unavailable": append("recovery", .init("hades2.error.recoveryFailed"))
+        default:
+            if state["status"] == .string("restart_required") { append("recovery", .init("host.status.restartRequired")) }
+        }
+        if state["runtimeImageRequired"] == .bool(true) { append("runtime-image", .init("hades2.status.runtimeImageRequired")) }
+        if state["status"] == .string("incompatible") { append("compatibility", .init("hades2.status.unverifiedBanner")) }
+
+        let locks = object(state["desiredLocks"])
+        func pending(_ id: String, control: String, title: Text, target: String, key: String = "hades2.lock.pendingValue") {
+            guard controls[control]?.active != true else { return }
+            append("pendingLock." + id, .init(key, arguments: [target]), title: title)
+        }
+        func render(_ value: BackendValue?) -> String? { number(value)?.number.map { String(format: "%g", $0) } }
+        for (id, raw) in object(locks["vitals"]).sorted(by: { $0.key < $1.key }) {
+            let target = object(raw)
+            if let current = render(target["current"]) {
+                pending("vital." + id, control: id + "Lock", title: .init("hades2.vital." + id),
+                        target: render(target["max"]).map { current + " / " + $0 } ?? current)
+            }
+        }
+        for (id, raw) in object(locks["stats"]).sorted(by: { $0.key < $1.key }) {
+            guard var value = render(raw) else { continue }
+            let seconds = ["dashInterval", "castDuration"].contains(id)
+            if ["dodge","crit","chargeSpeed","moveSpeed","sprintSpeed","dashSpeed","attackSpeed","castRadius","attackRange",
+                "specialRange","manaCost","enemyProjectileSpeed","enemyDamage","enemyHealth"].contains(id) { value += "%" }
+            pending("stat." + id, control: id + "Lock", title: .init("hades2.stat." + id), target: value,
+                    key: seconds ? "hades2.lock.pendingSeconds" : id == "manaRegen" ? "hades2.lock.pendingPerSecond" : "hades2.lock.pendingValue")
+        }
+        for (id, raw) in object(locks["elements"]).sorted(by: { $0.key < $1.key }) {
+            if let value = render(raw) {
+                pending("element." + id, control: "element" + id + "Lock", title: .init("hades2.element." + id), target: value)
+            }
+        }
+        for (id, raw) in object(locks["resources"]).sorted(by: { $0.key < $1.key }) {
+            guard let value = render(raw) else { continue }
+            if id == "Money" { pending("resource.Money", control: "moneyLock", title: .init("hades2.vital.runGold"), target: value) }
+            else if materials?.items[id]?.locked != true || materials?.items[id]?.value?.number != raw.number {
+                append("pendingLock.resource." + id, .init("hades2.lock.pendingValue", arguments: [value]),
+                       title: .init("hades2.lock.resource", arguments: [id]))
+            }
+        }
+        if let target = render(locks["rerolls"]) {
+            pending("rerolls", control: "rerollsLock", title: .init("hades2.metric.rerolls"), target: target)
+        }
+        if locks["biomeTime"] == .bool(true) && controls["biomeTimeLock"]?.active != true {
+            append("pendingLock.biomeTime", .init("hades2.lock.pendingFreeze"), title: .init("hades2.metric.biomeTime"))
+        }
+        return issues
+    }
+
+    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeImageRequired",
         "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
@@ -160,16 +245,19 @@ enum Hades2PackWorkbench {
     }
     struct Response: WorkerResponse {
         let reply: WorkerReply
+        let input: BackendFields
         let materials: WorkbenchState.ResourceObservation
         let request: WorkerInvocation
+        let notice: WorkbenchState.ReceiptNotice?
         func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-            let output = try Hades2PackWorkbench.fields(Hades2PackWorkbench.inputFields(reply.payload), materials: materials, request: request)
+            let output = try Hades2PackWorkbench.fields(input, materials: materials, request: request, notice: notice)
             return try TypedWorkerReply(body: output, target: .init(evidence: reply.target)).encode(id: id, identity: identity)
         }
     }
     static func fields(_ input: BackendFields, materials: WorkbenchState.ResourceObservation? = nil,
-                       request: WorkerInvocation? = nil) throws -> BackendFields {
-        guard let state = project(input, materials: materials) else { return input }
+                       request: WorkerInvocation? = nil, notice: WorkbenchState.ReceiptNotice? = nil) throws -> BackendFields {
+        guard var state = project(input, materials: materials) else { return input }
+        state.notice = notice
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
         var report = object(try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)))
         if let request, let feedback = shortcutFeedback(request, state: input) {
@@ -177,6 +265,26 @@ enum Hades2PackWorkbench {
         }
         output[WorkbenchState.payloadKey] = .object(report)
         return output
+    }
+
+    /// Runtime receipts can transition from accepted to opened on a later
+    /// status. The Worker forwards each newly observed result once.
+    static func actionNotice(_ receipt: BackendValue?, previous: inout BackendValue?) -> WorkbenchState.ReceiptNotice? {
+        let action = object(receipt)
+        guard let requestID = string(action["requestId"]), let command = string(action["command"]),
+              let outcome = string(action["outcome"]) else { return nil }
+        let identity = BackendValue.object(["requestId": .string(requestID), "command": .string(command),
+                                           "outcome": .string(outcome), "error": action["error"] ?? .null])
+        guard identity != previous else { return nil }
+        previous = identity
+        let titles = ["open_sell_traits":"hades2.spawn.purgingPool", "open_special_choice":"hades2.spawn.rewardChoice",
+            "generate_gathering":"hades2.receipt.gatheringAction", "generate_chaos_gate":"hades2.shortcut.generateChaosGate",
+            "generate_chamber_facility":"hades2.facility.title", "mature_garden":"hades2.garden.title",
+            "set_trait_level":"hades2.receipt.traitLevelAction", "set_trait_rarity":"hades2.receipt.traitRarityAction",
+            "set_trait_remaining_uses":"hades2.receipt.traitDurationAction", "expire_trait":"hades2.receipt.traitExpiryAction",
+            "remove_trait":"hades2.receipt.traitRemoveAction", "advance_trait_lifecycle":"hades2.receipt.traitLifecycleAction"]
+        guard let title = titles[command], ["accepted","opened","completed"].contains(outcome) else { return nil }
+        return .init(text: .init("hades2.receipt." + outcome, arguments: [title]), tone: outcome == "accepted" ? .information : .success)
     }
 
     /// Only this command's confirmed durable intent or matching native receipt

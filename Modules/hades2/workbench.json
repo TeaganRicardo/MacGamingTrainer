@@ -31,7 +31,19 @@
     "reacquire": {
       "command": "reload_preferences"
     },
-    "deferAutomaticConnectUntilReady": true
+    "deferAutomaticConnectUntilReady": {
+      "ready": [
+        "runtimeReady"
+      ],
+      "reset": [
+        "mainMenu",
+        "runtimeReset"
+      ]
+    },
+    "observedReadiness": true,
+    "runtimeReset": {
+      "command": "runtime_reset"
+    }
   },
   "management": {
     "profiles": {

@@ -33,6 +33,8 @@ extension FixtureContracts {
         XCTAssertEqual(report.controls["health"]?.maximum, .integer(50))
         XCTAssertEqual(report.controls["healthLock"]?.value, .bool(true))
         XCTAssertEqual(report.controls["healthLock"]?.active, false)
+        XCTAssertEqual(report.currentIssues?.first(where: { $0.id == "pendingLock.vital.health" })?.title?.key,"hades2.vital.health")
+        XCTAssertEqual(report.currentIssues?.first(where: { $0.id == "pendingLock.vital.health" })?.text.arguments,["28 / 50"])
         XCTAssertEqual(report.controls["invincibility"]?.value, .bool(true))
         XCTAssertEqual(report.controls["invincibility"]?.active, false)
         XCTAssertEqual(report.controls["gameSpeed"]?.readback?.value?.number, 1.0)
@@ -41,6 +43,7 @@ extension FixtureContracts {
         XCTAssertEqual(report.controls["chaosGateProbability"]?.value, .null)
         state["health"] = .integer(28)
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["healthLock"]?.active, true)
+        XCTAssertFalse(Hades2PackWorkbench.project(state)?.currentIssues?.contains { $0.id == "pendingLock.vital.health" } == true)
         let replacement = materials.observe(state, ownerToken: "101:start")
         XCTAssertNotEqual(replacement.catalogVersion, firstVersion)
         XCTAssertNotNil(replacement.catalog)
@@ -55,6 +58,10 @@ extension FixtureContracts {
         XCTAssertNil(detached.controls["health"]?.value)
         XCTAssertNotNil(detached.controls["health"]?.issue)
         XCTAssertEqual(detached.controls["gameSpeed"]?.readback?.kind, .setting)
+        state["connected"] = .bool(true); state["status"] = .string("waiting")
+        XCTAssertEqual(Hades2PackWorkbench.project(state)?.waiting,false)
+        state["connected"] = .bool(false); state["runtimeImageRequired"] = .bool(true)
+        XCTAssertEqual(Hades2PackWorkbench.project(state)?.sessionIssues?["connect"]?.key,"hades2.status.runtimeImageRequired")
         XCTAssertFalse(Hades2PackWorkbench.declared(in:["hostCapabilities":["workbench":"workbench.json"]]))
         XCTAssertTrue(Hades2PackWorkbench.declared(in:["packSchemaVersion":1,"capabilities":["workbench":"workbench.json"]]))
     }
@@ -166,5 +173,15 @@ extension FixtureContracts {
         state["connected"] = .bool(false)
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"deferred")
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"deferred")
+        var previous: BackendValue?
+        var receipt: BackendFields = ["requestId":.string("modal"),"command":.string("open_sell_traits"),"outcome":.string("accepted")]
+        XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.receipt.accepted")
+        receipt["irrelevant"] = .integer(1)
+        XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
+        receipt["outcome"] = .string("opened")
+        XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.receipt.opened")
+        XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
+        state["featureErrorPresentations"] = .object(["gameSpeed":.object(["presentation":.string("hades2.error.runtimeActionFailed"),"arguments":.array([])])])
+        XCTAssertEqual(Hades2PackWorkbench.project(state)?.currentIssues?.first {$0.id=="runtime.gameSpeed"}?.title?.key,"hades2.gameSpeed.title")
     }
 }
