@@ -391,8 +391,12 @@ package final class TrainerBackendSession {
     /// During a reply callback, busy is already false. Do not queue a live
     /// edit behind another request that could change the just-verified owner.
     func canCommitEdit(after reply: BackendReply) -> Bool {
-        !terminationRequested && reply.success && acceptsCurrentReply(reply)
-            && !client.hasInFlightRequest && client.queuedRequestCount == 0
+        hasNothingPending && reply.success && acceptsCurrentReply(reply)
+    }
+
+    /// No admitted request can still change what the last report says.
+    var hasNothingPending: Bool {
+        !terminationRequested && !client.hasInFlightRequest && client.queuedRequestCount == 0
     }
 
     /// `restart()` needs the configuration recorded by a `start()` that got
