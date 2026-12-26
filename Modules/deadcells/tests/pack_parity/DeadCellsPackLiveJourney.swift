@@ -23,17 +23,17 @@ enum DeadCellsPackLiveJourney {
             return .init(isRunning: running, launchGeneration: 0, processIdentifier: running ? pid : nil)
         })
         let process = BackendProcess(executableURL: URL(fileURLWithPath: config["python"] as! String),
-                                     argumentsPrefix: ["-I", "-S", "-u"])
-        let session = TrainerBackendSession(client: BackendClient(process: process))
+                                     argumentsPrefix: ["-I", "-S", "-u", config["script"] as! String])
+        let session = signed.session.mountedFixtureSession(process: process, ownershipDirectory: fixture)
         defer { session.stop(suppressTerminationError: true) }
         let context = TrainerGameContext<TrainerPackGame>(
             identity: signed.identity, session: session,
-            backendScriptURL: URL(fileURLWithPath: config["script"] as! String),
             logSink: TrainerLogSink(url: fixture.appendingPathComponent("host.log")),
             targetMonitor: monitor,
             makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands,
                                           services: $0, defaults: InMemoryDefaults()) }
         )
+        precondition(session.isStarted && session.hasTargetOwnership, "Dead Cells fixture pack session did not start")
         let model = context.model
         model.expandedSections.insert("values")
         localization.language = .en

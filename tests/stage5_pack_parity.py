@@ -139,8 +139,14 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
         registry.write_text(registry_source(inputs))
         # One Core build, even for the four single-pack installations and the
         # combined installation. No legacy SwiftUI game module is compiled.
+        # Append a test-only transport constructor in the same Swift file as
+        # the private initializer. The real mounted sessions are unchanged.
+        session_source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
+        session_fixture = base / session_source.name
+        session_fixture.write_text(session_source.read_text() + "\n" +
+                                   (fixtures / "pack_parity/FixturePackSession.swift").read_text())
         build_offline_fixture(
-            "stage5_four_pack_mounted_parity",
+            "stage5_four_pack_mounted_parity", patched={session_source: session_fixture},
             modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
             support_flags=("-parse-as-library", "-swift-version", "5"),
             harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", registry, fixtures / "NativeAccessibility.swift",
