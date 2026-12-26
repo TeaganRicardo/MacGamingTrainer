@@ -399,6 +399,10 @@
 "host.saveEditor.basket.remove" = "移除“{0}”的改动";
 "host.saveEditor.applyChanges" = "应用修改";
 "host.saveEditor.retiredDrafts" = "上一份文档基线的草稿（复制文本后可在当前文档中重新编辑）";
+"host.saveEditor.append" = "追加条目";
+"host.saveEditor.appendKey" = "键";
+"host.saveEditor.appendValue" = "值";
+"host.saveEditor.detail" = "详情";
 "host.saveEditor.browse" = "浏览";
 "host.saveEditor.allContent" = "全部内容";
 "host.saveEditor.applyOutcome.disk" = "磁盘写入：{0} · {1}";
