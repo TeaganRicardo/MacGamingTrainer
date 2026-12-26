@@ -139,6 +139,25 @@ package enum TrainerHotkeyLayout {
         return result
     }
 
+    /// A null slot consumes its physical chord but is not registered as an action.
+    package static func explicitLayout<Action: Hashable>(
+        slots: [Action?], dedicated: [Action: HotkeyChord]
+    ) -> [Action: HotkeyChord] {
+        var result = dedicated
+        var used = Set(dedicated.values.map(identity))
+        var slot = 0
+        for action in slots {
+            if let action, dedicated[action] != nil { continue }
+            while let chord = HotkeyChord.defaultShortcut(index: slot) {
+                slot += 1
+                guard used.insert(identity(chord)).inserted else { continue }
+                if let action { result[action] = chord }
+                break
+            }
+        }
+        return result
+    }
+
     package static func resolvedLayout<Action: Hashable>(
         orderedActions: [Action], defaults: [Action: HotkeyChord],
         overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord]
