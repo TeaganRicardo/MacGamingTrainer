@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 typealias SelectedWorkerAdapter = DeadCellsWorker
@@ -9,6 +10,7 @@ final class DeadCellsWorker: WorkerAdapter {
     private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
     private let archive: () -> URL
+    private let packSession: DeadCellsPackSession?
     private var preferences = DeadCellsPreferences()
     private var hasPolledLiveState = false
     let live: (any DeadCellsLiveRoute)?
@@ -30,6 +32,7 @@ final class DeadCellsWorker: WorkerAdapter {
         // The player can install or move the game while the worker runs.
         let archive = { SteamBundleInstall.file("res.pak", home: home, appID: appID, directory: "Dead Cells") }
         self.archive = archive
+        packSession = manifest["packSchemaVersion"] == nil ? nil : DeadCellsPackSession { try DeadCellsDescriptions.read(archive()) }
         controller = live.map { route in
             DeadCellsLiveController(route: route) { try DeadCellsLiveCatalog.read(archive()) }
         }
@@ -88,6 +91,17 @@ final class DeadCellsWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
+        if let packSession {
+            if request.command.hasPrefix("pack_") {
+                return try packSession.perform(request, controller: controller, prefs: &preferences).wireResponse
+            }
+            // Built-in frontend commands remain for the bundled Worker only.
+            // Pack live actions must carry their rendered owner binding.
+            guard !request.command.hasPrefix("live_"),
+                  !["status", "set_desired", "restore_desired", "disable_all"].contains(request.command) else {
+                throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
+            }
+        }
         if request.command == SelectedWorkerCommand.status.rawValue {
             let status = try DetachedStatus(connected: false, desired: preferences.desired.mapValues(BackendValue.init))
             return TypedWorkerReply(body: status, target: .observation)
@@ -98,7 +112,11 @@ final class DeadCellsWorker: WorkerAdapter {
             case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
                 // Conversion occurs after dispatch so an encoding error cannot
                 // turn a committed profile write into an ordinary refusal.
-                return OfflineProfileReceipt(reply: try profileCommand(action, params))
+                let reply = try profileCommand(action, params)
+                if action == .loadProfile, let packSession {
+                    return packSession.loadedProfile(reply, prefs: preferences).wireResponse
+                }
+                return OfflineProfileReceipt(reply: reply)
             case .diagnostics:
                 return MixedWorkerManagementResponse(reply: try profileCommand(action, params), layout: .diagnostics)
             default: break
@@ -213,7 +231,11 @@ final class DeadCellsWorker: WorkerAdapter {
         return committedReply ?? WorkerReply(payload)
     }
 
-    func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }
+    func stateForError() -> WorkerErrorObservation? {
+        let reply = moduleErrorState()
+        if let packSession { return packSession.errorState(reply, prefs: preferences) }
+        return reply?.errorObservation
+    }
 
     private func moduleErrorState() -> WorkerReply? {
         controller?.stateForError()

@@ -783,6 +783,146 @@ def check_workbench_percent_writes(binary, work):
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
 
+def check_pack_workbench(binary, work):
+    """The production pack sends the same receipt-validated commands, without its SwiftUI model."""
+    declaration = json.loads((ROOT / "Modules/deadcells/workbench.json").read_text())
+    controls = {}
+    for section in declaration["sections"]:
+        for group in section["groups"]:
+            items = group.get("metrics", []) + group.get("rows", [])
+            if "row" in group:
+                items.append(group["row"])
+            for item in items:
+                controls[item["id"]] = item
+                controls.update({entry["id"]: entry for entry in item.get("inputs", [])})
+    h = Harness(binary, work)
+    overlay = h.overlay
+
+    def report(reply):
+        state = reply["result"]["workbench"]
+        assert set(state["controls"]) == set(controls), (set(controls) - set(state["controls"]), set(state["controls"]) - set(controls))
+        for entry in state["controls"].values():
+            choices = [item["id"] for item in entry.get("choices", [])]
+            assert len(choices) == len(set(choices)), choices
+        return state
+
+    def action(state, controlID, command="pack_action", **params):
+        binding = state["controls"][controlID]["binding"]
+        return h.ok(command, control=controlID, **binding, **params)
+
+    try:
+        offline = h.ok("pack_status")
+        state = report(offline)
+        assert not offline["calls"] and not state["connected"]
+        assert "value" not in state["controls"]["health"]
+        assert "value" not in state["controls"]["gold"]
+        assert state["controls"]["infiniteHealth"]["value"] is False
+        state = report(h.ok("pack_set_desired", control="infiniteHealth", value=True))
+        assert state["controls"]["infiniteHealth"]["value"] is True and state["controls"]["infiniteHealth"]["active"] is False
+        state = report(h.ok("pack_set_desired", control="gameSpeed", value=1.5))
+        assert state["settings"]["gameSpeed"] == 1.5
+        fresh = Harness(binary, work)
+        try:
+            restored = fresh.ok("pack_restore", **state["settings"])
+            assert restored["result"]["workbench"]["settings"] == state["settings"]
+            assert restored["target"] == {"kind": "independent"} and not restored["calls"]
+        finally:
+            fresh.close()
+        assert not h.fail("pack_action", "not_connected", control="gold", pid=1234, runId=12, value=1)["calls"]
+        overlay.waiting_for_profile = True
+        wait = h.ok("pack_connect")
+        pending = report(wait)
+        assert pending["waiting"] and not pending["connected"]
+        assert [call["call"] for call in wait["calls"]] == ["observe"]
+        overlay.waiting_for_profile = False
+        connected = h.ok("pack_connect")
+        state = report(connected)
+        assert [call["call"] for call in connected["calls"]] == ["observe", "perform"] and connected["calls"][1]["operation"] == 142
+        assert state["connected"] and not state.get("waiting", False)
+        assert state["controls"]["infiniteHealth"]["active"] is True
+        assert state["controls"]["gameSpeed"]["value"] == 1.5
+        assert state["controls"]["health"]["value"] == 100 and state["controls"]["health"]["maximum"] == 120
+        assert state["controls"]["ammo"]["value"] == 7 and state["controls"]["ammo"]["capacity"] == 12
+        assert "value" not in state["controls"]["ammoSecondary"]
+        assert state["controls"]["equippedSlot"]["value"] == "weapon1"
+        assert state["controls"]["unlockRuneChoice"]["choices"][1]["enabled"] is False
+        assert state["controls"]["wearOutfitChoice"]["value"] == "SkinBase"
+        assert state["controls"]["collectorProgress"]["subject"]["id"] == "QuickSword"
+        assert not h.fail("pack_set_desired", "invalid_value", control="infiniteHealth", value=False)["calls"]
+        # Before a write, a different binding is refused without a native packet.
+        for bad in ({"pid": 2, "runId": 12}, {"pid": 1234, "runId": 13}, {"pid": 1234}):
+            reply = h.fail("pack_action", "stale_run", control="gold", value=7, **bad)
+            assert not reply["calls"]
+        written = action(state, "gold", value=87)
+        packet(written, 1, 87)
+        state = report(written)
+        assert state["controls"]["gold"]["value"] == 87
+        written = action(state, "ammo", value=5)
+        packet(written, 171, 5, target=2)
+        state = report(written)
+        assert state["controls"]["ammo"]["value"] == 5
+        action_reply = action(state, "rapidFire", value=True)
+        packet(action_reply, 129, 1)
+        state = report(action_reply)
+        assert state["controls"]["rapidFire"]["value"] and state["controls"]["rapidFire"]["dormant"] and not state["controls"]["rapidFire"]["active"]
+        read = h.ok("pack_status")
+        assert [call["call"] for call in read["calls"]] == ["observe"] and read["calls"][0]["attaching"] is False
+        state = report(read)
+        assert state["controls"]["wearOutfitChoice"]["value"] == "SkinBase"
+        # Switching equipped slot retires every old equipment callback.
+        previous_item = state["controls"]["gearLevel"]["binding"]
+        state = report(action(state, "equippedSlot", "pack_select_equipment", value="skill1"))
+        assert state["controls"]["gearLevel"]["binding"]["token"] == 5
+        assert not h.fail("pack_action", "stale_run", control="gearLevel", level=4, **previous_item)["calls"]
+        level = action(state, "gearLevel", level=4)
+        packet(level, 123, 2, target=5, payload=struct.pack("<i", 4).hex())
+        state = report(level)
+        state = report(action(state, "equippedSlot", "pack_select_equipment", value="amulet"))
+        assert state["controls"]["quality"]["issue"]["key"] == "deadcells.feature.equipment.amuletQualityUnavailable"
+        assert not h.fail("pack_action", "not_connected", control="quality", quality="2", **state["controls"]["quality"]["binding"])["calls"]
+        # Choices remain bilingual and scoped to scene/profile.
+        assert state["controls"]["exitChoice"]["choices"][0]["names"]["zh-CN"] == "巨人出口"
+        assert state["controls"]["mutationChoice"]["choices"][0]["id"] == "Frenzy"
+        state = report(action(state, "acquireMutation", group="general", id="Frenzy"))
+        assert {choice["id"] for choice in state["controls"]["removeMutationChoice"]["choices"]} == {"Poison", "Frenzy"}
+        state = report(action(state, "removeMutation", id="Poison"))
+        assert [choice["id"] for choice in state["controls"]["removeMutationChoice"]["choices"]] == ["Frenzy"]
+        state = report(action(state, "unlockBlueprint", id="IceShield"))
+        assert not state["controls"]["unlockBlueprintChoice"]["choices"]
+        state = report(action(state, "wearOutfit", id="GuillainThief"))
+        assert state["controls"]["wearOutfitChoice"]["value"] == "GuillainThief"
+        state = report(action(state, "collectorProgress"))
+        assert state["controls"]["collectorProgress"]["issue"]["key"] == "deadcells.feature.collectorProgress.unlocked"
+        # Missing readback is not a neutral default, and no missing field is editable.
+        overlay.no_infection = True
+        state = report(h.ok("pack_status"))
+        assert "value" not in state["controls"]["malaise"] and state["controls"]["malaise"]["issue"]
+        # A native run change during a command returns the new owner, never the old edited value.
+        previous = state["controls"]["gold"]["binding"]
+        overlay.run_id = 13
+        stale = h.fail("pack_action", "stale_run", control="gold", value=90, **previous)
+        assert stale["state"]["workbench"]["controls"]["gold"]["binding"]["runId"] == 13
+        assert stale["state"]["workbench"]["controls"]["gold"]["value"] == 87
+        assert not h.fail("pack_action", "stale_run", control="gold", value=90, **previous)["calls"]
+        # Explicit disconnect releases effects, preserves settings, and offline refresh is no native request.
+        disconnected = h.ok("pack_disconnect")
+        packet(disconnected, 101, run=13)
+        state = report(disconnected)
+        assert not state["connected"] and state["settings"]["infiniteHealth"]
+        assert not state["controls"]["infiniteHealth"]["active"]
+        assert not h.ok("pack_status")["calls"]
+        state = report(h.ok("pack_connect"))
+        assert state["controls"]["infiniteHealth"]["active"]
+        disabled = h.ok("pack_disable_all")
+        packet(disabled, 101, run=13)
+        state = report(disabled)
+        assert not state["controls"]["infiniteHealth"]["active"] and not state["settings"]["infiniteHealth"]
+        assert not h.ok("pack_quit")["calls"]
+    finally:
+        h.close()
+    print("deadcells_pack_workbench_parity_ok")
+
+
 def check_health_preference_restore(binary, work):
     harness = Harness(binary, work)
     try:
@@ -809,8 +949,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
         WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
         WORKER / "DeadCellsWorkerLifecycle.swift",
+        WORKER / "DeadCellsPackSession.swift", WORKER / "DeadCellsPackWorkbench.swift",
         WORKSHOP / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
     build_offline_fixture("deadcells_scripted_commands", modules=[], flags=(),
@@ -823,6 +965,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)
     check_health_preference_restore(binary, work)
+    check_pack_workbench(binary, work)
 
     # --- Only a plain live_state may connect ----------------------------------
     harness = Harness(binary, work)

@@ -1,0 +1,215 @@
+{
+  "workbenchVersion": 1,
+  "session": {
+    "refresh": {"command": "pack_status"},
+    "connect": {"command": "pack_connect"},
+    "disconnect": {"command": "pack_disconnect"},
+    "launch": {"command": "pack_launch"},
+    "restore": {"command": "pack_restore"},
+    "disableAll": {"command": "pack_disable_all", "offline": {"command": "pack_reset_desired"}},
+    "quit": {"command": "pack_quit", "offline": {"command": "pack_status"}}
+  },
+  "management": {
+    "fileTransform": {
+      "labels": "deadcells.workshop", "icon": "workshop",
+      "catalog": "workshop_catalog", "export": "export_workshop",
+      "categories": [
+        {"id": "combat", "title": "deadcells.category.combat", "icon": "burst"},
+        {"id": "movement", "title": "deadcells.category.movement", "icon": "shoe"},
+        {"id": "resources", "title": "deadcells.category.resources", "icon": "box"},
+        {"id": "equipment", "title": "deadcells.category.equipment", "icon": "armor"},
+        {"id": "world", "title": "deadcells.category.world", "icon": "map"}
+      ],
+      "ruleIcons": {
+        "health": "heart",
+        "weaponDamage": "hit",
+        "criticalDamage": "sharpStar",
+        "weaponAnimation": "slashes",
+        "attackRecovery": "refresh",
+        "skillCooldown": "timer",
+        "enemyLife": "enemyHeart",
+        "enemyAttack": "enemyBurst",
+        "enemyAttackCooldown": "hourglass",
+        "enemySpeed": "dash",
+        "rally": "medicalShield",
+        "hitProtection": "shield",
+        "flaskHealing": "flask",
+        "runSpeed": "wingedShoe",
+        "rollCooldown": "dash",
+        "jumpStrength": "jump",
+        "gravity": "dropCrystal",
+        "gold": "coin",
+        "cells": "cell",
+        "shopPrices": "coinStacks",
+        "blueprintPrices": "documentStar",
+        "blueprintDrops": "documentDrop",
+        "startingLootLevel": "level",
+        "ammo": "charges",
+        "ammoRecovery": "refresh",
+        "normalScrolls": "scroll",
+        "dualScrolls": "addScroll",
+        "mobDensity": "people",
+        "eliteRoomChance": "crown",
+        "timedDoors": "timer",
+        "trapFrequency": "claws",
+        "runeGates": "tablet",
+        "bossGates": "diamondCell",
+        "openFountains": "pool",
+        "openDifficultyExits": "exit",
+        "removeCarriedMalaise": "clean"
+      }
+    },
+    "profiles": {"help": "deadcells.profile.explanation"},
+    "diagnostics": {"help": "deadcells.diagnostics.explanation"},
+    "saveEditor": {"icons": {"progression": "unlock", "checkpoint": "flag", "assist": "medicalShield", "assistCurrent": "heart", "options": "settings", "custom": "controls"}}
+  },
+  "sections": [
+    {
+      "id": "values",
+      "title": "host.section.values",
+      "icon": "chart",
+      "groups": [
+        {"kind": "metrics", "metrics": [
+          {"id": "health", "title": "deadcells.vital.health", "icon": "heart", "tint": "vitality", "style": "vital", "feature": "infiniteHealth", "edit": {"count": {"minimum": 1, "maximum": 99999999}, "action": {"command": "pack_action", "params": {"control": "health"}, "valueParam": "value"}}},
+          {"id": "cells", "title": "deadcells.metric.cells", "icon": "cell", "feature": "infiniteCells", "edit": {"count": {"minimum": 0, "maximum": 99999}, "action": {"command": "pack_action", "params": {"control": "cells"}, "valueParam": "value"}}},
+          {"id": "gold", "title": "deadcells.metric.gold", "icon": "coin", "tint": "currency", "feature": "infiniteGold", "edit": {"count": {"minimum": 0, "maximum": 99999999}, "action": {"command": "pack_action", "params": {"control": "gold"}, "valueParam": "value"}}},
+          {"id": "flasks", "title": "deadcells.metric.flasks", "icon": "flask", "tint": "recovery", "feature": "infiniteFlasks", "edit": {"count": {"minimum": 0, "maximum": 99}, "action": {"command": "pack_action", "params": {"control": "flasks"}, "valueParam": "value"}}}
+        ]},
+        {"kind": "metrics", "collapsed": true, "metrics": [
+          {"id": "brutality", "title": "deadcells.stat.brutality", "icon": "claws", "tint": "impact", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "brutality"}, "valueParam": "value"}}},
+          {"id": "tactics", "title": "deadcells.stat.tactics", "icon": "fork", "tint": "precision", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "tactics"}, "valueParam": "value"}}},
+          {"id": "survival", "title": "deadcells.stat.survival", "icon": "leafShield", "tint": "resistance", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "survival"}, "valueParam": "value"}}},
+          {"id": "curse", "title": "deadcells.metric.curse", "icon": "mask", "tint": "charge", "edit": {"count": {"minimum": 0, "maximum": 99999}, "action": {"command": "pack_action", "params": {"control": "curse"}, "valueParam": "value"}}},
+          {"id": "malaise", "title": "deadcells.metric.malaise", "icon": "microbe", "tint": "duration", "feature": "noMalaise", "edit": {"count": {"minimum": 0, "maximum": 500, "whole": false}, "action": {"command": "pack_action", "params": {"control": "malaise"}, "valueParam": "value"}}},
+          {"id": "ammo", "title": "deadcells.metric.ammo.primary", "icon": "charges", "tint": "reach", "edit": {"count": {"minimum": 0, "maximum": 2147483647}, "action": {"command": "pack_action", "params": {"control": "ammo"}, "valueParam": "value"}}},
+          {"id": "ammoSecondary", "title": "deadcells.metric.ammo.secondary", "icon": "charges", "tint": "reach", "edit": {"count": {"minimum": 0, "maximum": 2147483647}, "action": {"command": "pack_action", "params": {"control": "ammoSecondary"}, "valueParam": "value"}}},
+          {"id": "scrollFragments", "title": "deadcells.field.scrollFragments", "icon": "scroll", "tint": "economy", "edit": {"count": {"minimum": 0, "maximum": 3}, "action": {"command": "pack_action", "params": {"control": "scrollFragments"}, "valueParam": "value"}}},
+          {"id": "levelTime", "title": "deadcells.metric.levelTime", "icon": "timer", "tint": "tempo", "feature": "freezeTimer", "edit": {"count": {"minimum": 0, "maximum": 604800, "whole": false}, "action": {"command": "pack_action", "params": {"control": "levelTime"}, "valueParam": "value"}}},
+          {"id": "areaKills", "title": "deadcells.field.areaKills", "icon": "skull", "tint": "impact"},
+          {"id": "activeBossCells", "title": "deadcells.field.activeBossCells", "icon": "activeCell", "tint": "stability"},
+          {"id": "extraJumps", "title": "deadcells.field.extraJumps", "icon": "jump", "tint": "mobility", "edit": {"count": {"minimum": 0, "maximum": 99}, "action": {"command": "pack_action", "params": {"control": "extraJumps"}, "valueParam": "value"}}},
+          {"id": "damageMultiplier", "style": "percent", "title": "deadcells.feature.damageMultiplier", "icon": "hit", "tint": "impact", "help": "deadcells.damageMultiplier.help", "edit": {"percent": {"minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "pack_action", "params": {"control": "damageMultiplier"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}},
+          {"id": "cellsMultiplier", "style": "percent", "title": "deadcells.field.cellsMultiplier", "icon": "cells", "help": "deadcells.cellsMultiplier.help", "edit": {"percent": {"minimum": 100, "maximum": 2000, "step": 100, "factor": true, "reset": 1}, "action": {"command": "pack_action", "params": {"control": "cellsMultiplier"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}},
+          {"id": "movementSpeed", "style": "percent", "title": "deadcells.feature.movementSpeed", "icon": "shoe", "tint": "mobility", "help": "deadcells.movementSpeed.help", "edit": {"percent": {"minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "pack_action", "params": {"control": "movementSpeed"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}}
+        ]}
+      ]
+    },
+    {
+      "id": "common",
+      "title": "host.section.common",
+      "icon": "bolt",
+      "groups": [
+        {"kind": "rows", "rows": [
+          {"kind": "toggle", "id": "invincibility", "title": "deadcells.feature.invincibility", "icon": "shield", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "invincibility"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "infiniteHealth", "title": "deadcells.feature.infiniteHealth", "icon": "heart", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "infiniteHealth"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "noSkillCooldowns", "title": "deadcells.feature.noSkillCooldowns", "icon": "timerOff", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "noSkillCooldowns"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.noSkillCooldowns.help"},
+          {"kind": "toggle", "id": "infiniteAmmo", "title": "deadcells.feature.infiniteAmmo", "icon": "charges", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "infiniteAmmo"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.infiniteAmmo.help"},
+          {"kind": "toggle", "id": "rapidFire", "title": "deadcells.feature.rapidFire", "icon": "trails", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "rapidFire"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.rapidFire.help"},
+          {"kind": "toggle", "id": "invisible", "title": "deadcells.feature.invisible", "icon": "eyeOff", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "invisible"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "infiniteGold", "title": "deadcells.feature.infiniteGold", "icon": "coin", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "infiniteGold"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.infiniteGold.help"},
+          {"kind": "toggle", "id": "infiniteCells", "title": "deadcells.feature.infiniteCells", "icon": "cell", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "infiniteCells"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.infiniteCells.help"},
+          {"kind": "toggle", "id": "noMalaise", "title": "deadcells.feature.noMalaise", "icon": "medicalShield", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "noMalaise"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "freezeTimer", "title": "deadcells.feature.freezeTimer", "icon": "pause", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "freezeTimer"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "speed", "id": "gameSpeed", "title": "deadcells.feature.gameSpeed", "help": "deadcells.feature.gameSpeed.help", "icon": "speedometer", "action": {"command": "pack_action", "params": {"control": "gameSpeed"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}
+        ]}
+      ]
+    },
+    {
+      "id": "runActions",
+      "title": "deadcells.section.runActions",
+      "icon": "exit",
+      "groups": [
+        {"kind": "rows", "rows": [
+          {"kind": "toggle", "id": "infiniteFlasks", "title": "deadcells.feature.infiniteFlasks", "icon": "flask", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "infiniteFlasks"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "unlimitedJumps", "title": "deadcells.feature.unlimitedJumps", "icon": "jump", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "unlimitedJumps"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "revealHidden", "title": "deadcells.feature.revealHidden", "icon": "focus", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "revealHidden"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.revealHidden.help"},
+          {"kind": "toggle", "id": "oneHitKills", "title": "deadcells.feature.oneHitKills", "icon": "bolt", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "oneHitKills"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.oneHitKills.help"},
+          {"kind": "toggle", "id": "noKnockback", "title": "deadcells.feature.noKnockback", "icon": "stand", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "noKnockback"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}, "help": "deadcells.feature.noKnockback.help"},
+          {"kind": "toggle", "id": "freeMovement", "title": "deadcells.feature.freeMovement", "icon": "move", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "freeMovement"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "toggle", "id": "ignoreDoorConditions", "title": "deadcells.feature.ignoreDoorConditions", "icon": "unlock", "shortcut": true, "action": {"command": "pack_action", "params": {"control": "ignoreDoorConditions"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "refillFlasks", "title": "deadcells.feature.refillFlasks", "icon": "plus", "button": "deadcells.feature.refillFlasks.action", "action": {"command": "pack_action", "params": {"control": "refillFlasks"}}, "shortcut": true},
+          {"kind": "action", "id": "liftCurse", "title": "deadcells.feature.liftCurse", "icon": "brokenMask", "button": "deadcells.feature.liftCurse.action", "action": {"command": "pack_action", "params": {"control": "liftCurse"}}, "shortcut": true},
+          {"kind": "action", "id": "clearMalaise", "title": "deadcells.feature.clearMalaise", "icon": "clean", "button": "deadcells.feature.clearMalaise.action", "action": {"command": "pack_action", "params": {"control": "clearMalaise"}}, "shortcut": true},
+          {"kind": "action", "id": "addScroll", "title": "deadcells.feature.addScroll", "icon": "addScroll", "button": "deadcells.feature.addScroll.action", "action": {"command": "pack_action", "params": {"control": "addScroll"}}, "shortcut": true, "help": "deadcells.feature.addScroll.help"},
+          {"kind": "action", "id": "revealMap", "title": "deadcells.feature.revealMap", "icon": "map", "button": "deadcells.feature.revealMap.action", "action": {"command": "pack_action", "params": {"control": "revealMap"}}, "shortcut": true},
+          {"kind": "action", "id": "activateTeleporters", "title": "deadcells.feature.activateTeleporters", "icon": "portal", "button": "deadcells.feature.activateTeleporters.action", "action": {"command": "pack_action", "params": {"control": "activateTeleporters"}}, "shortcut": true},
+          {"kind": "action", "id": "refreshShop", "title": "deadcells.feature.refreshShop", "icon": "refresh", "button": "deadcells.feature.refreshShop.action", "action": {"command": "pack_action", "params": {"control": "refreshShop"}}, "shortcut": true, "help": "deadcells.feature.refreshShop.help"},
+          {"kind": "action", "id": "teleportToExit", "title": "deadcells.feature.teleportToExit", "icon": "skip", "button": "deadcells.feature.teleportToExit.action", "action": {"command": "pack_action", "params": {"control": "teleportToExit"}}, "shortcut": true, "inputs": [{"id": "exitChoice", "kind": "choice", "title": "deadcells.feature.teleportToExit.exit", "param": "id"}]},
+          {"kind": "action", "id": "restockShop", "title": "deadcells.feature.restockShop", "icon": "box", "button": "deadcells.feature.restockShop.action", "action": {"command": "pack_action", "params": {"control": "restockShop"}}, "shortcut": true, "help": "deadcells.feature.restockShop.help"}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "percent", "id": "equipmentDropChance", "title": "deadcells.field.equipmentDropChance", "help": "deadcells.equipmentDropChance.help", "icon": "armor", "percent": {"minimum": 0, "maximum": 100, "reset": -1}, "action": {"command": "pack_action", "params": {"control": "equipmentDropChance"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "percent", "id": "extraFoodDropChance", "title": "deadcells.field.extraFoodDropChance", "help": "deadcells.extraFoodDropChance.help", "icon": "fish", "percent": {"minimum": 0, "maximum": 100, "reset": -1}, "action": {"command": "pack_action", "params": {"control": "extraFoodDropChance"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "percent", "id": "extraGemDropChance", "title": "deadcells.field.extraGemDropChance", "help": "deadcells.extraGemDropChance.help", "icon": "dropCrystal", "percent": {"minimum": 0, "maximum": 100, "reset": -1}, "action": {"command": "pack_action", "params": {"control": "extraGemDropChance"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}},
+          {"kind": "percent", "id": "blueprintDropChance", "title": "deadcells.field.blueprintDropChance", "help": "deadcells.blueprintChance.help", "icon": "documentDrop", "percent": {"minimum": 0, "maximum": 100, "reset": -1}, "action": {"command": "pack_action", "params": {"control": "blueprintDropChance"}, "valueParam": "value", "offline": {"command": "pack_set_desired"}}}
+        ]}
+      ]
+    },
+    {
+      "id": "mutations",
+      "title": "deadcells.section.mutations",
+      "icon": "twinStars",
+      "groups": [
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "removeMutation", "title": "deadcells.feature.removeMutation", "icon": "prune", "button": "deadcells.feature.removeMutation.action", "action": {"command": "pack_action", "params": {"control": "removeMutation"}}, "inputs": [{"id": "removeMutationChoice", "kind": "choice", "title": "deadcells.feature.removeMutation", "param": "id"}], "destructive": true},
+          {"kind": "action", "id": "resetMutations", "title": "deadcells.feature.resetMutations", "icon": "undo", "button": "deadcells.feature.resetMutations.action", "action": {"command": "pack_action", "params": {"control": "resetMutations"}}, "help": "deadcells.feature.resetMutations.help"},
+          {"kind": "action", "id": "acquireMutation", "title": "deadcells.feature.acquireMutation", "icon": "branches", "button": "deadcells.feature.acquireMutation.action", "action": {"command": "pack_action", "params": {"control": "acquireMutation"}}, "inputs": [{"id": "mutationGroup", "kind": "choice", "title": "deadcells.feature.acquireMutation.group", "param": "group"}, {"id": "mutationChoice", "kind": "choice", "title": "deadcells.feature.acquireMutation.mutation", "param": "id"}], "sorted": true}
+        ]}
+      ]
+    },
+    {
+      "id": "equipment",
+      "title": "deadcells.section.equipment",
+      "icon": "box",
+      "groups": [
+        {"kind": "rows", "rows": [
+          {"kind": "select", "id": "equippedSlot", "title": "deadcells.feature.equipment.equippedSlot", "icon": "armor", "action": {"command": "pack_select_equipment", "params": {"control": "equippedSlot"}, "valueParam": "value"}},
+          {"kind": "action", "id": "gearLevel", "title": "deadcells.feature.gearLevel", "icon": "level", "button": "deadcells.feature.gearLevel.action", "action": {"command": "pack_action", "params": {"control": "gearLevel"}}, "inputs": [{"id": "gearLevelInput", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}]},
+          {"kind": "action", "id": "quality", "title": "deadcells.feature.quality", "icon": "gem", "button": "deadcells.feature.quality.action", "action": {"command": "pack_action", "params": {"control": "quality"}}, "inputs": [{"id": "gearQualityInput", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}]},
+          {"kind": "action", "id": "makeLegendary", "title": "deadcells.feature.makeLegendary", "icon": "crown", "button": "deadcells.feature.makeLegendary.action", "action": {"command": "pack_action", "params": {"control": "makeLegendary"}}, "help": "deadcells.feature.makeLegendary.help"},
+          {"kind": "action", "id": "setModifier", "title": "deadcells.feature.setModifier", "icon": "hexStar", "button": "deadcells.feature.setModifier.action", "action": {"command": "pack_action", "params": {"control": "setModifier"}}, "inputs": [{"id": "modifierChoice", "kind": "choice", "title": "deadcells.feature.setModifier", "param": "id"}]},
+          {"kind": "action", "id": "reforge", "title": "deadcells.feature.reforge", "icon": "hammer", "button": "deadcells.feature.reforge.action", "action": {"command": "pack_action", "params": {"control": "reforge"}}, "help": "deadcells.feature.reforge.help"}
+        ]},
+        {"kind": "acquisition", "row": {"kind": "action", "id": "acquireEquipment", "title": "deadcells.feature.acquireEquipment", "icon": "gift", "button": "deadcells.feature.acquireEquipment.action", "action": {"command": "pack_action", "params": {"control": "acquireEquipment"}}, "inputs": [{"id": "spawnLevel", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}, {"id": "spawnQuality", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}, {"id": "spawnChoice", "kind": "choice", "title": "deadcells.feature.acquireEquipment.item", "param": "id"}], "sorted": true}},
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "wearOutfit", "title": "deadcells.feature.wearOutfit", "icon": "outfit", "button": "deadcells.feature.wearOutfit.action", "action": {"command": "pack_action", "params": {"control": "wearOutfit"}}, "help": "deadcells.feature.wearOutfit.help", "inputs": [{"id": "wearOutfitChoice", "kind": "choice", "title": "deadcells.feature.wearOutfit", "param": "id"}]},
+          {"kind": "action", "id": "wearHead", "title": "deadcells.feature.wearHead", "icon": "head", "button": "deadcells.feature.wearHead.action", "action": {"command": "pack_action", "params": {"control": "wearHead"}}, "help": "deadcells.feature.wearHead.help", "inputs": [{"id": "wearHeadChoice", "kind": "choice", "title": "deadcells.feature.wearHead", "param": "id"}]}
+        ]}
+      ]
+    },
+    {
+      "id": "progression",
+      "title": "deadcells.section.progression",
+      "icon": "unlock",
+      "groups": [
+        {"kind": "metrics", "metrics": [
+          {"id": "bossStemCells", "title": "deadcells.metric.bossStemCells", "icon": "diamondCell"},
+          {"id": "forgeLevel", "title": "deadcells.metric.forgeInvestedPlus", "icon": "anvil"},
+          {"id": "forgeInvestedPlusPlus", "title": "deadcells.metric.forgeInvestedPlusPlus", "icon": "anvil"},
+          {"id": "forgeInvestedS", "title": "deadcells.metric.forgeInvestedS", "icon": "anvil"},
+          {"id": "recyclingLevel", "title": "deadcells.metric.recyclingLevel", "icon": "recycle"},
+          {"id": "goldReservesLevel", "title": "deadcells.metric.goldReservesLevel", "icon": "chest"}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "unlockBlueprint", "title": "deadcells.feature.unlockBlueprint", "icon": "documentStar", "button": "deadcells.feature.unlockBlueprint.action", "action": {"command": "pack_action", "params": {"control": "unlockBlueprint"}}, "help": "deadcells.feature.unlockBlueprint.help", "inputs": [{"id": "unlockBlueprintChoice", "kind": "choice", "title": "deadcells.feature.unlockBlueprint", "param": "id"}]},
+          {"kind": "action", "id": "unlockRune", "title": "deadcells.feature.unlockRune", "icon": "tablet", "button": "deadcells.feature.unlockRune.action", "action": {"command": "pack_action", "params": {"control": "unlockRune"}}, "inputs": [{"id": "unlockRuneChoice", "kind": "choice", "title": "deadcells.feature.unlockRune", "param": "runeId"}]},
+          {"kind": "action", "id": "unlockOutfit", "title": "deadcells.feature.unlockOutfit", "icon": "pattern", "button": "deadcells.feature.unlockOutfit.action", "action": {"command": "pack_action", "params": {"control": "unlockOutfit"}}, "help": "deadcells.feature.unlockOutfit.help", "inputs": [{"id": "unlockOutfitChoice", "kind": "choice", "title": "deadcells.feature.unlockOutfit", "param": "id"}]},
+          {"kind": "action", "id": "collectorProgress", "title": "deadcells.feature.collectorProgress", "icon": "documentCheck", "button": "deadcells.feature.collectorProgress.action", "action": {"command": "pack_action", "params": {"control": "collectorProgress"}}, "help": "deadcells.feature.collectorProgress.help"}
+        ]}
+      ]
+    },
+    {
+      "id": "management",
+      "title": "host.section.management",
+      "icon": "settings",
+      "separated": true,
+      "groups": [
+        {"kind": "management"}
+      ]
+    }
+  ]
+}
