@@ -130,12 +130,21 @@ At cutover, the Release workflow's explicit main dispatch can invoke
 It prepares exactly one artifact using `prepare_release_artifact.sh`, rechecks
 the dispatched clean commit and immutable version/tag eligibility, and validates
 that the one prepared ZIP, its recorded SHA-256, byte count and checksum sidecar
-still agree before claiming the tag with a non-force Git push. Publication
-requires the new-tag receipt and the exact remote ref, and uses GitHub's
-`--verify-tag` rather than relying on its automatic tag creation. If the claim
+still agree before claiming the tag with a non-force Git push. For Core, the
+same revision-pinned ZIP member proof used at release handoff checks its actual
+extracted version/build, clean CI identity, full dispatched revision and empty
+Core-only module inventory before the claim. Git's expanded fetch and push
+URLs must designate the single dispatched GitHub server/repository; GitHub CLI
+uses that explicit server/repository. Publication requires the new-tag receipt
+and the exact remote ref, and uses GitHub's `--verify-tag` rather than relying on
+its automatic tag creation. If the claim
 or upload fails, inspect the remote tag and any existing draft before recovering
 at the same verified revision; do not delete, move or repurpose the claimed tag.
-No sibling pack or Core rebuild is needed for a pack release. The command is not connected to any
+No sibling pack or Core rebuild is needed for a pack release. Before wiring
+this command, retain the global serialized Release concurrency, extend the
+existing `release-tag-immutability` ruleset to `pack-*-v*` tags, and keep the exact
+verified ZIP and sidecar after any failed runner publication so same-byte
+manual recovery remains possible. The command is not connected to any
 current workflow; keep the existing bundled release until the four production
 packs and final distribution checks are accepted. This is publication plumbing,
 not an approval of the eventual signing or clean-Mac download path.

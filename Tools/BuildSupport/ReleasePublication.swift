@@ -39,6 +39,34 @@ enum BuildIndependentRelease {
             .trimmingCharacters(in: .newlines)
     }
 
+    /// The checkout's fetch and push destinations must both designate the
+    /// one GitHub repository that gh will publish to. get-url expands Git's
+    /// URL rewrite configuration; a multi-URL remote cannot claim one tag.
+    private static func requireRepository(_ env: [String: String], repository: String) throws -> String {
+        func server(_ url: URLComponents) -> Bool {
+            url.scheme?.lowercased() == "https" && url.host != nil &&
+                url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
+        }
+        guard let rawServer = env["GITHUB_SERVER_URL"], let expected = URLComponents(string: rawServer), server(expected),
+              expected.path.isEmpty || expected.path == "/",
+              MGTBuildManifest.matches(repository, "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"),
+              !repository.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw BuildToolError("Independent publication requires a valid GitHub repository identity.")
+        }
+        for (mode, urls) in [("fetch", try git("remote", "get-url", "--all", "origin")),
+                             ("push", try git("remote", "get-url", "--push", "--all", "origin"))] {
+            let lines = urls.split(separator: "\n")
+            guard lines.count == 1, let observed = URLComponents(string: String(lines[0])), server(observed),
+                  observed.host?.lowercased() == expected.host?.lowercased(),
+                  (observed.port ?? 443) == (expected.port ?? 443),
+                  ["/" + repository.lowercased(), "/" + repository.lowercased() + ".git"].contains(observed.percentEncodedPath.lowercased()) else {
+                throw BuildToolError("Git origin \(mode) must designate exactly the dispatched GitHub repository.")
+            }
+        }
+        let host = expected.host! + (expected.port.map { ":\($0)" } ?? "")
+        return host + "/" + repository
+    }
+
     private static func plist(_ data: Data) throws -> [String: Any] {
         try MGTBuildManifest.object(PropertyListSerialization.propertyList(from: data, format: nil), "Info.plist")
     }
@@ -116,7 +144,7 @@ enum BuildIndependentRelease {
                                    "Release checkout is not clean.")
     }
 
-    private static func candidate(_ log: String, plan: Plan, directory: URL) throws -> (URL, URL) {
+    private static func candidate(_ log: String, plan: Plan, directory: URL) throws -> (URL, URL, String) {
         let prefix = "MGT_ARTIFACT_RESULT "
         let records = log.split(separator: "\n").filter { $0.hasPrefix(prefix) }
         try MGTBuildManifest.check(records.count == 1, "Expected exactly one verified artifact receipt.")
@@ -126,7 +154,8 @@ enum BuildIndependentRelease {
                                    "Prepared artifact does not match the release plan.")
         let archive = URL(fileURLWithPath: receipt.archive).standardizedFileURL
         let checksum = URL(fileURLWithPath: archive.path + ".sha256")
-        try MGTBuildManifest.check(archive.deletingLastPathComponent().path == directory.path && archive.pathExtension == "zip" &&
+        let actualParent = archive.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        try MGTBuildManifest.check(actualParent.path == directory.path && archive.pathExtension == "zip" &&
                                    GamePackValidator.nodeKind(atPath: archive.path) == .regular &&
                                    GamePackValidator.nodeKind(atPath: checksum.path) == .regular,
                                    "Prepared archive or checksum is missing from the candidate directory.")
@@ -135,7 +164,21 @@ enum BuildIndependentRelease {
         try MGTBuildManifest.check(receipt.sha256 == digest && receipt.bytes == bytes.int64Value &&
                                    Data(contentsOf: checksum) == Data("\(digest)  \(archive.lastPathComponent)\n".utf8),
                                    "Prepared archive bytes or SHA-256 sidecar changed.")
-        return (archive, checksum)
+        return (archive, checksum, digest)
+    }
+
+    private static func verifyCoreCandidate(_ archive: URL, digest: String, plan: Plan) throws {
+        let selection = try MGTBuildManifest.normalizedSelection(root: BuildIO.root, selection: ":core")
+        let app = try MGTBuildManifest.object(selection["app"], "Core app")
+        _ = try ReleaseArchiveProof.verify(archive, checksum: digest, appName: plan.displayName,
+            expectedInfo: [
+                "CFBundleShortVersionString": plan.version, "CFBundleVersion": plan.build,
+                "CFBundleIdentifier": try MGTBuildManifest.string(app["bundleIdentifier"], "bundleIdentifier"),
+                "LSMinimumSystemVersion": plan.minimumMacOS, "LSArchitecturePriority": plan.architectures,
+            ], expectedIdentity: [
+                "sourceRevision": plan.revision, "sourceState": "clean", "origin": "ci",
+                "productSelection": "core-only", "moduleIDs": [String](),
+            ], modules: [])
     }
 
     // This is the future explicit main Release dispatch, not the ordinary
@@ -148,6 +191,7 @@ enum BuildIndependentRelease {
             throw BuildToolError("Independent publication requires a main GitHub Actions release dispatch.")
         }
         try requireSource(revision)
+        let releaseRepository = try requireRepository(env, repository: repository)
         _ = try git("fetch", "--tags", "origin")
         let selected = try plan(target)
         let directory = URL(fileURLWithPath: destination).standardizedFileURL
@@ -160,9 +204,12 @@ enum BuildIndependentRelease {
         print(output, terminator: "")
         // Never publish a stale plan or overwrite another immutable release.
         try requireSource(revision)
+        _ = try requireRepository(env, repository: repository)
         _ = try git("fetch", "--tags", "origin")
         try MGTBuildManifest.check(try plan(target) == selected, "Release plan changed while preparing the artifact.")
-        _ = try candidate(output, plan: selected, directory: canonical)
+        let (preparedArchive, _, digest) = try candidate(output, plan: selected, directory: canonical)
+        if selected.latest { try verifyCoreCandidate(preparedArchive, digest: digest, plan: selected) }
+        _ = try requireRepository(env, repository: repository)
 
         // Git refuses to overwrite an existing tag on a non-force push.
         // It can return success for an existing identical ref, so only a
@@ -180,12 +227,13 @@ enum BuildIndependentRelease {
         }
         try MGTBuildManifest.check(created, "Release tag \(selected.tag) already existed; inspect its release before any same-revision manual recovery.")
         do {
+            _ = try requireRepository(env, repository: repository)
             let remote = try git("ls-remote", "--refs", "--exit-code", "origin", ref)
             try MGTBuildManifest.check(remote == "\(revision)\t\(ref)", "The claimed release tag does not point to the dispatched source.")
-            let (archive, checksum) = try candidate(output, plan: selected, directory: canonical)
+            let (archive, checksum, _) = try candidate(output, plan: selected, directory: canonical)
             let title = selected.latest ? selected.tag : "\(selected.displayName) Pack v\(selected.version)"
             try BuildIO.run(["gh", "release", "create", selected.tag, archive.path, checksum.path,
-                             "--repo", repository, "--verify-tag", "--title", title, "--notes", selected.notes,
+                             "--repo", releaseRepository, "--verify-tag", "--title", title, "--notes", selected.notes,
                              selected.latest ? "--latest=true" : "--latest=false"])
         } catch {
             throw BuildToolError("Release tag \(selected.tag) was claimed at \(revision). Inspect the release and any draft; recover manually with the same verified artifact and tag, never reassign the tag.\n\(error)")
