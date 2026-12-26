@@ -75,6 +75,28 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
     }
 
+    func testPackShortcutFeedbackUsesReceiptOwnerAndEffect() {
+        var preferences = HadesPreferences.defaults
+        preferences["resourceMultiplierEnabled"] = true
+        var receipt = HadesPreferences.detached(preferences)
+        let request: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
+        receipt["connected"] = true
+        receipt["resourcesReady"] = true
+        receipt["activeFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "enabled")
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["active"] as? Bool, true)
+        receipt["activeFeatures"] = ["resourceMultiplierEnabled": false]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "unconfirmed")
+        receipt["dormantFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "unconfirmed")
+        var fields = receipt["features"] as! [String: Any]
+        fields["gameSpeed"] = ["desired": 1.0, "actual": 1.0]
+        receipt["features"] = fields
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "completed")
+    }
+
     func testPermanentResourceStateBelongsToTheLoadedSaveNotTheActiveHero() {
         var receipt = HadesPreferences.detached(HadesPreferences.defaults)
         receipt["connected"] = true
