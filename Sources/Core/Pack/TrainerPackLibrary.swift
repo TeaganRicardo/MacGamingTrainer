@@ -83,7 +83,6 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// Open the installed packs, then follow the folder.
     package func start() {
-        store.discardUnfinishedInstalls()
         take(Result { try store.items() })
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
@@ -220,9 +219,10 @@ package final class TrainerPackLibrary: ObservableObject {
                 DispatchQueue.main.async { [weak self] in self?.reconcile() }
             }
         }
-        if !launched { launched = true; openAtLaunch() }
+        if !launched, !unlisted { launched = true; openAtLaunch() }
         settleTrials()
-        guard !changing, !application.terminationRequested else { publish(); return }
+        // `items` may be out of date while the folder cannot be listed.
+        guard !changing, !unlisted, !application.terminationRequested else { publish(); return }
         let candidates = candidates
         for id in Set(active.keys).union(candidates.keys).sorted() where trials[id]?.phase != .starting {
             guard let current = active[id] else {

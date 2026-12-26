@@ -77,7 +77,6 @@ package struct TrainerPackStore: Sendable {
     struct NewerRecord: Error {}
 
     static let itemExtension = "mgtpack"
-    private static let incomingPrefix = ".incoming-"
     let directory: URL
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
@@ -96,12 +95,20 @@ package struct TrainerPackStore: Sendable {
         let names: [String]
         do { names = try files.contentsOfDirectory(atPath: directory.path) }
         catch CocoaError.fileReadNoSuchFile { names = [] }
-        return names.sorted().compactMap { name in
+        return try names.sorted().compactMap { name in
             guard !name.hasPrefix(".") else { return nil }
             let source = directory.appendingPathComponent(name, isDirectory: true)
-            guard GamePackValidator.nodeKind(atPath: source.path) == .directory else { return nil }
+            guard try isFolder(source) else { return nil }
             return Item(name: name, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
         }
+    }
+
+    /// An item that cannot be looked at may still be a pack, so that is an error. A link is no folder.
+    private func isFolder(_ item: URL) throws -> Bool {
+        do {
+            let kind = try files.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
+            return kind == .typeDirectory
+        } catch CocoaError.fileReadNoSuchFile { return false }
     }
 
     private func candidate(at source: URL, item: String) throws -> Candidate {
@@ -112,21 +119,13 @@ package struct TrainerPackStore: Sendable {
         return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(16)), source: source)
     }
 
-    /// Remove what an App that ended during an install left behind. Call it before anything can install.
-    func discardUnfinishedInstalls() {
-        for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
-        where name.hasPrefix(Self.incomingPrefix) && UUID(uuidString: String(name.dropFirst(Self.incomingPrefix.count))) != nil {
-            try? files.removeItem(at: directory.appendingPathComponent(name, isDirectory: true))
-        }
-    }
-
     /// Put a pack from anywhere into the folder, replacing the same game's item.
     /// The previous item stays until the new one is complete and verified.
     func install(from source: URL) throws {
         let source = source.standardizedFileURL
         let offered = try candidate(at: source, item: source.lastPathComponent)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        let incoming = directory.appendingPathComponent(Self.incomingPrefix + UUID().uuidString, isDirectory: true)
+        let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
         // The player may have renamed items, so a name does not say which game it holds.

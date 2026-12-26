@@ -1029,7 +1029,8 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             if old.runningTargetNeedsRestart() { return .targetRestartRequired }
             if old.connected { return .connected }
             // The next version would not know that the game is about to appear, and could open it again.
-            return old.canTerminate && !old.launchIsPending() ? nil : .busy
+            // Nor would it know of a save write that the player still has to check.
+            return old.canTerminate && !old.launchIsPending() && !old.hasUnconfirmedSaveWrite() ? nil : .busy
         }
         if let refusal = stopRefusal() { completion(refusal); return }
         changingGames = true

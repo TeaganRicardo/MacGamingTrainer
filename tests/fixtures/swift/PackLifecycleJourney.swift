@@ -198,20 +198,11 @@ private func contents(_ folder: URL) throws -> [String: Data] {
 private func coldStart(_ packs: URL) throws {
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
-    // An App that ended during an install left its copy. The other name is not Core's.
-    let unfinished = store.directory.appendingPathComponent(".incoming-" + UUID().uuidString)
-    let foreign = store.directory.appendingPathComponent(".incoming-copy")
-    for folder in [unfinished, foreign] {
-        try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: folder)
-    }
     let app = Journey(packs: packs) { url in
         if url.path.contains("/.active/\(Journey.game)/") {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         return try Data(contentsOf: url)
-    }
-    guard !FileManager.default.fileExists(atPath: unfinished.path), FileManager.default.fileExists(atPath: foreign.path) else {
-        fail("The launch removed the wrong copies")
     }
     func checkBoth(since start: Int) {
         app.wait("two installed games at launch") {
@@ -237,21 +228,38 @@ private func coldStart(_ packs: URL) throws {
     try store.recordTrial(other.version, previous: nil)
     _ = app.restart()
     checkBoth(since: start)
-    // A folder that cannot be listed is not an empty one: every game and its copies stay, also at launch.
+    // A folder that cannot be read is not an empty one: every game and its copies stay, also at launch.
     var seen = app.log.count
     func unlisted() -> Bool { app.log[seen...].contains { $0.contains("folder not listed") } }
-    func allowListing(_ allowed: Bool) throws {
-        try FileManager.default.setAttributes([.posixPermissions: allowed ? 0o755 : 0o300], ofItemAtPath: store.directory.path)
+    func allow(_ permissions: Int) throws {
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: store.directory.path)
     }
     let games = app.application.contexts.map { ObjectIdentifier($0) }
-    try allowListing(false)
+    // The names can be read, but not what they stand for.
+    try allow(0o600)
+    app.install("damaged")
+    app.wait("the items that cannot be read") { unlisted() }
+    try allow(0o755)
+    guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("Unreadable items removed a game") }
+    // Nor does a removal that was waiting go on from what the folder held before.
+    let item = store.directory.appendingPathComponent("reference_pack.mgtpack")
+    let note = app.context()!.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
+        TrainerToolWindowContent { Text("note") }
+    }
+    try FileManager.default.removeItem(at: item)
+    app.wait("the removal that waits") { app.status() == .removing(hold: .toolWindow) }
+    seen = app.log.count
+    try allow(0o300)
     app.install("damaged")
     app.wait("the folder that cannot be listed") { unlisted() }
+    note.close()
+    app.settle(0.5)
     guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("An unreadable folder removed a game") }
+    try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: item)
     seen = app.log.count
     _ = app.restart()
     guard unlisted(), app.copies.count == 1 else { fail("An unreadable folder removed a copy at launch") }
-    try allowListing(true)
+    try allow(0o755)
     app.becomeActive()
     checkBoth(since: seen)
     app.quit()
