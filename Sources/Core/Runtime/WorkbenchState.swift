@@ -111,11 +111,14 @@ struct WorkbenchState: Codable, Equatable {
         var inputEnabled: Bool?
         /// A reported option may explicitly be repeated by its declared action.
         var repeatable: Bool?
+        /// A verified build-static catalog definition may remain visible while
+        /// a native scene is retired. This does not carry action authority.
+        var browsable: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
              section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
-             selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil) {
+             selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil, browsable: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -132,6 +135,15 @@ struct WorkbenchState: Codable, Equatable {
             self.selected = selected
             self.inputEnabled = inputEnabled
             self.repeatable = repeatable
+            self.browsable = browsable
+        }
+
+        /// A static definition is just a label and its description. Never
+        /// retain a runtime selection, count, enabled/latched state or action.
+        var browsePresentation: Self? {
+            guard browsable == true, group == nil else { return nil }
+            return .init(id: id, names: names, title: title, help: help,
+                         section: section, sectionNames: sectionNames, browsable: true)
         }
     }
 
@@ -348,6 +360,29 @@ struct WorkbenchState: Codable, Equatable {
     func choices(_ id: String) -> [Choice] {
         guard let control = controls[id] else { return [] }
         return control.choices ?? control.list.flatMap { lists?[$0] } ?? []
+    }
+
+    /// Rebuild a read-only choice input solely from independently marked
+    /// static definitions. A dependent directory needs a retained static
+    /// parent; old runtime variant state is never copied.
+    func browseChoiceControl(_ id: String, parentIDs: Set<String>? = nil) -> Control? {
+        guard let control = controls[id] else { return nil }
+        func defaultChoice(_ selected: BackendValue?, in choices: [Choice]) -> BackendValue? {
+            guard case .string(let id) = selected, choices.contains(where: { $0.id == id }) else { return nil }
+            return selected
+        }
+        if let parentIDs {
+            var filtered: [String: InputVariant] = [:]
+            for (parent, variant) in control.variants ?? [:] where parentIDs.contains(parent) {
+                let choices = (variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []).compactMap(\.browsePresentation)
+                if !choices.isEmpty {
+                    filtered[parent] = .init(selected: defaultChoice(variant.selected, in: choices), choices: choices)
+                }
+            }
+            return filtered.isEmpty ? nil : .init(variants: filtered)
+        }
+        let choices = self.choices(id).compactMap(\.browsePresentation)
+        return choices.isEmpty ? nil : .init(choices: choices, selected: defaultChoice(control.selected, in: choices))
     }
 
     /// A group freeze changes which choice may be sent, even without a changed row binding.

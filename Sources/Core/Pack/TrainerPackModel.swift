@@ -359,6 +359,19 @@ final class TrainerPackModel: TrainerHostModel {
                 if let edit = metric.edit { keep(metric.id, edit.action) }
             }
         }
+        // Only declared action inputs may remain as browse-only catalogs.
+        // Their commands and selected runtime owners stay retired.
+        for row in workbench.rows {
+            for input in row.inputs where input.kind == .choice && kept[input.id] == nil {
+                var parentIDs: Set<String>?
+                if let parent = input.dependsOn {
+                    guard let leader = kept[parent] else { continue }
+                    let choices = (leader.choices ?? []) + (leader.variants ?? [:]).values.flatMap { $0.choices ?? [] }
+                    parentIDs = Set(choices.map(\.id))
+                }
+                kept[input.id] = report.browseChoiceControl(input.id, parentIDs: parentIDs)
+            }
+        }
         let usedLists = Set(kept.values.compactMap(\.list))
         report.controls = kept
         report.lists = report.lists?.filter { usedLists.contains($0.key) }

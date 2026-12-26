@@ -35,15 +35,15 @@ def worker_instrument(source):
     assert source.count(anchor) == 1
     controls = '''
         controls["editSource"] = .init(choices: [
-            .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"]),
-            .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"])
+            .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"], browsable: true),
+            .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"], browsable: true)
         ], selected: .string("alpha"))
         controls["editSubject"] = .init(variants: [
             "alpha": .init(selected: .string("a"), choices: [
-                .init(id: "a", names: ["en": "First owner", "zh-CN": "第一对象"]),
+                .init(id: "a", names: ["en": "First owner", "zh-CN": "第一对象"], browsable: true),
                 .init(id: "a2", names: ["en": "Other first source owner", "zh-CN": "同源对象"])
             ]),
-            "beta": .init(choices: [.init(id: "b", names: ["en": "Second owner", "zh-CN": "第二对象"])])
+            "beta": .init(choices: [.init(id: "b", names: ["en": "Second owner", "zh-CN": "第二对象"], browsable: true)])
         ])
         let common = WorkbenchState.Choice(id: "common", names: ["en": "Common", "zh-CN": "普通"])
         let rare = WorkbenchState.Choice(id: "rare", names: ["en": "Rare", "zh-CN": "稀有"])

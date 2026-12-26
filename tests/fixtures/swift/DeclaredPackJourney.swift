@@ -2446,6 +2446,10 @@ struct DeclaredPackJourney {
         signal("observationAvailable")
         wait("actual lifecycle available again") { model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy }
         let beforeRuntimeRead = commands("status"), beforeRuntimeReset = commands("fixture_runtime_reset")
+        let browsing = pack.workbench.rows.first { $0.id == "editorAcquire" }!
+        let browseInput = browsing.inputs.first { $0.id == "editSubject" }!
+        let liveBrowseGeneration = model.controlGeneration(browsing.id)
+        let staticBefore = commands("editor_acquire")
         let durable = pack.workbench.rows.first { $0.id == "enabled" }!
         guard case .bool(let previousChoice)? = model.state?.controls[durable.id]?.value else { fail("Missing durable choice") }
         func durableChoice(_ value: Bool) -> Bool {
@@ -2456,6 +2460,13 @@ struct DeclaredPackJourney {
                 model.state?.controls["gifts"] == nil && model.state?.controls["gold"] == nil &&
                 model.state?.controls["itemMaximum"] == nil && model.state?.controls["itemLock"] == nil &&
                 model.state?.controls["leaseAction"] == nil &&
+                model.state?.controls["editorAcquire"] == nil &&
+                model.state?.controls["editorRemove"] == nil &&
+                model.state?.controls["editGrade"] == nil &&
+                model.state?.controls["editLevel"] == nil &&
+                model.state?.controls["editSubject"]?.variants?["alpha"]?.choices?.map(\.id) == ["a"] &&
+                model.state?.controls["editSubject"]?.variants?["beta"]?.choices?.map(\.id) == ["b"] &&
+                model.state?.controls["editSubject"]?.binding == nil &&
                 model.state?.controls[durable.id]?.active == false
         }
         signal(runtimeOnly ? "mainMenu" : "roomTransitionStarted")
@@ -2463,6 +2474,25 @@ struct DeclaredPackJourney {
             retiredRuntime() && durableChoice(previousChoice) && !context.session.currentStatus.busy
         }
         guard commands("status") == beforeRuntimeRead else { fail("Retired native scene was read before readiness") }
+
+        // The actual catalog from the preceding verified Worker report
+        // remains searchable, but an unmarked live subject and every
+        // acquisition binding/setting have been retired.
+        model.search("Second owner", for: browseInput, names: localization)
+        let found = model.displayedChoices(browseInput, in: browsing)
+        guard found.count == 1, let staticTarget = found.first,
+              staticTarget.id == "b", staticTarget.group == "beta", model.canChoose(browseInput, in: browsing) else {
+            fail("The static catalog could not be searched across sources during native loading")
+        }
+        model.chooseDisplayed(staticTarget.identity, for: browseInput, in: browsing,
+                              generation: model.inputGeneration(browseInput, in: browsing))
+        guard model.value(of: browseInput, in: browsing) == .string("b"),
+              model.unavailableReason(browsing) != nil,
+              model.controlGeneration(browsing.id) != liveBrowseGeneration else {
+            fail("Browse-only selection acquired a live action owner")
+        }
+        model.perform(browsing, intent: model.actionIntent(browsing), generation: model.controlGeneration(browsing.id))
+        guard commands("editor_acquire") == staticBefore else { fail("A static browse input dispatched a native action") }
         model.hostDidBecomeActive()
         let settingCount = commands("set_enabled")
         model.toggle(durable, generation: model.controlGeneration(durable.id))
@@ -2487,7 +2517,9 @@ struct DeclaredPackJourney {
         signal(runtimeOnly ? "runtimeReady" : "roomLoaded")
         wait("native readiness authorizes exactly one fresh status") {
             commands("status") == beforeRuntimeRead + 1 && model.following.runtimeReadiness == nil &&
-                model.state?.controls["gold"]?.value != nil && !context.session.currentStatus.busy
+                model.state?.controls["gold"]?.value != nil &&
+                model.state?.controls["editSubject"]?.variants?["alpha"]?.choices?.map(\.id) == ["a", "a2"] &&
+                model.state?.controls["editorAcquire"]?.binding != nil && !context.session.currentStatus.busy
         }
         if runtimeOnly {
             let start = commandHistory().count
