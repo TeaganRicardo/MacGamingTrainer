@@ -659,6 +659,21 @@ class PackRootResolutionTests(unittest.TestCase):
             older = {opening: opening + """
                 let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
                 if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }"""}
+            # The dormant-quit regression uses a fixture-only persisted setting.
+            older.update({
+                "        let params = request.params\n": """        let params = request.params
+        let journal = BackendDataLayout.directory(gameID: "reference_pack").appendingPathComponent("commands.log")
+        let earlier = (try? String(contentsOf: journal, encoding: .utf8)) ?? ""
+        try FileManager.default.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (earlier + request.command + "\\n").write(to: journal, atomically: true, encoding: .utf8)
+""",
+                "        case .disableAll:\n": """        case .disableAll:
+            let reset = BackendDataLayout.directory(gameID: "reference_pack").appendingPathComponent("quit-reset")
+            if FileManager.default.fileExists(atPath: reset.path) {
+                try Data("disabled".utf8).write(to: reset)
+            }
+""",
+            })
             # Version 2 keeps its gifts in settings of a newer format, and reads them back.
             second = {'"Add Gold"': '"Add More Gold"', settings: "    private let settings: URL\n" + settings,
                       opening: opening + """
@@ -675,6 +690,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 "private var learned: Set<String> = []": 'private var learned: Set<String> = ["strike"]',
                 "private var gifts": """private let directory: URL
     private var process: Process?
+    private var targetPID: Int32? {
+        if let process, process.isRunning { return process.processIdentifier }
+        return (try? String(contentsOf: directory.appendingPathComponent("external.pid"), encoding: .utf8)).flatMap(Int32.init)
+    }
     private var live = false, wanted = false
     private func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) }
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
@@ -709,8 +728,8 @@ class PackRootResolutionTests(unittest.TestCase):
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try (earlier + request.command + "\\n").write(to: journal, atomically: true, encoding: .utf8)
 """,
-                "connected: false": 'connected: live && process?.isRunning == true, '
-                                    'waiting: (wanted || exists("unapplied")) && process?.isRunning == true',
+                "connected: false": 'connected: live && targetPID != nil, '
+                                    'waiting: (wanted || exists("unapplied")) && targetPID != nil',
                 "        case .disableAll:\n": f"""        case .launchGame:
             let started = Process()
             started.executableURL = URL(fileURLWithPath: {json.dumps(str(launched))})
@@ -737,7 +756,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 "        return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)\n":
                     "        let report = workbench\n        if command == .status { waitIfHeld() }\n"
                     "        return TypedWorkerReply(body: WorkbenchReport(workbench: report), "
-                    "target: report.connected ? .process(Int(process!.processIdentifier)) : .independent)\n",
+                    "target: report.connected ? .process(Int(targetPID!)) : .independent)\n",
                 '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "quit": {"command": "disable_all"}, "launch": {"command": "launch_game"}, '
                                                             '"connect": {"command": "connect"}, "disconnect": {"command": "disconnect"}',
                 ',\n    "saveEditor": {"icons": {"purse": "coin"}}': "",
@@ -761,6 +780,17 @@ class PackRootResolutionTests(unittest.TestCase):
             }
             with ThreadPoolExecutor(3) as pool:
                 list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
+            # The multi-game lifecycle exercises connect and dormant quit with the same v1
+            # executable, not by changing baseline v1/dev-same's declared quit behavior.
+            shutil.copytree(packs / "v1", packs / "multi-game-v1")
+            lifecycle_module = source("multi-game-v1", "1.0.0", {
+                '"quitResetSettingsPaths": []': '"quitResetSettingsPaths": ["reference_pack/quit-reset"]',
+                '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "quit": {"command": "disable_all"}, '
+                    '"connect": {"command": "set_enabled", "params": {"value": true}}, '
+                    '"disconnect": {"command": "set_enabled", "params": {"value": false}}',
+            })
+            shutil.copy2(lifecycle_module / "workbench.json", packs / "multi-game-v1/workbench.json")
+            variant("multi-game-v1", lifecycle_module)
             for name in ("damaged", "incompatible", "broken", "resident", "redeclared", "moved"):
                 shutil.copytree(packs / "v2", packs / name)
             for name in ("taking", "launching", "relaunching"):
@@ -834,10 +864,12 @@ class PackRootResolutionTests(unittest.TestCase):
                 return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
                                             capture_output=True, timeout=120)
 
-            # Check cold discovery before "changes" starts the target of the same pack.
+            # Cold discovery and the multi-game lifecycle use the same target fixtures as the
+            # other journeys. Run them before "changes" and "launch" start those processes.
             startup = journey("startup")
+            multi_game = journey("multi-game")
             with ThreadPoolExecutor(3) as pool:
-                for name, done in (startup, *pool.map(journey, ("changes", "recovery", "launch"))):
+                for name, done in (startup, multi_game, *pool.map(journey, ("changes", "recovery", "launch"))):
                     with self.subTest(journey=name):
                         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                         self.assertIn(f"pack_{name}_journey_ok", done.stdout)
@@ -1080,6 +1112,50 @@ class PackRootResolutionTests(unittest.TestCase):
                 committedProfileFailure = WorkerErrorObservation(fields: fields, target: .independent)
                 throw WorkerFailure("fixture_profile_replay_failed", "referencePack.error.notRunning")
             }""")
+            # Hold actual replies after the Worker commits/reads them, as the old HostSession
+            # fixture did. A target change is delivered by the mounted Host while the receipt waits.
+            response_anchor = "    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {"
+            self.assertEqual(instrumented.count(response_anchor), 1)
+            instrumented = instrumented.replace(response_anchor, """    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        let response = try hostSessionFixtureResponse(request)
+        let directory = commandTrace.deletingLastPathComponent()
+        let gate = directory.appendingPathComponent("hostsession-hold-" + request.command)
+        if FileManager.default.fileExists(atPath: gate.path) {
+            try Data().write(to: directory.appendingPathComponent("hostsession-ready-" + request.command))
+            let deadline = ProcessInfo.processInfo.systemUptime + 4
+            while FileManager.default.fileExists(atPath: gate.path), ProcessInfo.processInfo.systemUptime < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            precondition(!FileManager.default.fileExists(atPath: gate.path), "Host did not release held receipt")
+            if request.command == "load_profile" { return RetiredProfileReceipt(original: response) }
+        }
+        if request.command == "set_gold", FileManager.default.fileExists(atPath: directory.appendingPathComponent("hostsession-unknown-gold").path) {
+            // The real adapter changed Gold before losing the outcome; a status can still read its new value.
+            throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
+        }
+        return response
+    }
+
+    private struct RetiredProfileReceipt: WorkerResponse {
+        let original: any WorkerResponse
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            var envelope = try JSONDecoder().decode(BackendFields.self, from: original.encode(id: id, identity: identity))
+            guard case .object(var result) = envelope["result"], case .object(var report) = result["workbench"],
+                  case .object(var controls) = report["controls"], case .object(var gold) = controls["gold"] else {
+                throw WorkerFailure.invalid("Fixture expected a typed Profile reply")
+            }
+            report["connected"] = .bool(false)
+            gold["value"] = .integer(9998)
+            gold["binding"] = .object(["expectedGold": .integer(9998)])
+            controls["gold"] = .object(gold)
+            report["controls"] = .object(controls)
+            result["workbench"] = .object(report)
+            envelope["result"] = .object(result)
+            return try JSONEncoder().encode(envelope)
+        }
+    }
+
+    private func hostSessionFixtureResponse(_ request: WorkerInvocation) throws -> any WorkerResponse {""")
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())

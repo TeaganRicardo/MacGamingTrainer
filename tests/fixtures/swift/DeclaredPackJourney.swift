@@ -3301,6 +3301,172 @@ struct DeclaredPackJourney {
         refresh("another hero ends the wait", admits: true)
         report(nil)
 
+        // This installed pack has an actual Worker and a synthetic process monitor. Keep the
+        // legacy HostSession's cross-target management/readback assertions in the shared journey.
+        if !runtimeOnly {
+            let folder = trace.deletingLastPathComponent()
+            func gate(_ command: String) -> URL { folder.appendingPathComponent("hostsession-hold-" + command) }
+            func ready(_ command: String) -> URL { folder.appendingPathComponent("hostsession-ready-" + command) }
+            func hold(_ command: String) throws {
+                if FileManager.default.fileExists(atPath: ready(command).path) { try FileManager.default.removeItem(at: ready(command)) }
+                try Data().write(to: gate(command))
+            }
+            func held(_ command: String) -> Bool { FileManager.default.fileExists(atPath: ready(command).path) }
+            func release(_ command: String) throws { try FileManager.default.removeItem(at: gate(command)) }
+            func replaceTarget() {
+                target = .init(isRunning: true, launchGeneration: target.launchGeneration + 1,
+                               processIdentifier: target.processIdentifier! + 1)
+                monitor.refresh()
+                guard context.services.targetObservation == target else { fail("Target replacement was not observed") }
+            }
+            func applied(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
+
+            // The newest queued choice is pending, not a new native observation; the first
+            // command's receipt is held while two further edits are admitted.
+            if durableChoice(true) {
+                model.toggle(durable, generation: model.controlGeneration(durable.id))
+                wait("the OFF baseline") { durableChoice(false) && !context.session.currentStatus.busy }
+            }
+            let queuedBefore = commands("set_inline")
+            try hold("set_inline")
+            model.toggle(durable, generation: model.controlGeneration(durable.id))
+            wait("the actual toggle reply is held") { held("set_inline") && context.session.currentStatus.busy }
+            let owner = model.controlGeneration(durable.id)
+            model.toggle(durable, generation: owner)
+            model.toggle(durable, generation: owner)
+            let pending = model.togglePresentation(durable)
+            guard durableChoice(false), pending.enabled, pending.activationPending, !pending.active,
+                  pending.isInteractive, pending.tint(using: .standard) == TrainerTheme.standard.accent else {
+                fail("A queued toggle became an observed effect or stopped accepting edits")
+            }
+            try release("set_inline")
+            wait("the newest queued choice is acknowledged") {
+                durableChoice(true) && !model.togglePresentation(durable).activationPending && !context.session.currentStatus.busy
+            }
+            guard commands("set_inline") == queuedBefore + 3 else { fail("The queued toggle requests did not settle once each") }
+
+            let savedChord = HotkeyChord(keyCode: 9, modifiers: HotkeyChord.commandModifier, keyLabel: "V")
+            let otherChord = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
+            guard model.setShortcut("addGold", chord: savedChord) == .applied else { fail("Could not seed a Profile shortcut") }
+            var saved: Bool?
+            model.saveProfile("Late Owner") { saved = $0 }
+            wait("the actual profile was saved") { saved == true && !context.session.currentStatus.busy }
+            guard model.setShortcut("addGold", chord: otherChord) == .applied else { fail("Could not change the Profile shortcut") }
+            try hold("load_profile")
+            model.loadProfile("Late Owner")
+            wait("the profile reply has committed but not arrived") { held("load_profile") }
+            try hold("status")
+            replaceTarget()
+            try release("load_profile")
+            wait("independent profile metadata arrives while the replacement read is held") {
+                held("status") && model.shortcutText("addGold") == savedChord.displayText &&
+                    model.management.profiles.contains { $0.name == "Late Owner" }
+            }
+            guard applied("gold") != .integer(9998) else { fail("An old Profile reply reached the new target") }
+            try release("status")
+            wait("a new target has its own live report") {
+                model.connected && applied("gold") != nil && !context.session.currentStatus.busy
+            }
+            guard applied("gold") != .integer(9998), model.shortcutText("addGold") == savedChord.displayText else {
+                fail("The replacement erased independent shortcuts or inherited the old reading")
+            }
+            model.deleteProfile("Late Owner")
+            wait("delete the temporary profile") {
+                !context.session.currentStatus.busy && !model.management.profiles.contains { $0.name == "Late Owner" }
+            }
+
+            func rejectOldExport(_ label: String) throws {
+                var savedOldReport = false
+                var warned = false
+                let warning = context.feedback.$notice.sink {
+                    if $0?.text.key == "host.diagnostics.targetChanged" { warned = true }
+                }
+                defer { warning.cancel() }
+                try hold("diagnostics")
+                model.exportDiagnostics { _, _, done in savedOldReport = true; done(.saved) }
+                wait("the actual diagnostics reply is held: " + label) { held("diagnostics") }
+                guard context.resolvedManagementCatalog(localization: localization)?.diagnostics?.isEnabled == false else {
+                    fail("Busy diagnostics export remained available: " + label)
+                }
+                replaceTarget()
+                try release("diagnostics")
+                wait("the stale export is refused: " + label) { warned && !context.session.currentStatus.busy }
+                guard !savedOldReport, model.management.checks.isEmpty else { fail("A stale diagnostic report was reused: " + label) }
+                wait("the replacement report is current") { model.connected && applied("gold") != nil && !context.session.currentStatus.busy }
+            }
+            guard model.management.checks.isEmpty else { fail("Expected no preceding diagnostic report") }
+            try rejectOldExport("before any report")
+            model.runDiagnostics()
+            wait("the actual checks from the current target") { model.management.checks.count == 2 && !context.session.currentStatus.busy }
+            var exported: Data?, filename: String?
+            model.exportDiagnostics { data, name, done in exported = data; filename = name; done(.cancelled) }
+            wait("a valid diagnostic export") { exported != nil && !context.session.currentStatus.busy }
+            guard let exported, filename?.hasSuffix("-Diagnostics.json") == true,
+                  let bundle = try JSONSerialization.jsonObject(with: exported) as? [String: Any],
+                  bundle["gameID"] as? String == "reference_pack", (bundle["checks"] as? [[String: Any]])?.count == 2 else {
+                fail("The current diagnostic bundle was not produced")
+            }
+            try rejectOldExport("after an accepted report")
+
+            // A write really changes Gold in the Worker, but its receipt is lost to the Host.
+            // A passive observation exposes the new value without authorizing another mutation.
+            guard let gold = pack.workbench.sections.flatMap(\.groups).compactMap({ group -> GamePackWorkbench.Metric? in
+                if case .metrics(let metrics, _, _) = group { return metrics.first { $0.id == "gold" } }
+                return nil
+            }).first else { fail("Missing Gold metric") }
+            let lost = folder.appendingPathComponent("hostsession-unknown-gold")
+            try Data().write(to: lost)
+            let edits = commands("set_gold"), connects = commands("fixture_connect")
+            model.set(gold, to: 737, generation: model.controlGeneration(gold.id))
+            wait("the real Gold write has an unknown outcome") {
+                context.session.currentStatus.requiresTargetRestart && !context.session.currentStatus.busy
+            }
+            try FileManager.default.removeItem(at: lost)
+            guard applied("gold") != .integer(737), commands("set_gold") == edits + 1 else { fail("A lost Gold write became a reading") }
+            let reads = commands("fixture_observe")
+            context.connectionStatusCard(onLaunch: nil).onRefresh()
+            wait("read-only Gold after the lost outcome") {
+                applied("gold") == .integer(737) && !context.session.currentStatus.busy
+            }
+            guard commands("fixture_observe") == reads + 1, commands("fixture_connect") == connects,
+                  context.session.currentStatus.requiresTargetRestart,
+                  model.unavailableReason(gold)?.key == "host.backend.admission.targetRestartRequired" else {
+                fail("Passive readback cleared the target lock or reconnected")
+            }
+            func requireRefusedWrite() {
+                var accepted: Bool?
+                context.session.send(commandName: "set_gold", using: pack.commands, connected: true,
+                                     params: ["value": 740, "expectedGold": 737], operation: "blocked Gold",
+                                     completion: { accepted = $0 })
+                guard accepted == false, !context.session.currentStatus.busy, commands("set_gold") == edits + 1 else {
+                    fail("Another write reached the locked target")
+                }
+            }
+            requireRefusedWrite()
+            model.runDiagnostics()
+            wait("read-only diagnostics preserve the unknown outcome") {
+                model.management.checks.count == 2 && !context.session.currentStatus.busy
+            }
+            guard context.session.currentStatus.requiresTargetRestart, applied("gold") == .integer(737) else {
+                fail("Diagnostics cleared the unknown outcome")
+            }
+            let lifecycle = context.session.lifecycleID
+            context.restartBackend()
+            wait("the replacement Worker retains target trust") {
+                context.session.lifecycleID != lifecycle && context.session.currentStatus.backendAvailable && !context.session.currentStatus.busy
+            }
+            guard context.session.currentStatus.requiresTargetRestart else { fail("Restarting the Worker unlocked the game") }
+            let replacementReads = commands("fixture_observe")
+            context.connectionStatusCard(onLaunch: nil).onRefresh()
+            wait("the new Worker answers only a read") {
+                commands("fixture_observe") == replacementReads + 1 && !context.session.currentStatus.busy
+            }
+            requireRefusedWrite()
+            guard commands("fixture_connect") == connects, context.session.currentStatus.requiresTargetRestart else {
+                fail("The replacement Worker reconnected or restored trust")
+            }
+        }
+
         if runtimeOnly {
             let start = commandHistory().count
             // Both events are emitted by a single outstanding Worker request.

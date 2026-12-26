@@ -390,6 +390,21 @@ struct Runner {
             // retries and one Host fallback, even with a foreground detached target.
             recordPhase("10.startup-crash-recovery")
             do {
+                // The Host must not offer restart when startup never recorded a backend configuration.
+                let missingURL = workerURL.deletingLastPathComponent().appendingPathComponent("never-configured-worker.py")
+                let missingModel = LifecycleStubModel()
+                let missing = makeContext(LifecycleStubModule.self, model: missingModel, backendScriptURL: missingURL)
+                defer { missing.session.stop() }
+                waitUntil(message: "missing backend startup refusal") { missing.backendStatus.errorCode == "backend_start_failed" }
+                let card = missing.connectionStatusCard(onLaunch: nil)
+                missing.services.logSink.flush()
+                let log = try String(contentsOf: missing.services.logSink.currentLogURL(), encoding: .utf8)
+                check(!missing.backendStatus.error.contains(missingURL.path) && log.contains(missingURL.path),
+                      "startup diagnostic path was not confined to the log")
+                check(!missing.backendRestartAllowed && card.primaryActionTitleKey == "host.restartBackend" && !card.primaryActionEnabled,
+                      "Host offered restart without a recorded configuration")
+            }
+            do {
                 // This invocation owns the fault marker and startup journal.
                 let crashWorkerURL = workerURL.deletingLastPathComponent().appendingPathComponent("startup-crash-worker.py")
                 try FileManager.default.copyItem(at: workerURL, to: crashWorkerURL)
@@ -425,6 +440,22 @@ struct Runner {
                 }
                 check(!context.backendStatus.backendAvailable && !context.backendStatus.busy,
                       "exhausted startup crash did not settle")
+                // Once bounded recovery is exhausted, the Host's own restart action is still available,
+                // even though the module's ordinary request gate is closed. A lost read never locks the game.
+                check(!context.backendStatus.requiresTargetRestart, "startup recovery locked the target")
+                model.hostActionsEnabled = false
+                let card = context.connectionStatusCard(onLaunch: nil)
+                check(card.primaryActionTitleKey == "host.restartBackend" && card.primaryActionEnabled,
+                      "exhausted startup recovery hid the Host restart action")
+                try FileManager.default.removeItem(at: crashMarker)
+                card.performPrimaryAction()
+                check(context.session.currentStatus.busy && context.session.currentStatus.operation.key == "host.restartBackend"
+                      && context.session.currentStatus.notice.isEmpty, "restart action did not reach the session")
+                waitUntil(5, message: "manual recovery from exhausted backend") {
+                    context.backendStatus.backendAvailable && !context.backendStatus.busy
+                }
+                check(model.restartBackendCount == 2 && !context.backendStatus.requiresTargetRestart,
+                      "manual worker recovery was duplicated or locked the target")
             }
 
             recordPhase("startup-crash.complete")
