@@ -53,6 +53,9 @@ enum Hades2PackAcquisition {
         let zh = text(row["sectionTitle"]) ?? text(row["sourceName"])
         return (id, ["en":en ?? zh ?? names(row)["en"]!, "zh-CN":zh ?? en ?? names(row)["zh-CN"]!])
     }
+    private static func searchTerms(_ row: BackendFields) -> [String] {
+        ["trait","targetId","targetID","sourceId","sourceName","sourceEnglishName","sectionTitle","englishSectionTitle","category","englishCategory"].compactMap { text(row[$0]) }
+    }
     private static func rarity(_ value: String) -> Choice {
         let key = "hades2.rarity." + value
         if BackendFiles.localizedTextIfPresent(key, "en") != nil { return .init(id: value, title: .init(key)) }
@@ -107,7 +110,7 @@ enum Hades2PackAcquisition {
             }
             let browsable = Hades2PackScenes.isBrowsable(row)
             if browsable { sources[sources.firstIndex(where:{$0.id == parent})!].browsable = true }
-            variants[parent]!.choices!.append(.init(id:id,names:names(row),help:Hades2PackScenes.description(row),sectionNames:labels,browsable:browsable ? true : nil))
+            variants[parent]!.choices!.append(.init(id:id,names:names(row),help:Hades2PackScenes.description(row),sectionNames:labels,browsable:browsable ? true : nil,searchTerms:searchTerms(row)))
             let force = ["keepsake","weaponAspect","arcana"].contains(text(row["acquisitionMode"]) ?? "")
             forceActions[id] = .init(button: .init(row["acquisitionMode"] == .string("arcana") ? "hades2.spawn.forceGrant" : "hades2.spawn.forceEquip"), hidden: !force)
             if let generation, canExact {
@@ -139,7 +142,7 @@ enum Hades2PackAcquisition {
         func options(_ rows:[BackendFields]) -> [Choice] {
             rows.compactMap { row in
                 guard let id = text(row["id"]) else { return nil }
-                return .init(id:id,names:names(row),help:Hades2PackScenes.description(row),browsable:Hades2PackScenes.isBrowsable(row) ? true : nil)
+                return .init(id:id,names:names(row),help:Hades2PackScenes.description(row),browsable:Hades2PackScenes.isBrowsable(row) ? true : nil,searchTerms:searchTerms(row))
             }
         }
         let blessingChoices=options(blessings), curseChoices=options(curses)

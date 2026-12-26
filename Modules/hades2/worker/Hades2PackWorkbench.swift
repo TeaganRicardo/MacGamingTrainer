@@ -100,6 +100,8 @@ enum Hades2PackWorkbench {
         let statLocks = object(locks["stats"]), stats = object(state["stats"]), statSupport = object(state["statSupport"]), statAvailable = object(state["statAvailable"])
         let relativeStats: Set<String> = ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"]
         let addedStats: Set<String> = ["castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"]
+        let unavailableStats = ["castRadius":"castUnavailable","castDuration":"castUnavailable","attackRange":"combatUnavailable",
+            "specialRange":"combatUnavailable","dashInterval":"dashIntervalUnavailable","manaCost":"manaUnavailable","enemyProjectileSpeed":"projectileUnavailable"]
         for id in ["grasp", "dodge", "crit", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "manaRegen",
                    "enemyDamage", "enemyHealth", "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"] {
             let row = object(stats[id]), current = live ? number(row["value"]) : nil, actual = live ? number(row["observedPercent"]) : nil
@@ -109,10 +111,12 @@ enum Hades2PackWorkbench {
                 : statSupport[id] != .bool(false) && statAvailable[id] != .bool(false)
             let canClear = canMutate && capabilities["setStats"] == .bool(true) && supported, editable = canClear && (!relative || actual != nil)
             let desired = number(statLocks[id]), effective = live && row["locked"] == .bool(true) && (desired == nil || (target?.number == desired?.number && (!relative || actual != nil)))
-            controls[id] = .init(value: editableValue, issue: editable && editableValue != nil ? nil : unavailable, binding: binding,
+            let statIssue: Text = statSupport[id] == .bool(false) ? .init("hades2.workbench.unsupported") :
+                unavailableStats[id].map { .init("hades2.stat." + $0) } ?? unavailable
+            controls[id] = .init(value: editableValue, issue: editable && editableValue != nil ? nil : statIssue, binding: binding,
                 readback: relative ? .init(kind: .configured, value: actual) : nil)
-            controls[id + "Lock"] = .init(value: .bool(desired != nil), active: effective, issue: editable && (row["locked"] == .bool(true) || current != nil) ? nil : unavailable, binding: binding)
-            if relative { controls[id + "Clear"] = .init(issue: canClear ? nil : unavailable, binding: binding) }
+            controls[id + "Lock"] = .init(value: .bool(desired != nil), active: effective, issue: editable && (row["locked"] == .bool(true) || current != nil) ? nil : statIssue, binding: binding)
+            if relative { controls[id + "Clear"] = .init(issue: canClear ? nil : statIssue, binding: binding) }
         }
         let elementLocks = object(locks["elements"]), elements = rows(state["elements"])
         for id in ["Fire", "Water", "Earth", "Air", "Aether"] {

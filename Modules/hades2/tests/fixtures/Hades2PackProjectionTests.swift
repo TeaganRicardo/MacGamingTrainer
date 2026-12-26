@@ -182,6 +182,7 @@ extension FixtureContracts {
            {"doorToken":"d2","ordinal":2,"roomName":"current","targets":[{"kind":"roomCategory","id":"current","acceptsReward":true},{"kind":"reward","id":"Boon"}]}]},
          "currentRunTraits":[{"generationId":"g","runId":"run","instanceId":"i1","name":"Trait","family":"temporary",
            "level":3,"sameNameCount":2,"rarity":"Rare","displayName":"祝福","englishName":"Boon",
+           "linkedTrait":"NativeLinkedEffect","linkedDisplayName":"关联效果","linkedEnglishName":"Linked Effect",
            "sourceName":"来源","sourceEnglishName":"Source","sourceGroup":{"id":"group","title":"分组","englishTitle":"Group"},
            "levelCapability":"increaseOne","rarityCapability":"setExact","availableRarities":["Rare","Epic"],
            "remainingUses":3,"canSetRemainingUses":true,"canExpire":true,"removalCapability":"singleInstanceForce"}]}
@@ -201,6 +202,8 @@ extension FixtureContracts {
         let mounted = try XCTUnwrap(c["currentRunTrait"]?.choices?.first)
         XCTAssertEqual(mounted.names,["en":"Boon","zh-CN":"祝福"])
         XCTAssertEqual(mounted.sectionNames,["en":"Group","zh-CN":"分组"])
+        XCTAssertEqual(Set(mounted.searchTerms ?? []),["Trait","NativeLinkedEffect","关联效果","Linked Effect","来源","Source"])
+        XCTAssertEqual(try JSONDecoder().decode(WorkbenchState.Choice.self, from: JSONEncoder().encode(mounted)),mounted)
         let subject = mounted.id
         XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("currentRunTrait"))
         XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("worldExitTarget"))
