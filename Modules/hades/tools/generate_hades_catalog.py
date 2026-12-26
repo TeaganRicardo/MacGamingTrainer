@@ -318,8 +318,18 @@ def main():
     result = generate(args.content, args.lua)
     resources = result.pop('resources')
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
+    icons = {"MetaPoints": "shard", "Gems": "crystals", "LockKeys": "key", "GiftPoints": "bottle",
+             "SuperGems": "gem", "SuperGiftPoints": "amphora", "SuperLockKeys": "vial"}
+    currencies = {"MetaPoints", "Gems", "LockKeys", "GiftPoints"}
+    localization = Path(__file__).resolve().parents[1] / "frontend/Presentation/Localization"
+    groups = [{"id": group, "names": {
+        language: json.loads((localization / f"hades.{language}.json").read_text())["entries"]["hades.resource.group." + group]
+        for language in ("en", "zh-CN")}} for group in ("currencies", "bounties")]
+    items = [{"id": row["id"], "group": "currencies" if row["id"] in currencies else "bounties",
+              "names": row["names"], "descriptions": row["descriptions"], "icon": icons[row["id"]],
+              "params": {"resource": row["id"]}} for row in resources]
     args.output.with_name('resource_catalog.json').write_text(
-        json.dumps(resources, ensure_ascii=False, indent=2) + '\n'
+        json.dumps({"groups": groups, "items": items}, ensure_ascii=False, indent=2) + '\n'
     )
     print(f'hades_catalog_generated: {len(result["entries"])} traits, {len(resources)} resources')
 

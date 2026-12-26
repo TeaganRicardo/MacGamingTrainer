@@ -26,7 +26,7 @@ final class HadesWorker: WorkerAdapter {
         let pack = WorkerConfiguration.manifestURL.lastPathComponent == "pack.json"
         declaredWorkbench = try pack && (BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)["capabilities"]
             as? [String: Any])?["workbench"] is String
-        catalog = try HadesCatalog(directory: module.appendingPathComponent("data"))
+        catalog = try HadesCatalog(directory: module.appendingPathComponent("data"), declaredPack: declaredWorkbench)
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
                                provider: HadesSaveProvider())
         profiles = HadesPreferences.profiles(in: dataDirectory.appendingPathComponent("profiles"))
