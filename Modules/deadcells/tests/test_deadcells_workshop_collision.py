@@ -48,6 +48,7 @@ def main():
             flags = ["-I", str(ROOT / "Native/LinuxWorker")]
         core = SwiftModule("TrainerCore", (
             ROOT / "Sources/Core/Input/TrainerPercentField.swift",
+            ROOT / "Sources/Core/Input/TrainerFileTransformCatalog.swift",
             ROOT / "Sources/Core/Input/TrainerJSONNumericInput.swift",
             RUNTIME / "TrainerJSON.swift",
         ))
