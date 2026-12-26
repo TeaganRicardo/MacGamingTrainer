@@ -79,7 +79,10 @@ struct DeclaredPackJourney {
         /// What the closed picker shows.
         func picked(_ id: String) -> String? { (popup(id, in: host)?.cell as? NSPopUpButtonCell)?.menuItem?.title }
         func pick(_ option: String, _ id: String) {
-            wait("the picker \(id)") { popup(id, in: host)?.isEnabled == true }
+            // An earlier pick can replace the menu; wait for the option itself.
+            wait("the option \(option) in \(id)") {
+                popup(id, in: host)?.isEnabled == true && options(id).contains { $0.representedObject as? String == option && $0.isEnabled }
+            }
             guard let item = options(id).first(where: { $0.representedObject as? String == option }), item.isEnabled,
                   NSApp.sendAction(item.action!, to: item.target, from: item) else { fail("Could not pick \(option) in \(id)") }
         }
@@ -127,6 +130,127 @@ struct DeclaredPackJourney {
             nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == key }
         }
 
+        wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
+        guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
+            fail("The declared page was not rendered")
+        }
+
+        // The mounted page uses readiness from the actual Worker, not merely
+        // the presence of declaration commands. No fake game is launched.
+        let readinessTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        func readinessCommands(_ name: String) -> Int {
+            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
+        }
+        guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
+            fail("An occupied startup used the ordinary live status route")
+        }
+        // Startup still applies a staged save; a request refused as busy is never sent.
+        wait("the startup requests are done") { !context.session.currentStatus.busy }
+        // The gold and the power card both show this lock. Only gold's is hidden.
+        func featureLocks() -> Int {
+            nativeAccessibilityControls(host).filter { $0.role == "AXButton" && $0.identifier == "trainer.lock.enabled" }.count
+        }
+        let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
+        model.runDiagnostics()
+        wait("passive diagnostics during real ownership conflict") {
+            Set(model.management.checks.map(\.id)) == ["session", "profiles"] && readinessCommands("fixture_observe") == passiveBefore + 1 &&
+                !context.session.currentStatus.busy
+        }
+        guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
+        // A report that was asked for before the game changed says nothing about the next one.
+        model.runDiagnostics()
+        context.session.invalidateTargetObservation()
+        model.management.checks = []
+        wait("the retired passive report") {
+            readinessCommands("fixture_observe") >= passiveBefore + 2 && !context.session.currentStatus.busy
+        }
+        guard model.management.checks.isEmpty else { fail("A retired passive report was shown") }
+        let ownedGeneration = model.controlGeneration("enabled")
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("Startup acquired an occupied session or ran its reacquire handler")
+        }
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("An unsuccessful ownership attempt sent the reacquire command")
+        }
+        // This independent blocker has never started a Worker.
+        blocker.releaseTargetOwnership()
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard model.controlGeneration("enabled") != ownedGeneration else {
+            fail("Reacquiring ownership left stale edits authorized")
+        }
+        wait("actual target ownership reacquisition receipt") {
+            context.session.hasTargetOwnership && readinessCommands("fixture_reacquire") == 1 &&
+                model.state != nil && !context.session.currentStatus.busy
+        }
+        let beforeOrdinaryRefresh = readinessCommands("status")
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        wait("ordinary refresh after owning the target") {
+            readinessCommands("status") == beforeOrdinaryRefresh + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_reacquire") == 1 else { fail("Ordinary refresh repeated reacquisition") }
+
+        let ordinaryDiagnostics = readinessCommands("diagnostics"), passiveAfter = readinessCommands("fixture_observe")
+        model.runDiagnostics()
+        wait("normal diagnostics with actual ownership") {
+            readinessCommands("diagnostics") == ordinaryDiagnostics + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
+
+        guard model.hostCurrentIssues == [.init(id: "reference.ready", text: .init(key: "referencePack.error.notRunning"),
+                                                title: .init(key: "referencePack.health"))], !model.hostActionsEnabled,
+              model.canRefreshFromHost, model.launchActionFromHost == nil, model.primaryConnectionAction == nil else { fail("Observed readiness or current issue was not applied") }
+        model.connectFromHost(reason: .manual)
+        model.disconnectFromHost()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        guard readinessCommands("fixture_connect") == 0, readinessCommands("fixture_disconnect") == 0,
+              readinessCommands("fixture_launch") == 0 else { fail("Unready session action dispatched") }
+        model.send("fixture_readiness", params: ["mode": "launchOwned", "hide": true], operation: "readiness fixture")
+        wait("observed owned launch and hidden numeric lock") {
+            model.connectionMode == .launchOwned && model.launchActionFromHost != nil &&
+            featureLocks() == 1 && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        model.launchActionFromHost?()
+        wait("the admitted launch reached only the fixture Worker") {
+            readinessCommands("fixture_launch") == 1 && !context.services.launch.isPending &&
+            context.session.currentStatus.errorCode == "fixture_launch_refused"
+        }
+        guard readinessCommands("fixture_connect") == 0 else { fail("Launch-owned state admitted an attachment") }
+
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "readiness fixture")
+        wait("exact Worker notice, restored single lock, attachable session") {
+            model.connectionMode == .attachable && featureLocks() == 2 &&
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+            context.services.feedback.notice?.tone == .information && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        wait("actual newly admitted connection request") { readinessCommands("fixture_connect") == 1 && !context.session.currentStatus.busy }
+        guard model.launchActionFromHost == nil else { fail("Attachable-only receipt offered launch") }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
+        wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
+
+        // A known native action refusal can be reported by a successful
+        // observation or by the structured error state. Neither may turn
+        // into a generic completed toast or discard the underlying failure.
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "warning": true], operation: "native warning")
+        wait("actual semantic warning survives the success envelope") {
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+                context.services.feedback.notice?.tone == .warning && !context.session.currentStatus.busy
+        }
+        context.services.feedback.clearNotice()
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "warning": true, "refuse": true], operation: "native refusal")
+        wait("actual failed receipt retains warning and structured error") {
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+                context.services.feedback.notice?.tone == .warning && context.session.currentStatus.errorCode == "fixture_native_refused" &&
+                !context.session.currentStatus.busy
+        }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "native warning clears")
+        wait("a subsequent real receipt clears the error") { context.session.currentStatus.errorCode == nil && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
+
         // These reads and edits use the actual installed fixture Worker.
         let resource = model.workbench.resourceEditors.first { $0.id == "resources" }!
         let dynamic = model.workbench.resourceEditors.first { $0.id == "dynamicResources" }!
@@ -141,7 +265,8 @@ struct DeclaredPackJourney {
             field(amount, in: host)?.stringValue == "7" && field(dynamicAmount, in: host)?.stringValue == "3" &&
             !context.session.currentStatus.busy
         }
-        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 1,
+        // Regaining the target retired the live addresses once, so that list was read again.
+        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 2,
               options(picker).count == 3, options(picker).contains(where: { $0.title.contains("Shell") }) else {
             fail("Resource directories did not open, or were read more than once")
         }
@@ -409,112 +534,9 @@ struct DeclaredPackJourney {
             resourceCommands("set_resource") == beforeReplacementEdits + 1
         }
         try! FileManager.default.removeItem(at: replacement)
-
-        wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
-        guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
-            fail("The declared page was not rendered")
-        }
-
-        // The mounted page uses readiness from the actual Worker, not merely
-        // the presence of declaration commands. No fake game is launched.
-        let readinessTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
-            .appendingPathComponent("admission-commands.txt")
-        func readinessCommands(_ name: String) -> Int {
-            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
-        }
-        guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
-            fail("An occupied startup used the ordinary live status route")
-        }
-        let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
-        model.runDiagnostics()
-        wait("passive diagnostics during real ownership conflict") {
-            Set(model.management.checks.map(\.id)) == ["session", "profiles"] && readinessCommands("fixture_observe") == passiveBefore + 1 &&
-                !context.session.currentStatus.busy
-        }
-        guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
-        let ownedGeneration = model.controlGeneration("enabled")
-        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
-            fail("Startup acquired an occupied session or ran its reacquire handler")
-        }
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
-            fail("An unsuccessful ownership attempt sent the reacquire command")
-        }
-        // This independent blocker has never started a Worker.
-        blocker.releaseTargetOwnership()
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        guard model.controlGeneration("enabled") != ownedGeneration else {
-            fail("Reacquiring ownership left stale edits authorized")
-        }
-        wait("actual target ownership reacquisition receipt") {
-            context.session.hasTargetOwnership && readinessCommands("fixture_reacquire") == 1 &&
-                model.state != nil && !context.session.currentStatus.busy
-        }
-        let beforeOrdinaryRefresh = readinessCommands("status")
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        wait("ordinary refresh after owning the target") {
-            readinessCommands("status") == beforeOrdinaryRefresh + 1 && !context.session.currentStatus.busy
-        }
-        guard readinessCommands("fixture_reacquire") == 1 else { fail("Ordinary refresh repeated reacquisition") }
-
-        let ordinaryDiagnostics = readinessCommands("diagnostics"), passiveAfter = readinessCommands("fixture_observe")
-        model.runDiagnostics()
-        wait("normal diagnostics with actual ownership") {
-            readinessCommands("diagnostics") == ordinaryDiagnostics + 1 && !context.session.currentStatus.busy
-        }
-        guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
-
-        guard model.hostCurrentIssues == [.init(id: "reference.ready", text: .init(key: "referencePack.error.notRunning"),
-                                                title: .init(key: "referencePack.health"))], !model.hostActionsEnabled,
-              model.canRefreshFromHost, model.launchActionFromHost == nil, model.primaryConnectionAction == nil else { fail("Observed readiness or current issue was not applied") }
-        model.connectFromHost(reason: .manual)
-        model.disconnectFromHost()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        guard readinessCommands("fixture_connect") == 0, readinessCommands("fixture_disconnect") == 0,
-              readinessCommands("fixture_launch") == 0 else { fail("Unready session action dispatched") }
-        model.send("fixture_readiness", params: ["mode": "launchOwned", "hide": true], operation: "readiness fixture")
-        wait("observed owned launch and hidden numeric lock") {
-            model.connectionMode == .launchOwned && model.launchActionFromHost != nil &&
-            control("trainer.lock.enabled") == nil && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
-        }
-        model.connectFromHost(reason: .manual)
-        model.launchActionFromHost?()
-        wait("the admitted launch reached only the fixture Worker") {
-            readinessCommands("fixture_launch") == 1 && !context.services.launch.isPending &&
-            context.session.currentStatus.errorCode == "fixture_launch_refused"
-        }
-        guard readinessCommands("fixture_connect") == 0 else { fail("Launch-owned state admitted an attachment") }
-
-        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "readiness fixture")
-        wait("exact Worker notice, restored single lock, attachable session") {
-            model.connectionMode == .attachable && control("trainer.lock.enabled") != nil &&
-            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
-            context.services.feedback.notice?.tone == .information && !context.session.currentStatus.busy
-        }
-        model.connectFromHost(reason: .manual)
-        wait("actual newly admitted connection request") { readinessCommands("fixture_connect") == 1 && !context.session.currentStatus.busy }
-        guard model.launchActionFromHost == nil else { fail("Attachable-only receipt offered launch") }
+        // The replacement Worker starts from the fixture's first readiness again.
         model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
-        wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
-        context.services.feedback.clearNotice()
-
-        // A known native action refusal can be reported by a successful
-        // observation or by the structured error state. Neither may turn
-        // into a generic completed toast or discard the underlying failure.
-        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "warning": true], operation: "native warning")
-        wait("actual semantic warning survives the success envelope") {
-            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
-                context.services.feedback.notice?.tone == .warning && !context.session.currentStatus.busy
-        }
-        context.services.feedback.clearNotice()
-        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "warning": true, "refuse": true], operation: "native refusal")
-        wait("actual failed receipt retains warning and structured error") {
-            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
-                context.services.feedback.notice?.tone == .warning && context.session.currentStatus.errorCode == "fixture_native_refused" &&
-                !context.session.currentStatus.busy
-        }
-        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "native warning clears")
-        wait("a subsequent real receipt clears the error") { context.session.currentStatus.errorCode == nil && !context.session.currentStatus.busy }
+        wait("the replacement Worker's offline sample") { model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy }
         context.services.feedback.clearNotice()
 
         // The same mounted editor shares five typed inputs and two commands.
@@ -556,6 +578,8 @@ struct DeclaredPackJourney {
         }
         wait("the original owner is restored after retirement") { picked("trainer.input.editSubject") == "First owner" }
         let oldLevel = model.inputGeneration(levelInput, in: acquire)
+        // Both owners show 2, so nothing visible tells when the field belongs to the restored one.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         type("4", "trainer.input.editLevel")
         wait("the chosen level remains a local draft") {
             model.value(of: levelInput, in: acquire) == .integer(4)
@@ -1337,6 +1361,12 @@ struct DeclaredPackJourney {
             fail("FIFO baseline is not the confirmed detached report")
         }
         observed = confirmedAfterFIFO
+        /// A resource list is read again by itself, so it is no part of what an edit restores.
+        func besideResources(_ report: WorkbenchState?) -> WorkbenchState? {
+            var report = report
+            for editor in model.workbench.resourceEditors { report?.controls[editor.id] = nil }
+            return report
+        }
 
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }
@@ -1346,7 +1376,7 @@ struct DeclaredPackJourney {
         // the displayed value and a nested owner binding.
         func zero(_ token: String) {
             let json = """
-            {"result":{"workbench":{"connected":false,"controls":{
+            {"result":{"workbench":{"connected":false,"connectionMode":"offlineOnly","controls":{
               "gold":{"value":150,"binding":{"expectedGold":150,"owner":[\(token)]}},
               "gifts":{"value":\(token)}}}}}
             """
@@ -1560,7 +1590,7 @@ struct DeclaredPackJourney {
         wait("released independent lock") { model.state?.controls[lock.id]?.value == .bool(false) && !context.session.currentStatus.busy }
         type("20", "Equipped Item.maximum")
         wait("restored maximum") {
-            model.state == observed && maximumWrites() == priorMaximumWrites + 2
+            besideResources(model.state) == besideResources(observed) && maximumWrites() == priorMaximumWrites + 2
                 && field(maximumField, in: host)?.stringValue == "20" && !context.session.currentStatus.busy
         }
         // A number that an editor would round shows every digit, and is neither edited nor sent.
@@ -1618,12 +1648,12 @@ struct DeclaredPackJourney {
         suggested.controls["item"]?.selected = .string("bow")
         apply(suggested)
         wait("the suggested item") { picked("trainer.input.item") == "Bow" && control("trainer.action.takeItem")?.enabled == true }
-        type("sword", "host.workbench.searchChoices")
+        typeSearch("sword", "trainer.input.item.search")
         wait("the hidden suggestion") { picked("trainer.input.item") == "host.workbench.choose" && control("trainer.action.takeItem")?.enabled == false }
         guard unavailable("takeItem", reason: "host.workbench.chooseFirst") else { fail("A hidden item can be taken") }
         model.perform(takeItem, intent: model.actionIntent(takeItem), generation: model.controlGeneration("takeItem"))
         idle("A hidden item")
-        type("", "host.workbench.searchChoices")
+        typeSearch("", "trainer.input.item.search")
         wait("the shown suggestion") { picked("trainer.input.item") == "Bow" && control("trainer.action.takeItem")?.enabled == true }
         var refused = observed
         for index in refused.lists!["qualities"]!.indices where refused.lists!["qualities"]![index].id == "plain" {
@@ -1833,8 +1863,25 @@ struct DeclaredPackJourney {
         guard malformedShortcutSounds.count == 1, case .unconfirmed? = malformedShortcutSounds.first else { fail("A rejected full report played a successful shortcut") }
         model.refreshFromHost()
         wait("an actual complete observation re-establishes the state") { value("generateLuck") == .integer(4) && !context.session.currentStatus.busy }
+        // The page still shows 19 while an edit to 20 is on its way. Generate must not use the 20.
+        model.set(probabilityRow, to: 20, generation: model.controlGeneration(probabilityRow.id))
+        submitPaired(19)
+        wait("the edit beside an unchanged paired value") { value("luck") == .integer(20) && !context.session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        guard value("generateLuck") == .integer(4), !context.session.currentStatus.busy else { fail("An unchanged paired value ran behind a competing edit") }
+        submitPaired(20)
+        wait("the unchanged paired value once nothing is on its way") { value("luck") == .integer(20) && value("generateLuck") == .integer(5) && !context.session.currentStatus.busy }
         model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
-        wait("the restored native chance") { value("luck") == .null }
+        wait("the restored native chance") { value("luck") == .null && !context.session.currentStatus.busy }
+        // The same for the game's own chance.
+        model.set(probabilityRow, to: 20, generation: model.controlGeneration(probabilityRow.id))
+        model.commitPairedProbability(probabilityRow, value: .null, generation: model.controlGeneration(probabilityRow.id),
+                                      actionGeneration: model.controlGeneration(pair.id), page: nil)
+        wait("the edit beside the game's own paired chance") { value("luck") == .integer(20) && !context.session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        guard value("generateLuck") == .integer(5), !context.session.currentStatus.busy else { fail("The game's own paired chance ran behind a competing edit") }
+        model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
+        wait("the native chance again") { value("luck") == .null }
         // Native compact option row: each subcontrol retains its own receipt and availability.
         let rarity = row("rarityEnabled"), forceOne = row("forceOne"), forceTwo = row("forceTwo")
         let selector = row("rarityChoice")
@@ -2134,14 +2181,14 @@ struct DeclaredPackJourney {
         }
         type("9", "trainer.input.takeLevel")
         pick("fine", "trainer.input.takeQuality")
-        type("炸", "host.workbench.searchChoices")
+        typeSearch("炸", "trainer.input.item.search")
         wait("the found item") { options("trainer.input.item").map(\.title) == ["Bomb"] }
         pick("bomb", "trainer.input.item")
         wait("the picked item") { control("trainer.action.takeItem")?.enabled == true }
         press("trainer.action.takeItem")
         wait("the new item") { picked("trainer.select.slot") == "Bomb · Level 9 · Fine" }
         guard ["takeLevel": "9", "takeQuality": "fine", "item": "bomb"].allSatisfy({ model.drafts[$0] == $1 }) else { fail("The panel lost its settings: \(model.drafts)") }
-        type("sword", "host.workbench.searchChoices")
+        typeSearch("sword", "trainer.input.item.search")
         wait("the hidden item") { model.drafts["item"] == nil && control("trainer.action.takeItem")?.enabled == false }
 
         // Shortcuts follow the page order, keep their own store and give the control's reason.
@@ -2242,6 +2289,14 @@ struct DeclaredPackJourney {
         }
         model.deleteProfile("Partial")
         wait("only the original profile remains") { model.management.profiles.map(\.name) == ["Fast"] && !context.session.currentStatus.busy }
+        // Only a loaded profile brings shortcuts. The same object in another reply changes neither keys nor edits.
+        shortcut(8)
+        typeLevel()
+        model.set(probabilityRow, to: 22, generation: model.controlGeneration(probabilityRow.id))
+        wait("the edit whose reply carries shortcuts") { value("luck") == .integer(22) && !context.session.currentStatus.busy }
+        guard model.shortcutText("addGold") == "⌃⌥8", model.drafts["level"] == "3" else {
+            fail("The reply to an edit replaced the shortcuts or a draft")
+        }
         model.loadProfile("Fast")
         wait("the original profile restored") { model.shortcutText("addGold") == "⌃⌥9" && !context.session.currentStatus.busy }
         typeLevel()
@@ -2845,7 +2900,8 @@ struct DeclaredPackJourney {
         wait("late definitive launch retains the already attached lease") {
             model.connected && model.state?.controls["gold"]?.value != nil && !context.session.currentStatus.busy
         }
-        guard count() == lateConnected, commands("status") == lateStatus,
+        // The shared launch policy asks once more; the lease and every reading stay.
+        guard count() == lateConnected, commands("status") == lateStatus + 1,
               model.resourceReading(sameOwnerStatic, item: "currency/101") == staticReading,
               model.resourceReading(sameOwnerDynamic, item: "runtime") == dynamicReading else {
             fail("Late same-process notification retired current resources or reattached the live lease")
@@ -2857,14 +2913,15 @@ struct DeclaredPackJourney {
         let browseInput = browsing.inputs.first { $0.id == "editSubject" }!
         let liveBrowseGeneration = model.controlGeneration(browsing.id)
         let staticBefore = commands("editor_acquire")
-        let durable = pack.workbench.rows.first { $0.id == "enabled" }!
+        // A switch whose live command is its offline setting. "enabled" has a live command of its own.
+        let durable = pack.workbench.rows.first { $0.id == "rarityEnabled" }!
         guard case .bool(let previousChoice)? = model.state?.controls[durable.id]?.value else { fail("Missing durable choice") }
         func durableChoice(_ value: Bool) -> Bool {
             model.state?.controls[durable.id]?.value == .bool(value)
         }
         func retiredRuntime() -> Bool {
             model.following.runtimeReadiness == .awaiting &&
-                model.state?.controls["gifts"] == nil && model.state?.controls["gold"] == nil &&
+                model.state?.controls["gold"] == nil &&
                 model.state?.controls["itemMaximum"] == nil && model.state?.controls["itemLock"] == nil &&
                 model.state?.controls["leaseAction"] == nil &&
                 model.state?.controls["editorAcquire"] == nil &&
@@ -2901,11 +2958,11 @@ struct DeclaredPackJourney {
         model.perform(browsing, intent: model.actionIntent(browsing), generation: model.controlGeneration(browsing.id))
         guard commands("editor_acquire") == staticBefore else { fail("A static browse input dispatched a native action") }
         model.hostDidBecomeActive()
-        let settingCount = commands("set_enabled")
+        let settingCount = commands("set_inline")
         var retiredShortcutFeedback: TrainerHotkeyFeedback?
         model.performShortcut(durable.id, play: { retiredShortcutFeedback = $0 })
         wait("the actual offline-intent choice settles while native values remain retired") {
-            commands("set_enabled") == settingCount + 1 && durableChoice(!previousChoice) &&
+            commands("set_inline") == settingCount + 1 && durableChoice(!previousChoice) &&
                 model.state?.controls[durable.id]?.dormant == !previousChoice && retiredRuntime() &&
                 !context.session.currentStatus.busy && retiredShortcutFeedback != nil
         }

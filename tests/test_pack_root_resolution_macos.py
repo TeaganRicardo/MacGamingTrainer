@@ -861,9 +861,16 @@ class PackRootResolutionTests(unittest.TestCase):
                  '                values["luck"] = Self.nativeLuck; break\n'
                  '            }\n'
                  '            if params["field"] == .string("luck"), params["value"] == .integer(13) { throw WorkerFailure.invalid("refused probability") }\n'
-                 '            if params["field"] == .string("luck"), params["value"] == .integer(15) { values["luck"] = 14; break }\n'),
+                 '            if params["field"] == .string("luck"), params["value"] == .integer(15) { values["luck"] = 14; break }\n'
+                 '            if params["field"] == .string("luck"), params["value"] == .integer(22) {\n'
+                 '                values["luck"] = 22\n'
+                 '                return TypedWorkerReply(body: WorkbenchReport(workbench: workbench, shortcuts: savedShortcuts), target: .independent)\n'
+                 '            }\n'),
+                ('        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:\n',
+                 '        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:\n'
+                 '            if command == .saveProfile { savedShortcuts = params["shortcuts"] }\n'),
                 ('        controls["health"]?.maximum =', '        controls["speed"]?.readback = fixtureConnected ? .init(kind: .coefficient) : .init(kind: .configured, value: .real(0.75))\n        controls["health"]?.maximum ='),
-                ("private var gifts: Int64 = 0", "private var gifts: Double = 0\n    private var itemMaximum = 20\n    private var itemLocked = false\n    private var generated = 0"),
+                ("private var gifts: Int64 = 0", "private var gifts: Double = 0\n    private var itemMaximum = 20\n    private var itemLocked = false\n    private var generated = 0\n    private var savedShortcuts: BackendValue?"),
                 ('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts), ceiling: .real(100.25), detail: .init("referencePack.level.detail", arguments: ["100.25"]))'),
                 ('"slot": .init(value:', '"itemVital": .init(value: .integer(5)), "itemMaximum": .init(value: .integer(Int64(itemMaximum)), binding: ["slot": .string(slot)], minimum: .real(5.5)), "itemLock": .init(value: .bool(itemLocked), active: false, binding: ["slot": .string(slot)]), "slot": .init(value:'),
                 ("        case .disableAll:\n", """        case .setItemMaximum:
@@ -1273,7 +1280,8 @@ class PackRootResolutionTests(unittest.TestCase):
             save.write_text("name=Hero\ngold=100\n", encoding="utf-8")
             env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
             env.pop("MGT_MODULE_RESOURCES_ROOT", None)
-            run = subprocess.run([str(harness)], cwd=tmp, env=env, text=True, capture_output=True, timeout=60)
+            # Over 400 short steps take about 80 seconds on an idle Mac.
+            run = subprocess.run([str(harness)], cwd=tmp, env=env, text=True, capture_output=True, timeout=180)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("declared_pack_journey_ok", run.stdout)
 

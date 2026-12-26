@@ -490,7 +490,8 @@ struct TrainerPackAcquisition: View {
             let generation = model.controlGeneration(row.id), intent = model.actionIntent(row)
             TrainerAcquisitionPanel(
                 title: localization.string(row.title), icon: .declared(row.icon), search: search,
-                searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
+                searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear"),
+                searchIdentifier: "trainer.input.\(item.id).search"
             ) {
                 HStack(spacing: TrainerTheme.inlineGroupSpacing) {
                     ForEach(inputs.dropLast()) { input in
