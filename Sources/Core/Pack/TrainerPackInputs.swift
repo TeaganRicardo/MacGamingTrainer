@@ -238,7 +238,9 @@ extension GamePackWorkbench.Percent {
         return floor.number.map { value >= $0 } == true
     }
 
-    func parse(_ text: String, floor: BackendValue? = nil) throws -> Double {
+    func parse(_ text: String) throws -> Double { try parse(text, floor: nil) }
+
+    func parse(_ text: String, floor: BackendValue?) throws -> Double {
         let value: Double
         if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = reset }
         else {
