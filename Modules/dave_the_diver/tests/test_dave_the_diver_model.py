@@ -665,6 +665,13 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         enabled = report(ask("set_feature", feature="oxygen", enabled=True))
         assert enabled["controls"]["oxygen"]["active"] is True and enabled["shortcutFeedback"] == "completed"
         assert report(ask("set_feature", feature="oxygen", enabled=False))["controls"]["oxygen"]["active"] is False
+        frozen = report(ask("set_feature", feature="freezeFish", enabled=True))
+        assert frozen["controls"]["freezeFish"]["active"] is True
+        assert ask("status")["ok"] and ask("status")["ok"]
+        assert ask("set_feature", feature="freezeFish", enabled=False)["ok"]
+        original_gold = ask("status")["result"]["values"]["gold"]
+        assert ask("set_value", field="gold", value=505050, generation=gen)["ok"]
+        assert ask("set_value", field="gold", value=original_gold, generation=gen)["ok"]
         locked = report(ask("set_lock", field="gold", locked=True, generation=gen))
         assert locked["controls"]["goldLock"]["active"] is True
         assert report(ask("set_lock", field="gold", locked=False, generation=gen))["controls"]["goldLock"]["active"] is False
@@ -677,7 +684,9 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
     transitions = log.read_text()
     assert "DaveState scene=dive" in transitions and "active=oxygen" in transitions
     assert "DaveState disconnected cause=closed" in transitions
-    assert "gold=777" not in transitions and "saveToken" not in transitions
+    assert "gold=777" not in transitions and "505050" not in transitions and "saveToken" not in transitions
+    assert transitions.count("frozen=4 removedStops=3") == 1, transitions
+    assert "drones=empty" in transitions
     print("dave_live_pack_receipts_ok")
 
 
