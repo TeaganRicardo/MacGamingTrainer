@@ -904,6 +904,13 @@ def check_native_preview_deployment(work: Path) -> None:
     subprocess.run(["swift", preview / "prepare_project.swift", staged], check=True, timeout=60)
     scenarios = json.loads((preview / "fixture_scenarios.json").read_text())
     assert len(scenarios) == 3 and len({row["module"] for row in scenarios}) == 3
+    paths = (staged / "FixturePaths.swift").read_text()
+    nonces = dict(re.findall(r'"([a-z0-9_-]+:(?:en|zh-CN))": "([A-F0-9-]{36})"', paths))
+    assert set(nonces) == {f"{scenario['id']}:{locale}" for scenario in scenarios for locale in ("en", "zh-CN")}
+    assert len(set(nonces.values())) == 6
+    for key, nonce in nonces.items():
+        home = staged / "peers" / key.split(":")[0] / f"home-{nonce}"
+        assert home.is_dir() and not any(home.iterdir()), home
     floors = [json.loads((REPO / "app.json").read_text())["minimumMacOS"]]
     tool = compile_build_tool(work / "verify-pack")
     for scenario in scenarios:

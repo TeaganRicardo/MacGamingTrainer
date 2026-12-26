@@ -29,13 +29,19 @@ final class PreviewUITests: XCTestCase {
                     let folder = work.appendingPathComponent("peers/\(scenario)")
                     // XCTest grants this launch a start signal through the
                     // app's native fixture-only button after foregrounding it.
-                    let nonce = UUID().uuidString
+                    let nonce = try XCTUnwrap(FixturePaths.nonces["\(scenario):\(locale)"])
                     let result = folder.appendingPathComponent("preview-result-\(nonce).json")
                     let home = folder.appendingPathComponent("home-\(nonce)")
-                    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+                    let ledger = folder.appendingPathComponent("commands-\(nonce).jsonl")
+                    guard FileManager.default.fileExists(atPath: home.path),
+                          !FileManager.default.fileExists(atPath: result.path),
+                          !FileManager.default.fileExists(atPath: ledger.path) else {
+                        XCTFail("Prepare a fresh staged preview before testing")
+                        return
+                    }
                     app.launchEnvironment = [
                         "HOME": home.path, "CFFIXED_USER_HOME": home.path,
-                        "MGT_PREVIEW_LEDGER": folder.appendingPathComponent("commands-\(nonce).jsonl").path,
+                        "MGT_PREVIEW_LEDGER": ledger.path,
                     ]
                     app.launchArguments = [work.path, scenario, locale, startText, nonce]
                     app.launch()

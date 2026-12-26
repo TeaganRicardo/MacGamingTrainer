@@ -482,7 +482,26 @@ let title = "6 × 4"
     declaration.write_text(json.dumps(pure))
     generated = root / "Modules/unbundled/frontend/Generated/FixtureCommand.generated.swift"
     generated.unlink()
-    assert linux_runner("unbundled").returncode == 0
+    rejected = linux_runner("unbundled")
+    assert rejected.returncode != 0 and "no unique tracked native Pack parity owner and mounted driver" in rejected.stderr, rejected
+    # This synthetic checkout tests discovery registration, not execution of a
+    # mounted pack. Preserve the production gate's required tracked owner and
+    # two shared driver paths rather than bypassing it for this fixture.
+    paths = (
+        "Modules/unbundled/tests/pack_parity/FixturePackParity.swift",
+        "tests/fixtures/swift/pack_parity/MountedPackParity.swift",
+        "tests/stage5_pack_parity.py",
+    )
+    for path in paths:
+        write(path, "// Synthetic discovery fixture\n" if path.endswith(".swift") else "# Synthetic discovery fixture\n")
+    git("add", *paths)
+    coverage = discover(root, "macos", "--scope", "unbundled", "--native-numeric-coverage")
+    assert coverage.returncode == 0 and (
+        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled"
+        in coverage.stdout.splitlines()
+    ), coverage
+    result = linux_runner("unbundled")
+    assert result.returncode == 0, result
     assert check_scoped_bindings(root, "unbundled", require_portable_numeric=True) == ["unbundled"]
     assert not generated.exists()
     explicit = root / "pure-generated.swift"

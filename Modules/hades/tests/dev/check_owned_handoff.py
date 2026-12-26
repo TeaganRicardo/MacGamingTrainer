@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from portable_worker_fixture import LINUX_FLAGS, launch_worker_fixture
 from build_swift_worker import worker_inputs
+from module_support import load_manifest
 
 
 module = ROOT / "Modules/hades"
@@ -22,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="hades-owned-") as tmp:
     root = Path(tmp)
     target_flags = []
     if sys.platform == "darwin":
-        minimum = json.loads((module / "module.json").read_text())["buildRequirements"]["minimumMacOS"]
+        minimum = load_manifest("hades").requirements.minimum_macos
         target_flags = ["-target", f"x86_64-apple-macosx{minimum}"]
     subprocess.run(["swiftc", *target_flags, fixtures / "OwnedPeer.swift", "-o", root / "Peer"],
                    check=True, timeout=90)

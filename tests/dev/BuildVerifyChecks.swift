@@ -44,6 +44,16 @@ enum BuildVerifyChecks {
             _ = try BuildVerify.run("verify-module-build", selectionArgs + args)
             passed += 1; print("PASS signed extracted core-only: \(selectionArgs)")
         }
+        try expectFailure("bundled all cannot accept a Core-only plan") {
+            _ = try BuildVerify.run("verify-module-build", ["all", "--manifest", plan.path] + args)
+        }
+        var emptyProduct = info
+        emptyProduct["modules"] = [String]()
+        try writeJSON(emptyProduct, source.appendingPathComponent("app.json"))
+        for selectionArgs in [["all"], ["all", "--manifest", plan.path]] {
+            _ = try BuildVerify.run("verify-module-build", selectionArgs + args)
+            passed += 1; print("PASS signed extracted empty product: \(selectionArgs)")
+        }
         let oldZip = try Data(contentsOf: zip)
         let invalidPlan = root.appendingPathComponent("core-only-invalid.json")
         var invalid = selection; invalid.removeValue(forKey: "moduleIDs")
@@ -186,6 +196,9 @@ enum BuildVerifyChecks {
         let worker = root.appendingPathComponent("worker")
         _ = try BuildVerify.runTool(["xcrun", "swiftc", workerSource.path, "-o", worker.path])
         let arches = String(decoding: try BuildVerify.runTool(["xcrun", "lipo", "-archs", worker.path]).0, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
+        let product: [String: Any] = ["schemaVersion": 1, "app": ["bundleIdentifier": "test.fixture", "displayName": "Fixture"],
+                                      "architectures": arches, "minimumMacOS": "26.0", "modules": ["reference", "second"]]
+        try writeJSON(product, root.appendingPathComponent("app.json"))
         for ids in [["reference", "second"], ["reference"]] {
             let selectionID = ids.count > 1 ? "all" : ids[0]
             let dist = root.appendingPathComponent(selectionID), app = dist.appendingPathComponent("Fixture.app")

@@ -32,6 +32,7 @@ from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from worker_lifecycle_contract import LifecycleScenario, check_worker_lifecycle  # noqa: E402
 from fixture_worker_build import build_fixture_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 from direct_peer_session import (direct_session_environment, start_direct_worker,
@@ -77,8 +78,9 @@ def _entitlements(binary: Path) -> dict[str, Any]:
 def _compile_fixture(root: Path) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
-    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
+    declaration = load_manifest("hades2")
+    manifest = declaration.raw
+    minimum_macos = declaration.requirements.minimum_macos
     supported = manifest["supportedBuild"]
 
     tag = "".join(ch for ch in root.name[-8:] if ch.isalnum()) or "fixture"

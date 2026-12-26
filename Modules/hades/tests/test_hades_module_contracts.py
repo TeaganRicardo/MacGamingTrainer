@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="hades-module-contract-") as directory:
     pack = Path(directory) / "Hades.pack"
     sealed = seal_hades_pack(module, pack)
     assert sealed["id"] == "hades" and sealed["worker"]["path"] == "worker/hades-worker"
-    assert not (pack / "Backend").exists()
+    assert {path.name for path in pack.iterdir() if path.name.casefold() == "backend"} == {"backend"}
     backend = pack / "backend"
     assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
     assert (backend / "symbols.json").read_bytes() == (module / "runtime/symbols.json").read_bytes()

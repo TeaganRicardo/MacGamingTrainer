@@ -17,6 +17,7 @@ from reference_module_project import MODULE_ID, create_swift_project, stage_proj
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
+from command_metadata import parse_command_contract
 from module_inventory import discover_module_ids
 from package_app import app_build_identity
 from verify_module_build import _verify_linked_host_modules
@@ -575,14 +576,16 @@ def test_command_codegen_without_legacy_backend() -> None:
             raw = json.loads(manifest.read_text())
             module = modules / raw["id"]
             module.mkdir(parents=True)
+            contract = parse_command_contract(raw)
+            assert contract is not None
             if "frontend" in raw:
                 frontend = Path(raw["frontend"]["sourceDirectory"])
-                filename = raw["commandContract"]["enumName"] + ".generated.swift"
+                filename = contract.enum_name + ".generated.swift"
                 target = module / frontend / "Generated" / filename
                 target.parent.mkdir(parents=True)
                 checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
             else:
-                pure[raw["id"]] = raw["commandContract"].get("enumName", "PackCommand")
+                pure[raw["id"]] = contract.enum_name
             shutil.copyfile(manifest, module / "module.json")
             shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
             locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
