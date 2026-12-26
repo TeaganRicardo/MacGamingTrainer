@@ -3,6 +3,116 @@ import XCTest
 @testable import TrainerCore
 
 final class PortableControlTests: XCTestCase {
+    func testNativePercentResetAndAddedPoints() throws {
+        let decoder = JSONDecoder()
+        func percent(_ reset: String) throws -> GamePackWorkbench.Percent {
+            try decoder.decode(GamePackWorkbench.Percent.self, from: Data((#"{"minimum":0,"maximum":100,"step":null"# + reset + "}").utf8))
+        }
+        let native = try percent(#","reset":null"#)
+        XCTAssertTrue(native.resetsToNative)
+        XCTAssertNil(native.reset)
+        XCTAssertEqual(try native.editor!.parse("0"), 0)
+        let zero = try percent(#","reset":0"#)
+        XCTAssertFalse(zero.resetsToNative)
+        XCTAssertEqual(zero.reset, 0)
+        XCTAssertFalse(try percent("").resetsToNative)
+        let points = try percent(#","meaning":"addedPoints""#).editor!
+        XCTAssertEqual(points.display(5.5), "5.5 pp")
+        XCTAssertEqual(try points.parse("5.5"), 5.5)
+    }
+
+    func testDeclaredSpeedKeepsExactEditingSeparateFromQuickControls() throws {
+        func row(_ percent: String) throws -> GamePackWorkbench.Row {
+            let json = #"{"kind":"speed","id":"speed","title":"speed","icon":"timer","action":{"command":"set","valueParam":"value"}"# + percent + "}"
+            return try JSONDecoder().decode(GamePackWorkbench.Row.self, from: Data(json.utf8))
+        }
+        let wide = try row(#","percent":{"minimum":0,"maximum":1000,"factor":true,"step":null,"reset":1}"#)
+        let locale = Locale(identifier: "en_US_POSIX")
+        XCTAssertEqual(try wide.speedField.parse("993.125", locale: locale), 9.93125)
+        XCTAssertEqual(wide.speedGesture(wide.speedField.speedShortcutTarget(9.93125, decreasing: false)), 10)
+        XCTAssertEqual(wide.speedGesture(-1), 0)
+        XCTAssertThrowsError(try wide.speedField.parse("1000.01", locale: locale))
+        XCTAssertEqual(TrainerSliderMapping.gameSpeed(within: wide.speedField.encodedBounds).marks, [0.1, 0.5, 1, 2, 5])
+        let stepped = try row(#","percent":{"minimum":25,"maximum":303,"factor":true,"step":5,"reset":1}"#)
+        XCTAssertEqual(stepped.speedGesture(3.04, rounding: .up), 3)
+        XCTAssertEqual(stepped.speedGesture(0.57, rounding: .down), 0.55)
+        XCTAssertThrowsError(try stepped.speedField.parse("57", locale: locale))
+        let original = try row("")
+        XCTAssertEqual(original.speedField.encodedBounds, 0.25...3)
+        XCTAssertEqual(original.speedGesture(0.993), 0.99)
+        XCTAssertThrowsError(try original.speedField.parse("99.3", locale: locale))
+    }
+
+    func testExplicitShortcutSlotsRetainPhysicalVacancies() {
+        let dedicated = ["slow": TrainerHotkeyLayout.decreaseSpeedChord, "reset": TrainerHotkeyLayout.disableAllChord]
+        let slots: [String?] = ["first", "slow", nil, "second", nil, "reset", "third"]
+        let layout = TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated)
+        XCTAssertEqual(layout["first"], HotkeyChord.defaultShortcut(index: 0))
+        XCTAssertEqual(layout["second"], HotkeyChord.defaultShortcut(index: 2))
+        XCTAssertEqual(layout["third"], HotkeyChord.defaultShortcut(index: 4))
+        XCTAssertEqual(layout["reset"], TrainerHotkeyLayout.disableAllChord)
+        XCTAssertEqual(layout.count, 5)
+    }
+
+    func testShortcutFeedbackBelongsToAcceptedReceipt() {
+        typealias Feedback = WorkbenchState.ShortcutFeedback
+        var failure = BackendFailure(code: "timeout", presentation: "timeout", diagnostic: nil,
+                                     recoveryPath: nil, presentationArguments: [])
+        XCTAssertFalse(Feedback.isUnconfirmed(failure))
+        failure.outcomeUnknown = true
+        XCTAssertTrue(Feedback.isUnconfirmed(failure))
+        failure.earlierAction = true
+        XCTAssertFalse(Feedback.isUnconfirmed(failure))
+        let active: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": true]]]
+        let inactive: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": false]]]
+        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .completed)
+        XCTAssertEqual(Feedback.confirm(inactive, controlID: "flag", expectedToggle: true), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(inactive.merging(["shortcutFeedback": "deferred"]) { _, value in value },
+                                        controlID: "flag", expectedToggle: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(active), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(nil), .unconfirmed)
+        let float = Double(Float(0.6))
+        let actual: [String: Any] = ["controls": ["speed": ["value": float]]]
+        XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.6, singlePrecision: false))
+        XCTAssertEqual(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.6, singlePrecision: true), float)
+        XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "another", requested: 0.6, singlePrecision: true))
+        XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.7, singlePrecision: true))
+        XCTAssertNil(WorkbenchState.confirmedSpeed(nil, controlID: "speed", requested: 0.6, singlePrecision: true))
+        XCTAssertNil(WorkbenchState.confirmedSpeed(["controls": ["speed": ["value": true]]], controlID: "speed", requested: 1, singlePrecision: false))
+        func effective(_ readback: [String: Any]? = nil, connected: Bool = true, independent: Bool = false,
+                       tag: String? = nil, requested: Double = 0.6) -> Bool {
+            var control: [String: Any] = ["value":float]
+            control["readback"] = readback
+            var report: [String: Any] = ["connected":connected,"controls":["speed":control]]
+            report["shortcutFeedback"] = tag
+            return WorkbenchState.hasEffectiveSpeedReceipt(report,controlID:"speed",requested:requested,singlePrecision:true,independent:independent)
+        }
+        XCTAssertTrue(effective())
+        XCTAssertTrue(effective(["kind":"coefficient"]))
+        XCTAssertTrue(effective(["kind":"configured","value":float]))
+        XCTAssertFalse(effective(["kind":"configured","value":0.5]))
+        XCTAssertFalse(effective(["kind":"configured"]))
+        XCTAssertFalse(effective(["kind":"setting"]))
+        XCTAssertFalse(effective(["kind":"previous"]))
+        XCTAssertFalse(effective(["kind":"unavailable"]))
+        XCTAssertFalse(effective(connected:false))
+        XCTAssertFalse(effective(independent:true))
+        XCTAssertFalse(effective(tag:"unconfirmed"))
+        XCTAssertFalse(effective(requested:0.7))
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"]), .enabled)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], independent: true), .completed)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        let disabled: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": false]]]
+        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: false, independent: true), .disabled)
+        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "disabled"], controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        let unconfirmedOff: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": true]]]
+        XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "not_known"]), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
+    }
+
     func testCountInputUsesExactBoundedNumericValues() {
         let en = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
         let bounds: ClosedRange<Double> = 0...9999

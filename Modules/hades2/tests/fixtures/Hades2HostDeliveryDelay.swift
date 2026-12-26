@@ -5,14 +5,15 @@ let gameDirectory = URL(fileURLWithPath: args[7], isDirectory: true)
 let gamePID: Int? = Int(args[8])
 let statusTimeout = TimeInterval(args[9])!
 let scanTimeout = TimeInterval(args[10])!
-func now() -> Double { Date().timeIntervalSince1970 }
+// Measure elapsed time in the same monotonic domain as the Host deadline.
+func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000 }
 func note(_ text: String) {
-    print("host \(String(format: "%.3f", now())) \(text)")
+    print("host \(String(format: "%.3f", Date().timeIntervalSince1970)) \(text)")
     fflush(stdout)
 }
 func spin(_ seconds: TimeInterval, until done: () -> Bool) -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while !done() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    let deadline = now() + seconds
+    while !done() && now() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     return done()
 }
 final class Outcome {

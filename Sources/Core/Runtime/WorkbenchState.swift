@@ -5,6 +5,82 @@ import Foundation
 /// patch: a control that is missing here has no reading.
 struct WorkbenchState: Codable, Equatable {
     static let payloadKey = "workbench"
+    static func confirmedSpeed(_ report: [String: Any]?, controlID: String, requested: Double,
+                               singlePrecision: Bool) -> Double? {
+        guard let raw = (report?["controls"] as? [String: [String: Any]])?[controlID]?["value"],
+              let value = (try? BackendValue(raw))?.number, value.isFinite, requested.isFinite else { return nil }
+        if singlePrecision {
+            let actual = Float(value), target = Float(requested)
+            return actual.isFinite && target.isFinite && actual == target ? value : nil
+        }
+        return value == requested ? value : nil
+    }
+
+    /// In older compatible packs the optional feedback tag was omitted. A live
+    /// coefficient can confirm the step; a setting/previous/unavailable reading cannot.
+    static func hasEffectiveSpeedReceipt(_ report: [String: Any]?, controlID: String, requested: Double,
+                                         singlePrecision: Bool, independent: Bool) -> Bool {
+        guard !independent, let report, report["shortcutFeedback"] == nil,
+              report["connected"] as? Bool == true,
+              let controls = report["controls"] as? [String: [String: Any]], let control = controls[controlID],
+              confirmedSpeed(report, controlID: controlID, requested: requested, singlePrecision: singlePrecision) != nil else { return false }
+        guard let readback = control["readback"] as? [String: Any] else { return true }
+        switch readback["kind"] as? String {
+        case "coefficient": return true
+        case "configured":
+            guard let raw = readback["value"], let actual = (try? BackendValue(raw))?.number, actual.isFinite else { return false }
+            return singlePrecision ? Float(actual).isFinite && Float(actual) == Float(requested) : actual == requested
+        default: return false
+        }
+    }
+
+    enum ShortcutFeedback: String {
+        case completed, enabled, disabled, deferred, unconfirmed
+
+        static func isUnconfirmed(_ failure: BackendFailure) -> Bool {
+            failure.outcomeUnknown && !failure.earlierAction
+        }
+
+        /// The received result, not the most recent mutable page state, owns the sound.
+        static func confirm(_ report: [String: Any]?, controlID: String? = nil,
+                            expectedToggle: Bool? = nil, independent: Bool = false) -> Self {
+            if let tag = report?["shortcutFeedback"] as? String {
+                guard let declared = Self(rawValue: tag) else { return .unconfirmed }
+                // An independent toggle can change durable intent, never a live effect.
+                // An explicitly confirmed OFF intent needs no live effect.
+                if independent, declared == .disabled, expectedToggle == false, let controlID,
+                   let control = (report?["controls"] as? [String: Any])?[controlID] as? [String: Any],
+                   let value = control["value"], (try? BackendValue(value)) == .bool(false) { return .disabled }
+                if independent, expectedToggle != nil, [.enabled, .disabled, .completed].contains(declared) { return .deferred }
+                return declared
+            }
+            if independent { return .deferred }
+            guard let report else { return .unconfirmed }
+            if let reportConnected = report["connected"], (try? BackendValue(reportConnected)) == .bool(false) { return .deferred }
+            guard let controlID, let expectedToggle,
+                  let control = (report["controls"] as? [String: [String: Any]])?[controlID],
+                  let choice = control["value"], (try? BackendValue(choice)) == .bool(expectedToggle),
+                  let active = control["active"], (try? BackendValue(active)) == .bool(expectedToggle) else {
+                return .unconfirmed
+            }
+            return .completed
+        }
+    }
+
+
+    enum ConnectionMode: String, Codable { case attachable, launchOwned, offlineOnly }
+    enum SessionRole: String, CaseIterable { case refresh, connect, disconnect, launch, disableAll }
+
+    struct CurrentIssue: Codable, Equatable {
+        var id: String
+        var text: Text
+        var title: Text? = nil
+    }
+    struct ReceiptNotice: Codable, Equatable {
+        enum Tone: String, Codable { case success, information, warning }
+        var text: Text
+        var tone: Tone
+    }
 
     /// A key of the pack's string tables, or one the Host owns.
     struct Text: Codable, Equatable {
@@ -19,6 +95,9 @@ struct WorkbenchState: Codable, Equatable {
 
     /// One option of a picker, in the order the Worker lists it.
     struct Choice: Codable, Equatable {
+        struct Identity: Hashable { let group: String?; let id: String }
+        var identity: Identity { .init(group: group, id: id) }
+
         var id: String
         /// The game's own name by language, such as "en" and "zh-CN".
         var names: [String: String]?
@@ -34,6 +113,7 @@ struct WorkbenchState: Codable, Equatable {
         var help: [String: String]?
         /// The heading this choice stands under. Choices with the same one stand together.
         var section: Text?
+        var sectionNames: [String: String]?
         /// How many of it there are. Core shows it from two on.
         var count: Int?
         /// The title of the action's button while this choice is picked.
@@ -42,10 +122,21 @@ struct WorkbenchState: Codable, Equatable {
         var destructive: Bool?
         /// This choice's action reverses a currently installed plan.
         var latched: Bool?
+        /// The Worker's suggested default for this choice's group.
+        var selected: Bool?
+        /// False identifies the acknowledged choice of a frozen group.
+        /// The other groups remain editable.
+        var inputEnabled: Bool?
+        /// A reported option may explicitly be repeated by its declared action.
+        var repeatable: Bool?
+        /// A verified build-static catalog definition may remain visible while
+        /// a native scene is retired. This does not carry action authority.
+        var browsable: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
-             section: Text? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil) {
+             section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
+             selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil, browsable: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -54,11 +145,76 @@ struct WorkbenchState: Codable, Equatable {
             self.enabled = enabled
             self.help = help
             self.section = section
+            self.sectionNames = sectionNames
             self.count = count
             self.button = button
             self.destructive = destructive
             self.latched = latched
+            self.selected = selected
+            self.inputEnabled = inputEnabled
+            self.repeatable = repeatable
+            self.browsable = browsable
         }
+
+        /// A static definition is just a label and its description. Never
+        /// retain a runtime selection, count, enabled/latched state or action.
+        var browsePresentation: Self? {
+            guard browsable == true, group == nil else { return nil }
+            return .init(id: id, names: names, title: title, help: help,
+                         section: section, sectionNames: sectionNames, browsable: true)
+        }
+    }
+
+    struct ResourceItem: Codable, Equatable {
+        var value: BackendValue?
+        var locked: Bool?
+        var issue: Text?
+        var binding: BackendFields?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            Control.sameValue(lhs.value, rhs.value) && lhs.locked == rhs.locked && lhs.issue == rhs.issue
+                && (lhs.binding == nil) == (rhs.binding == nil) && Control.sameBinding(lhs.binding, rhs.binding)
+        }
+    }
+
+    struct ResourceObservation: Codable, Equatable {
+        var catalogVersion: String?
+        var catalog: BackendValue?
+        var items: [String: ResourceItem]
+        var refreshNeeded: Bool?
+        var missingIssue: Text?
+    }
+
+    struct Readback: Codable, Equatable {
+        enum Kind: String, Codable { case setting, coefficient, previous, unavailable, configured }
+        var kind: Kind
+        var value: BackendValue? = nil
+    }
+
+    struct InputVariant: Codable, Equatable {
+        var value: BackendValue?
+        var selected: BackendValue?
+        var choices: [Choice]?
+        var list: String?
+        var minimum: BackendValue?
+        var ceiling: BackendValue?
+        var inputEnabled: Bool?
+        var omitted: Bool?
+        var issue: Text?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            Control.sameValue(lhs.value, rhs.value) && Control.sameValue(lhs.selected, rhs.selected)
+                && lhs.choices == rhs.choices && lhs.list == rhs.list && Control.sameValue(lhs.minimum, rhs.minimum)
+                && Control.sameValue(lhs.ceiling, rhs.ceiling) && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.omitted == rhs.omitted && lhs.issue == rhs.issue
+        }
+    }
+
+    struct SubjectAction: Codable, Equatable {
+        var button: Text?
+        var buttonNames: [String: String]?
+        var latched: Bool?
+        var destructive: Bool?
+        var hidden: Bool?
+        var issue: Text?
     }
 
     struct Control: Codable, Equatable {
@@ -68,6 +224,7 @@ struct WorkbenchState: Codable, Equatable {
         var active: Bool?
         /// For a switch that is on: it works, but the game has nothing for it to act on now.
         var dormant: Bool?
+        var readback: Readback?
         /// Why the control cannot be used now.
         var issue: Text?
         /// Parameters Core returns unread with the control's next action. The Worker
@@ -82,8 +239,11 @@ struct WorkbenchState: Codable, Equatable {
         var maximum: BackendValue?
         /// Current lower bound in command units. Independent of the displayed value.
         var minimum: BackendValue?
+        var ceiling: BackendValue?
+        var detail: Text?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
+        var resource: ResourceObservation?
         /// What an action without inputs is about to change, shown before its button.
         var subject: Choice?
         /// A reported action can change from applying to undoing a plan.
@@ -92,14 +252,24 @@ struct WorkbenchState: Codable, Equatable {
         /// An input may be frozen while its reported selection remains valid
         /// for the row's action (for example, cancelling an installed plan).
         var inputEnabled: Bool?
+        var variants: [String: InputVariant]?
+        /// Which physical subjects this action can currently operate on.
+        var allowedSubjects: [String]?
+        var subjectActions: [String: SubjectAction]?
+        var choiceOrder: [String]?
+
+        /// The Worker may place one linked lock on the currently observed metric.
+        var lockVisible: Bool?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil,
-             dormant: Bool? = nil, subject: Choice? = nil,
-             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil) {
+             maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
+             dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil) {
             self.value = value
             self.active = active
+            self.readback = readback
             self.issue = issue
             self.binding = binding
             self.choices = choices
@@ -107,12 +277,20 @@ struct WorkbenchState: Codable, Equatable {
             self.selected = selected
             self.maximum = maximum
             self.minimum = minimum
+            self.ceiling = ceiling
+            self.detail = detail
             self.capacity = capacity
             self.dormant = dormant
             self.subject = subject
             self.button = button
             self.latched = latched
             self.inputEnabled = inputEnabled
+            self.resource = resource
+            self.variants = variants
+            self.allowedSubjects = allowedSubjects
+            self.subjectActions = subjectActions
+            self.choiceOrder = choiceOrder
+            self.lockVisible = lockVisible
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -125,7 +303,7 @@ struct WorkbenchState: Codable, Equatable {
             lhs.count == rhs.count && lhs.allSatisfy { key, value in sameValue(value, rhs[key]) }
         }
 
-        private static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
+        fileprivate static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
             guard let lhs, let rhs else { return lhs == nil && rhs == nil }
             switch (lhs, rhs) {
             case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
@@ -140,13 +318,21 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && lhs.capacity == rhs.capacity
+                && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions && lhs.choiceOrder == rhs.choiceOrder && lhs.resource == rhs.resource && lhs.lockVisible == rhs.lockVisible
         }
     }
 
     var connected: Bool
+    /// Module-reported identity for the existing current game-session record.
+    var gameVersion: String?
+    var runtimeRevision: String?
+    var connectionMode: ConnectionMode?
+    var sessionIssues: [String: Text]?
+    var currentIssues: [CurrentIssue]?
+    var notice: ReceiptNotice?
     /// The Worker is not done connecting: the game is not ready, or settings wait
     /// to be applied to it. Core sends `session.connect` again when that may have changed.
     var waiting: Bool?
@@ -160,8 +346,17 @@ struct WorkbenchState: Codable, Equatable {
     var settings: BackendFields?
 
     init(connected: Bool, waiting: Bool? = nil, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
-         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil) {
+         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil,
+         connectionMode: ConnectionMode? = nil, sessionIssues: [String: Text]? = nil,
+         currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil,
+         gameVersion: String? = nil, runtimeRevision: String? = nil) {
         self.connected = connected
+        self.gameVersion = gameVersion
+        self.runtimeRevision = runtimeRevision
+        self.connectionMode = connectionMode
+        self.sessionIssues = sessionIssues
+        self.currentIssues = currentIssues
+        self.notice = notice
         self.waiting = waiting
         self.status = status
         self.detail = detail
@@ -170,9 +365,47 @@ struct WorkbenchState: Codable, Equatable {
         self.settings = settings
     }
 
+    /// Metadata is a single bounded version identifier, not paths or free-form logs.
+    static func identityToken(_ value: String?) -> String? {
+        guard let value, (1...128).contains(value.utf8.count),
+              value.utf8.allSatisfy({ byte in
+                  (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+                    || [45, 46, 95, 43, 58].contains(byte)
+              }) else { return nil }
+        return value
+    }
+
     func choices(_ id: String) -> [Choice] {
         guard let control = controls[id] else { return [] }
         return control.choices ?? control.list.flatMap { lists?[$0] } ?? []
+    }
+
+    /// Rebuild a read-only choice input solely from independently marked
+    /// static definitions. A dependent directory needs a retained static
+    /// parent; old runtime variant state is never copied.
+    func browseChoiceControl(_ id: String, parentIDs: Set<String>? = nil) -> Control? {
+        guard let control = controls[id] else { return nil }
+        func defaultChoice(_ selected: BackendValue?, in choices: [Choice]) -> BackendValue? {
+            guard case .string(let id) = selected, choices.contains(where: { $0.id == id }) else { return nil }
+            return selected
+        }
+        if let parentIDs {
+            var filtered: [String: InputVariant] = [:]
+            for (parent, variant) in control.variants ?? [:] where parentIDs.contains(parent) {
+                let choices = (variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []).compactMap(\.browsePresentation)
+                if !choices.isEmpty {
+                    filtered[parent] = .init(selected: defaultChoice(variant.selected, in: choices), choices: choices)
+                }
+            }
+            return filtered.isEmpty ? nil : .init(variants: filtered)
+        }
+        let choices = self.choices(id).compactMap(\.browsePresentation)
+        return choices.isEmpty ? nil : .init(choices: choices, selected: defaultChoice(control.selected, in: choices))
+    }
+
+    /// A group freeze changes which choice may be sent, even without a changed row binding.
+    func frozenChoices(_ id: String) -> Set<Choice.Identity> {
+        Set(choices(id).filter { $0.group != nil && $0.inputEnabled == false }.map(\.identity))
     }
 }
 

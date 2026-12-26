@@ -16,6 +16,178 @@ final class CatalogAndShortcutTests: XCTestCase {
         case infiniteHealth, infiniteMoney, disableAll
     }
 
+    func testDeclaredShortcutMigrationPreservesCanonicalAndScopedDefaults() {
+        let prefs = ShortcutMemoryDefaults()
+        let actions = TestAction.allCases
+        let fixed = [TestAction.disableAll: TrainerHotkeyLayout.disableAllChord]
+        let physical = TrainerHotkeyLayout.explicitLayout(slots: [.infiniteHealth, nil, .infiniteMoney, .disableAll], dedicated: fixed)
+        let canonical = HotkeyChord.defaultShortcut(index: 6)!
+        let old = HotkeyChord.defaultShortcut(index: 7)!
+        let foreign = HotkeyChord.defaultShortcut(index: 8)!
+        prefs.set(5, forKey: "sample.shortcut.layoutVersion")
+        prefs.set(canonical.payload, forKey: "sample.shortcut.infiniteHealth")
+        prefs.set(old.payload, forKey: "sample.shortcut.oldHealth")
+        prefs.set(old.payload, forKey: "sample.shortcut.oldMoney")
+        prefs.set(foreign.payload, forKey: "sample.shortcut.retired")
+        prefs.set(foreign.payload, forKey: "other.shortcut.oldMoney")
+        prefs.set(foreign.payload, forKey: "shortcut.action.oldMoney")
+        func open() -> TrainerShortcutStore<TestAction> {
+            TrainerShortcutStore(orderedActions: actions, defaultLayout: physical, lockedActions: fixed,
+                moduleID: "sample", defaults: prefs, storageVersion: 6, actionPrefix: "shortcut.",
+                aliases: ["oldHealth": .infiniteHealth, "oldMoney": .infiniteMoney], retired: ["retired"])
+        }
+        var store = open()
+        XCTAssertEqual(store.chord(.infiniteHealth), canonical)
+        XCTAssertEqual(store.chord(.infiniteMoney), old)
+        XCTAssertEqual(prefs.object(forKey: "sample.shortcut.layoutVersion") as? Int, 6)
+        XCTAssertNil(prefs.object(forKey: "sample.shortcut.oldHealth"))
+        XCTAssertNil(prefs.object(forKey: "sample.shortcut.retired"))
+        XCTAssertNotNil(prefs.object(forKey: "other.shortcut.oldMoney"))
+        XCTAssertNotNil(prefs.object(forKey: "shortcut.action.oldMoney"))
+        XCTAssertTrue(store.reset())
+        XCTAssertEqual(store.chord(.infiniteMoney), HotkeyChord.defaultShortcut(index: 2))
+        prefs.set(7, forKey: "sample.shortcut.layoutVersion")
+        prefs.set(old.payload, forKey: "sample.shortcut.oldHealth")
+        store = open()
+        XCTAssertFalse(store.canEdit)
+        XCTAssertNotNil(prefs.object(forKey: "sample.shortcut.oldHealth"))
+        XCTAssertFalse(store.reset())
+        // Even an in-process caller that bypasses workbench validation may
+        // not mistake the version record for an alias to remove.
+        prefs.set(5, forKey: "sample.shortcut.layoutVersion")
+        var colliding = TrainerShortcutStore(orderedActions: actions, defaultLayout: physical, lockedActions: fixed,
+            moduleID: "sample", defaults: prefs, storageVersion: 6, actionPrefix: "shortcut.",
+            aliases: ["layoutVersion": .infiniteHealth], retired: [])
+        XCTAssertFalse(colliding.canEdit)
+        XCTAssertFalse(colliding.reset())
+        XCTAssertEqual(prefs.object(forKey: "sample.shortcut.layoutVersion") as? Int, 5)
+    }
+
+    func testReleasedDaveAliasMigratesAtTheSameVersionOnlyWhenOwned() {
+        enum DaveAction: String, CaseIterable, Hashable { case infiniteItems, autoHarpoon, disableAll }
+        let defaults = ShortcutMemoryDefaults()
+        let fixed = [DaveAction.disableAll: TrainerHotkeyLayout.disableAllChord]
+        let layout = TrainerHotkeyLayout.explicitLayout(slots: [.infiniteItems, nil, .autoHarpoon, .disableAll], dedicated: fixed)
+        let prefix = "dave_the_diver.shortcut.", version = prefix + "layoutVersion"
+        let legacy = prefix + "infiniteBattery", canonical = prefix + "infiniteItems"
+        let old = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
+        let preferred = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
+        // v0.6.1 already wrote layoutVersion=1 and can leave only the battery key.
+        defaults.set(1, forKey: version)
+        defaults.set(old.payload, forKey: legacy)
+        func open(_ storageVersion: Int = 1, allowed: Bool = true) -> TrainerShortcutStore<DaveAction> {
+            TrainerShortcutStore(orderedActions: DaveAction.allCases, defaultLayout: layout, lockedActions: fixed,
+                moduleID: "dave_the_diver", defaults: defaults, storageVersion: storageVersion,
+                actionPrefix: "shortcut.", aliases: ["infiniteBattery": .infiniteItems], retired: [],
+                allowPersistence: allowed)
+        }
+        var trial = open(2, allowed: false)
+        XCTAssertEqual(trial.chord(.infiniteItems), old)
+        XCTAssertFalse(trial.canEdit)
+        XCTAssertEqual(trial.set(.infiniteItems, chord: preferred), .storageUnavailable)
+        XCTAssertFalse(trial.reset())
+        XCTAssertEqual(defaults.integer(forKey: version), 1)
+        XCTAssertEqual(defaults.object(forKey: legacy).flatMap { HotkeyChord(payload: $0) }, old)
+        XCTAssertNil(defaults.object(forKey: canonical))
+        // Returning to the existing accepted release performs its own real in-place alias migration.
+        XCTAssertEqual(open().chord(.infiniteItems), old)
+        XCTAssertEqual(defaults.integer(forKey: version), 1)
+        XCTAssertNil(defaults.object(forKey: legacy))
+        XCTAssertEqual(defaults.object(forKey: canonical).flatMap { HotkeyChord(payload: $0) }, old)
+        defaults.set(preferred.payload, forKey: canonical)
+        defaults.set(old.payload, forKey: legacy)
+        XCTAssertEqual(open().chord(.infiniteItems), preferred)
+        XCTAssertNil(defaults.object(forKey: legacy))
+        XCTAssertEqual(open().chord(.infiniteItems), preferred)
+
+        // An accepted newer layout commits; the older pack cannot touch it.
+        XCTAssertEqual(open(2).chord(.infiniteItems), preferred)
+        XCTAssertEqual(defaults.integer(forKey: version), 2)
+        defaults.set(old.payload, forKey: legacy)
+        XCTAssertFalse(open().canEdit)
+        XCTAssertEqual(defaults.object(forKey: legacy).flatMap { HotkeyChord(payload: $0) }, old)
+        XCTAssertEqual(defaults.object(forKey: canonical).flatMap { HotkeyChord(payload: $0) }, preferred)
+        XCTAssertEqual(defaults.integer(forKey: version), 2)
+
+        // A workbench without an explicit layout also cannot initialize
+        // version one or clean up an unversioned binding while on trial.
+        let unversioned = ShortcutMemoryDefaults()
+        unversioned.set(old.payload, forKey: canonical)
+        func inferred(allowPersistence: Bool) -> TrainerShortcutStore<DaveAction> {
+            TrainerShortcutStore(orderedActions: DaveAction.allCases, defaultLayout: layout, lockedActions: fixed,
+                storage: TrainerShortcutStorage(moduleID: "dave_the_diver", defaults: unversioned,
+                                                allowPersistence: allowPersistence))
+        }
+        XCTAssertEqual(inferred(allowPersistence: false).chord(.infiniteItems), old)
+        XCTAssertFalse(inferred(allowPersistence: false).canEdit)
+        XCTAssertNil(unversioned.object(forKey: version))
+        XCTAssertEqual(unversioned.object(forKey: canonical).flatMap { HotkeyChord(payload: $0) }, old)
+        XCTAssertTrue(inferred(allowPersistence: true).canEdit)
+        XCTAssertEqual(unversioned.integer(forKey: version), 1)
+    }
+
+    func testAnAliasNeverTakesTheChordOfALaterAction() {
+        enum DaveAction: String, CaseIterable, Hashable { case infiniteItems, autoHarpoon, disableAll }
+        let fixed = [DaveAction.disableAll: TrainerHotkeyLayout.disableAllChord]
+        let layout = TrainerHotkeyLayout.explicitLayout(slots: [.infiniteItems, nil, .autoHarpoon, .disableAll], dedicated: fixed)
+        let aliases = ["infiniteBattery": DaveAction.infiniteItems]
+        let prefix = "dave_the_diver.shortcut.", legacy = prefix + "infiniteBattery"
+        let used = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
+        let other = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
+        func stored(_ key: String, in defaults: ShortcutMemoryDefaults) -> HotkeyChord? {
+            defaults.object(forKey: key).flatMap { HotkeyChord(payload: $0) }
+        }
+        func open(_ defaults: ShortcutMemoryDefaults, version: Int) -> TrainerShortcutStore<DaveAction> {
+            TrainerShortcutStore(orderedActions: DaveAction.allCases, defaultLayout: layout, lockedActions: fixed,
+                moduleID: "dave_the_diver", defaults: defaults, storageVersion: version,
+                actionPrefix: "shortcut.", aliases: aliases, retired: [])
+        }
+        // The alias belongs to an earlier action than the one that uses its chord,
+        // both at the released version and while the version changes.
+        for version in [1, 2] {
+            let defaults = ShortcutMemoryDefaults()
+            defaults.set(1, forKey: prefix + "layoutVersion")
+            defaults.set(used.payload, forKey: legacy)
+            defaults.set(used.payload, forKey: prefix + "autoHarpoon")
+            for _ in 0..<2 {
+                let store = open(defaults, version: version)
+                XCTAssertEqual(store.chord(.autoHarpoon), used)
+                XCTAssertEqual(store.chord(.infiniteItems), layout[.infiniteItems])
+                XCTAssertEqual(stored(prefix + "autoHarpoon", in: defaults), used)
+                XCTAssertEqual(stored(legacy, in: defaults), used)
+            }
+            // Once the chord is free, the next start imports it.
+            var store = open(defaults, version: version)
+            XCTAssertEqual(store.set(.autoHarpoon, chord: other), .applied)
+            XCTAssertEqual(stored(legacy, in: defaults), used)
+            store = open(defaults, version: version)
+            XCTAssertEqual(store.chord(.infiniteItems), used)
+            XCTAssertEqual(store.chord(.autoHarpoon), other)
+            XCTAssertNil(defaults.object(forKey: legacy))
+        }
+
+        // A reset is final. The old name does not come back at the next start.
+        let defaults = ShortcutMemoryDefaults()
+        defaults.set(1, forKey: prefix + "layoutVersion")
+        defaults.set(used.payload, forKey: legacy)
+        defaults.set(used.payload, forKey: prefix + "autoHarpoon")
+        var store = open(defaults, version: 1)
+        XCTAssertTrue(store.reset())
+        XCTAssertNil(defaults.object(forKey: legacy))
+        XCTAssertEqual(open(defaults, version: 1).chord(.infiniteItems), layout[.infiniteItems])
+
+        // Profiles follow the same order, with and without a layout version.
+        for values in [["_layoutVersion": 1], [:]] as [[String: Any]] {
+            var profile = values
+            profile["infiniteBattery"] = used.payload
+            profile["autoHarpoon"] = used.payload
+            store = open(ShortcutMemoryDefaults(), version: 1)
+            XCTAssertEqual(store.applyProfile(profile, legacyActionAliases: aliases), .applied)
+            XCTAssertEqual(store.chord(.autoHarpoon), used)
+            XCTAssertEqual(store.chord(.infiniteItems), layout[.infiniteItems])
+        }
+    }
+
     func testValidCatalogResolvesAliasesAndKeepsOrder() throws {
         let valid = try TrainerCheatCatalog.validated(definitions: [
             TrainerCheatDefinition(

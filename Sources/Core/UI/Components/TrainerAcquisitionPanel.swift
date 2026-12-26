@@ -10,6 +10,7 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
     @Binding var search: String
     let searchPlaceholder: String
     let clearLabel: String
+    let searchIdentifier: String?
     let settings: Settings
     let rows: Rows
 
@@ -19,6 +20,7 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
         search: Binding<String>,
         searchPlaceholder: String,
         clearLabel: String,
+        searchIdentifier: String? = nil,
         @ViewBuilder settings: () -> Settings,
         @ViewBuilder rows: () -> Rows
     ) {
@@ -27,6 +29,7 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
         _search = search
         self.searchPlaceholder = searchPlaceholder
         self.clearLabel = clearLabel
+        self.searchIdentifier = searchIdentifier
         self.settings = settings()
         self.rows = rows()
     }
@@ -46,7 +49,8 @@ package struct TrainerAcquisitionPanel<Settings: View, Rows: View>: View {
                 TrainerSearchField(
                     text: $search,
                     placeholder: searchPlaceholder,
-                    clearLabel: clearLabel
+                    clearLabel: clearLabel,
+                    identifier: searchIdentifier
                 )
                 .frame(minWidth: 128, idealWidth: theme.panelSearchWidth, maxWidth: theme.panelSearchWidth)
             }

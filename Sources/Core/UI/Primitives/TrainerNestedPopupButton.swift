@@ -65,6 +65,8 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     let menuTitle: String
     var accessibilityIdentifier: String? = nil
     let toolTip: String?
+    /// Identical-looking menus may belong to a different native/default owner.
+    let selectionIdentity: AnyHashable?
     let onSelect: (String) -> Void
 
     package init(
@@ -73,6 +75,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         menuTitle: String,
         accessibilityIdentifier: String? = nil,
         toolTip: String? = nil,
+        selectionIdentity: AnyHashable? = nil,
         onSelect: @escaping (String) -> Void
     ) {
         self.title = title
@@ -80,6 +83,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         self.menuTitle = menuTitle
         self.accessibilityIdentifier = accessibilityIdentifier
         self.toolTip = toolTip
+        self.selectionIdentity = selectionIdentity
         self.onSelect = onSelect
     }
 
@@ -87,6 +91,8 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         var parent: TrainerNestedPopupButton
         var lastEntries: [TrainerPopupMenuEntry]?
         var lastMenuEnabled: Bool?
+        var lastSelectionIdentity: AnyHashable?
+        var currentItems = Set<ObjectIdentifier>()
         var selectedToolTip: String?
         let descriptionHover = TrainerPopupDescriptionHover()
 
@@ -95,7 +101,8 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         }
 
         @MainActor @objc func selectItem(_ sender: NSMenuItem) {
-            guard let id = sender.representedObject as? String else { return }
+            guard lastMenuEnabled == true, sender.isEnabled, currentItems.contains(ObjectIdentifier(sender)),
+                  let id = sender.representedObject as? String else { return }
             parent.onSelect(id)
         }
     }
@@ -129,7 +136,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         button.identifier = NSUserInterfaceItemIdentifier(identifier)
         button.setAccessibilityIdentifier(identifier)
 
-        if context.coordinator.lastEntries != entries || context.coordinator.lastMenuEnabled != enabled {
+        if context.coordinator.lastEntries != entries || context.coordinator.lastMenuEnabled != enabled
+            || context.coordinator.lastSelectionIdentity != selectionIdentity {
+            context.coordinator.currentItems.removeAll()
             context.coordinator.descriptionHover.reset()
             let menu = NSMenu(title: menuTitle)
             if hasDescriptions(in: entries) { menu.delegate = context.coordinator.descriptionHover }
@@ -138,6 +147,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             button.menu = menu
             context.coordinator.lastEntries = entries
             context.coordinator.lastMenuEnabled = enabled
+            context.coordinator.lastSelectionIdentity = selectionIdentity
             context.coordinator.selectedToolTip = selectedToolTip(in: entries)
         }
 
@@ -163,6 +173,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     }
 
     package static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {
+        coordinator.currentItems.removeAll()
         coordinator.descriptionHover.reset()
     }
 
@@ -216,6 +227,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                 )
                 item.target = coordinator
                 item.representedObject = id
+                coordinator.currentItems.insert(ObjectIdentifier(item))
                 item.isEnabled = effectiveEnabled
                 item.state = selected ? .on : .off
                 item.descriptionText = toolTip

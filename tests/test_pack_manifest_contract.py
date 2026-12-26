@@ -938,6 +938,98 @@ done
                 self.assertIn("colliding on-disk paths", refused.stderr)
                 self.assertEqual(collision_manifest.read_bytes(), before)
 
+    def test_declared_resource_catalog(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-resource-contract-") as td:
+            base = Path(td)
+            module = base / "reference_pack"
+            shutil.copytree(MODULE_DIRS["reference_pack"], module)
+            module_json = module / "module.json"
+            raw = json.loads(module_json.read_bytes())
+            raw["appResources"].append({"source": "resources.json", "destination": "resources.json"})
+            module_json.write_text(json.dumps(raw), encoding="utf-8")
+            directory = {
+                "groups": [{"id": "currency", "names": {"en": "Currency", "zh-CN": "货币"}},
+                           {"id": "other", "names": {"en": "Other", "zh-CN": "其他"}}],
+                "items": [{"id": "currency/101", "group": "currency", "names": {"en": "Coins", "zh-CN": "金币"},
+                           "params": {"store": "currency", "item": 101}, "icon": "coin"},
+                          {"id": "other/201", "group": "other", "names": {"en": "Shell", "zh-CN": "贝壳"},
+                           "params": {"store": "other", "item": 201},
+                           "descriptions": {"en": "A shell", "zh-CN": "一个贝壳"}}],
+            }
+            (module / "resources.json").write_text(json.dumps(directory), encoding="utf-8")
+            commands = module / "commands.json"
+            rows = json.loads(commands.read_bytes())
+            rows.append({**next(row for row in rows if row["name"] == "status"), "name": "read_resources"})
+            commands.write_text(json.dumps(rows), encoding="utf-8")
+            path = module / "workbench.json"
+            plan = json.loads(path.read_bytes())
+            editor = {"id": "resources", "title": "referencePack.gold", "icon": "chest", "catalog": "resources.json",
+                      "initialItem": "currency/101", "count": {"minimum": 0, "maximum": 9999},
+                      "action": {"command": "set_gold", "valueParam": "value"},
+                      "lock": {"command": "set_enabled", "valueParam": "locked"},
+                      "refresh": {"command": "read_resources"}}
+            plan["sections"][0]["groups"].append({"kind": "resourceEditor", "editor": editor})
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            pack = base / "pack"
+            manifest = self.stage_pack_tree("reference_pack", module, pack)
+            self.run_tool("verify-pack", pack)
+
+            def reseal(file: str, text: str) -> None:
+                p = pack / file
+                p.write_text(text, encoding="utf-8")
+                data = json.loads(manifest.read_bytes())
+                next(entry for entry in data["files"] if entry["path"] == file).update(
+                    sha256=hashlib.sha256(p.read_bytes()).hexdigest(), bytes=p.stat().st_size)
+                manifest.write_text(json.dumps(data), encoding="utf-8")
+
+            def refused(fragment: str) -> None:
+                result = self.run_tool("verify-pack", pack, check=False)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(fragment, result.stderr)
+
+            for fragment, change in [
+                ("duplicate or empty item IDs", lambda d: d["items"][1].update(id="currency/101")),
+                ("duplicate native item addresses", lambda d: d["items"][1].update(params=d["items"][0]["params"])),
+                ("unknown or unused group", lambda d: d["items"][1].update(group="missing")),
+                ("both languages", lambda d: d["items"][0]["names"].pop("zh-CN")),
+                ("item parameters overlap", lambda d: d["items"][0]["params"].update(value=1)),
+                ("exact integer tokens", lambda d: d["items"][0]["params"].update(item=101.0)),
+                ("unknown item icon", lambda d: d["items"][0].update(icon="unknown")),
+            ]:
+                with self.subTest(fragment=fragment):
+                    altered = json.loads(json.dumps(directory))
+                    change(altered)
+                    reseal("resources.json", json.dumps(altered))
+                    refused(fragment)
+            reseal("resources.json", json.dumps(directory).replace('"item": 101', '"item": 101, "item": 102'))
+            refused("Duplicate JSON key")
+            reseal("resources.json", json.dumps(directory))
+            for fragment, change in [
+                ("not declared", lambda e: e.update(catalog="missing.json")),
+                ("unknown initial item", lambda e: e.update(initialItem="missing")),
+                ("distinct resource refresh command", lambda e: e["refresh"].update(command="status")),
+                ("needs a resource catalog or a refresh command", lambda e: (e.pop("catalog"), e.pop("refresh"))),
+            ]:
+                with self.subTest(fragment=fragment):
+                    altered = json.loads(json.dumps(plan))
+                    change(altered["sections"][0]["groups"][-1]["editor"])
+                    reseal("workbench.json", json.dumps(altered))
+                    refused(fragment)
+            # Other newly declared session/diagnostics reads are not the
+            # independently coalesced resource refresh route either.
+            for alter in (
+                lambda d: d["session"].update(passiveRefresh={"command": "read_resources"}),
+                lambda d: d["management"]["diagnostics"].update(passive={"command": "read_resources"}),
+            ):
+                altered = json.loads(json.dumps(plan))
+                alter(altered)
+                reseal("workbench.json", json.dumps(altered))
+                refused("distinct resource refresh command")
+            dynamic = json.loads(json.dumps(plan))
+            dynamic["sections"][0]["groups"][-1]["editor"].pop("catalog")
+            reseal("workbench.json", json.dumps(dynamic))
+            self.run_tool("verify-pack", pack)
+
     def test_declared_workbench_refusals(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-workbench-") as td:
             pack = Path(td) / "pack"
@@ -1000,7 +1092,21 @@ done
                 "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
+                "deferAutomaticConnectUntilReady needs connect and disconnect": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["runtimeReady"], "reset": ["runtimeReset"]}),
+                "Invalid automatic connection readiness signals": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["mainMenu"], "reset": ["mainMenu"]}),
+                "Invalid automatic connection readiness signals.": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["initialMenu"], "reset": ["runtimeReset"]}),
+                "automatic connection readiness signals": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["runtimeReady", "runtimeReady"], "reset": ["runtimeReset"]}),
+                "automatic connection readiness signals.": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["runtimeReady"], "reset": []}),
+                "session.runtimeReset needs connect and is only a command": lambda plan: plan["session"].update(runtimeReset={"command": "status"}),
+                "observedReadiness needs connect and disconnect": lambda plan: plan["session"].update(observedReadiness=True),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
+                "session.passiveRefresh uses the undeclared command keep": lambda plan: plan["session"].update(passiveRefresh={"command": "keep"}),
+                "session.passiveRefresh has no offline alternative": lambda plan: plan["session"].update(passiveRefresh={"command": "status", "offline": {"command": "set_enabled"}}),
+                "management.diagnostics.passive uses the undeclared command keep": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "keep"}),
+                "management.diagnostics.passive has no offline alternative": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "status", "offline": {"command": "set_enabled"}}),
+                "session.reacquire uses the undeclared command keep": lambda plan: plan["session"].update(reacquire={"command": "keep"}),
+                "session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "params": {"stale": True}}),
+                "Pack workbench: session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "offline": {"command": "set_enabled"}}),
                 "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
                 # A constant could replace a setting that the Worker reported.
                 "session.restore has only a command": lambda plan: plan["session"]["restore"].update(params={"enabled": False}),
@@ -1035,7 +1141,6 @@ done
                 "invalid String value gauge": lambda plan: metric(plan).update(style="gauge"),
                 "health must use the percent style and percent bounds together": lambda plan: metric(plan, 2).update(style="percent"),
                 "power must use the percent style and percent bounds together": lambda plan: metric(plan, 4).pop("edit"),
-                "gold has no place for help": lambda plan: metric(plan).update(help="referencePack.power.help"),
                 "Unknown workbench count next to percent":
                     lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
                 # The editor computes in Decimal, which ends long before Double.
@@ -1050,6 +1155,11 @@ done
                 "luck has invalid bounds": lambda plan: own(plan, "luck")["percent"].update(minimum=101),
                 "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
                 "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
+                "Unknown workbench retainsSelection for select": lambda plan: own(plan, "slot").update(retainsSelection=True),
+                "Unknown workbench repeatable for select": lambda plan: own(plan, "slot").update(repeatable=True),
+                "addGold repeatable actions cannot be destructive": lambda plan: own(plan, "addGold").update(repeatable=True, destructive=True),
+                "setQuality repeatable actions cannot be destructive": lambda plan: own(plan, "setQuality").update(repeatable=True, repeatableChoice="quality"),
+                "repeatableChoice requires a declared required choice input": lambda plan: own(plan, "setLevel").update(repeatableChoice="level"),
                 "Unknown workbench sorted for action": lambda plan: own(plan, "setLevel").update(sorted=True),
                 "Unknown workbench destructive for select": lambda plan: own(plan, "slot").update(destructive=True),
                 "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
@@ -1058,6 +1168,7 @@ done
                 "declare game speed once": lambda plan: plan["sections"][1]["groups"].append(
                     {"kind": "rows", "rows": [{**own(plan, "speed"), "id": "secondSpeed"}]}),
                 "disableAll is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="disableAll"),
+                "layoutVersion is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="layoutVersion"),
                 "declare at most 100 shortcuts": lambda plan: plan["sections"][1]["groups"][0]["rows"].extend(
                     {**row(plan, 1), "id": f"extra{index}"} for index in range(99)),
                 # Inputs.
@@ -1088,15 +1199,53 @@ done
                 self.assertIn(reason, refused.stderr)
 
             plan = json.loads(original)
-            metric(plan, 2).update(maximumEdit=max_edit, lock=lock)
+            metric(plan, 2).update(maximumEdit={**max_edit, "title": "referencePack.health", "searchTerms": ["referencePack.arrows"]}, lock=lock)
             metric(plan, 4).update(lock={**lock, "id": "powerLock"})
             reseal(workbench, json.dumps(plan))
             self.run_tool("verify-pack", pack)
+
+            metric(plan, 2)["maximumEdit"].pop("title")
+            reseal(workbench, json.dumps(plan))
+            verify_refused("maxHealth needs a title for independent search.")
+            metric(plan, 2)["maximumEdit"]["title"] = "referencePack.noMaxTitle"
+            reseal(workbench, json.dumps(plan))
+            verify_refused("referencePack.noMaxTitle")
+            metric(plan, 2)["maximumEdit"]["title"] = "referencePack.health"
 
             metric(plan, 4).pop("lock")
             metric(plan, 4).update(feature="enabled")
             reseal(workbench, json.dumps(plan))
             self.run_tool("verify-pack", pack)
+
+            layout = {"slots": ["addGold", None, "enabled", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+                      "storageVersion": 6, "aliases": {"oldGold": "addGold"}, "retired": ["oldGift"],
+                      "legacyProfileDefaults": [{"oldGold": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"},
+                                                 "oldGift": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"}}]}
+            sample = json.loads(original)
+            sample["shortcuts"] = layout
+            reseal(workbench, json.dumps(sample))
+            self.run_tool("verify-pack", pack)
+            original_layout = layout.copy()
+            for change, reason in [
+                ({"slots": ["addGold", "addGold", "enabled", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"]},
+                 "shortcut slots must name every canonical action exactly once."),
+                ({"slots": original_layout["slots"] + [None] * 144}, "shortcut slots exceed physical capacity."),
+                ({"aliases": {"enabled": "addGold"}}, "invalid shortcut aliases or retired IDs."),
+                ({"aliases": {"layoutVersion": "addGold"}}, "invalid shortcut aliases or retired IDs."),
+                ({"retired": ["layoutVersion"]}, "invalid shortcut aliases or retired IDs."),
+                ({"storageVersion": 0}, "invalid shortcut storage version."),
+                ({"storageVersion": 6.0}, "shortcut storageVersion must be an integer token."),
+                ({"legacyProfileDefaults": [{"oldGold": {"keyCode": 18.0, "modifiers": 6144, "keyLabel": "1"}}]},
+                 "shortcut keyCode must be an integer token."),
+                ({"legacyProfileDefaults": [{"alien": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"}}]},
+                 "invalid legacy Profile shortcut table."),
+                ({"actionPrefix": "another."}, "invalid shortcut storage prefix."),
+            ]:
+                sample["shortcuts"] = {**original_layout, **change}
+                reseal(workbench, json.dumps(sample))
+                verify_refused(reason)
+
+            reseal(workbench, original)
 
             for reason, change in refusals.items():
                 with self.subTest(reason=reason):
@@ -1126,11 +1275,126 @@ done
             mixed = json.loads(original)
             entry = own(mixed, "setQuality")
             entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
+            entry["retainsSelection"] = True
             reseal(workbench, json.dumps(mixed))
             self.run_tool("verify-pack", pack)
             entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third"})
             reseal(workbench, json.dumps(mixed))
             verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
+
+            from fixtures.pack_choice_editor import declaration
+            def editor_plan():
+                result = json.loads(original)
+                result["sections"][1]["groups"].append(declaration())
+                return result
+            valid_editor = editor_plan()
+            reseal(workbench, json.dumps(valid_editor))
+            self.run_tool("verify-pack", pack)
+            for change, reason in [
+                (lambda e: e["inputs"][0].update(dependsOn="editSubject"), "needs an earlier choice"),
+                (lambda e: e.update(searchInput="editLevel"), "Editor search needs a choice input"),
+                (lambda e: e["actions"][0]["inputIDs"].remove("editSource"), "omits a dependent input's owner"),
+                (lambda e: e["actions"][0].update(subject="editLevel"), "needs a required selected subject"),
+                (lambda e: e["actions"][0].update(changes=["editSubject"]), "invalid edited input IDs"),
+                (lambda e: e["inputs"][3].update(retainChoice=True), "can retain only a dependent choice"),
+                (lambda e: e["inputs"].append(dict(e["inputs"][0], id="sixth")), "one to five inputs"),
+            ]:
+                editor = editor_plan()
+                change(editor["sections"][1]["groups"][-1]["editor"])
+                reseal(workbench, json.dumps(editor))
+                verify_refused(reason)
+
+            for low, high in [(0, 1000), (10, 500)]:
+                declared = json.loads(original)
+                own(declared, "speed")["percent"] = {"minimum": low, "maximum": high, "step": None, "factor": True, "reset": 1}
+                metric(declared, 4)["edit"]["percent"]["step"] = None
+                reseal(workbench, json.dumps(declared))
+                self.run_tool("verify-pack", pack)
+            own(declared, "speed")["percent"] = {"minimum": 10, "maximum": 500, "step": None, "factor": True, "reset": 0}
+            reseal(workbench, json.dumps(declared))
+            verify_refused("speed has a speed reset outside its editable range.")
+            declared = json.loads(original)
+            own(declared, "luck")["percent"]["reset"] = None
+            own(declared, "luck")["pairedAction"] = {"id": "pairedLuck", "button": "referencePack.gold", "shortcut": True, "shortcutTitle": "referencePack.health", "action": {"command": "status"}}
+            own(declared, "enabled")["multiplier"] = {"id": "gain", "percent": {"minimum": 100, "maximum": 10000, "factor": True, "step": None},
+                "preset": 2, "action": {"command": "set_value", "params": {"field": "gain"}, "valueParam": "value"}}
+            metric(declared).update(help="referencePack.power.help")
+            metric(declared, 4).update(style="stat", relative={
+                "measurement": "referencePack.level.detail", "resetTitle": "referencePack.gold", "clearTitle": "referencePack.health",
+                "clear": {"id": "clearPower", "action": {"command": "status"}}})
+            confirm = {"id": "confirm", "kind": "action", "title": "referencePack.health", "icon": "shield",
+                "button": "referencePack.gold", "action": {"command": "status"},
+                "confirmation": {"title": "referencePack.health", "message": "referencePack.power.help"}}
+            declared["sections"][1]["groups"][0]["rows"].append(confirm)
+            declared["sections"][0]["groups"][0]["columns"] = 5
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            confirm["shortcut"] = True
+            reseal(workbench, json.dumps(declared))
+            verify_refused("confirm confirmation requires an ordinary action without inputs or shortcut.")
+            confirm.pop("shortcut")
+            gain = own(declared, "enabled")["multiplier"]
+            gain["help"] = "referencePack.power.help"
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain needs a title for independent search.")
+            gain["title"] = "referencePack.power"
+            gain["searchTerms"] = ["referencePack.gifts"]
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            gain["searchTerms"] = ["referencePack.noRateTerm"]
+            reseal(workbench, json.dumps(declared))
+            verify_refused("referencePack.noRateTerm")
+            gain["searchTerms"] = ["referencePack.gifts"]
+            gain["preset"] = 0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain has an invalid multiplier preset.")
+            gain["preset"] = 2
+            gain["resetTitle"] = "referencePack.gold"
+            gain["percent"]["reset"] = 0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain has an invalid multiplier reset.")
+            gain["percent"]["reset"] = 1
+            metric(declared, 4)["unit"] = "seconds"
+            reseal(workbench, json.dumps(declared))
+            verify_refused("power has an incompatible stat unit.")
+            metric(declared, 4).pop("unit")
+            metric(declared, 4).pop("relative")
+            metric(declared, 4).update(style="percent", resetTitle="referencePack.gold")
+            metric(declared, 4)["edit"]["percent"].update(meaning="addedPoints", factor=False, reset=100)
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            metric(declared, 4)["edit"]["percent"]["factor"] = True
+            reseal(workbench, json.dumps(declared))
+            verify_refused("power added points cannot be encoded as a factor.")
+            metric(declared, 4)["edit"]["percent"]["factor"] = False
+            metric(declared).update(style="clock")
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            declared["sections"][0]["groups"][0]["columns"] = 0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("needs one to five metric columns.")
+            declared["sections"][0]["groups"][0]["columns"] = 5.0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("metric columns must be an integer token.")
+
+            compact = json.loads(original)
+            parent = own(compact, "enabled")
+            option = {"kind": "toggle", "id": "force", "title": "referencePack.health", "icon": "shield",
+                      "action": {"command": "set_enabled", "valueParam": "value"}}
+            picker = {"kind": "select", "id": "rarity", "title": "referencePack.quality", "icon": "chart",
+                      "action": {"command": "select_slot", "valueParam": "slot"}}
+            parent["options"] = [option, {**option, "id": "forceTwo"}, picker]
+            reseal(workbench, json.dumps(compact))
+            self.run_tool("verify-pack", pack)
+            for invalid in [[picker, option], [option, picker, {**picker, "id": "otherPicker"}],
+                            [{**option, "shortcut": True}, picker],
+                            [{**option, "options": [option, picker]}, picker]]:
+                parent["options"] = invalid
+                reseal(workbench, json.dumps(compact))
+                verify_refused("enabled options need one or two ordinary switches and one picker.")
+            parent["options"] = [{**option, "id": "enabled"}, picker]
+            reseal(workbench, json.dumps(compact))
+            verify_refused("duplicate control ID enabled")
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):
