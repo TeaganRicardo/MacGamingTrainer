@@ -28,7 +28,6 @@ private enum LegacyHades2Shortcuts {
         ]
     }
 
-    private static let retiredAcquisitionIDs = ["acquireChaosPair", "acquireExactBoon"]
     private static let currentLayoutVersion = 9
     private static let moduleNamespace = "hades2"
     private static let layoutVersionKey = "hades2.shortcut.layoutVersion"
@@ -37,10 +36,10 @@ private enum LegacyHades2Shortcuts {
     private static let legacyActionAliases: [String: Action] = [
         "godMode": .invincibility, "applyNextRoomReward": .applyWorldExit,
     ]
-    private static let retiredAndAliasSuffixes = [
-        "gardenQoL", "damageEnabled", "forceLegendary", "forceDuo",
-        "acquireChaosPair", "acquireExactBoon", "godMode", "applyNextRoomReward",
+    private static let retiredSuffixes = [
+        "gardenQoL", "damageEnabled", "forceLegendary", "forceDuo", "acquireChaosPair", "acquireExactBoon",
     ]
+    private static let retiredAndAliasSuffixes = retiredSuffixes + legacyActionAliases.keys.sorted()
 
     /// Frozen key sequence used only to recognize the released v4 defaults.
     private static let legacyV4Keys: [(keyCode: UInt32, label: String)] = [
@@ -141,11 +140,11 @@ private enum LegacyHades2Shortcuts {
         if versions.stored < currentLayoutVersion {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
-        for id in retiredAcquisitionIDs {
-            let key = namespacedKey(suffix: id)
-            if defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
-        }
-        if versions.legacy != nil { removeLegacyAndRetiredKeys(defaults) }
+        remove(retiredSuffixes.map(namespacedKey), from: defaults)
+        // The installed pack still imports these names, some only once their chord is free.
+        remove(legacyActionAliases.filter { defaults.object(forKey: namespacedKey(suffix: $0.value.rawValue)) != nil }
+            .keys.map(namespacedKey), from: defaults)
+        if versions.legacy != nil { removeLegacyKeys(defaults) }
     }
 
     private static func migrateHistoricalOverrides(_ defaults: UserDefaults) -> [Action: HotkeyChord]? {
@@ -174,41 +173,43 @@ private enum LegacyHades2Shortcuts {
         return nil
     }
 
-    private static func migrateV7Namespaced(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
+    private struct Stored {
+        let value: Any
+        var isAlias = false
+    }
+
+    /// An action's own name comes first, so an alias cannot take the chord of a later action.
+    private static func overrides(_ stored: (Action) -> Stored?) -> [Action: HotkeyChord] {
         var result: [Action: HotkeyChord] = [:]
         var used = Set<String>()
-        for action in Action.allCases where action != .disableAll {
-            let value = namespacedObject(for: action, in: defaults)
-            guard let value,
-                  let parsed = HotkeyChord(payload: value),
-                  !TrainerHotkeyLayout.sameKeys(parsed, TrainerHotkeyLayout.disableAllChord) else { continue }
-            guard used.insert(TrainerHotkeyLayout.identity(parsed)).inserted else { continue }
+        let found = Action.allCases.compactMap { action in stored(action).map { (action, $0) } }
+        for (action, stored) in found.filter({ !$0.1.isAlias }) + found.filter({ $0.1.isAlias }) {
+            guard let parsed = HotkeyChord(payload: stored.value),
+                  !TrainerHotkeyLayout.sameKeys(parsed, TrainerHotkeyLayout.disableAllChord),
+                  used.insert(TrainerHotkeyLayout.identity(parsed)).inserted else { continue }
             result[action] = parsed
         }
         return result
     }
 
+    private static func migrateV7Namespaced(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
+        overrides { namespacedObject(for: $0, in: defaults) }
+    }
+
     private static func migrateV6Unprefixed(
         _ defaults: UserDefaults, preserveNamespaced: Bool
     ) -> [Action: HotkeyChord] {
-        var result: [Action: HotkeyChord] = [:]
-        var used = Set<String>()
-        for action in Action.allCases {
-            let value = (preserveNamespaced ? namespacedObject(for: action, in: defaults) : nil)
+        overrides { action in
+            (preserveNamespaced ? namespacedObject(for: action, in: defaults) : nil)
                 ?? unprefixedObject(for: action, in: defaults)
-            guard let value,
-                  let parsed = HotkeyChord(payload: value) else { continue }
-            guard used.insert(TrainerHotkeyLayout.identity(parsed)).inserted else { continue }
-            result[action] = parsed
         }
-        return result
     }
 
     private static func migrateV5Identity(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
         var result: [Action: HotkeyChord] = [:]
         var used = Set<String>()
         for action in Action.allCases {
-            let value = legacyObject(for: action, in: defaults) ?? unprefixedObject(for: action, in: defaults)
+            let value = legacyObject(for: action, in: defaults)
             guard let value,
                   let parsed = HotkeyChord(payload: value) else { continue }
             guard used.insert(TrainerHotkeyLayout.identity(parsed)).inserted else { continue }
@@ -280,26 +281,18 @@ private enum LegacyHades2Shortcuts {
         "\(moduleNamespace).shortcut.action.\(suffix)"
     }
 
-    private static func namespacedObject(for action: Action, in defaults: UserDefaults) -> Any? {
-        if let value = defaults.object(forKey: namespacedKey(suffix: action.rawValue)) {
-            return value
-        }
-        for alias in aliases(for: action) {
-            if let value = defaults.object(forKey: namespacedKey(suffix: alias)) {
-                return value
-            }
-        }
-        return nil
+    private static func namespacedObject(for action: Action, in defaults: UserDefaults) -> Stored? {
+        stored(for: action, in: defaults, key: namespacedKey)
     }
 
-    private static func unprefixedObject(for action: Action, in defaults: UserDefaults) -> Any? {
-        if let value = defaults.object(forKey: unprefixedKey(action)) {
-            return value
-        }
+    private static func unprefixedObject(for action: Action, in defaults: UserDefaults) -> Stored? {
+        stored(for: action, in: defaults) { "shortcut.action.\($0)" }
+    }
+
+    private static func stored(for action: Action, in defaults: UserDefaults, key: (String) -> String) -> Stored? {
+        if let value = defaults.object(forKey: key(action.rawValue)) { return Stored(value: value) }
         for alias in aliases(for: action) {
-            if let value = defaults.object(forKey: "shortcut.action.\(alias)") {
-                return value
-            }
+            if let value = defaults.object(forKey: key(alias)) { return Stored(value: value, isAlias: true) }
         }
         return nil
     }
@@ -308,7 +301,7 @@ private enum LegacyHades2Shortcuts {
         if let value = defaults.object(forKey: legacyKey(action)) {
             return value
         }
-        return unprefixedObject(for: action, in: defaults)
+        return unprefixedObject(for: action, in: defaults)?.value
     }
 
     private static func hasNamespacedAliasKeys(_ defaults: UserDefaults) -> Bool {
@@ -323,10 +316,12 @@ private enum LegacyHades2Shortcuts {
         return Action.allCases.contains { defaults.object(forKey: unprefixedKey($0)) != nil }
     }
 
-    private static func removeLegacyAndRetiredKeys(_ defaults: UserDefaults) {
-        let keys = [legacyLayoutVersionKey]
-            + retiredAndAliasSuffixes.flatMap { ["shortcut.action.\($0)", namespacedKey(suffix: $0)] }
-            + Action.allCases.map(unprefixedKey)
+    private static func removeLegacyKeys(_ defaults: UserDefaults) {
+        remove([legacyLayoutVersionKey] + retiredAndAliasSuffixes.map { "shortcut.action.\($0)" }
+            + Action.allCases.map(unprefixedKey), from: defaults)
+    }
+
+    private static func remove(_ keys: [String], from defaults: UserDefaults) {
         for key in keys where defaults.object(forKey: key) != nil {
             defaults.removeObject(forKey: key)
         }
