@@ -1015,6 +1015,16 @@ done
                     change(altered["sections"][0]["groups"][-1]["editor"])
                     reseal("workbench.json", json.dumps(altered))
                     refused(fragment)
+            # Other newly declared session/diagnostics reads are not the
+            # independently coalesced resource refresh route either.
+            for alter in (
+                lambda d: d["session"].update(passiveRefresh={"command": "read_resources"}),
+                lambda d: d["management"]["diagnostics"].update(passive={"command": "read_resources"}),
+            ):
+                altered = json.loads(json.dumps(plan))
+                alter(altered)
+                reseal("workbench.json", json.dumps(altered))
+                refused("distinct resource refresh command")
             dynamic = json.loads(json.dumps(plan))
             dynamic["sections"][0]["groups"][-1]["editor"].pop("catalog")
             reseal("workbench.json", json.dumps(dynamic))
@@ -1082,7 +1092,21 @@ done
                 "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
+                "deferAutomaticConnectUntilReady needs connect and disconnect": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["runtimeReady"], "reset": ["runtimeReset"]}),
+                "Invalid automatic connection readiness signals": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["mainMenu"], "reset": ["mainMenu"]}),
+                "Invalid automatic connection readiness signals.": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["initialMenu"], "reset": ["runtimeReset"]}),
+                "automatic connection readiness signals": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["runtimeReady", "runtimeReady"], "reset": ["runtimeReset"]}),
+                "automatic connection readiness signals.": lambda plan: plan["session"].update(deferAutomaticConnectUntilReady={"ready": ["runtimeReady"], "reset": []}),
+                "session.runtimeReset needs connect and is only a command": lambda plan: plan["session"].update(runtimeReset={"command": "status"}),
+                "observedReadiness needs connect and disconnect": lambda plan: plan["session"].update(observedReadiness=True),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
+                "session.passiveRefresh uses the undeclared command keep": lambda plan: plan["session"].update(passiveRefresh={"command": "keep"}),
+                "session.passiveRefresh has no offline alternative": lambda plan: plan["session"].update(passiveRefresh={"command": "status", "offline": {"command": "set_enabled"}}),
+                "management.diagnostics.passive uses the undeclared command keep": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "keep"}),
+                "management.diagnostics.passive has no offline alternative": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "status", "offline": {"command": "set_enabled"}}),
+                "session.reacquire uses the undeclared command keep": lambda plan: plan["session"].update(reacquire={"command": "keep"}),
+                "session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "params": {"stale": True}}),
+                "Pack workbench: session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "offline": {"command": "set_enabled"}}),
                 "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
                 # A constant could replace a setting that the Worker reported.
                 "session.restore has only a command": lambda plan: plan["session"]["restore"].update(params={"enabled": False}),
@@ -1132,6 +1156,10 @@ done
                 "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
                 "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
                 "Unknown workbench retainsSelection for select": lambda plan: own(plan, "slot").update(retainsSelection=True),
+                "Unknown workbench repeatable for select": lambda plan: own(plan, "slot").update(repeatable=True),
+                "addGold repeatable actions cannot be destructive": lambda plan: own(plan, "addGold").update(repeatable=True, destructive=True),
+                "setQuality repeatable actions cannot be destructive": lambda plan: own(plan, "setQuality").update(repeatable=True, repeatableChoice="quality"),
+                "repeatableChoice requires a declared required choice input": lambda plan: own(plan, "setLevel").update(repeatableChoice="level"),
                 "Unknown workbench sorted for action": lambda plan: own(plan, "setLevel").update(sorted=True),
                 "Unknown workbench destructive for select": lambda plan: own(plan, "slot").update(destructive=True),
                 "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
@@ -1171,10 +1199,18 @@ done
                 self.assertIn(reason, refused.stderr)
 
             plan = json.loads(original)
-            metric(plan, 2).update(maximumEdit=max_edit, lock=lock)
+            metric(plan, 2).update(maximumEdit={**max_edit, "title": "referencePack.health", "searchTerms": ["referencePack.arrows"]}, lock=lock)
             metric(plan, 4).update(lock={**lock, "id": "powerLock"})
             reseal(workbench, json.dumps(plan))
             self.run_tool("verify-pack", pack)
+
+            metric(plan, 2)["maximumEdit"].pop("title")
+            reseal(workbench, json.dumps(plan))
+            verify_refused("maxHealth needs a title for independent search.")
+            metric(plan, 2)["maximumEdit"]["title"] = "referencePack.noMaxTitle"
+            reseal(workbench, json.dumps(plan))
+            verify_refused("referencePack.noMaxTitle")
+            metric(plan, 2)["maximumEdit"]["title"] = "referencePack.health"
 
             metric(plan, 4).pop("lock")
             metric(plan, 4).update(feature="enabled")
@@ -1246,6 +1282,28 @@ done
             reseal(workbench, json.dumps(mixed))
             verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
 
+            from fixtures.pack_choice_editor import declaration
+            def editor_plan():
+                result = json.loads(original)
+                result["sections"][1]["groups"].append(declaration())
+                return result
+            valid_editor = editor_plan()
+            reseal(workbench, json.dumps(valid_editor))
+            self.run_tool("verify-pack", pack)
+            for change, reason in [
+                (lambda e: e["inputs"][0].update(dependsOn="editSubject"), "needs an earlier choice"),
+                (lambda e: e.update(searchInput="editLevel"), "Editor search needs a choice input"),
+                (lambda e: e["actions"][0]["inputIDs"].remove("editSource"), "omits a dependent input's owner"),
+                (lambda e: e["actions"][0].update(subject="editLevel"), "needs a required selected subject"),
+                (lambda e: e["actions"][0].update(changes=["editSubject"]), "invalid edited input IDs"),
+                (lambda e: e["inputs"][3].update(retainChoice=True), "can retain only a dependent choice"),
+                (lambda e: e["inputs"].append(dict(e["inputs"][0], id="sixth")), "one to five inputs"),
+            ]:
+                editor = editor_plan()
+                change(editor["sections"][1]["groups"][-1]["editor"])
+                reseal(workbench, json.dumps(editor))
+                verify_refused(reason)
+
             for low, high in [(0, 1000), (10, 500)]:
                 declared = json.loads(original)
                 own(declared, "speed")["percent"] = {"minimum": low, "maximum": high, "step": None, "factor": True, "reset": 1}
@@ -1276,6 +1334,17 @@ done
             verify_refused("confirm confirmation requires an ordinary action without inputs or shortcut.")
             confirm.pop("shortcut")
             gain = own(declared, "enabled")["multiplier"]
+            gain["help"] = "referencePack.power.help"
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain needs a title for independent search.")
+            gain["title"] = "referencePack.power"
+            gain["searchTerms"] = ["referencePack.gifts"]
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            gain["searchTerms"] = ["referencePack.noRateTerm"]
+            reseal(workbench, json.dumps(declared))
+            verify_refused("referencePack.noRateTerm")
+            gain["searchTerms"] = ["referencePack.gifts"]
             gain["preset"] = 0
             reseal(workbench, json.dumps(declared))
             verify_refused("gain has an invalid multiplier preset.")
@@ -1307,6 +1376,25 @@ done
             declared["sections"][0]["groups"][0]["columns"] = 5.0
             reseal(workbench, json.dumps(declared))
             verify_refused("metric columns must be an integer token.")
+
+            compact = json.loads(original)
+            parent = own(compact, "enabled")
+            option = {"kind": "toggle", "id": "force", "title": "referencePack.health", "icon": "shield",
+                      "action": {"command": "set_enabled", "valueParam": "value"}}
+            picker = {"kind": "select", "id": "rarity", "title": "referencePack.quality", "icon": "chart",
+                      "action": {"command": "select_slot", "valueParam": "slot"}}
+            parent["options"] = [option, {**option, "id": "forceTwo"}, picker]
+            reseal(workbench, json.dumps(compact))
+            self.run_tool("verify-pack", pack)
+            for invalid in [[picker, option], [option, picker, {**picker, "id": "otherPicker"}],
+                            [{**option, "shortcut": True}, picker],
+                            [{**option, "options": [option, picker]}, picker]]:
+                parent["options"] = invalid
+                reseal(workbench, json.dumps(compact))
+                verify_refused("enabled options need one or two ordinary switches and one picker.")
+            parent["options"] = [{**option, "id": "enabled"}, picker]
+            reseal(workbench, json.dumps(compact))
+            verify_refused("duplicate control ID enabled")
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):

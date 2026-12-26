@@ -5,8 +5,6 @@ struct TrainerPackRow: View {
     let row: GamePackWorkbench.Row
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    private struct ConfirmationOwner { let generation: UInt64; let intent: TrainerPackModel.ActionIntent; let target: TrainerTargetObservation }
-    @State private var confirmationOwner: ConfirmationOwner?
 
     var body: some View {
         let title = localization.string(row.title)
@@ -19,6 +17,8 @@ struct TrainerPackRow: View {
             if let multiplier = row.multiplier {
                 TrainerPackMultiplierRow(model: model, row: row, multiplier: multiplier)
                     .id(model.controlGeneration(multiplier.id))
+            } else if let options = row.options {
+                TrainerPackOptionToggleRow(model: model, row: row, options: options)
             } else {
                 TrainerFeatureToggleRow(
                     title: title, icon: .declared(row.icon),
@@ -30,7 +30,7 @@ struct TrainerPackRow: View {
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
                 TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
                                   selected: model.state?.controls[row.id]?.value,
-                                  identifier: "trainer.select.\(row.id)", reason: reason) {
+                                  identifier: "trainer.select.\(row.id)", generation: generation, reason: reason) {
                     model.select($0, in: row, generation: generation)
                 }
                 .trainerPicker(.rowValue, state: reason == nil ? .interactive : .unavailable)
@@ -71,30 +71,26 @@ struct TrainerPackRow: View {
 
     private func action(_ intent: TrainerPackModel.ActionIntent, enabled: Bool, hint: String) -> some View {
         let generation = model.controlGeneration(row.id)
+        let question = model.actionQuestion.flatMap { $0.row.id == row.id ? $0 : nil }
         return TrainerSecondaryActionButton(title: localization.string(intent.button), enabled: enabled, latched: intent.latched,
                                             subduedLatched: true, helpText: hint, role: intent.role) {
             if row.confirmation == nil { model.perform(row, intent: intent, generation: generation) }
-            else {
-                model.services.refreshTargetPresence()
-                confirmationOwner = .init(generation: generation, intent: intent, target: model.services.targetObservation)
-            }
+            else { model.askAction(row, intent: intent, generation: generation) }
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
-        .alert(row.confirmation.map { localization.string($0.title) } ?? "", isPresented: Binding(
-            get: { confirmationOwner != nil }, set: { if !$0 { confirmationOwner = nil } }
-        ), presenting: confirmationOwner) { owner in
-            Button(localization.string(owner.intent.button)) {
-                model.perform(row, intent: owner.intent, generation: owner.generation, confirmationTarget: owner.target)
-            }
-            Button(localization.string("host.cancel"), role: .cancel) {}
+        // Both buttons explicitly resolve the question they were rendered for;
+        // SwiftUI may dismiss the native sheet before its button callback.
+        .alert(row.confirmation.map { localization.string($0.title) } ?? "",
+               isPresented: .constant(question != nil), presenting: question) { asked in
+            Button(localization.string(asked.intent.button)) { model.answerActionQuestion(asked.id, approved: true) }
+            Button(localization.string("host.cancel"), role: .cancel) { model.answerActionQuestion(asked.id, approved: false) }
         } message: { _ in
             Text(row.confirmation.map { localization.string($0.message) } ?? "")
         }
         .onReceive(model.services.$targetObservation) { latest in
-            if let owner = confirmationOwner, owner.target != latest { confirmationOwner = nil }
+            if let question, question.target != latest { model.cancelActionQuestion(question.id) }
         }
-        .trainerDismissOnPageHidden([]) { confirmationOwner = nil }
-        .onDisappear { confirmationOwner = nil }
+        .onDisappear { if let question { model.cancelActionQuestion(question.id) } }
     }
 }
 
@@ -109,32 +105,54 @@ struct TrainerPackPicker: View {
     let sorted: Bool
     let selected: BackendValue?
     let identifier: String
+    let generation: UInt64
     var empty = "—"
     /// Shown on the closed control when no option brings its own description.
     var reason: String?
+    var ownerGroup: String?
+    var onIdentity: ((WorkbenchState.Choice.Identity) -> Void)?
     let onSelect: (String) -> Void
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
+    private struct MenuIdentity: Hashable {
+        let generation: UInt64
+        let ownerGroup: String?
+        let choices: [WorkbenchState.Choice.Identity]
+    }
+
     var body: some View {
-        let current = choices.first { .string($0.id) == selected }
+        let current = choices.first { .string($0.id) == selected && (ownerGroup == nil || $0.group == ownerGroup) }
+        let groupedKeys = Set(choices.map(\.id)).count != choices.count
         TrainerNestedPopupButton(
             title: current.map(localization.label) ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: entries(current?.id),
-            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil, onSelect: onSelect
+            entries: entries(current.map { menuID($0, grouped: groupedKeys) }, grouped: groupedKeys),
+            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil,
+            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
+            onSelect: { id in
+                if let onIdentity, let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }) { onIdentity(choice.identity) }
+                else { onSelect(id) }
+            }
         )
     }
 
+    /// This is a menu-local key, never a native command parameter.
+    private func menuID(_ choice: WorkbenchState.Choice, grouped: Bool) -> String {
+        guard grouped else { return choice.id }
+        return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
+    }
+
     /// Headings in the order in which the Worker first uses them.
-    private func entries(_ selected: String?) -> [TrainerPopupMenuEntry] {
-        var sections: [(heading: WorkbenchState.Text?, choices: [WorkbenchState.Choice])] = []
+    private func entries(_ selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
+        var sections: [(heading: WorkbenchState.Text?, names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         for choice in choices {
-            if let index = sections.firstIndex(where: { $0.heading == choice.section }) { sections[index].choices.append(choice) }
-            else { sections.append((choice.section, [choice])) }
+            if let index = sections.firstIndex(where: { $0.heading == choice.section && $0.names == choice.sectionNames }) {
+                sections[index].choices.append(choice)
+            } else { sections.append((choice.section, choice.sectionNames, [choice])) }
         }
-        return sections.flatMap { heading, choices in
-            (heading.map { [.sectionHeader(localization.string($0.token))] } ?? [])
+        return sections.flatMap { heading, names, choices in
+            ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
                 + (sorted ? localization.sortedByName(choices) : choices).map {
-                    .item(id: $0.id, label: localization.label(of: $0), enabled: $0.isEnabled, selected: $0.id == selected,
+                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
         }
@@ -171,32 +189,30 @@ private struct TrainerPackInput: View {
 
     var body: some View {
         let title = localization.string(input.title), identifier = "trainer.input.\(input.id)"
-        let generation = model.controlGeneration(row.id)
+        let generation = model.inputGeneration(input, in: row)
         switch input.kind {
         case .choice:
-            let choices = model.choices(input, in: row)
-            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier,
-                              reason: model.unavailableReason(row).map { localization.string($0) }) {
-                // Keep the displayed choice's group with its ID.
-                let id = $0
-                if let choice = choices.first(where: { $0.id == id }) {
-                    model.choose(choice.identity, for: input, in: row, generation: generation)
-                }
-            }
+            let choices = model.displayedChoices(input, in: row)
+            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier, generation: generation,
+                              reason: model.unavailableReason(row).map { localization.string($0) },
+                              ownerGroup: model.inputOwner(input, in: row), onIdentity: {
+                                  model.chooseDisplayed($0, for: input, in: row, generation: generation)
+                              }) { _ in }
             .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
-            let start = model.startText(input)
+            let start = model.startText(input, in: row)
             TrainerNumberField(
                 numeric: .count(basis: "declared by the pack"),
                 text: Binding(get: { model.drafts[input.id] ?? start }, set: {
                     model.type($0, for: input, in: row, generation: generation)
                 }),
-                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: model.canEdit(input),
+                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: model.canEdit(input, in: row),
                 onCommit: { edit in
                     guard edit.changed else { return edit.text }
-                    guard generation == model.controlGeneration(row.id) else { return model.startText(input) }
-                    guard let value = try? count.parse(edit.text) else {
-                        return edit.rejected(message: localization.string(count.rejection()), restoring: model.startText(input))
+                    guard generation == model.inputGeneration(input, in: row) else { return model.startText(input, in: row) }
+                    let control = model.resolvedInput(input, in: row)
+                    guard let value = try? count.parse(edit.text, floor: control?.minimum, ceiling: control?.ceiling) else {
+                        return edit.rejected(message: localization.string(count.rejection(floor: control?.minimum, ceiling: control?.ceiling)), restoring: model.startText(input, in: row))
                     }
                     return TrainerJSONNumericInput.plainNumberText(value)
                 }
@@ -204,6 +220,60 @@ private struct TrainerPackInput: View {
             .environment(\.trainerDraftGeneration, generation) // Ends an edit that was meant for another item.
             .help(title)
             .environment(\.trainerUnavailableFieldHelp, model.unavailableReason(row).map { localization.string($0) })
+        }
+    }
+}
+
+struct TrainerPackChoiceEditor: View {
+    let model: TrainerPackModel
+    let editor: GamePackWorkbench.ChoiceEditor
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TrainerIconLabel(title: localization.string(editor.title), icon: .declared(editor.icon))
+                Spacer()
+                if let id = editor.searchInput, let input = editor.inputs.first(where: { $0.id == id }) {
+                    TrainerSearchField(text: Binding(get: { model.searches[id]?.text ?? "" },
+                                                     set: { model.search($0, for: input, names: localization) }),
+                                       placeholder: localization.localized("host.workbench.searchChoices"),
+                                       clearLabel: localization.localized("host.search.clear"))
+                        .frame(width: TrainerManagedRowLayout.searchWidth)
+                }
+            }
+            ForEach(editor.inputs) { input in
+                let row = editor.rows.first { $0.inputs.contains(input) }!
+                if !model.inputOmitted(input, in: row) {
+                    HStack {
+                        Text(localization.string(input.title))
+                        Spacer()
+                        TrainerPackInput(model: model, row: row, input: input, role: .rowAction)
+                        ForEach(editor.rows.filter { $0.changedInputs == [input.id] }, content: action)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                ForEach(editor.rows.filter { $0.changedInputs?.count != 1 }, content: action)
+            }
+        }
+        .trainerPanel()
+    }
+
+    @ViewBuilder
+    private func action(_ row: GamePackWorkbench.Row) -> some View {
+        if model.selectedSubjectAction(row)?.hidden != true {
+            let intent = model.actionIntent(row)
+            let generation = model.controlGeneration(row.id)
+            let issue = model.unavailableReason(row)
+            TrainerSecondaryActionButton(title: intent.buttonNames?[localization.language.rawValue] ?? localization.string(intent.button), enabled: issue == nil,
+                latched: intent.latched, subduedLatched: true,
+                helpText: issue.map { localization.string($0) } ?? row.help.map { localization.string($0) } ?? "",
+                role: intent.role) {
+                model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+            }
+            .accessibilityIdentifier("trainer.action." + row.id)
         }
     }
 }
@@ -279,6 +349,56 @@ private struct TrainerPackPercentRow: View {
     private var reading: String {
         if let reset = percent.reset, model.number(row.id) == reset { return "" }
         return model.percentage(row)?.text ?? ""
+    }
+}
+
+/// The same compact option row that the incumbent boon-rarity panels use.
+private struct TrainerPackOptionToggleRow: View {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    let options: [GamePackWorkbench.Row]
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+
+    private func checkbox(_ option: GamePackWorkbench.Row) -> some View {
+        let generation = model.controlGeneration(option.id)
+        let state = model.togglePresentation(option).trainerControlState(using: theme, localization: localization)
+        return TrainerCheckboxControl(title: localization.string(option.title), isOn: state.isOn,
+                                      enabled: state.isInteractive) { _ in
+            model.toggle(option, generation: generation)
+        }
+        .help(state.helpText.isEmpty ? option.help.map { localization.string($0) } ?? "" : state.helpText)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("trainer.option.\(option.id)")
+    }
+
+    var body: some View {
+        let title = localization.string(row.title)
+        let state = model.togglePresentation(row).trainerControlState(using: theme, localization: localization)
+        let toggles = Array(options.dropLast())
+        let picker = options.last!
+        let pickerTitle = localization.string(picker.title)
+        let pickerIssue = model.unavailableReason(picker).map { localization.string($0) }
+        let generation = model.controlGeneration(row.id), pickerGeneration = model.controlGeneration(picker.id)
+        TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: state.indicatorColor,
+                                 emphasized: state.isOn, opacity: state.opacity,
+                                 helpText: row.help.map { localization.string($0) } ?? "") {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ForEach(toggles, content: checkbox) }
+                VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
+            }
+            TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
+                              selected: model.state?.controls[picker.id]?.value,
+                              identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
+                model.select(choice, in: picker, generation: pickerGeneration)
+            }
+            .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
+            TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+            TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
+                                 helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
+                model.toggle(row, generation: generation)
+            }
+        }
     }
 }
 
@@ -385,7 +505,7 @@ struct TrainerPackAcquisition: View {
                 HStack(spacing: theme.rowContentSpacing) {
                     TrainerPackPicker(
                         title: localization.string(item.title), choices: choices, sorted: item.sorted, selected: model.value(of: item, in: row),
-                        identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
+                        identifier: "trainer.input.\(item.id)", generation: generation, empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
                     ) { id in
                         if let choice = choices.first(where: { $0.id == id }) {

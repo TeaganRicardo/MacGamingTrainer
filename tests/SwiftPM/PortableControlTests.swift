@@ -80,9 +80,35 @@ final class PortableControlTests: XCTestCase {
         XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.7, singlePrecision: true))
         XCTAssertNil(WorkbenchState.confirmedSpeed(nil, controlID: "speed", requested: 0.6, singlePrecision: true))
         XCTAssertNil(WorkbenchState.confirmedSpeed(["controls": ["speed": ["value": true]]], controlID: "speed", requested: 1, singlePrecision: false))
+        func effective(_ readback: [String: Any]? = nil, connected: Bool = true, independent: Bool = false,
+                       tag: String? = nil, requested: Double = 0.6) -> Bool {
+            var control: [String: Any] = ["value":float]
+            control["readback"] = readback
+            var report: [String: Any] = ["connected":connected,"controls":["speed":control]]
+            report["shortcutFeedback"] = tag
+            return WorkbenchState.hasEffectiveSpeedReceipt(report,controlID:"speed",requested:requested,singlePrecision:true,independent:independent)
+        }
+        XCTAssertTrue(effective())
+        XCTAssertTrue(effective(["kind":"coefficient"]))
+        XCTAssertTrue(effective(["kind":"configured","value":float]))
+        XCTAssertFalse(effective(["kind":"configured","value":0.5]))
+        XCTAssertFalse(effective(["kind":"configured"]))
+        XCTAssertFalse(effective(["kind":"setting"]))
+        XCTAssertFalse(effective(["kind":"previous"]))
+        XCTAssertFalse(effective(["kind":"unavailable"]))
+        XCTAssertFalse(effective(connected:false))
+        XCTAssertFalse(effective(independent:true))
+        XCTAssertFalse(effective(tag:"unconfirmed"))
+        XCTAssertFalse(effective(requested:0.7))
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"]), .enabled)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], independent: true), .completed)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        let disabled: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": false]]]
+        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: false, independent: true), .disabled)
+        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "disabled"], controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        let unconfirmedOff: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": true]]]
+        XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .deferred)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "not_known"]), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
     }

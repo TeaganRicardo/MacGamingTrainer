@@ -13,6 +13,10 @@ struct TrainerPackFollowing {
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
     var connects = false
+    /// A connected log-driven module retired its prior scene. Only a fresh
+    /// reply after actual native readiness may restore those readings.
+    enum RuntimeReadiness { case awaiting, readyToRead, reading }
+    var runtimeReadiness: RuntimeReadiness?
     var search: Task<Void, Never>?
 
     struct Disconnected {
@@ -32,13 +36,59 @@ extension TrainerPackModel {
         following.target = target
         lifecycle.onEvent = { [weak self] signal in
             guard let self, !following.ending else { return }
-            if signal.endsReadings { retireReadings() }
+            let reset = signal == .runtimeReset && connected ? workbench.session.runtimeReset : nil
+            let policy = workbench.session.deferAutomaticConnectUntilReady
+            let followingConnectedLog = policy != nil && (connected || following.runtimeReadiness != nil)
+            if signal.endsReadings {
+                if followingConnectedLog {
+                    following.runtimeReadiness = .awaiting
+                    following.signalled = false
+                    following.connects = false
+                }
+                retireReadings()
+                if followingConnectedLog {
+                    state?.status = .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading")
+                }
+            }
+            if let policy {
+                if policy.ready.contains(signal.rawValue) { launchReadiness.observeRuntimeReady() }
+                if policy.reset.contains(signal.rawValue) { launchReadiness.observeRuntimeReset() }
+            }
+            // A native generation reset must reach the Worker before status
+            // re-reads that generation. It is not a poll or a user edit.
+            if let reset, issue(reset) == nil {
+                send(reset, operation: "host.refreshStatus", announceSuccess: false)
+            }
+            if followingConnectedLog {
+                // A menu signal can be a startup barrier release but not a
+                // connected scene read. The room/runtime completion is the
+                // only attached observation trigger declared by these sources.
+                guard let policy, policy.ready.contains(signal.rawValue),
+                      signal == .roomLoaded || signal == .runtimeReady else { return }
+                if following.runtimeReadiness != nil {
+                    following.runtimeReadiness = .readyToRead
+                }
+            }
             following.signalled = true
             askAfterSignal()
         }
         // A new subscription cannot use what an earlier one announced.
         lifecycle.onAvailability = { [weak self] available in
-            if available != true { self?.following.signalled = false }
+            guard let self else { return }
+            if available != true { following.signalled = false }
+            guard workbench.session.deferAutomaticConnectUntilReady != nil else { return }
+            if available == nil {
+                launchReadiness.observeRuntimeReset()
+            } else if available == false {
+                // No lifecycle source can answer; preserve normal explicit
+                // and following observation routes when it cannot report.
+                if launchReadiness.isPending { launchReadiness.observeRuntimeReady() }
+                if following.runtimeReadiness != nil {
+                    following.runtimeReadiness = .readyToRead
+                    following.signalled = true
+                }
+                askAfterSignal()
+            }
         }
         lifecycle.targetLifetimeChanged(running: target.isRunning, pid: target.processIdentifier)
     }
@@ -48,6 +98,8 @@ extension TrainerPackModel {
         following.search?.cancel()
         following.signalled = false
         following.connects = false
+        following.runtimeReadiness = nil
+        launchReadiness.cancel()
     }
 
     /// Whether the player disconnected from the game that runs now.
@@ -58,16 +110,20 @@ extension TrainerPackModel {
 
     /// One question answers all signals so far, once no request is under way.
     func askAfterSignal() {
-        guard following.signalled, !following.asking else { return }
+        guard following.signalled || launchReadiness.isPending, !following.asking else { return }
         following.asking = true
         // The session turns idle before it applies the reply.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             following.asking = false
-            guard following.signalled, !status.busy else { return }
+            guard !status.busy, !following.ending else { return }
+            // All already-delivered lifecycle messages and the current
+            // business receipt settle before a new native attachment.
+            if consumeDeferredLaunchConnect() { return }
+            guard following.runtimeReadiness != .awaiting, following.signalled else { return }
             following.signalled = false
             // A signal can also have cancelled the question for the first report.
-            if waiting || connected || state == nil { refresh() }
+            if waiting || connected || state == nil || workbench.session.observedReadiness { refresh() }
         }
     }
 
@@ -78,11 +134,28 @@ extension TrainerPackModel {
         connectAgain()
     }
 
+    /// Only the actual readiness signal may spend the new-launch attach intent.
+    /// The same existing gate is used by the two incumbent Hades frontends.
+    @discardableResult
+    func consumeDeferredLaunchConnect() -> Bool {
+        guard launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
+              let connect = workbench.session.connect, sessionIssue(.connect) == nil,
+              !workbench.session.observedReadiness || connectionMode == .attachable,
+              launchReadiness.consumeIfEligible(backendAvailable: status.backendAvailable,
+                   busy: status.busy, connected: connected, exiting: following.ending,
+                   requiresTargetRestart: status.requiresTargetRestart) else { return false }
+        following.signalled = false
+        send(connect, operation: "host.connectGame", announceSuccess: false)
+        return true
+    }
+
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
     func connectAgain() -> Bool {
-        guard waiting, !isHeld, !following.ending, services.targetObservation.isRunning,
-              let connect = workbench.session.connect, issue(connect) == nil else { return false }
+        guard following.runtimeReadiness == nil, (workbench.session.deferAutomaticConnectUntilReady == nil || !connected),
+              waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
+              let connect = workbench.session.connect, sessionIssue(.connect) == nil,
+              !workbench.session.observedReadiness || connectionMode == .attachable else { return false }
         send(connect, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         return true
     }
@@ -101,7 +174,11 @@ extension TrainerPackModel {
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = following.target
+        let sameKnownProcess = workbench.session.deferAutomaticConnectUntilReady != nil && previous?.isRunning == true && observation.isRunning &&
+            observation.processIdentifier != nil && previous?.processIdentifier == observation.processIdentifier
+        let readinessChanged = workbench.session.observedReadiness && previous != observation && !sameKnownProcess
         following.target = observation
+        if readinessChanged { retireObservedReadiness() }
         if let disconnected = following.disconnected {
             if let process = disconnected.process {
                 // Once the process has ended, macOS can give its number to a later one.
@@ -111,37 +188,58 @@ extension TrainerPackModel {
             }
         }
         if previous != observation {
-            retireResourceCatalogAuthority()
+            cancelActionQuestion()
+            if !sameKnownProcess {
+                retireResourceCatalogAuthority()
+                launchReadiness.targetLifetimeChanged()
+                following.runtimeReadiness = nil
+            }
             retireMaintenance()
         }
-        lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
+        if sameKnownProcess, connected, !status.requiresTargetRestart {
+            // The attached process and its last scene authority did not end.
+            // Retire draft callbacks for the notification, not the session or
+            // its pending native scene-readiness fence.
+            if previous != observation { retireEdits() }
+            return
+        }
+        // A definitive application launch notification can name a process
+        // already discovered and observed. Keep that subscription's proof.
+        if !sameKnownProcess {
+            lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
+        }
         if connected {
             retire()
             // The Host asks again by itself, except while an unknown outcome locks the game.
             // The settings can still be read then.
-            guard status.requiresTargetRestart else { return }
+            guard status.requiresTargetRestart || readinessChanged else { return }
         } else if waiting {
             if previous?.isRunning == true {
-                if observation.isRunning, previous?.processIdentifier == observation.processIdentifier { return }
+                if observation.isRunning, previous?.processIdentifier == observation.processIdentifier, !readinessChanged { return }
                 // The report is about a process that ended. One that macOS only names now goes on.
                 if !observation.isRunning || previous?.processIdentifier != nil { retire() }
             }
         } else {
             // Settings a Worker reports without the game outlive the process. But the locked process
             // can also end while the page has no connection or no report.
-            guard status.requiresTargetRestart, !observation.isRunning else { return }
+            guard readinessChanged || status.requiresTargetRestart && !observation.isRunning else { return }
         }
         // The session has to know about the change first.
-        DispatchQueue.main.async { [weak self] in self?.refresh() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.following.target == observation else { return }
+            self.refresh()
+        }
     }
 
     func hostDidBecomeActive() {
-        if connected || waiting { refreshFromHost() }
+        guard following.runtimeReadiness == nil else { return }
+        if connected || waiting || workbench.session.observedReadiness && services.targetObservation.isRunning { refreshFromHost() }
     }
 
     /// Requests already sent still settle, and the Host sends `session.quit` itself.
     func beginTerminationFromHost() {
         following.ending = true
+        cancelActionQuestion()
         retireMaintenance()
         stopFollowing()
     }
