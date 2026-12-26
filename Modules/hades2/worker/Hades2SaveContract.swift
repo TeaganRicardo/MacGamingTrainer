@@ -201,7 +201,9 @@ extension Hades2SaveCodec {
             row["valueType"] = TrainerSaveEditorContract.typedText
             // A table can be large, so only Detail carries the text itself.
             row["value"] = full ? stored().map { Hades2SaveTypedText.text($0) } as Any? ?? NSNull() : NSNull()
-            if let count = raw["childCount"] as? Int {
+            if id == Hades2SaveAdvanced.rootID {
+                row["displayValue"] = Hades2SaveTypedText.children(file.values[0].entries.count, language)
+            } else if let count = raw["childCount"] as? Int {
                 row["displayValue"] = Hades2SaveTypedText.children(count, language)
             } else {
                 // Only a binary string is missing from its own row; looking up
