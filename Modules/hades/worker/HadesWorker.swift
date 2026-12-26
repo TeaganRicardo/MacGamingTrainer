@@ -53,10 +53,12 @@ final class HadesWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        let received = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
+        let params = request.moduleParameters()
+        let received = try dispatch(request.command, params: params, requestID: request.id)
         let reply: WorkerReply
         if declaredWorkbench,
-           let report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards, gainChoices: catalog.gainResourceChoices) {
+           var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards, gainChoices: catalog.gainResourceChoices) {
+            report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(request.command, params: params, receipt: received.payload)
             var fields = received.payload
             fields["workbench"] = report
             reply = WorkerReply(fields, target: received.target)

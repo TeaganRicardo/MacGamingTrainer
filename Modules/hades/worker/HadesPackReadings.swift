@@ -25,6 +25,43 @@ enum HadesPackReadings {
         return result
     }
 
+    private static func ownerReady(_ feature: String, in receipt: Fields) -> Bool {
+        let owner = feature == "resourceMultiplierEnabled" || feature == "resourceMultiplier" ? "resourcesReady" : "heroReady"
+        return receipt["connected"] as? Bool == true && receipt[owner] as? Bool == true
+    }
+
+    /// A concrete successful reply may confirm an effect, a saved intent, or neither.
+    /// No state from a previous request participates.
+    static func shortcutFeedback(_ command: String, params: Fields, receipt: Fields) -> String? {
+        guard let connected = receipt["connected"] as? Bool else { return nil }
+        switch command {
+        case "apply_world_exit", "cancel_world_exit", "apply_world_occurrence", "cancel_world_occurrence":
+            return "deferred"
+        case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits":
+            return "completed"
+        case "disable_all":
+            return connected ? "disabled" : "deferred"
+        case "set_feature":
+            guard let feature = params["feature"] as? String, let features = receipt["features"] as? Fields else { return nil }
+            if feature == "gameSpeed" {
+                guard let speed = features[feature] as? Fields,
+                      !(speed["errorPresentation"] is String),
+                      let desired = BackendFiles.number(speed["desired"], in: 0...10),
+                      desired == BackendFiles.number(params["value"], in: 0...10) else { return "unconfirmed" }
+                return !connected || BackendFiles.number(speed["actual"], in: 0...10) == desired ? "completed" : "unconfirmed"
+            }
+            guard HadesPreferences.toggles.contains(feature) else { return nil }
+            guard let expected = params["value"] as? Bool, features[feature] as? Bool == expected else { return "unconfirmed" }
+            let active = (receipt["activeFeatures"] as? [String: Bool])?[feature]
+            let dormant = (receipt["dormantFeatures"] as? [String: Bool])?[feature] == true
+            if !ownerReady(feature, in: receipt) || dormant { return "deferred" }
+            guard active == expected else { return "unconfirmed" }
+            return expected ? "enabled" : "disabled"
+        default:
+            return nil
+        }
+    }
+
     static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:], gainChoices: [Fields] = []) -> [String: Fields] {
         let connected = receipt["connected"] as? Bool == true
         let ready = connected && receipt["heroReady"] as? Bool == true
@@ -38,7 +75,7 @@ enum HadesPackReadings {
                     result[id] = ["value": desired, "readback": ["kind": "setting"]]
                 }
             } else if HadesPreferences.toggles.contains(id) {
-                result[id] = ["value": value, "active": ready && active[id] == true]
+                result[id] = ["value": value, "active": ownerReady(id, in: receipt) && active[id] == true]
             } else if HadesPreferences.featureKeys.contains(id) {
                 result[id] = ["value": value]
             }
