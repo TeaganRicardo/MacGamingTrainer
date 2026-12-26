@@ -95,11 +95,12 @@ final class TrainerPackModel: TrainerHostModel {
     }) { [weak self] in self?.performShortcut($0) }
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
-         defaults: UserDefaults, shortcutStorageAllowed: Bool = true) {
+         defaults: UserDefaults, shortcutStorageAllowed: Bool = true, allowShortcutPersistence: Bool = true) {
         self.workbench = workbench
         self.commands = commands
         self.services = services
-        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults, storageAllowed: shortcutStorageAllowed)
+        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults,
+                                         storageAllowed: shortcutStorageAllowed, allowPersistence: allowShortcutPersistence)
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in
@@ -507,7 +508,6 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], currentResourceReadings: Bool) {
         acceptedWorkbenchReceiptID = nil
-        applyCommittedProfileShortcuts(payload)
         guard var report = payload[WorkbenchState.payloadKey] else { return }
         if !currentResourceReadings, var raw = report as? [String: Any],
            var controls = raw["controls"] as? [String: Any] {
@@ -725,7 +725,6 @@ final class TrainerPackModel: TrainerHostModel {
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         acceptedWorkbenchReceiptID = nil
-        applyCommittedProfileShortcuts(payload)
         refreshAfterStaleReport(payload)
     }
 
@@ -1193,7 +1192,10 @@ final class TrainerPackModel: TrainerHostModel {
         return unavailableReason(paired.id, paired.action, hasReading: true)
     }
     func performPaired(_ paired: GamePackWorkbench.PairedAction, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil else { completion?(false); return }
+        // Every Generate entry point uses the last confirmed probability;
+        // a pending request could replace it before this action executes.
+        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil,
+              services.session.hasNothingPending else { completion?(false); return }
         send(paired.action, with: binding(paired.id), operation: paired.button, reply: reply, failed: failed, completion: completion)
     }
     func commitPairedProbability(_ row: Row, value: BackendValue, generation: UInt64,

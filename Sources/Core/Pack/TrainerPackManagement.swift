@@ -34,7 +34,8 @@ extension TrainerPackModel {
         let passive = workbench.management?.diagnostics?.passive?.live.command
         if command == .diagnostics || reply.command == passive {
             if let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
-                guard reply.isForCurrentTarget else { return }
+                // An independent report also belongs to the observation it was asked for.
+                guard services.session.acceptsCurrentReply(reply) else { return }
                 management.checks = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
                 return
             }
@@ -49,15 +50,19 @@ extension TrainerPackModel {
                 management.profileWarning = TrainerTextToken(key: "host.profile.damagedCopy", arguments: [path])
             }
         }
-        // A profile without a shortcut object still replaces the earlier settings.
-        if command == .loadProfile, reply.success, !(reply.result?["shortcuts"] is [String: Any]) { retireEdits() }
+        guard command == .loadProfile else { return }
+        if let values = (reply.success ? reply.result : reply.state)?["shortcuts"] as? [String: Any] {
+            applyCommittedProfileShortcuts(values)
+        } else if reply.success {
+            // A profile without a shortcut object still replaces the earlier settings.
+            retireEdits()
+        }
     }
 
     /// A Worker may have committed the durable profile even if its native
     /// replay failed or the process was replaced. Its returned shortcut
     /// object owns that independent part of the receipt.
-    func applyCommittedProfileShortcuts(_ payload: [String: Any]) {
-        guard let values = payload["shortcuts"] as? [String: Any] else { return }
+    private func applyCommittedProfileShortcuts(_ values: [String: Any]) {
         retireEdits()
         let outcome = shortcuts.applyProfile(values)
         management.profileWarning = outcome.warningToken

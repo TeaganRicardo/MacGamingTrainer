@@ -846,11 +846,14 @@ package struct TrainerModuleVersion {
     }
 
     /// A pack is read and checked before this; only opening it is left.
-    init(_ pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true) {
+    init(_ pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true, allowShortcutPersistence: Bool = true) {
         id = pack.identity.descriptor.id
         version = pack.version
         presentationKeyPrefix = pack.identity.presentationKeyPrefix
-        makeContext = { AnyTrainerGameContext(TrainerGameContext<TrainerPackGame>(pack: pack, defaults: defaults, shortcutStorageAllowed: shortcutStorageAllowed), version: pack.version) }
+        makeContext = { AnyTrainerGameContext(
+            TrainerGameContext<TrainerPackGame>(pack: pack, defaults: defaults, shortcutStorageAllowed: shortcutStorageAllowed,
+                allowShortcutPersistence: allowShortcutPersistence),
+            version: pack.version) }
     }
 }
 

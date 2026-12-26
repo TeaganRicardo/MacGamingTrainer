@@ -4,6 +4,13 @@ extension TrainerPackModel {
     /// Nil for a row without a shortcut.
     func shortcutText(_ id: String) -> String? { shortcuts.store.chords[.init(rawValue: id)]?.displayText }
 
+    /// Re-read the durable preferences only after this pack's successful
+    /// greeting has been recorded. A rejected trial never owns their layout.
+    func activateShortcutPersistence(defaults: UserDefaults) {
+        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults)
+        installShortcuts()
+    }
+
     func installShortcuts() {
         hotkeys.register(shortcuts.entries.map {
             HotkeyBinding(actionID: $0.action.rawValue, chord: shortcuts.store.chord($0.action), hold: held($0))
