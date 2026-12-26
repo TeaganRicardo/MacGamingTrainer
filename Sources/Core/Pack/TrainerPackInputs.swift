@@ -159,17 +159,17 @@ extension BackendValue {
 
 extension GamePackWorkbench.Count {
     /// Nil if the capacity leaves no number to set.
-    func bounds(capacity: Int?, floor: BackendValue? = nil) -> ClosedRange<Double>? {
-        let highest = min(maximum, capacity.map(Self.number(notAbove:)) ?? maximum)
-        guard floor == nil || floor?.number != nil else { return nil }
+    func bounds(capacity: Int?, floor: BackendValue? = nil, ceiling: BackendValue? = nil) -> ClosedRange<Double>? {
+        guard (floor == nil || floor?.number != nil), (ceiling == nil || ceiling?.number != nil) else { return nil }
+        let highest = min(maximum, capacity.map(Self.number(notAbove:)) ?? maximum, ceiling?.number ?? maximum)
         let lowest = max(minimum, floor?.number ?? minimum)
         let first = whole ? lowest.rounded(.up) : lowest
         let last = whole ? highest.rounded(.down) : highest
         return last < first ? nil : first ... last
     }
 
-    func accepts(_ value: Double, capacity: Int?, floor: BackendValue?) -> Bool {
-        (!whole || value.rounded() == value) && bounds(capacity: capacity, floor: floor)?.contains(value) == true
+    func accepts(_ value: Double, capacity: Int?, floor: BackendValue?, ceiling: BackendValue? = nil) -> Bool {
+        (!whole || value.rounded() == value) && bounds(capacity: capacity, floor: floor, ceiling: ceiling)?.contains(value) == true
     }
 
     /// A `Double` has no room for every large integer, and rounding up would allow more than the capacity.
@@ -178,14 +178,14 @@ extension GamePackWorkbench.Count {
         return Int(exactly: number).map { $0 <= capacity } == true ? number : number.nextDown
     }
 
-    func rejection(capacity: Int? = nil, floor: BackendValue? = nil) -> TrainerTextToken {
-        bounds(capacity: capacity, floor: floor).map { TrainerCountField.rejection($0, whole: whole) } ?? .capacityTooLow
+    func rejection(capacity: Int? = nil, floor: BackendValue? = nil, ceiling: BackendValue? = nil) -> TrainerTextToken {
+        bounds(capacity: capacity, floor: floor, ceiling: ceiling).map { TrainerCountField.rejection($0, whole: whole) } ?? .capacityTooLow
     }
 
-    func parse(_ text: String, capacity: Int? = nil, floor: BackendValue? = nil, locale: Locale = .current) throws -> Double {
-        guard let bounds = bounds(capacity: capacity, floor: floor),
+    func parse(_ text: String, capacity: Int? = nil, floor: BackendValue? = nil, ceiling: BackendValue? = nil, locale: Locale = .current) throws -> Double {
+        guard let bounds = bounds(capacity: capacity, floor: floor, ceiling: ceiling),
               let value = TrainerCountField.number(text, bounds: bounds, whole: whole, locale: locale) else {
-            throw TrainerPackRejection(reason: rejection(capacity: capacity, floor: floor))
+            throw TrainerPackRejection(reason: rejection(capacity: capacity, floor: floor, ceiling: ceiling))
         }
         return value
     }

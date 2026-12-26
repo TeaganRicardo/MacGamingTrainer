@@ -11,6 +11,7 @@ struct TrainerPackShortcut: RawRepresentable, Hashable {
 struct TrainerPackShortcuts {
     enum Target {
         case row(GamePackWorkbench.Row)
+        case paired(GamePackWorkbench.PairedAction)
         case speed(GamePackWorkbench.Row, decreasing: Bool)
         case disableAll
     }
@@ -38,6 +39,9 @@ struct TrainerPackShortcuts {
                 }
             } else if row.shortcut {
                 entries.append(.init(action: .init(rawValue: row.id), title: row.title, icon: .declared(row.icon), target: .row(row)))
+            }
+            if let paired = row.pairedAction, paired.shortcut {
+                entries.append(.init(action: .init(rawValue: paired.id), title: paired.button, icon: .declared(row.icon), target: .paired(paired)))
             }
         }
         if workbench.session.disableAll != nil {
@@ -90,6 +94,7 @@ extension TrainerPackModel {
         }
         let reason = switch entry.target {
         case .row(let row), .speed(let row, _): unavailableReason(row)
+        case .paired(let action): pairedIssue(action)
         case .disableAll: disableAllIssue
         }
         guard services.admitShortcut(id, unavailable: reason) else { receipt?(false); return }
@@ -98,6 +103,7 @@ extension TrainerPackModel {
         case .disableAll: disableAll(completion: feedback)
         case .row(let row) where row.kind == .toggle: toggle(row, generation: controlGeneration(row.id), completion: feedback)
         case .row(let row): perform(row, generation: controlGeneration(row.id), completion: feedback)
+        case .paired(let action): performPaired(action, generation: controlGeneration(action.id), completion: feedback)
         case .speed(let row, let decreasing):
             let finish = { (success: Bool) in
                 feedback(success)
@@ -107,7 +113,7 @@ extension TrainerPackModel {
             set(row, to: target, generation: controlGeneration(row.id)) { [weak self] success in
                 if success, let self, let speed = self.number(row.id) {
                     self.services.feedback.present("host.hotkeys.speedTarget",
-                                                   arguments: [TrainerPercentField.wholeGameSpeed.display(speed)], tone: .success)
+                                                   arguments: [row.speedField.display(speed)], tone: .success)
                 }
                 finish(success)
             }
@@ -117,8 +123,8 @@ extension TrainerPackModel {
     /// Nil at the end of the range.
     private func speedTarget(_ row: Row, decreasing: Bool) -> Double? {
         guard let speed = number(row.id) else { return nil }
-        let target = TrainerPercentField.wholeGameSpeed.speedShortcutTarget(speed, decreasing: decreasing)
-        return target == speed ? nil : target
+        let proposed = row.speedField.speedShortcutTarget(speed, decreasing: decreasing)
+        return row.speedGesture(proposed, rounding: decreasing ? .down : .up).flatMap { $0 == speed ? nil : $0 }
     }
 
     func held(_ entry: TrainerPackShortcuts.Entry) -> TrainerHeldHotkey? {

@@ -41,11 +41,11 @@ private struct TrainerPackSection: View {
         } content: {
             ForEach(section.groups.indices, id: \.self) { index in
                 switch section.groups[index] {
-                case .metrics(let metrics, let collapsed):
+                case .metrics(let metrics, let collapsed, let columns):
                     if collapsed {
-                        TrainerDisclosure(isExpanded: expanded.wrappedValue) { TrainerPackMetrics(model: model, metrics: metrics) }
+                        TrainerDisclosure(isExpanded: expanded.wrappedValue) { TrainerPackMetrics(model: model, metrics: metrics, columns: columns) }
                     } else {
-                        TrainerPackMetrics(model: model, metrics: metrics)
+                        TrainerPackMetrics(model: model, metrics: metrics, columns: columns)
                     }
                 case .rows(let rows):
                     if let speed = rows.first, speed.kind == .speed {
@@ -71,6 +71,7 @@ private struct TrainerPackSection: View {
 private struct TrainerPackMetrics: View {
     let model: TrainerPackModel
     let metrics: [GamePackWorkbench.Metric]
+    let columns: Int
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var focused: String?
@@ -79,7 +80,7 @@ private struct TrainerPackMetrics: View {
     var body: some View {
         let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) } + metrics.compactMap(\.maximumEdit).map { ($0.id, model.reading($0.id)?.numberText ?? "") })
         let generations = observed.keys.reduce(into: [String: UInt64]()) { $0[$1] = model.controlGeneration($1) }
-        TrainerMetricGrid { ForEach(metrics, content: card) }
+        TrainerMetricGrid(columns: columns) { ForEach(metrics, content: card) }
             .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused)
             .onChange(of: generations) { previous, next in
                 for (id, generation) in next where previous[id] != generation {
@@ -95,6 +96,7 @@ private struct TrainerPackMetrics: View {
         return card(metric, generation: generation, editable: metric.edit != nil && reason == nil)
             .environment(\.trainerDraftGeneration, generation)
             .environment(\.trainerUnavailableFieldHelp, reason)
+            .help(reason ?? metric.help.map { localization.string($0) } ?? "")
     }
 
     @ViewBuilder
@@ -119,7 +121,7 @@ private struct TrainerPackMetrics: View {
                     guard let maxEdit, model.controlGeneration(maxID) == maxGeneration else { return model.reading(maxID)?.numberText ?? "" }
                     let report = model.state?.controls[maxID]
                     return input.finished(showing: model.reading(maxID)?.numberText ?? "", localization: localization, parse: {
-                        try maxEdit.count.parse($0, capacity: report?.capacity, floor: report?.minimum)
+                        try maxEdit.count.parse($0, capacity: report?.capacity, floor: report?.minimum, ceiling: report?.ceiling)
                     }) { model.set(maxEdit, to: $0, title: metric.title, generation: maxGeneration) }
                 }, maximumField: maxID,
                 editable: editable, maximumEditable: maxEdit != nil, maximumFieldEnabled: maxIssue == nil,
@@ -133,9 +135,46 @@ private struct TrainerPackMetrics: View {
                     title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
                     meaning: percent.field.meaning, accessibilityIdentifier: "trainer.metric." + metric.id,
                     editable: editable, placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
-                    fieldHelp: help, feature: feature(metric), reset: nil, onCommit: commit
+                    fieldHelp: help, feature: feature(metric), reset: metric.resetTitle.flatMap { label in
+                        percent.reset.map { reset in
+                            (localization.string(label, arguments: [title]), focused != metric.id && model.number(metric.id) != reset, {
+                                model.set(metric, to: reset, generation: generation)
+                            })
+                        }
+                    }, onCommit: commit
                 )
                 .help(help ?? "")
+            }
+        case .stat, .clock:
+            let unit: TrainerStatMetricUnit = {
+                if case .percent(let percent)? = metric.edit?.bounds { return .percent(percent.field) }
+                switch metric.unit {
+                case .seconds: return .seconds
+                case .perSecond: return .perSecond
+                case .count, nil: return control?.capacity.map(TrainerStatMetricUnit.capacity) ?? .count
+                }
+            }()
+            let stat = TrainerStatMetricCard(
+                title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                unit: unit, accessibilityIdentifier: "trainer.metric." + metric.id, supported: true, available: observed,
+                editable: editable, feature: feature(metric), observed: observed, onCommit: commit
+            )
+            if let relative = metric.relative, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset {
+                let measured = control?.readback?.value.flatMap(percent.field.reading).map { $0.text + "%" } ?? "—"
+                let detail = localization.string(relative.measurement, arguments: [measured])
+                let clearGeneration = model.controlGeneration(relative.clear.id)
+                stat.help(detail).contextMenu {
+                    Text(detail)
+                    Divider()
+                    Button(localization.string(relative.resetTitle)) {
+                        model.set(metric, to: reset, generation: generation)
+                    }.disabled(!editable || model.number(metric.id) == reset)
+                    Button(localization.string(relative.clearTitle)) {
+                        model.clear(relative, title: metric.title, generation: clearGeneration)
+                    }.disabled(model.clearIssue(relative) != nil)
+                }
+            } else {
+                stat
             }
         case .count:
             if let capacity = control?.capacity {
@@ -146,7 +185,7 @@ private struct TrainerPackMetrics: View {
                 )
             } else {
                 TrainerCounterMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id, detail: nil,
+                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id, detail: control?.detail.map { localization.string($0.token) },
                     feature: feature(metric), onCommit: commit, editable: editable, observed: observed
                 )
             }
@@ -171,6 +210,10 @@ private struct TrainerPackMetrics: View {
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
+        if metric.style == .clock, let seconds = model.number(metric.id), seconds.isFinite, abs(seconds) <= 999_999 {
+            let whole = Int(seconds.rounded(.down)), magnitude = abs(whole)
+            return String(format: "%@%02d:%02d", whole < 0 ? "-" : "", magnitude / 60, magnitude % 60)
+        }
         guard case .percent(let percent)? = metric.edit?.bounds else { return model.readingText(metric) ?? "" }
         return model.reading(metric).flatMap(percent.field.reading)?.text ?? ""
     }
@@ -181,7 +224,15 @@ private struct TrainerPackMetrics: View {
         }
         return input.finished(showing: text(metric), localization: localization, parse: {
             switch edit.bounds {
-            case .count(let count): try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum)
+            case .count(let count):
+                if metric.style == .clock {
+                    guard let seconds = TrainerCountField.seconds($0, maximum: Int(count.maximum)),
+                          count.accepts(Double(seconds), capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum, ceiling: model.state?.controls[metric.id]?.ceiling) else {
+                        throw TrainerPackRejection(reason: TrainerCountField.secondsRejection(maximum: Int(count.maximum)))
+                    }
+                    return Double(seconds)
+                }
+                return try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum, ceiling: model.state?.controls[metric.id]?.ceiling)
             case .percent(let percent): try percent.parse($0, floor: model.state?.controls[metric.id]?.minimum)
             }
         }) { model.set(metric, to: $0, generation: generation) }

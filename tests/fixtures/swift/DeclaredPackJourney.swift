@@ -124,7 +124,7 @@ struct DeclaredPackJourney {
 
         // The numeric edit uses the same model and native field as the page.
         guard let gold = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first } else { nil }
         }) else { fail("No gold card") }
         // Change the binding while a native field editor owns an unfinished draft.
         // The Worker lets a command change gold only with the matching binding.
@@ -151,7 +151,7 @@ struct DeclaredPackJourney {
         // The real editable-decimal Worker must return all fractional digits,
         // including small decimal readings the editor must accept a second time.
         guard let gifts = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { return metrics.first { $0.id == "gifts" } }
+            if case .metrics(let metrics, _, _) = group { return metrics.first { $0.id == "gifts" } }
             return nil
         }) else { fail("No real-valued metric") }
         func editGift(_ text: String, value: Double) {
@@ -249,7 +249,7 @@ struct DeclaredPackJourney {
         apply(collidingInput)
         guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
         func idle(_ what: String) { if context.session.currentStatus.busy { fail("\(what) was dispatched") } }
-        guard case .metrics(let metrics, _) = model.workbench.sections[0].groups[0],
+        guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups[0],
               let itemVital = metrics.first(where: { $0.id == "itemVital" }),
               let maximum = itemVital.maximumEdit, let lock = itemVital.lock else { fail("Missing independent metric controls") }
         apply(observed)
@@ -289,7 +289,7 @@ struct DeclaredPackJourney {
         var fractionFloor = observed
         fractionFloor.controls["power"]?.minimum = .real(1.125)
         apply(fractionFloor)
-        if case .metrics(let cards, _) = model.workbench.sections[0].groups[0],
+        if case .metrics(let cards, _, _) = model.workbench.sections[0].groups[0],
            let power = cards.first(where: { $0.id == "power" }), case .percent(let percent)? = power.edit?.bounds {
             guard (try? percent.parse("110", floor: .real(1.125))) == nil,
                   (try? percent.parse("113", floor: .real(1.125))) == 1.13 else { fail("Factor floor compared in display units") }
@@ -333,7 +333,7 @@ struct DeclaredPackJourney {
         // A number that an editor would round shows every digit, and is neither edited nor sent.
         let luck = row("luck"), setLevel = row("setLevel")
         guard let power = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "power" } } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first { $0.id == "power" } } else { nil }
         }) else { fail("No percentage card") }
         for (value, points, factor) in [
             (BackendValue.integer(9_007_199_254_740_993), "9007199254740993", "900719925474099300"),
@@ -435,7 +435,7 @@ struct DeclaredPackJourney {
         apply(observed)
         // A capacity below the lowest number leaves nothing to set.
         guard let health = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "health" } } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first { $0.id == "health" } } else { nil }
         }), case .count(let healthCount)? = health.edit?.bounds, healthCount.minimum == 1 else { fail("No card that starts at 1") }
         var empty = observed
         empty.controls["health"]?.capacity = 0
@@ -448,7 +448,7 @@ struct DeclaredPackJourney {
         idle("A number above its capacity")
         // No `Double` holds this capacity. The number above it is refused, and the one below can still be sent.
         guard let arrows = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "arrows" } } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first { $0.id == "arrows" } } else { nil }
         }), case .count(let arrowCount)? = arrows.edit?.bounds else { fail("No card with a capacity") }
         for (capacity, below, above) in [(9_007_199_254_740_995, 9_007_199_254_740_994, "9007199254740996"),
                                          (9_007_199_254_740_994, 9_007_199_254_740_994, "9007199254740996")] {

@@ -45,11 +45,18 @@ struct WorkbenchState: Codable, Equatable {
         }
     }
 
+    struct Readback: Codable, Equatable {
+        enum Kind: String, Codable { case setting, coefficient, previous, unavailable, configured }
+        var kind: Kind
+        var value: BackendValue? = nil
+    }
+
     struct Control: Codable, Equatable {
         /// The value the game or the Worker last confirmed, never a requested one.
         var value: BackendValue?
         /// For a switch: whether the game reports its effect, apart from the choice in `value`.
         var active: Bool?
+        var readback: Readback?
         /// Why the control cannot be used now.
         var issue: Text?
         /// Parameters Core returns unread with the control's next action. The Worker
@@ -64,14 +71,17 @@ struct WorkbenchState: Codable, Equatable {
         var maximum: BackendValue?
         /// Current lower bound in command units. Independent of the displayed value.
         var minimum: BackendValue?
+        var ceiling: BackendValue?
+        var detail: Text?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil) {
+             maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil, readback: Readback? = nil) {
             self.value = value
             self.active = active
+            self.readback = readback
             self.issue = issue
             self.binding = binding
             self.choices = choices
@@ -79,6 +89,8 @@ struct WorkbenchState: Codable, Equatable {
             self.selected = selected
             self.maximum = maximum
             self.minimum = minimum
+            self.ceiling = ceiling
+            self.detail = detail
             self.capacity = capacity
         }
 
@@ -107,7 +119,7 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && lhs.capacity == rhs.capacity
+                && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
         }
     }
 
