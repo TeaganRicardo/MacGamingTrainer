@@ -49,7 +49,16 @@ final class HadesWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
+        let received = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
+        let reply: WorkerReply
+        if WorkerConfiguration.manifestURL.lastPathComponent == "pack.json",
+           let report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards) {
+            var fields = received.payload
+            fields["workbench"] = report
+            reply = WorkerReply(fields, target: received.target)
+        } else {
+            reply = received
+        }
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
@@ -66,10 +75,23 @@ final class HadesWorker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
         }
-        if let session, action.supportsOfflineIntent {
+        if let session, action.supportsOfflineIntent && action != .finishSession {
             return try change(session, action: action, params: params, id: requestID)
         }
         switch action {
+        case .finishSession:
+            // The replacement process must not inherit a reset meant for the old one.
+            if let session, !session.matches(try presence.observe()) {
+                return try dispatch("disconnect", params: [:], requestID: requestID)
+            }
+            do {
+                _ = try dispatch("disable_all", params: [:], requestID: requestID)
+            } catch let resetFailure {
+                // Release the captured lease even when persisting the reset failed.
+                try disconnect(disableEffects: true)
+                throw resetFailure
+            }
+            return try dispatch("disconnect", params: [:], requestID: requestID)
         case .catalog: return WorkerReply(try catalog.reply(params))
         case .launch:
             try presence.steamLaunch.open()

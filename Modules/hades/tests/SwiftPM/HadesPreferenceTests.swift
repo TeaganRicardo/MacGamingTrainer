@@ -4,6 +4,70 @@ import XCTest
 @testable import HadesPercentFixture
 
 final class HadesPreferenceTests: XCTestCase {
+    func testPackReadingsFollowTheirOwnerNotDetachedPlaceholders() throws {
+        var prefs = HadesPreferences.defaults
+        prefs["invincibility"] = true
+        prefs["moneyLock"] = 17
+        var receipt = HadesPreferences.detached(prefs)
+        var controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["invincibility"]?["value"] as? Bool, true)
+        XCTAssertEqual(controls["invincibility"]?["active"] as? Bool, false)
+        XCTAssertNil(controls["money"]?["value"])
+        XCTAssertNil(controls["health"]?["maximum"])
+        XCTAssertEqual(controls["moneyLock"]?["value"] as? Bool, true)
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
+
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "first"]
+        receipt["activeFeatures"] = ["invincibility": true]
+        receipt["money"] = 17
+        receipt["health"] = 3
+        receipt["maxHealth"] = 22
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["invincibility"]?["active"] as? Bool, true)
+        XCTAssertEqual(controls["health"]?["maximum"] as? Int, 22)
+        XCTAssertEqual(controls["maxHealth"]?["value"] as? Int, 22)
+        XCTAssertEqual(controls["money"]?["value"] as? Int, 17)
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, true)
+        XCTAssertEqual(controls["money"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "first"]])
+        receipt.removeValue(forKey: "target")
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertNil(controls["money"]?["value"])
+        XCTAssertNil(controls["money"]?["binding"])
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
+    }
+
+    func testPackRoomAndBoonControlsReturnExistingActionArguments() throws {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["status"] = "ready"
+        receipt["scene"] = "run"
+        receipt["target"] = ["heroId": "one"]
+        receipt["world"] = ["roomId": "room-A", "canFish": true, "canChaos": false, "chaosReason": "occupied"] as [String: Any]
+        let rewards: [String: [[String: Any]]] = ["olympian": [
+            ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
+        ]]
+        let report = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: rewards))
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
+        let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual((controls["generateFishing"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
+        XCTAssertEqual((controls["generateChaosGate"]?["issue"] as? [String: String])?["key"], "hades.chaosGate.unavailable.occupied")
+        XCTAssertEqual(controls["rewardOlympian"]?["selected"] as? String, "ZeusUpgrade")
+        XCTAssertEqual((controls["spawnOlympian"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
+        XCTAssertNotNil(controls["spawnPickup"]?["issue"])
+        XCTAssertEqual((controls["forceLegendary"]?["binding"] as? [String: Any])?["target"] as? String, "Heroic")
+        XCTAssertNil((controls["forceLegendary"]?["binding"] as? [String: Any])?["forceLegendary"])
+        receipt["scene"] = "loading"
+        receipt["heroReady"] = false
+        let loading = HadesPackReadings.controls(receipt, rewards: rewards)
+        XCTAssertNil(loading["spawnOlympian"]?["binding"])
+        XCTAssertNil(loading["generateFishing"]?["binding"])
+        XCTAssertNotNil(loading["rewardOlympian"]?["choices"])
+        XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
+    }
+
     func testOfflineCatalogAndLegacyPreferenceFactors() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("mgt-hades-workbench-percent-\(UUID().uuidString)", isDirectory: true)
