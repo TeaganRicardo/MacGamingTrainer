@@ -732,6 +732,8 @@ private struct DavePackHost {
         let itemRequestsBefore = try requestCount(log, "set_item_count")
         // Returning to the trainer reads the same save again. A typed amount stays, whatever the new count is.
         _ = draft("99", in: prefix + ".amount")
+        // An activation asks nothing while an earlier answer still settles.
+        waitForPack("the first item reading settles") { probe.ready }
         let itemReads = try requestCount(log, "observe_items")
         _ = step(33)
         model.hostDidBecomeActive()
