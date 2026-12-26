@@ -428,8 +428,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
                                             capture_output=True, timeout=120)
 
+            # Check cold discovery before "changes" starts the target of the same pack.
+            startup = journey("startup")
             with ThreadPoolExecutor(3) as pool:
-                for name, done in pool.map(journey, ("changes", "recovery", "launch")):
+                for name, done in (startup, *pool.map(journey, ("changes", "recovery", "launch"))):
                     with self.subTest(journey=name):
                         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                         self.assertIn(f"pack_{name}_journey_ok", done.stdout)
