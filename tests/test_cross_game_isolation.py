@@ -81,17 +81,25 @@ for module in selection.modules:
     isolated = load_selection(module.id).normalized()["frontend"]["swift"]["modules"]
     assert [item["name"] for item in isolated] == [SWIFT_CORE_MODULE, module.frontend.swift_module, SWIFT_APP_MODULE]
 
-# Only an explicit Core-only build has no games, and its marker differs from the product's.
+# The default product with no bundled modules is the same Core-only
+# selection, not an invalid manifest or an implicit all-pack App.
 core_only = load_selection(":core").normalized()
-assert (normalized["id"], core_only["id"], core_only["moduleIDs"]) == ("all", "core-only", [])
+assert core_only["id"] == "core-only" and core_only["moduleIDs"] == []
+assert normalized["id"] == ("all" if selection.modules else "core-only")
 emptied = {**product_support.load_product_declaration(), "modules": []}
 with patch.object(product_support, "load_product_declaration", return_value=emptied):
-    try:
-        load_selection("all")
-    except product_support.ManifestError:
-        pass
-    else:
-        raise AssertionError("an emptied app.json built an App with no games")
+    assert load_selection("all").normalized() == core_only
+
+for game_id, declaration in discover_module_manifests(ROOT).items():
+    if "frontend" not in json.loads(declaration.read_bytes()):
+        # A pure pack has no compiled game App target. It cannot leak into
+        # the Core or diagnostic App composition via the legacy selector.
+        try:
+            load_selection(game_id)
+        except product_support.ManifestError as error:
+            assert "standalone pack has no bundled App frontend" in str(error)
+        else:
+            raise AssertionError(f"standalone pack selected as an App: {game_id}")
 
 with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
     gen_dir = Path(tmp_gen)
