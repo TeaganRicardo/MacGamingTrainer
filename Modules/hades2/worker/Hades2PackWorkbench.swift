@@ -54,6 +54,8 @@ enum Hades2PackWorkbench {
         let unavailable = Text("host.workbench.unavailable")
         var controls: [String: Control] = [:]
         if let materials { controls["materials"] = .init(resource: materials) }
+        let maintenanceIssue: Text? = connected || number(state["pid"]) != nil ? .init("hades2.manage.signatureExplanation") : nil
+        for id in ["prepareSigning", "restoreSigning"] { controls[id] = .init(issue: maintenanceIssue) }
         for id in ["invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
                    "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "boonRarityEnabled"] {
             controls[id] = .init(value: desired[id], active: live && active[id] == .bool(true),
@@ -87,7 +89,10 @@ enum Hades2PackWorkbench {
         }
         for (id, capability) in [("spellCharge", "setSpellCharge"), ("biomeTime", "setBiomeTime")] {
             let value = live ? number(state[id]) : nil
-            controls[id] = .init(value: value, issue: canMutate && capabilities[capability] == .bool(true) && value != nil ? nil : unavailable, binding: binding)
+            let detail: Text? = id == "spellCharge" && live ? number(state["spellChargeCost"])?.number.map {
+                .init("hades2.metric.cost", arguments: [String(format: "%.0f", $0)])
+            } : nil
+            controls[id] = .init(value: value, issue: canMutate && capabilities[capability] == .bool(true) && value != nil ? nil : unavailable, binding: binding, detail: detail)
         }
         let biomeLocked = locks["biomeTime"] == .bool(true)
         controls["biomeTimeLock"] = .init(value: .bool(biomeLocked), active: live && state["biomeTimeLocked"] == .bool(true),

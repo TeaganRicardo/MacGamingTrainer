@@ -142,11 +142,12 @@ def check_connect(root, run, directory):
     ack = ["ack", ""]
     first = ["status:0", json.dumps(row)]
 
-    def journey(mode, requests, frames, events, *, reset=False, after_close=0):
+    def journey(mode, requests, frames, events, *, reset=False, after_close=0, profiles=False):
         journal.unlink(missing_ok=True)
         trace.unlink(missing_ok=True)
         closed.unlink(missing_ok=True)
         transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, connect=mode, frames=frames)
+        if profiles: transcript["profiles"] = True
         (root / "transcript.json").write_text(json.dumps(transcript))
         (root / "requests.json").write_text(json.dumps(requests))
         replies = run(root, "swift")
@@ -213,6 +214,38 @@ def check_connect(root, run, directory):
             record, = json.loads(journal.read_bytes())["requests"]
             assert record["method"] == "disable_all" and record["outcome"] == outcome, (fault, record)
     print("Hades II explicit disconnect: reset receipt, refusal, unknown fence and lost ACK checked")
+
+    # The Pack sends one Quit command. The existing same-lifetime Worker
+    # performs the durable reset, native cleanup and release, never an attach.
+    # Avoid an unrelated preference replay at Connect; this scene cannot apply toggles.
+    prefs = directory / "desired-state.json"
+    old_prefs = prefs.read_bytes()
+    try:
+        prefs.write_text('{"invincibility":true}')
+        quit_request = dict(id="quit", command="finish_session")
+        join = ["status:0", json.dumps(dict(row, capabilities=dict(setFeature=False, setResource=False)))]
+        cleared_2 = dict(cleared, __trainerObservation=dict(generation="first", revision=3, retained=[]))
+        joined, finished = journey("ready", [connect, quit_request],
+            [join, ack, owner, owner, owner, ["mutate:disable_all:first:1", json.dumps(cleared)], ack,
+             owner, ["mutate:disable_all:first:2", json.dumps(cleared_2)], ack],
+            [*acknowledged, "observe", "observe", "observe", "mutate:disable_all:first:1", "ack",
+             "observe", "mutate:disable_all:first:2", "ack", "close"], reset=True, profiles=True)
+        assert joined["ok"] and finished["ok"] and finished["result"]["connected"] is False, finished
+        assert json.loads(prefs.read_bytes())["invincibility"] is False
+        assert not journal.exists()
+
+        # A replacement with the same PID but a different lifetime is never
+        # touched. The reset is durable and the captured lease still closes.
+        prefs.write_text('{"invincibility":true}')
+        replacement = ["observe", json.dumps({4242: "birth-B"})]
+        joined, finished = journey("ready", [connect, quit_request], [join, ack, replacement],
+            [*acknowledged, "observe", "close"], reset=True, profiles=True)
+        assert joined["ok"] and finished["ok"] and finished["result"]["connected"] is False, finished
+        assert json.loads(prefs.read_bytes())["invincibility"] is False
+        assert not journal.exists()
+    finally:
+        prefs.write_bytes(old_prefs)
+    print("Hades II Pack quit: durable reset, owned native cleanup, and replacement-lifetime refusal checked")
 
     # A warm status refused before dispatch has no receipt, even when the
     # previous snapshot did. Reacquire explicitly; never reuse its generation.

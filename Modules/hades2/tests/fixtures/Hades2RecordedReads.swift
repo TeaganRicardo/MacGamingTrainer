@@ -10,6 +10,7 @@ private final class RecordedReads: Hades2ResidentSource {
         let identity: String?
         let refused: Bool?
         let connect: String?
+        let profiles: Bool?
         let resultLimit: Int
         let seconds: Int
         let frames: [[String]]
@@ -113,6 +114,7 @@ private final class RecordedReads: Hades2ResidentSource {
 
 extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     var scripted: Bool { transcript.connect != nil }
+    var includesProfiles: Bool { transcript.profiles == true }
     var socketPath: String { "/fixture/recorded" }
     var target: BackendTarget {
         BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable("/fixture/Hades II"))
@@ -246,7 +248,9 @@ extension Hades2Worker {
             let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
             recorded.resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: recorded.lifetime)
             let attempt = Hades2Connection(peer: recorded, journal: journal, text: text, now: { recorded.now(journal: journal) })
-            self.init(reader: nil, presence: presence, connection: attempt)
+            let profiles = try recorded.includesProfiles
+                ? Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()) : nil
+            self.init(reader: nil, presence: presence, profiles: profiles, connection: attempt)
             return
         }
         let source: any Hades2ResidentSource

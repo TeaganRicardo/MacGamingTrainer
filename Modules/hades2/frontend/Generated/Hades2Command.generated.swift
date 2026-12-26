@@ -12,6 +12,7 @@ enum Hades2Command: String, TrainerCommandContract {
     case disconnect = "disconnect"
     case launch = "launch"
     case disableAll = "disable_all"
+    case finishSession = "finish_session"
     case runtimeReset = "runtime_reset"
     case resetDesired = "reset_desired"
     case setDesired = "set_desired"
@@ -79,6 +80,7 @@ enum Hades2Command: String, TrainerCommandContract {
         case .disconnect: return 12.0
         case .launch: return 50.0
         case .disableAll: return 65.0
+        case .finishSession: return 90.0
         case .saveEditorInventory: return 30.0
         case .saveEditorOpen: return 35.0
         case .saveEditorQuery: return 30.0
@@ -103,14 +105,14 @@ enum Hades2Command: String, TrainerCommandContract {
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .reloadPreferences, .launch, .resetDesired, .setDesired, .setGatheringDesired, .setChaosGateDesired, .setBoonRarityDesired, .loadProfile: return true
+        case .reloadPreferences, .launch, .finishSession, .resetDesired, .setDesired, .setGatheringDesired, .setChaosGateDesired, .setBoonRarityDesired, .loadProfile: return true
         default: return false
         }
     }
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .scan, .observeStatus, .reloadPreferences, .launch, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .saveEditorPreviewRecovery, .saveEditorConfirmRecovery, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .diagnostics: return false
+        case .scan, .observeStatus, .reloadPreferences, .launch, .finishSession, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .saveEditorPreviewRecovery, .saveEditorConfirmRecovery, .listProfiles, .manageNewerProfile, .saveProfile, .deleteProfile, .diagnostics: return false
         default: return true
         }
     }

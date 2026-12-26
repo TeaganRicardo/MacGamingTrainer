@@ -193,7 +193,23 @@ def settings(worker, manifest, home):
     assert reset_state["desiredLocks"] == dict(locks, resources={}, rerolls=None)
     assert json.loads(preferences.read_bytes())["gameSpeed"] == 1
     assert json.loads(profile_path.read_bytes()) == preset
-    return len(batch) + 10
+
+    # Quit uses the same durable reset even for a never-attached Worker.
+    # Its command is not the executable-signature restore operation.
+    enabled, refusal, finished = replies(
+        worker, manifest, home,
+        setting("quit-enable", "infiniteMoney", True),
+        request("quit-invalid", "finish_session", unexpected=True),
+        request("quit", "finish_session"),
+    )
+    assert result(enabled)["desiredFeatures"]["infiniteMoney"] is True
+    assert refusal["ok"] is False and refusal["error"]["code"] == "invalid_request"
+    final = result(finished)
+    detached(final)
+    assert final["gameSpeed"] == 1 and final["desiredFeatures"]["infiniteMoney"] is False
+    assert json.loads(preferences.read_bytes())["infiniteMoney"] is False
+    assert json.loads(profile_path.read_bytes()) == preset  # A profile is not session intent.
+    return len(batch) + 13
 
 
 def receipt(worker, manifest, home, outcome):
