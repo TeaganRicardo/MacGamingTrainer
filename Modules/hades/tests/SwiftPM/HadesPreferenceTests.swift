@@ -238,10 +238,20 @@ final class HadesPreferenceTests: XCTestCase {
         ]]
         let projected = HadesPackReadings.exitControls(room, rewards: rewards)
         XCTAssertEqual(projected.doors["selected"] as? String, "old-door")
+        let doors = try XCTUnwrap(projected.doors["choices"] as? [[String: Any]])
+        let firstDoor = try XCTUnwrap(doors.first)
+        XCTAssertEqual(firstDoor["id"] as? String, "old-door")
+        XCTAssertEqual(firstDoor["names"] as? [String: String], ["en": "Exit 1", "zh-CN": "出口 1"])
+        XCTAssertEqual(firstDoor["detailNames"] as? [String: [String]], ["en": ["Combat", "Zeus"], "zh-CN": ["战斗", "宙斯"]])
         let choices = try XCTUnwrap(projected.targets["choices"] as? [[String: Any]])
         let first = choices.filter { $0["group"] as? String == "old-door" }
         XCTAssertEqual(first.filter { $0["selected"] as? Bool == true }.map { $0["id"] as! String }, ["current>AresUpgrade"])
+        let chosen = try XCTUnwrap(first.first { $0["id"] as? String == "current>AresUpgrade" })
+        XCTAssertEqual(chosen["names"] as? [String: String], ["en": "This Room", "zh-CN": "当前房间"])
+        XCTAssertEqual(chosen["detailNames"] as? [String: [String]], ["en": ["Ares"], "zh-CN": ["阿瑞斯"]])
         let lease = try XCTUnwrap(choices.first { $0["group"] as? String == "installed-door" })
+        XCTAssertEqual(lease["names"] as? [String: String], chosen["names"] as? [String: String])
+        XCTAssertEqual(lease["detailNames"] as? [String: [String]], chosen["detailNames"] as? [String: [String]])
         XCTAssertEqual(lease["inputEnabled"] as? Bool, false)
         XCTAssertEqual(lease["latched"] as? Bool, true)
         let owner: [String: Any] = ["doorToken": "installed-door", "target": ["heroId": "hero"], "roomId": "room"]
