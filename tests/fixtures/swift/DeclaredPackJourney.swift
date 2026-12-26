@@ -169,6 +169,13 @@ struct DeclaredPackJourney {
         editGift("1.125", value: 1.125)
         editGift("0.00001", value: 0.00001)
         editGift("0.000001", value: 0.000001)
+        guard case .count(let bounds)? = gifts.edit?.bounds,
+              bounds.accepts(100.25, capacity: nil, floor: nil, ceiling: .real(100.25)),
+              !bounds.accepts(100.251, capacity: nil, floor: nil, ceiling: .real(100.25)) else { fail("The decimal non-presented ceiling changed") }
+        model.set(gifts, to: 100.251, generation: model.controlGeneration(gifts.id))
+        guard !context.session.currentStatus.busy, model.state?.controls[gifts.id]?.detail?.arguments == ["100.25"] else {
+            fail("A value exceeded its independent ceiling or lost its caption")
+        }
         model.set(gifts, to: 2, generation: model.controlGeneration(gifts.id))
         wait("the restored reading") { shows(gold: "150", gifts: "2") && !context.session.currentStatus.busy }
 
@@ -548,9 +555,88 @@ struct DeclaredPackJourney {
         type("40", "trainer.percent.luck.field")
         wait("the percentage") { value("luck") == .integer(40) && control("host.percent.restoreNative")?.enabled == true }
         press("host.percent.restoreNative")
-        wait("the game's own percentage") { value("luck") == .integer(-1) && field("trainer.percent.luck.field", in: host)?.stringValue == "" }
+        wait("the game's own percentage") { value("luck") == .null && field("trainer.percent.luck.field", in: host)?.stringValue == "" }
+        type("0", "trainer.percent.luck.field")
+        wait("explicit zero chance") { value("luck") == .integer(0) && control("host.percent.restoreNative")?.enabled == true }
+        type("", "trainer.percent.luck.field")
+        wait("blank restores native chance") { value("luck") == .null }
+        guard let probability = field("trainer.percent.luck.field", in: host), window.makeFirstResponder(probability),
+              let probabilityEditor = probability.currentEditor() as? NSTextView else { fail("No paired probability field") }
+        probabilityEditor.insertText("12", replacementRange: NSRange(location: 0, length: probabilityEditor.string.utf16.count))
+        guard value("luck") == .null, value("generateLuck") == .integer(0) else { fail("A paired draft reached the Worker early") }
+        press("trainer.percent.luck.action")
+        wait("the successful paired action") { value("luck") == .integer(12) && value("generateLuck") == .integer(1) && !context.session.currentStatus.busy }
+        let probabilityRow = row("luck"), pair = probabilityRow.pairedAction!
+        func submitPaired(_ target: Int64) {
+            model.commitPairedProbability(probabilityRow, value: .integer(target), generation: model.controlGeneration(probabilityRow.id),
+                                          actionGeneration: model.controlGeneration(pair.id), page: nil)
+        }
+        submitPaired(13)
+        wait("the refused paired setting") { !context.session.currentStatus.busy }
+        guard value("generateLuck") == .integer(1), value("luck") == .integer(12) else { fail("A refused setting ran its trailing action") }
+        submitPaired(15)
+        wait("the mismatched paired setting") { value("luck") == .integer(14) && !context.session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        guard value("generateLuck") == .integer(1) else { fail("A different receipt ran the trailing action") }
+        model.performShortcut(pair.id)
+        wait("the paired shortcut") { value("generateLuck") == .integer(2) && !context.session.currentStatus.busy }
+        model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
+        wait("the restored native chance") { value("luck") == .null }
+        let priorGainToggle = value("enabled")
+        type("250.125", "gain")
+        wait("the independent multiplier") { value("gain") == .real(2.50125) && value("enabled") == priorGainToggle }
+        type("200", "gain")
+        wait("restored gain") { value("gain") == .integer(2) }
+        type("02:34", "trainer.metric.clock")
+        wait("clock conversion") { value("clock") == .integer(154) }
+        type("01:05", "trainer.metric.clock")
+        wait("restored clock") { value("clock") == .integer(65) }
+        type("123.125", "trainer.metric.relative")
+        wait("relative target and independent measurement") {
+            value("relative") == .real(123.125) && model.state?.controls["relative"]?.readback?.value == .integer(85)
+        }
+        guard let relative = metrics.first(where: { $0.id == "relative" })?.relative else { fail("No relative control") }
+        let confirm = row("confirmFixture")
+        model.perform(confirm, generation: model.controlGeneration(confirm.id))
+        idle("An unconfirmed action")
+        guard value("relative") == .real(123.125) else { fail("An unconfirmed action changed a value") }
+        model.clear(relative, title: "referencePack.speed", generation: model.controlGeneration(relative.clear.id))
+        wait("the independent clear receipt") { value("relative") == .integer(100) }
+        type("125", "trainer.metric.relative")
+        wait("the changed target before confirmation") { value("relative") == .integer(125) }
+        model.perform(confirm, generation: model.controlGeneration(confirm.id), confirmationTarget: model.services.targetObservation)
+        wait("the confirmed action receipt") { value("relative") == .integer(100) && !context.session.currentStatus.busy }
         type("50", "trainer.speed.speed.field")
         wait("the game speed") { value("speed") == .real(0.5) && field("trainer.speed.speed.field", in: host)?.stringValue == "50" }
+
+        let speedRow = row("speed")
+        type("993.125", "trainer.speed.speed.field")
+        wait("the configured speed separately from its live coefficient") {
+            value("speed") == .real(9.93125) && model.speedReadback(speedRow) == .configured(reportedCoefficient: "75%")
+        }
+        model.performShortcut("increaseGameSpeed")
+        wait("the declared upper limit") { value("speed") == .integer(10) && !context.session.currentStatus.busy }
+        model.set(speedRow, to: 10.1, generation: model.controlGeneration("speed"))
+        idle("An out-of-range speed")
+        type("", "trainer.speed.speed.field")
+        wait("the declared reset") { value("speed") == .integer(1) && !context.session.currentStatus.busy }
+        type("0", "trainer.speed.speed.field")
+        wait("the declared lower limit") { value("speed") == .integer(0) }
+        type("50", "trainer.speed.speed.field")
+        wait("the restored game speed") { value("speed") == .real(0.5) }
+        guard let speedReport = model.state else { fail("No speed receipt") }
+        for (tag, presentation): (WorkbenchState.Readback, TrainerValueReadback) in [
+            (.init(kind: .setting), .setting), (.init(kind: .previous), .previous), (.init(kind: .coefficient), .coefficient),
+            (.init(kind: .unavailable), .unavailable), (.init(kind: .configured), .configured(reportedCoefficient: nil)),
+        ] {
+            var changed = speedReport
+            changed.controls["speed"]?.readback = tag
+            apply(changed)
+            guard value("speed") == .real(0.5), model.speedReadback(speedRow) == presentation else {
+                fail("The reported coefficient replaced the configured speed")
+            }
+        }
+        apply(speedReport)
 
         // An input shows the reading and sends nothing until its action is pressed.
         guard field("trainer.input.level", in: host)?.stringValue == "1", control("trainer.action.setLevel")?.enabled == false,

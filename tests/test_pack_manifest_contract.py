@@ -564,7 +564,6 @@ class PackManifestContractTests(unittest.TestCase):
                 "invalid String value gauge": lambda plan: metric(plan).update(style="gauge"),
                 "health must use the percent style and percent bounds together": lambda plan: metric(plan, 2).update(style="percent"),
                 "power must use the percent style and percent bounds together": lambda plan: metric(plan, 4).pop("edit"),
-                "gold has no place for help": lambda plan: metric(plan).update(help="referencePack.power.help"),
                 "Unknown workbench count next to percent":
                     lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
                 # The editor computes in Decimal, which ends long before Double.
@@ -630,6 +629,68 @@ class PackManifestContractTests(unittest.TestCase):
                     # Matching hashes are not enough to make a valid declaration.
                     reseal(workbench, json.dumps(plan))
                     verify_refused(reason)
+
+            for low, high in [(0, 1000), (10, 500)]:
+                declared = json.loads(original)
+                own(declared, "speed")["percent"] = {"minimum": low, "maximum": high, "step": None, "factor": True, "reset": 1}
+                metric(declared, 4)["edit"]["percent"]["step"] = None
+                reseal(workbench, json.dumps(declared))
+                self.run_tool("verify-pack", pack)
+            own(declared, "speed")["percent"] = {"minimum": 10, "maximum": 500, "step": None, "factor": True, "reset": 0}
+            reseal(workbench, json.dumps(declared))
+            verify_refused("speed has a speed reset outside its editable range.")
+            declared = json.loads(original)
+            own(declared, "luck")["percent"]["reset"] = None
+            own(declared, "luck")["pairedAction"] = {"id": "pairedLuck", "button": "referencePack.gold", "shortcut": True, "action": {"command": "status"}}
+            own(declared, "enabled")["multiplier"] = {"id": "gain", "percent": {"minimum": 100, "maximum": 10000, "factor": True, "step": None},
+                "preset": 2, "action": {"command": "set_value", "params": {"field": "gain"}, "valueParam": "value"}}
+            metric(declared).update(help="referencePack.power.help")
+            metric(declared, 4).update(style="stat", relative={
+                "measurement": "referencePack.level.detail", "resetTitle": "referencePack.gold", "clearTitle": "referencePack.health",
+                "clear": {"id": "clearPower", "action": {"command": "status"}}})
+            confirm = {"id": "confirm", "kind": "action", "title": "referencePack.health", "icon": "shield",
+                "button": "referencePack.gold", "action": {"command": "status"},
+                "confirmation": {"title": "referencePack.health", "message": "referencePack.power.help"}}
+            declared["sections"][1]["groups"][0]["rows"].append(confirm)
+            declared["sections"][0]["groups"][0]["columns"] = 5
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            confirm["shortcut"] = True
+            reseal(workbench, json.dumps(declared))
+            verify_refused("confirm confirmation requires an ordinary action without inputs or shortcut.")
+            confirm.pop("shortcut")
+            gain = own(declared, "enabled")["multiplier"]
+            gain["preset"] = 0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain has an invalid multiplier preset.")
+            gain["preset"] = 2
+            gain["resetTitle"] = "referencePack.gold"
+            gain["percent"]["reset"] = 0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain has an invalid multiplier reset.")
+            gain["percent"]["reset"] = 1
+            metric(declared, 4)["unit"] = "seconds"
+            reseal(workbench, json.dumps(declared))
+            verify_refused("power has an incompatible stat unit.")
+            metric(declared, 4).pop("unit")
+            metric(declared, 4).pop("relative")
+            metric(declared, 4).update(style="percent", resetTitle="referencePack.gold")
+            metric(declared, 4)["edit"]["percent"].update(meaning="addedPoints", factor=False, reset=100)
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            metric(declared, 4)["edit"]["percent"]["factor"] = True
+            reseal(workbench, json.dumps(declared))
+            verify_refused("power added points cannot be encoded as a factor.")
+            metric(declared, 4)["edit"]["percent"]["factor"] = False
+            metric(declared).update(style="clock")
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            declared["sections"][0]["groups"][0]["columns"] = 0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("needs one to five metric columns.")
+            declared["sections"][0]["groups"][0]["columns"] = 5.0
+            reseal(workbench, json.dumps(declared))
+            verify_refused("metric columns must be an integer token.")
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):

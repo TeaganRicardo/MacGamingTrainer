@@ -3,6 +3,46 @@ import XCTest
 @testable import TrainerCore
 
 final class PortableControlTests: XCTestCase {
+    func testNativePercentResetAndAddedPoints() throws {
+        let decoder = JSONDecoder()
+        func percent(_ reset: String) throws -> GamePackWorkbench.Percent {
+            try decoder.decode(GamePackWorkbench.Percent.self, from: Data((#"{"minimum":0,"maximum":100,"step":null"# + reset + "}").utf8))
+        }
+        let native = try percent(#","reset":null"#)
+        XCTAssertTrue(native.resetsToNative)
+        XCTAssertNil(native.reset)
+        XCTAssertEqual(try native.editor!.parse("0"), 0)
+        let zero = try percent(#","reset":0"#)
+        XCTAssertFalse(zero.resetsToNative)
+        XCTAssertEqual(zero.reset, 0)
+        XCTAssertFalse(try percent("").resetsToNative)
+        let points = try percent(#","meaning":"addedPoints""#).editor!
+        XCTAssertEqual(points.display(5.5), "5.5 pp")
+        XCTAssertEqual(try points.parse("5.5"), 5.5)
+    }
+
+    func testDeclaredSpeedKeepsExactEditingSeparateFromQuickControls() throws {
+        func row(_ percent: String) throws -> GamePackWorkbench.Row {
+            let json = #"{"kind":"speed","id":"speed","title":"speed","icon":"timer","action":{"command":"set","valueParam":"value"}"# + percent + "}"
+            return try JSONDecoder().decode(GamePackWorkbench.Row.self, from: Data(json.utf8))
+        }
+        let wide = try row(#","percent":{"minimum":0,"maximum":1000,"factor":true,"step":null,"reset":1}"#)
+        let locale = Locale(identifier: "en_US_POSIX")
+        XCTAssertEqual(try wide.speedField.parse("993.125", locale: locale), 9.93125)
+        XCTAssertEqual(wide.speedGesture(wide.speedField.speedShortcutTarget(9.93125, decreasing: false)), 10)
+        XCTAssertEqual(wide.speedGesture(-1), 0)
+        XCTAssertThrowsError(try wide.speedField.parse("1000.01", locale: locale))
+        XCTAssertEqual(TrainerSliderMapping.gameSpeed(within: wide.speedField.encodedBounds).marks, [0.1, 0.5, 1, 2, 5])
+        let stepped = try row(#","percent":{"minimum":25,"maximum":303,"factor":true,"step":5,"reset":1}"#)
+        XCTAssertEqual(stepped.speedGesture(3.04, rounding: .up), 3)
+        XCTAssertEqual(stepped.speedGesture(0.57, rounding: .down), 0.55)
+        XCTAssertThrowsError(try stepped.speedField.parse("57", locale: locale))
+        let original = try row("")
+        XCTAssertEqual(original.speedField.encodedBounds, 0.25...3)
+        XCTAssertEqual(original.speedGesture(0.993), 0.99)
+        XCTAssertThrowsError(try original.speedField.parse("99.3", locale: locale))
+    }
+
     func testCountInputUsesExactBoundedNumericValues() {
         let en = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
         let bounds: ClosedRange<Double> = 0...9999
