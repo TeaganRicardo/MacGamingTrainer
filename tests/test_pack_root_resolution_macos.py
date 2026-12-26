@@ -429,6 +429,23 @@ class PackRootResolutionTests(unittest.TestCase):
             instrumented = instrumented.replace(editor, """var reply = try saves.dispatch(request.command, params: request.moduleParameters())
             if request.command == "save_editor_inventory" { reply["recoveryTargets"] = [["rootId": "main", "relativePath": "Slot2.sav"]] }
             return WorkerReply(reply).wireResponse""")
+            # Track commands that actually reached this Worker, not just the
+            # Host's busy flag. The fixture lives in an isolated temporary home.
+            for original, traced in [
+                ("    private let profiles: ReferencePackProfiles",
+                 "    private let commandTrace: URL\n    private let profiles: ReferencePackProfiles"),
+                ("    init(dataDirectory: URL) throws {", """    init(dataDirectory: URL) throws {
+        commandTrace = dataDirectory.appendingPathComponent("admission-commands.txt")
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: commandTrace.path) { try Data().write(to: commandTrace) }"""),
+                ("    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {", """    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        let trace = try FileHandle(forWritingTo: commandTrace)
+        defer { try? trace.close() }
+        _ = try trace.seekToEnd()
+        try trace.write(contentsOf: Data((request.command + "\\n").utf8))"""),
+            ]:
+                self.assertEqual(instrumented.count(original), 1)
+                instrumented = instrumented.replace(original, traced)
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -440,10 +457,14 @@ class PackRootResolutionTests(unittest.TestCase):
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             rows.append({**next(row for row in rows if row["name"] == "set_gold"), "name": "set_gifts"})
-            # While the game is connected, these need it to be trusted, so an unknown outcome refuses them.
+            # The shared profile and Save editor paths must use the same
+            # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
-                if row["name"] in ("list_profiles", "diagnostics", "save_editor_inventory"):
+                if row["name"] in ("list_profiles", "diagnostics", "manage_newer_profile", "save_editor_inventory",
+                                   "save_editor_open", "save_editor_query", "save_editor_close"):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=True, requiresTargetOwnership=True)
+                if row["name"] in ("load_profile", "save_editor_stage"):
+                    row.update(requiresTrustedTarget=True, supportsOfflineIntent=False, requiresTargetOwnership=True)
             commands.write_text(json.dumps(rows), encoding="utf-8")
             build(source, pack)
             other = tmp / "second_pack"

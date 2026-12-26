@@ -414,11 +414,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         session: TrainerBackendSession,
         snapshotID: String? = nil,
         repairState: TrainerSaveRecoveryState? = nil,
-        offersRecovery: Bool = true
+        offersRecovery: Bool = true,
+        connected: @escaping () -> Bool = { true }
     ) {
         self.repairState = repairState ?? TrainerSaveRecoveryState()
         self.offersRecovery = offersRecovery
-        client = TrainerStructuredSaveEditorClient(session: session)
+        client = TrainerStructuredSaveEditorClient(session: session, connected: connected)
         self.snapshotID = snapshotID
         repairObserver = self.repairState.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         clientObserver = client.objectWillChange.sink { [weak self] _ in

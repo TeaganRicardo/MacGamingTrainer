@@ -79,7 +79,7 @@ extension TrainerPackModel {
         let command = BackendManagementCommand.manageNewerProfile.rawValue
         guard let rule = commands.rule(for: command) else { completion(nil, false); return }
         services.session.manageNewerProfile(action, id: id, name: name, command: command,
-                                            timeout: rule.timeoutSeconds, completion: completion)
+                                            connected: connected, timeout: rule.timeoutSeconds, completion: completion)
     }
 
     var profileIssues: [BackendManagementCommand: TrainerTextToken] {
@@ -87,7 +87,7 @@ extension TrainerPackModel {
         return Dictionary(uniqueKeysWithValues: used.compactMap { command in issue(command).map { (command, $0) } })
     }
 
-    fileprivate var profileActions: TrainerProfileManagerActions {
+    var profileActions: TrainerProfileManagerActions {
         TrainerProfileManagerActions(refresh: listProfiles, save: saveProfile, load: loadProfile, delete: deleteProfile,
                                      manageNewer: manageNewerProfile, dismiss: { self.management.profilesPresented = false })
     }
@@ -113,10 +113,16 @@ extension TrainerPackModel {
     /// The editor starts with the list of saves.
     var saveEditorIssue: TrainerTextToken? { issue("save_editor_inventory", afterBarrier: true) }
 
-    func makeSaveEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
-        TrainerSaveEditorModel.makeWindow(
+    func makeSaveEditorModel(snapshotID: String? = nil) -> TrainerSaveEditorModel {
+        TrainerSaveEditorModel(
             session: services.session, snapshotID: snapshotID, repairState: management.saveRecovery,
             offersRecovery: GamePackWorkbench.Management.saveRecoveryCommands.allSatisfy { commands.rule(for: $0) != nil },
+            connected: { [weak self] in self?.connected ?? true }
+        )
+    }
+
+    func makeSaveEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
+        makeSaveEditorModel(snapshotID: snapshotID).windowContent(
             domainIcons: (workbench.management?.saveEditor?.icons ?? [:]).mapValues { .declared($0) }
         )
     }

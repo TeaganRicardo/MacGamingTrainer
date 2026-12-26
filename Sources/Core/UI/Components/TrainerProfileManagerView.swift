@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 extension TrainerBackendSession {
     package func manageNewerProfile(
         _ action: TrainerNewerProfileAction, id: String, name: String?, command: String,
-        timeout: TimeInterval, completion: @escaping (String?, Bool) -> Void
+        connected: Bool = true, timeout: TimeInterval, completion: @escaping (String?, Bool) -> Void
     ) {
         let operation: String
         switch action {
@@ -14,7 +14,7 @@ extension TrainerBackendSession {
         case .delete: operation = "host.delete"
         }
         var encoded: String?
-        send(command, params: action.parameters(id: id, name: name), operation: operation,
+        send(command, params: action.parameters(id: id, name: name), connected: connected, operation: operation,
              announceSuccess: action != .export, timeout: timeout, requiresTrustedTarget: false,
              reply: { encoded = $0.result?["profileBytes"] as? String },
              completion: { completion(encoded, $0) })
