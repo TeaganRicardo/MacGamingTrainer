@@ -42,6 +42,12 @@ final class TrainerPackModel: TrainerHostModel {
     private var resourceRevisions: [String: [String: UInt64]] = [:]
     private var resourceRefreshes: [String: UUID] = [:]
 
+    struct ResourceReveal: Equatable {
+        let item: String
+        let id = UUID()
+    }
+    private(set) var resourceReveals: [String: ResourceReveal] = [:]
+
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
@@ -731,6 +737,18 @@ final class TrainerPackModel: TrainerHostModel {
 
     func resourceCatalog(_ editor: GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog? {
         workbench.catalog(for: editor) ?? liveResourceCatalogs[editor.id]?.catalog
+    }
+
+    /// Search is a local destination. It never refreshes the Worker or authorizes an edit.
+    func revealResource(_ editor: GamePackWorkbench.ResourceEditor, item: String) {
+        guard resourceCatalog(editor)?.items.contains(where: { $0.id == item }) == true else { return }
+        resourceReveals[editor.id] = .init(item: item)
+    }
+
+    func consumeResourceReveal(_ editor: GamePackWorkbench.ResourceEditor, _ reveal: ResourceReveal) -> String? {
+        guard resourceReveals[editor.id] == reveal else { return nil }
+        resourceReveals.removeValue(forKey: editor.id)
+        return resourceCatalog(editor)?.items.contains(where: { $0.id == reveal.item }) == true ? reveal.item : nil
     }
 
     func resourceGeneration(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> UInt64 {

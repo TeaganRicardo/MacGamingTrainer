@@ -145,6 +145,36 @@ struct DeclaredPackJourney {
               options(picker).count == 3, options(picker).contains(where: { $0.title.contains("Shell") }) else {
             fail("Resource directories did not open, or were read more than once")
         }
+        // The page-wide catalog uses the same bilingual item directory and
+        // reveals an individual native picker choice without dispatching.
+        let global = TrainerPackGame.workbenchSearch(model: model)!
+        let resourceLog = try String(contentsOf: resourceTrace, encoding: .utf8)
+        typeSearch("Shell", "trainer.resource.resources.search")
+        wait("local filter excludes the unreported item") { options(picker).count == 1 }
+        global.query.wrappedValue = "未知 202"
+        guard let missing = global.search("未知 202", localization).first(where: { $0.title == "Unknown" }),
+              !missing.isAvailable, missing.canNavigate else { fail("Missing individual bilingual global resource result") }
+        var revealedSection: String?
+        global.reveal(missing) { revealedSection = $0 }
+        wait("global navigation clears local search and reveals the native missing item") {
+            options(picker).count == 3 && field(amount, in: host)?.stringValue == ""
+                && field(amount, in: host)?.isEnabled == false
+                && options(picker).contains { $0.state == .on && $0.representedObject as? String == "other/202" }
+        }
+        guard revealedSection == missing.sectionID, global.query.wrappedValue.isEmpty else { fail("Global resource navigation did not reveal its section") }
+        localization.language = .zhCN
+        guard let shell = global.search("Shell 201", localization).first(where: { $0.title == "贝壳" }),
+              shell.isAvailable, shell.canNavigate else { fail("Other-language global resource lookup missing") }
+        global.reveal(shell) { revealedSection = $0 }
+        wait("global navigation selected the exact reported resource") {
+            field(amount, in: host)?.stringValue == "0" && field(amount, in: host)?.isEnabled == true
+                && options(picker).contains { $0.state == .on && $0.representedObject as? String == "other/201" }
+        }
+        localization.language = .en
+        guard try String(contentsOf: resourceTrace, encoding: .utf8) == resourceLog else {
+            fail("Individual resource navigation dispatched a Worker request")
+        }
+
         pick("other/202", picker)
         wait("absent resource stays blank and disabled") {
             field(amount, in: host)?.stringValue == "" && field(amount, in: host)?.isEnabled == false
@@ -721,6 +751,39 @@ struct DeclaredPackJourney {
         apply(invalidCeiling)
         guard model.state == nil else { fail("A nonnumeric ceiling was accepted") }
         apply(observed)
+        // A Worker-owned bilingual suffix has its own muted native label,
+        // both on the open menu entry and on the closed retained choice.
+        let leasePicker = "trainer.input.leaseChoice"
+        let selectedLease = options(leasePicker).first { $0.state == .on }?.representedObject as? String
+        var named = observed
+        guard let selectedLease, let index = named.controls["leaseChoice"]?.choices?.firstIndex(where: { $0.id == selectedLease }) else {
+            fail("No selected native lease option")
+        }
+        named.controls["leaseChoice"]?.choices?[index].names = ["en": "Route", "zh-CN": "路线"]
+        named.controls["leaseChoice"]?.choices?[index].detailNames = ["en": ["Room", "Reward"], "zh-CN": ["房间", "奖励"]]
+        let nativeLeaseCount = leaseCalls()
+        apply(named)
+        func hasMutedSuffix(_ item: NSMenuItem?, primary: String, suffix: String) -> Bool {
+            guard let title = item?.attributedTitle, title.string == primary + " · " + suffix else { return false }
+            let offset = primary.utf16.count + 3
+            guard let color = title.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? NSColor else { return false }
+            let first = title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            return color == NSColor.secondaryLabelColor && first != color
+        }
+        for language in [TrainerPresentationLanguage.en, .zhCN] {
+            localization.language = language
+            let primary = language == .en ? "Route" : "路线"
+            let suffix = language == .en ? "Room · Reward" : "房间 · 奖励"
+            wait("bilingual muted menu and retained native label") {
+                let option = options(leasePicker).first { $0.representedObject as? String == selectedLease }
+                let closed = (popup(leasePicker, in: host)?.cell as? NSPopUpButtonCell)?.menuItem
+                return hasMutedSuffix(option, primary: primary, suffix: suffix) && hasMutedSuffix(closed, primary: primary, suffix: suffix)
+            }
+        }
+        localization.language = .en
+        apply(observed)
+        guard leaseCalls() == nativeLeaseCount else { fail("Localized popup metadata dispatched a command") }
+
         // A receipt may change only presentation, with exactly the same
         // values and bindings. Every such update must install, not be dropped
         // by state equality before the mounted control sees it.

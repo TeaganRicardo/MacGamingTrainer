@@ -19,6 +19,30 @@ struct TrainerPackSearchEntry {
     let keys: [String]
     let source: Source
 
+    struct ResourceMatch {
+        let section: GamePackWorkbench.Section
+        let editor: GamePackWorkbench.ResourceEditor
+        let item: GamePackWorkbench.ResourceCatalog.Item
+
+        // Length-prefix the editor to distinguish identities even when item IDs contain punctuation.
+        var id: String { "resource.\(editor.id.utf8.count):\(editor.id)\(item.id)" }
+    }
+
+    static func resources(_ query: String, workbench: GamePackWorkbench,
+                          catalog: (GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog?,
+                          resolving: (String) -> [String]) -> [ResourceMatch] {
+        let entries = workbench.sections.flatMap { section in
+            section.groups.flatMap { group -> [ResourceMatch] in
+                guard case .resourceEditor(let editor) = group, let inventory = catalog(editor) else { return [] }
+                return inventory.items.map { .init(section: section, editor: editor, item: $0) }
+            }
+        }
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
+        return TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
+            entry.item.searchTerms + resolving(entry.editor.title) + resolving(entry.section.title)
+        }
+    }
+
     static func matches(_ query: String, workbench: GamePackWorkbench,
                         resolving: (String) -> [String]) -> [Self] {
         func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
@@ -64,5 +88,17 @@ struct TrainerPackSearchEntry {
         }
         guard !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return entries }
         return TrainerWorkbenchSearch.matches(query,entries:entries) { $0.keys.flatMap(resolving) }
+    }
+}
+
+extension GamePackWorkbench.ResourceCatalog.Item {
+    var searchTerms: [String] {
+        [id] + Array(names.values) + params.values.map { value in
+            switch value {
+            case .string(let value): value
+            case .integer(let value): String(value)
+            case .bool(let value): String(value)
+            }
+        }
     }
 }
