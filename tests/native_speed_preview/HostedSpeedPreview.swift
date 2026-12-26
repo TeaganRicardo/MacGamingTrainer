@@ -5,13 +5,15 @@ import Foundation
 @MainActor
 struct HostedSpeedPreviewTarget {
     let mapping: TrainerSliderMapping
+    let field: TrainerPercentField
     let start: Double
     let away: Double
     let ledger: URL
     let observe: () -> Double
     let busy: () -> Bool
     let refresh: () -> Void
-    var speedCommand = "set_desired"
+    let speedCommands: Set<String>
+    let refreshCommand: String
 }
 
 /// An AppKit-only pointer rehearsal in the signed XCTest fixture. Posting to
@@ -22,6 +24,7 @@ final class HostedSpeedPreview {
     private struct Snapshot: Encodable {
         let text: String
         let model: Double
+        let worker: Double
         let writes: Int
     }
 
@@ -70,8 +73,8 @@ final class HostedSpeedPreview {
         }
         let initial = snapshot()
         origin = initial
-        let expected = TrainerPercentField.gameSpeed.editable(target.start)
-        guard initial.text == expected, initial.model == target.start else {
+        let expected = target.field.editable(target.start)
+        guard initial.text == expected, initial.model == target.start, initial.worker == target.start else {
             fail("invalid origin: expected=\(expected) snapshot=\(initial) frame=\(sliderFrame) down=\(down)")
             return
         }
@@ -93,7 +96,7 @@ final class HostedSpeedPreview {
 
     private func observeMovement(from start: NSPoint, to destination: NSPoint, returning: Bool, remaining: Int) {
         let current = snapshot()
-        let expected = TrainerPercentField.gameSpeed.editable(returning ? target.start : target.away)
+        let expected = target.field.editable(returning ? target.start : target.away)
         let phase = returning ? "return" : "away"
         func failPhase(_ reason: String) {
             let frame = sliderFrame() ?? .zero
@@ -106,7 +109,7 @@ final class HostedSpeedPreview {
             failPhase("lost window focus")
             return
         }
-        guard let origin, current.model == origin.model, current.writes == origin.writes else {
+        guard let origin, current.model == origin.model, current.worker == origin.worker, current.writes == origin.writes else {
             failPhase("changed the model or wrote before release")
             return
         }
@@ -134,7 +137,7 @@ final class HostedSpeedPreview {
         returned = current
         post(.leftMouseUp, start)
         after(0.25) {
-            self.statusBefore = self.requests().filter { $0["command"] as? String == "status" }.count
+            self.statusBefore = self.requests().filter { $0["command"] as? String == self.target.refreshCommand }.count
             self.target.refresh()
             self.finish(remaining: 40)
         }
@@ -164,16 +167,14 @@ final class HostedSpeedPreview {
     }
 
     private func snapshot() -> Snapshot {
-        let writes = requests().filter {
-            $0["command"] as? String == target.speedCommand
-                && ($0["params"] as? [String: Any])?["feature"] as? String == "gameSpeed"
-        }.count
-        return Snapshot(text: field()?.stringValue ?? "",
-                        model: target.observe(), writes: writes)
+        let journal = requests()
+        let writes = journal.filter { target.speedCommands.contains($0["command"] as? String ?? "") }.count
+        return Snapshot(text: field()?.stringValue ?? "", model: target.observe(),
+                        worker: (journal.last?["confirmedSpeed"] as? NSNumber)?.doubleValue ?? -1, writes: writes)
     }
 
     private func finish(remaining: Int) {
-        let completed = requests().filter { $0["command"] as? String == "status" }.count > statusBefore
+        let completed = requests().filter { $0["command"] as? String == self.target.refreshCommand }.count > statusBefore
             && !target.busy()
         guard completed else {
             if remaining > 0 { after(0.10) { self.finish(remaining: remaining - 1) } }
