@@ -44,7 +44,7 @@ enum TrainerPackGame: TrainerGameWorkbench {
                         entries += metrics.map { entry(section, $0.id, $0.title, $0.help, $0.searchTerms, $0.icon, model.unavailableReason($0)) }
                     case .rows(let rows): entries += rows.map { entry(section, $0) }
                     case .acquisition(let row): entries.append(entry(section, row))
-                    case .resourceEditor(let editor): entries.append(entry(section, editor.id, editor.title, nil, editor.icon, model.resourcePanelIssue(editor)))
+                    case .resourceEditor(let editor): entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, model.resourcePanelIssue(editor)))
                     case .management: break
                     }
                 }
