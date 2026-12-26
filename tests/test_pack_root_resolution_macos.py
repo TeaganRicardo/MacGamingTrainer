@@ -252,6 +252,9 @@ def configure_readiness_fixture(source: Path) -> None:
         table = source / f"reference_pack.{language}.json"
         strings = json.loads(table.read_bytes())
         strings["entries"]["referencePack.readinessChanged"] = label
+        strings["entries"]["referencePack.status.hostSessionPassiveRead"] = (
+            "The replacement Worker replied to the held refresh." if language == "en" else "替换的 Worker 已返回延迟刷新回执。"
+        )
         table.write_text(json.dumps(strings), encoding="utf-8")
     worker = source / "worker/ReferencePackWorker.swift"
     code = worker.read_text(encoding="utf-8")
@@ -286,7 +289,13 @@ def configure_readiness_fixture(source: Path) -> None:
 '''),
         ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
         ("        case .diagnostics:\n", """        case .fixtureObserve:
-            guard params["diagnostics"] == .bool(true) else { break }
+            if params["diagnostics"] != .bool(true) {
+                // Only the held manual read carries this notice. Later automatic observations do not.
+                if FileManager.default.fileExists(atPath: commandTrace.deletingLastPathComponent().appendingPathComponent("hostsession-hold-fixture_observe").path) {
+                    fixtureNotice = .init(text: .init("referencePack.status.hostSessionPassiveRead"), tone: .information)
+                }
+                break
+            }
             fallthrough
         case .diagnostics:
 """),

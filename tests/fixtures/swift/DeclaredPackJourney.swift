@@ -10,13 +10,13 @@ private func fail(_ message: String) -> Never {
 }
 
 @MainActor
-private func wait(_ message: String, _ ready: () -> Bool) {
+private func wait(_ message: @autoclosure () -> String, _ ready: () -> Bool) {
     let deadline = Date().addingTimeInterval(10)
     while Date() < deadline {
         if ready() { return }
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
-    fail("timed out: " + message)
+    fail("timed out: " + message())
 }
 
 /// A Core with no game compiled in opens a separately built pack from the
@@ -3480,23 +3480,60 @@ struct DeclaredPackJourney {
                 fail("Diagnostics cleared the unknown outcome")
             }
             let lifecycle = context.session.lifecycleID
+            let restartStart = commandHistory().count
+            let passiveReads: Set<String> = ["fixture_observe", "read_static", "read_dynamic"]
+            func replacementEvidence() -> String {
+                "commands=\(Array(commandHistory().dropFirst(restartStart))) status=\(context.session.currentStatus) " +
+                    "connected=\(model.connected) reading=\(String(describing: applied("gold"))) asking=\(model.following.asking) signalled=\(model.following.signalled)"
+            }
             context.restartBackend()
-            wait("the replacement Worker retains target trust") {
+            wait("the replacement Worker retains target trust: " + replacementEvidence()) {
                 context.session.lifecycleID != lifecycle && context.session.currentStatus.backendAvailable &&
-                    model.state != nil && context.session.hasNothingPending && !context.session.currentStatus.busy
+                    model.state != nil && !model.connected && context.session.hasNothingPending && !context.session.currentStatus.busy &&
+                    model.lifecycle?.canObserveLifecycle == true && !model.following.asking && !model.following.signalled && model.canRefreshFromHost
             }
-            guard context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown" else {
-                fail("Restarting the Worker unlocked the game")
+            guard context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown",
+                  Array(commandHistory().dropFirst(restartStart)).allSatisfy({ passiveReads.contains($0) || $0 == "restore_settings" }) else {
+                fail("Restarting the Worker restored trust or sent live work: " + replacementEvidence())
             }
-            let replacementReads = commands("fixture_observe")
-            context.connectionStatusCard(onLaunch: nil).onRefresh()
-            wait("the new Worker answers only a read") {
-                commands("fixture_observe") == replacementReads + 1 && !context.session.currentStatus.busy && context.session.hasNothingPending
+            // The new subscription can still deliver its initial loading signal. Count
+            // the explicit refresh at its actual held Worker reply, not against unrelated
+            // startup/lifecycle observations that can arrive afterwards.
+            let replacementStart = commandHistory().count
+            let replacementLifecycle = context.session.lifecycleID
+            try hold("fixture_observe")
+            // The Worker emits a unique notice only in this held Workbench reply. Core
+            // publishes it only after admitting and applying the complete Workbench.
+            var projectedReadReceipts = 0
+            let projectedRead = context.feedback.$notice.sink {
+                if $0?.text.key == "referencePack.status.hostSessionPassiveRead", $0?.tone == .information {
+                    projectedReadReceipts += 1
+                }
+            }
+            defer { projectedRead.cancel() }
+            let replacementCard = context.connectionStatusCard(onLaunch: nil)
+            guard replacementCard.refreshEnabled, model.sessionIssue(.refresh) == nil else {
+                fail("The replacement Worker refused passive Refresh: " + replacementEvidence())
+            }
+            replacementCard.onRefresh()
+            guard !context.session.hasNothingPending else { fail("Refresh did not enter the replacement Worker's request lane") }
+            wait("the replacement Worker's explicit read is held: " + replacementEvidence()) {
+                held("fixture_observe") && context.session.currentStatus.busy
+            }
+            guard Array(commandHistory().dropFirst(replacementStart)) == ["fixture_observe"], projectedReadReceipts == 0,
+                  context.session.lifecycleID == replacementLifecycle, context.session.currentStatus.requiresTargetRestart else {
+                fail("The explicit Refresh did not reach the locked replacement exactly once: " + replacementEvidence())
+            }
+            try release("fixture_observe")
+            wait("the new Worker applies the held read: projected=\(projectedReadReceipts) " + replacementEvidence()) {
+                projectedReadReceipts == 1 && model.state != nil && !model.connected && !context.session.currentStatus.busy &&
+                    context.session.hasNothingPending && !model.following.asking && !model.following.signalled
             }
             requireRefusedWrite()
-            guard commands("fixture_connect") == connects, !model.connected,
+            guard Array(commandHistory().dropFirst(replacementStart)).allSatisfy({ passiveReads.contains($0) }),
+                  context.session.lifecycleID == replacementLifecycle, commands("fixture_connect") == connects, !model.connected,
                   context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown" else {
-                fail("The replacement Worker reconnected or restored trust")
+                fail("The replacement Worker sent more than reads or restored trust: " + replacementEvidence())
             }
         }
 
