@@ -139,6 +139,27 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual((detected["detail"] as? [String: Any])?["arguments"] as? [String], ["38284", "123"])
         XCTAssertEqual(detected["gameVersion"] as? String, "38284")
         XCTAssertEqual(detected["runtimeRevision"] as? String, "rev:12")
+        receipt["releaseMetadataWarnings"] = ["steam-build"]
+        var features = receipt["features"] as! [String: Any]
+        var speed = features["gameSpeed"] as! [String: Any]
+        speed["errorPresentation"] = "host.timeWarp.error.verifyFailed"
+        speed["errorArguments"] = ["1.5", "-"]
+        features["gameSpeed"] = speed
+        receipt["features"] = features
+        receipt["recovery"] = ["outcome": "confirmed", "pid": 123]
+        let current = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        let issues = current["currentIssues"] as! [[String: Any]]
+        XCTAssertEqual(issues.compactMap { $0["id"] as? String }, ["release-metadata", "runtime.gameSpeed", "recovery"])
+        XCTAssertEqual((issues[0]["text"] as? [String: Any])?["arguments"] as? [String], ["steam-build"])
+        XCTAssertEqual((issues[1]["title"] as? [String: Any])?["key"] as? String, "hades.gameSpeed")
+        XCTAssertEqual((issues[2]["text"] as? [String: Any])?["key"] as? String, "hades.error.commandResultConnectionLost")
+        receipt["recovery"] = ["outcome": "confirmed", "pid": 456]
+        let retired = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual((retired["currentIssues"] as! [[String: Any]]).count, 2)
+        receipt.removeValue(forKey: "releaseMetadataWarnings")
+        receipt["features"] = HadesPreferences.detached(prefs)["features"]
+        receipt["recovery"] = NSNull()
+        XCTAssertNil(HadesPackReadings.report(receipt, rewards: [:])?["currentIssues"])
     }
 
     func testPackRoomAndBoonControlsReturnExistingActionArguments() throws {

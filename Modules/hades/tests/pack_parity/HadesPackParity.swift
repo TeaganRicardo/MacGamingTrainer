@@ -5,7 +5,7 @@ import TrainerCore
 /// The installed Hades Worker is the only source of values in this journey.
 /// A disconnected fixture never invents a live Hero or writes the game.
 @MainActor
-enum HadesPackParity {
+enum HadesPackParity: MountedPackParityOwner {
     private static let legacy = HotkeyChord(keyCode: 17, modifiers: 1 << 8 | 1 << 9, keyLabel: "T")
 
     static func prepareDefaults(_ defaults: UserDefaults) {
