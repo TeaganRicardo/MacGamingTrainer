@@ -1788,11 +1788,11 @@ struct DeclaredPackJourney {
         guard opened == false, !context.session.currentStatus.busy else { fail("A button acted on another subject") }
         opened = nil
         // The page's error may already belong to a later request, such as a resource list's own read.
-        var refusal: BackendFailure?
+        var subjectRefusal: BackendFailure?
         model.perform(addGold, intent: model.actionIntent(addGold), generation: model.controlGeneration("addGold"),
-                      failed: { refusal = $0 }, completion: { opened = $0 })
+                      failed: { subjectRefusal = $0 }, completion: { opened = $0 })
         wait("the action on the current subject") { opened != nil }
-        guard refusal?.presentation == "referencePack.error.changed" else { fail("The action on the current subject was not sent") }
+        guard subjectRefusal?.presentation == "referencePack.error.changed" else { fail("The action on the current subject was not sent") }
         // Without a binding the Worker could not tell the subjects apart. A subject that cannot be acted on needs none.
         shown.controls["addGold"]?.binding = nil
         apply(shown)
