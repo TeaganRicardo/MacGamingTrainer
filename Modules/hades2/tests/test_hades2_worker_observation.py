@@ -127,7 +127,7 @@ def main():
         run_offline_xctest("hades2_worker_read_contracts",
                            methods=["testSpeedReceiptDelta", "testObservationReceipts", "testTextLabels",
                                     "testDeclaredNumericAndResourceOwnership", "testDeclaredAcquisitionEvidence",
-                                    "testDeclaredWorldAndTraitOwners", "testDeclaredShortcutReceipt"],
+                                    "testDeclaredWorldAndTraitOwners", "testDeclaredExitTargetsKeepRoomMenusAndWarnings", "testDeclaredShortcutReceipt"],
                            inputs={"CORPUS": corpus, "LABEL_CORPUS": label_corpus}, test_sources=[
                                ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
                                worker / "Hades2PublishedState.swift", fixture, *label_sources,

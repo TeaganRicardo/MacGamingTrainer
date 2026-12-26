@@ -95,8 +95,9 @@ focus, resource identity and lock semantics remain unchanged.
 
 ## Verification boundary
 
-`Modules/hades2/tests/test_hades2_model_flow.py` exercises headless numeric completion,
-validation, lock lifecycles, feedback issues, and workbench search contracts.
+Core draws the declared page. `test_core_opens_shows_and_drives_a_declared_pack` covers numeric
+completion, validation, lock lifecycles, feedback and workbench search, and
+`Modules/hades2/tests/pack_parity/` the built Hades II pack.
 `test_hades2_boon_rarity_control.py` covers fresh/legacy preference projection,
 the native rarity floor, preservation of special/higher rarities, native return
 values and disabling the effect. These isolated fixtures do not establish

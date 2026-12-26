@@ -733,8 +733,9 @@ def test_native_direct_inputs_and_worker_routes():
             assert json.loads(call(exported, "product-selection", "--all")) == json.loads(
                 oracle(exported, "product_support.py", "--", "--all")) == empty
             test_product_typecheck_entry(native, work, exported)
-            if config["modules"]:
-                check_app_batch(native, exported)
+            exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
+            check_app_batch(native, exported)
+            exported_config.write_text(json.dumps({**config, "modules": []}))
 
             bad_dist = work / "invalid-app"
             bad_dist.mkdir()

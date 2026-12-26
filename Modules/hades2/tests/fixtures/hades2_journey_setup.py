@@ -29,7 +29,8 @@ def stage(base, kind, module):
     stage_worker_localizations(module / "module.json", base)
     saves = base / "saves"
     saves.mkdir()
-    variants = dict(records=kind == "record", container=kind == "container")
+    records = kind in ("record", "core")
+    variants = dict(records=records, container=kind in ("container", "core"))
     original = document(10, "fixed-source", **variants)
     target = document(900, "initial-target", **variants)
     (saves / "Profile1.sav").write_bytes(original)
@@ -62,11 +63,11 @@ def stage(base, kind, module):
     (hash_resource,) = (row for row in manifest["appResources"]
                         if row["source"] == "@supportedBuild/installed_source_hashes.json")
     staged_hashes = base / hash_resource["destination"]
-    if kind != "record":
+    if not records:
         # Normal packaged Apps have the declaration even without an installed game.
         reference = module / manifest["supportedBuild"]["referenceDirectory"]
         staged_hashes.write_bytes((reference / "installed_source_hashes.json").read_bytes())
-    if kind == "record":
+    if records:
         scripts = base / "native-game/Contents/Resources/Content/Scripts"
         scripts.mkdir(parents=True)
         (scripts / "NPCData_Hecate.lua").write_text('''UnitSetData = {

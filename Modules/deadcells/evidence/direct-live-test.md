@@ -84,32 +84,25 @@ Each step prints one JSON object on its own line. Nothing is retried.
    consumer refuses that bytecode. (True on 2026-12-16. The launch-time
    overlay is now retired, and the App starts Dead Cells through Steam.)
 4. For the gold step, be in a run, not in a menu or on a loading screen.
-5. Build the App and the worker from the same commit.
+5. Build the pack from the commit you want to test.
 
 ## Build
 
-From the checkout, on this branch or after it is merged:
+From the checkout:
 
 ```sh
-./build.sh deadcells
-```
-
-Use the App path that `build.sh` prints. The Dead Cells diagnostic App is
-normally `dist/Mac Gaming Trainer - Dead Cells.app`. A product build
-(`./build.sh`, `dist/Mac Gaming Trainer.app`) holds the same module directory.
-
-```sh
-APP="$PWD/dist/Mac Gaming Trainer - Dead Cells.app"
-MODULE="$APP/Contents/Resources/Modules/deadcells/module.json"
-ls -l "$MODULE" "$(dirname "$MODULE")/native/libMGTDeadCellsCommandMailbox.dylib"
 mkdir -p "$HOME/mgt-direct-test"
-WORKER="$HOME/mgt-direct-test/deadcells-worker"
-bash Tools/build_swift_worker.sh deadcells --output "$WORKER"
+PACK="$HOME/mgt-direct-test/deadcells.mgtpack"
+tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
+"$tool" build-pack --module-dir Modules/deadcells --output "$PACK"
+"$tool" verify-pack "$PACK"
+WORKER="$PACK/worker/deadcells-worker"
+MODULE="$PACK/pack.json"
 ```
 
 The worker finds the consumer library beside the manifest you pass it, in
-`native/`. It uses the same data directory as the App's worker, so the
-recovery journal is shared.
+`native/`. It uses the same data directory as the installed pack's worker, so
+the recovery journal is shared.
 
 ## Run
 

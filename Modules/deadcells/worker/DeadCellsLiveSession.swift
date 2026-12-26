@@ -65,6 +65,8 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
     }
 
+    func runs(_ pid: Int32) -> Bool { (try? locate())?.lifetime.pid == pid }
+
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
         guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
         return try keeping(session) { try session.set(write) }

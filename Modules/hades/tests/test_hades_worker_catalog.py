@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from build_swift_worker import build_worker
 from module_support import load_manifest
-from fixture_worker_build import stage_worker_runtime
 from build_support_fixture import compile_build_tool
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swiftpm_offline_fixture import build_offline_fixture
@@ -93,16 +92,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         )
         return json.loads(output.read_text())
 
-    app = root / "candidate.app"
-    stage_worker_runtime(ROOT, "hades", app / "Contents/Resources")
-    helper = app / "Contents/Helpers/hades-worker"
-    helper.parent.mkdir()
-    shutil.copy2(binary, helper)
-    moved = app.rename(root / "Moved 候选.app")
-    packaged = moved / "Contents/Resources"
-    assert not (packaged / "Python").exists() and not (packaged / "Backend").exists()
-    assert not list(packaged.rglob("*.py"))
-    check_worker_lifecycle(moved / "Contents/Helpers/hades-worker", packaged / "Modules/hades/module.json", "hades", root,
+    declared = json.loads(manifest.source_path.read_bytes())
+
+    def stage(directory):
+        helper = directory / "worker/hades-worker"
+        helper.parent.mkdir(parents=True)
+        shutil.copy2(binary, helper)
+        for resource in declared["appResources"]:
+            destination = directory / resource["destination"]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(manifest.source_path.parent / resource["source"], destination)
+        return helper
+
+    candidate = root / "candidate"
+    stage(candidate)
+    shutil.copyfile(manifest.source_path, candidate / "module.json")
+    moved = candidate.rename(root / "Moved 候选")
+    assert not list(moved.rglob("*.py"))
+    check_worker_lifecycle(moved / "worker/hades-worker", moved / "module.json", "hades", root,
         LifecycleScenario(directory="Library/Application Support/Supergiant Games/Hades", log_name="Hades.log",
             partial_line="App.Reset Start", remaining_lines="\nLua interface destroyed\nDone with boot load\nMainMenuScreen.sjson\nWorld::Begin()\nend of postLoadTask\n",
             signals=("runtimeReset", "bootReady", "mainMenu", "roomTransitionStarted", "roomLoaded"),
@@ -111,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
             resumed_signals=("bootReady", "mainMenu")))
     for label, worker, module in (
         ("checkout", binary, fixture),
-        ("moved-package", moved / "Contents/Helpers/hades-worker", packaged / "Modules/hades/module.json"),
+        ("moved-package", moved / "worker/hades-worker", moved / "module.json"),
     ):
         launch_fixture(
             [sys.executable, "-I", "-S", str(Path(__file__).with_name("hades_catalog_contract.py")),
@@ -122,16 +129,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     # Both routes receive the same real compiled Worker. Only a validated
     # sealed schema identity enables declaration reports, not its filename.
     pack = root / "standalone"
-    pack.mkdir()
-    packed_worker = pack / "worker/hades-worker"
-    packed_worker.parent.mkdir()
-    shutil.copy2(binary, packed_worker)
+    packed_worker = stage(pack)
     source_manifest = manifest.source_path
-    declared = json.loads(source_manifest.read_bytes())
-    for resource in declared["appResources"]:
-        destination = pack / resource["destination"]
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_manifest.parent / resource["source"], destination)
     # This existing launch fixture remains detached, and never loads these
     # native libraries. The mounted pack test builds/signs their real binaries.
     for library in declared.get("nativeLibraries", []):

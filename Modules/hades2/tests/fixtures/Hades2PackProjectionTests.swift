@@ -185,6 +185,66 @@ extension FixtureContracts {
         XCTAssertNil(detached["acquireExactBoon"]?.binding)
     }
 
+    func testDeclaredExitTargetsKeepRoomMenusAndWarnings() throws {
+        let state = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"A","capabilities":{"worldActions":true},
+         "rewards":[{"id":"ZeusLikeDrop","name":"馈赠","englishName":"Gift","officialDescription":{"en":{"text":"About it"},"zh-CN":{"text":"说明"}}}],
+         "occurrenceTargets":[{"id":"npc:Arachne","kind":"character","sourceId":"Arachne"},{"id":"shop:Charon","kind":"shop","sourceId":"Charon"}],
+         "worldActions":{"occurrence":{"target":"npc:Arachne","leaseToken":"O","reason":"incompatible"},"exits":[
+           {"doorToken":"d1","ordinal":1,"roomName":"F_Combat01","roomKind":"combat","reward":"ZeusLikeDrop","rewardWarning":"room_has_forced_reward","targets":[
+             {"kind":"roomCategory","id":"combat","acceptsReward":true,"warning":"biome_depth_too_low"},
+             {"kind":"roomCategory","id":"miniboss","acceptsReward":true,"warning":"biome_depth_too_low"},
+             {"kind":"roomCategory","id":"story","acceptsReward":true,"enabled":false,"reason":"no_room_route"},
+             {"kind":"roomCategory","id":"shop","acceptsReward":false},
+             {"kind":"roomCategory","id":"X_Unknown01"},{"kind":"roomCategory","id":"X_Unknown02"},
+             {"kind":"reward","id":"ZeusLikeDrop"},{"kind":"reward","id":"HeraUpgrade","warning":"biome_depth_too_low"},
+             {"kind":"reward","id":"AresUpgrade","enabled":false,"reason":"god_limit"},
+             {"kind":"reward","id":"NewDropA"},{"kind":"reward","id":"NewDropB"}]},
+           {"doorToken":"d2","ordinal":2,"roomName":"F_Story01","roomKind":"story","reward":"Story","targets":[]},
+           {"doorToken":"d3","ordinal":3,"exitKind":"shipWheel","wheelSide":"left","roomName":"O_Combat01","reward":"","targets":[]}]}}
+        """)
+        let c = Hades2PackScenes.project(state), prefix = "2:d1"
+        let doors = try XCTUnwrap(c["worldExitDoor"]?.choices)
+        XCTAssertEqual(doors[0].names?["en"], "Exit 1")
+        XCTAssertEqual(doors[0].detailNames?["en"], ["Combat", "Gift"])
+        XCTAssertEqual(doors[0].help, ["en": "About it", "zh-CN": "说明"])
+        XCTAssertEqual(doors[1].detailNames?["en"]?.count, 1, "a story room does not name its reward twice")
+        XCTAssertEqual(doors[2].detailNames?["en"], ["No Reward"])
+        let choices = try XCTUnwrap(c["worldExitTarget"]?.choices)
+        func choice(_ id: String) throws -> WorkbenchState.Choice { try XCTUnwrap(choices.first { $0.id == prefix + id }, id) }
+        func codes(_ notes: [WorkbenchState.Text]?) -> [String]? { notes?.map { $0.key.replacingOccurrences(of: "hades2.worldActions.unavailable.", with: "") } }
+        // One submenu for each room type: any reward, the gods, then the others. A refused room or one without rewards is a single entry.
+        let rewards = [">HeraUpgrade", ">AresUpgrade", ">ZeusLikeDrop", ">NewDropA", ">NewDropB"]
+        XCTAssertEqual(choices.map { String($0.id.dropFirst(prefix.count)) },
+                       ["combat"] + rewards.map { "combat" + $0 } + ["miniboss"] + rewards.map { "miniboss" + $0 } + ["story", "shop", "X_Unknown01", "X_Unknown02"])
+        XCTAssertEqual(try choice("combat>HeraUpgrade").menu?["en"], "Combat")
+        XCTAssertEqual(try choice("combat").menu, try choice("combat>HeraUpgrade").menu)
+        XCTAssertNil(try choice("combat").section)
+        XCTAssertEqual(try choice("combat>HeraUpgrade").section, .init("hades2.worldActions.gods"))
+        XCTAssertEqual(try choice("combat>ZeusLikeDrop").section, .init("hades2.worldActions.rewards"))
+        XCTAssertNil(try choice("shop").menu); XCTAssertNil(try choice("story").menu)
+        // The game's rules warn. Only what the game cannot build is refused.
+        XCTAssertEqual(codes(try choice("miniboss>HeraUpgrade").warnings), ["biome_depth_too_low"])
+        XCTAssertEqual(codes(try choice("combat>HeraUpgrade").warnings), ["room_has_forced_reward", "biome_depth_too_low"])
+        XCTAssertEqual(codes(try choice("combat").warnings), ["biome_depth_too_low"])
+        XCTAssertNil(try choice("combat>HeraUpgrade").detail); XCTAssertNil(try choice("shop").warnings)
+        XCTAssertEqual(codes(try choice("miniboss>AresUpgrade").detail), ["god_limit"])
+        XCTAssertNil(try choice("miniboss>AresUpgrade").warnings)
+        XCTAssertEqual(try choice("miniboss>AresUpgrade").enabled, false)
+        XCTAssertEqual(codes(try choice("story").detail), ["no_room_route"])
+        // The default edits the reward of the room that the exit holds, in the order the game offers.
+        XCTAssertEqual(choices.filter { $0.selected == true }.map(\.id), [prefix + "combat>HeraUpgrade"])
+        // Rooms and rewards without a name stay apart.
+        XCTAssertNotEqual(try choice("X_Unknown01").names, try choice("X_Unknown02").names)
+        XCTAssertEqual(try choice("combat>NewDropA").detailNames?["en"], ["NewDropA"])
+        XCTAssertNil(try choice("combat>ZeusLikeDrop").detailNames)
+        let targets = try XCTUnwrap(c["worldOccurrenceTarget"]?.choices)
+        XCTAssertEqual(targets.map(\.section), [.init("hades2.occurrence.characters"), .init("hades2.occurrence.shop")])
+        XCTAssertEqual(targets[0].warnings, [.init("hades2.occurrence.badge.incompatible")])
+        XCTAssertNil(targets[0].detail); XCTAssertNotNil(targets[0].help)
+        XCTAssertEqual(try JSONDecoder().decode([WorkbenchState.Choice].self, from: JSONEncoder().encode(choices)), choices)
+    }
+
     func testDeclaredWorldAndTraitOwners() throws {
         var state = try packFields("""
         {"connected":true,"status":"ready","catalogGeneration":"A","capabilities":{"worldActions":true,"traitMutation":true},

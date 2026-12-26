@@ -1,8 +1,7 @@
 
 import Foundation
 import XCTest
-import TrainerCore
-@testable import Hades2PercentFixture
+@testable import TrainerCore
 
 final class FixtureContracts: XCTestCase {
     func testWorkbenchPercent() throws {
@@ -12,28 +11,63 @@ final class FixtureContracts: XCTestCase {
         ]
         let zero: Set<String> = ["enemyDamage", "manaCost"]
         let absolute: Set<String> = ["dodge", "crit"]
-        let stats = Hades2WorkbenchPercent.stats
-        let factors = Hades2WorkbenchPercent.factors
-        var percent = Dictionary(uniqueKeysWithValues: factors.map { ($0.key.rawValue, $0.value) })
-        percent["gameSpeed"] = .gameSpeed
-        for (name, field) in stats {
-            guard percent.updateValue(field, forKey: name) == nil else {
-                return XCTFail("Hades II catalog: duplicate factor and stat: \(name)")
+        let declaration = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: URL(fileURLWithPath:
+            try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_WORKBENCH"]))))
+        let values = try XCTUnwrap(declaration.sections.first { $0.id == "values" })
+        let metrics = values.groups.flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let cards, _, _) = group { return cards }; return []
+        }
+        var stats: [String: TrainerPercentField] = [:]
+        var factors: [String: TrainerPercentField] = [:]
+        // The native command identity is the basis selector; Core intentionally has no Hades vocabulary.
+        let bases: [String: String] = [
+            "attackRange":"attackRange", "attackSpeed":"inverseNativeAttackPeriod", "castRadius":"nativeCastRadius",
+            "chargeSpeed":"chargeSpeed", "dashSpeed":"nativeDashSpeed", "enemyDamage":"eligibleEnemyDamage",
+            "enemyHealth":"eligibleEnemyHealth", "enemyProjectileSpeed":"enemyProjectileSpeedCoefficient",
+            "manaCost":"eligibleOmegaMagickCost", "moveSpeed":"nativeMoveSpeed", "specialRange":"specialRange",
+            "sprintSpeed":"nativeSprintSpeed", "damageMultiplier":"eligibleOutgoingDamage",
+            "moneyMultiplier":"eligibleGoldGain", "resourceMultiplier":"eligibleMaterialGain", "gameSpeed":"normal game time",
+        ]
+        func checkRoute(_ request: GamePackWorkbench.Request, command: String, key: String, id: String, parameter: String? = "value") {
+            XCTAssertEqual(request.command, command)
+            XCTAssertEqual(request.params[key], .string(id))
+            XCTAssertEqual(request.valueParam, parameter)
+        }
+        func matrixField(_ id: String, _ field: TrainerPercentField) -> TrainerPercentField {
+            .init(field.meaning, encodedAs: field.unit, basis: bases[id]!, percent: field.bounds, step: field.step)
+        }
+        for metric in metrics {
+            guard let edit = metric.edit, case .percent(let declared) = edit.bounds else { continue }
+            let field = try XCTUnwrap(declared.editor)
+            if metric.id == "damageMultiplier" {
+                checkRoute(edit.action.live, command: "set_desired", key: "feature", id: metric.id)
+                factors[metric.id] = field
+                XCTAssertNil(metric.lock)
+            } else {
+                checkRoute(edit.action.live, command: "set_stat", key: "stat", id: metric.id)
+                let lock = try XCTUnwrap(metric.lock)
+                checkRoute(lock.action.live, command:"set_stat", key:"stat", id:metric.id, parameter:"locked")
+                stats[metric.id] = field
             }
         }
-        let catalogIssues = numericCatalogIssues("hades2", Hades2CheatCatalog.catalog, percent: percent, other: [
-            "health": .amount, "mana": .amount, "armor": .amount, "spellCharge": .amount,
-            "runGold": .count, "rerolls": .count, "grasp": .count, "biomeTime": .wholeSeconds,
-            "castDuration": .seconds, "dashInterval": .seconds, "manaRegen": .perSecond,
-        ])
-        XCTAssertTrue(catalogIssues.isEmpty, catalogIssues.joined(separator: "\n"))
-        XCTAssertTrue(Set(factors.keys).union([.gameSpeed]) == Set(Hades2MultiplierKey.allCases),
-                     "hades2: multiplier inventory differs from the generated game settings")
-        let generated = Dictionary(uniqueKeysWithValues: Hades2MultiplierKey.allCases.map { ($0.rawValue, $0.defaultValue) })
-        XCTAssertTrue(Hades2Preferences.multipliers == generated,
-                     "hades2: multiplier defaults; generated \(generated), Worker \(Hades2Preferences.multipliers).")
-        XCTAssertTrue(Set(factors.keys) == [.damageMultiplier, .moneyMultiplier, .resourceMultiplier])
-        XCTAssertTrue(Set(stats.keys) == scale.union(zero).union(absolute))
+        for row in declaration.rows {
+            guard let rate = row.multiplier else { continue }
+            checkRoute(rate.action.live, command:"set_desired", key:"feature", id:rate.id)
+            checkRoute(row.action.live, command:"set_desired", key:"feature", id:rate.id + "Enabled")
+            factors[rate.id] = try XCTUnwrap(rate.percent.editor)
+            XCTAssertEqual(rate.preset, Hades2Preferences.multipliers[rate.id])
+        }
+        let speed = try XCTUnwrap(declaration.speed)
+        checkRoute(speed.action.live, command:"set_desired", key:"feature", id:"gameSpeed")
+        let gameSpeed = try XCTUnwrap(speed.speedPercent?.editor)
+        XCTAssertEqual(Set(metrics.map(\.id)), scale.union(zero).union(absolute).union([
+            "health", "mana", "armor", "spellCharge", "money", "rerolls", "grasp", "biomeTime",
+            "castDuration", "dashInterval", "manaRegen", "damageMultiplier"
+        ]))
+        XCTAssertEqual(Set(metrics.filter { $0.lock != nil }.map(\.id)), Set(metrics.map(\.id)).subtracting(["damageMultiplier", "spellCharge"]))
+        XCTAssertEqual(Hades2Preferences.multipliers, ["damageMultiplier":1,"moneyMultiplier":2,"resourceMultiplier":2,"gameSpeed":1])
+        XCTAssertEqual(Set(factors.keys), ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"])
+        XCTAssertEqual(Set(stats.keys), scale.union(zero).union(absolute))
 
         func expect(_ field: TrainerPercentField, _ input: String, _ value: Double, _ name: String) throws {
             let encoded = try field.parse(input)
@@ -48,23 +82,13 @@ final class FixtureContracts: XCTestCase {
             } catch TrainerPercentField.InputError.outsideRange {}
         }
         for (id, field) in factors {
-            let preset = id == .damageMultiplier ? "100%" : "200%"
-            let toggle: String?
-            switch id {
-            case .damageMultiplier: toggle = nil
-            case .moneyMultiplier: toggle = "moneyMultiplierEnabled"
-            case .resourceMultiplier: toggle = "resourceMultiplierEnabled"
-            case .gameSpeed:
-                XCTFail("game speed belongs to its own migration")
-                continue
-            }
-            XCTAssertTrue(field.binding?.valueID == id.rawValue && field.binding?.toggleID == toggle)
-            XCTAssertTrue(field.display(id.defaultValue) == preset)
+            let preset = id == "damageMultiplier" ? "100%" : "200%"
+            XCTAssertEqual(field.display(try XCTUnwrap(Hades2Preferences.multipliers[id])), preset)
             XCTAssertTrue(field.display(3.75) == "375%" && field.display(100) == "10000%")
             for (input, expected) in [("100", 1.0), ("150%", 1.5), ("375", 3.75), ("10000%", 100.0)] {
-                try expect(field, input, expected, id.rawValue)
+                try expect(field, input, expected, id)
             }
-            for input in ["99.99%", "10000.01%"] { try rejects(field, input, id.rawValue) }
+            for input in ["99.99%", "10000.01%"] { try rejects(field, input, id) }
         }
         for id in stats.keys.sorted() {
             let field = try XCTUnwrap(stats[id], id)
@@ -80,7 +104,7 @@ final class FixtureContracts: XCTestCase {
                 XCTAssertTrue(field.meaning == .relativeScale)
             }
         }
-        let damage = try XCTUnwrap(factors[.damageMultiplier])
+        let damage = try XCTUnwrap(factors["damageMultiplier"])
         let enemyDamage = try XCTUnwrap(stats["enemyDamage"])
         let version = Hades2Preferences.versions.upperBound
         let goodFactor = try damage.parse("150%")
@@ -123,24 +147,23 @@ final class FixtureContracts: XCTestCase {
         let manaCost = try manaCostField.parse("80.1234%")
         XCTAssertTrue(manaCostField.editable(manaCost) == "80.1234")
 
-        let edit = Hades2WorkbenchPercent.editorValue
         for id in ["castRadius", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed"] {
-            // The merged lock snapshot supplies the neutral editor value even
-            // while its distinct measured property still includes native bonuses.
-            XCTAssertTrue(edit(id, 100, nil) == 100)
-            XCTAssertTrue(edit(id, 130, 130) == 130)
-            XCTAssertTrue(edit(id, nil, 130) == nil)
+            let metric = try XCTUnwrap(metrics.first { $0.id == id })
+            let clear = try XCTUnwrap(metric.relative?.clear)
+            checkRoute(clear.action.live, command:"set_stat", key:"stat", id:id, parameter:nil)
+            XCTAssertEqual(clear.action.live.params["locked"], .bool(false))
+            XCTAssertEqual(clear.action.live.params["preserveValue"], .bool(false))
+            if case .percent(let percent) = metric.edit?.bounds { XCTAssertEqual(percent.reset, 100) }
+            else { XCTFail("relative metric has no percent editor: " + id) }
         }
         let projectile = try XCTUnwrap(stats["enemyProjectileSpeed"])
         guard case .coefficientOverride = projectile.meaning else {
             return XCTFail("projectile speed wrongly treated as a scale")
         }
-        XCTAssertTrue(edit("enemyProjectileSpeed", 42, nil) == 42)
-        XCTAssertTrue(edit("enemyProjectileSpeed", 100, 100) == 100)
-        XCTAssertTrue(edit("crit", 20, 15) == 20 && edit("dodge", 20, 15) == 20)
-        var migrated = stats.filter { !absolute.contains($0.key) }
-        for (key, field) in factors { migrated[key.rawValue] = field }
-        migrated["gameSpeed"] = .gameSpeed
+        var migrated = stats.filter { !absolute.contains($0.key) }.mapValues { $0 }
+        for (key, field) in factors { migrated[key] = field }
+        migrated["gameSpeed"] = gameSpeed
+        migrated = Dictionary(uniqueKeysWithValues: migrated.map { ($0.key, matrixField($0.key, $0.value)) })
         let matrix = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_MATRIX"])
         try checkWorkbenchMatrix("hades2", fields: migrated, matrixPath: matrix) { condition, diagnostic in
             XCTAssertTrue(condition, diagnostic)

@@ -30,6 +30,7 @@ def serve(fixture, stdin=sys.stdin, stdout=sys.stdout):
             state = json.loads(marker.read_text())
             overlay.no_game = not state["running"]
             overlay.waiting_for_profile = state.get("waiting", False)
+            overlay.refusal = state.get("refusal")
             overlay.run_id = state.get("run", 12)
             pid = state.get("pid", 1234)
             if pid != route_pid:

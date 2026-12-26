@@ -973,6 +973,33 @@ struct DeclaredPackJourney {
             }
         }
         localization.language = .en
+        // Choices of one place stand in its submenu with their headings; the closed picker names both.
+        var nested = observed
+        for (id, name, section) in [("alpha", "Any", nil), ("beta", "Zeus", "referencePack.lease.choice")] as [(String, String, String?)] {
+            guard let index = nested.controls["leaseChoice"]?.choices?.firstIndex(where: { $0.id == id }) else { fail("No choice " + id) }
+            nested.controls["leaseChoice"]?.choices?[index].names = ["en": name, "zh-CN": name + "中"]
+            nested.controls["leaseChoice"]?.choices?[index].menu = ["en": "Combat", "zh-CN": "战斗"]
+            nested.controls["leaseChoice"]?.choices?[index].section = section.map { .init($0) }
+            nested.controls["leaseChoice"]?.choices?[index].warnings = id == "beta" ? [.init("referencePack.readinessChanged")] : nil
+        }
+        apply(nested)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: model.controlGeneration(leaseRow.id))
+        let rule = localization.string("referencePack.readinessChanged"), heading = localization.string("referencePack.lease.choice")
+        wait("a submenu and its closed picker") { picked(leasePicker) == "Combat · Zeus · ⚠︎ " + rule }
+        guard let top = popup(leasePicker, in: host)?.menu,
+              let combat = top.items.first(where: { $0.title == "Combat" }), let places = combat.submenu, combat.isEnabled,
+              top.items.allSatisfy({ $0.representedObject as? String != "beta" }),
+              places.items.map(\.title) == ["Any", heading, "Zeus · ⚠︎ " + rule],
+              let zeus = places.items.last, zeus.isEnabled, zeus.state == .on, let any = places.items.first else {
+            fail("The submenu: \(popup(leasePicker, in: host)?.menu?.items.map { [$0.title] + ($0.submenu?.items.map(\.title) ?? []) } ?? [])")
+        }
+        guard NSApp.sendAction(any.action!, to: any.target, from: any) else { fail("A submenu choice did nothing") }
+        wait("a pick inside a submenu") { picked(leasePicker) == "Combat · Any" }
+        localization.language = .zhCN
+        wait("the submenu in the other language") { picked(leasePicker) == "战斗 · Any中" }
+        localization.language = .en
+        nested.controls["leaseChoice"]?.choices?[0].menu = ["en": "Combat"]
+        guard (try? nested.check(for: model.workbench)) == nil else { fail("A submenu without its Chinese name was accepted") }
         apply(observed)
         guard leaseCalls() == nativeLeaseCount else { fail("Localized popup metadata dispatched a command") }
 
@@ -2384,6 +2411,9 @@ struct DeclaredPackJourney {
         }
         model.performShortcut("increaseGameSpeed")
         wait("the faster game") { value("speed") == .real(0.6) }
+        guard context.services.feedback.notice?.text == .init(key: "host.hotkeys.speedTarget", arguments: ["60%"]) else {
+            fail("The speed shortcut did not name its result")
+        }
         guard model.setShortcut("addGold", chord: .controlOptionDigit(1)!) == .conflict(actionID: "enabled"),
               model.setShortcut("addGold", chord: .controlOptionDigit(9)!) == .applied,
               TrainerPackShortcuts(model.workbench, gameID: "reference_pack", defaults: defaults).store.overrides.map(\.key.rawValue) == ["addGold"] else {
@@ -2394,8 +2424,15 @@ struct DeclaredPackJourney {
         wait("the shortcut settings") { window.attachedSheet != nil }
         model.performShortcut("disableAll")
         guard value("speed") == .real(0.6), !context.session.currentStatus.busy else { fail("A shortcut acted behind its settings") }
-        model.shortcutSettingsPresented = false
-        wait("the closed settings") { window.attachedSheet == nil }
+        context.pageVisibility.setVisible(false)
+        wait("the hidden page's shortcut settings to close") { !model.shortcutSettingsPresented && window.attachedSheet == nil }
+        context.pageVisibility.setVisible(true)
+        var late: [TrainerHotkeyFeedback] = []
+        model.performShortcut("increaseGameSpeed", play: { late.append($0) })
+        guard context.session.currentStatus.busy else { fail("The speed shortcut was not sent") }
+        context.session.invalidateTargetObservation()
+        wait("the reply to an ended observation") { !context.session.currentStatus.busy }
+        guard late.isEmpty else { fail("An ended observation was announced: \(late)") }
         model.performShortcut("disableAll")
         wait("Disable All") { value("speed") == .integer(1) && value("enabled") == .bool(false) }
 
@@ -2878,8 +2915,22 @@ struct DeclaredPackJourney {
                 fail("A verified effective speed stopped the held shortcut")
             }
         }
+        // A drag that began in this connection is released after its end.
+        func speedSlider() -> Binding<Double> {
+            TrainerTimeWarpRow.slider(
+                generation: model.controlGeneration(speedForReceipt.id), owner: { model.controlGeneration(speedForReceipt.id) },
+                value: { model.number(speedForReceipt.id) ?? 1 }, admitted: { model.unavailableReason(speedForReceipt) == nil },
+                set: { model.set(speedForReceipt, to: $0, generation: model.controlGeneration(speedForReceipt.id)) })
+        }
+        let connectedSlider = speedSlider()
         model.send("fixture_readiness",params:["mode":"offlineOnly","hide":false,"connected":false],operation:"detach speed fixture")
         wait("held speed fixture detached") { !model.connected && !context.session.currentStatus.busy }
+        let speedBeforeRelease = value("speed")
+        connectedSlider.wrappedValue = 1.4
+        idle("A drag released after its connection")
+        guard value("speed") == speedBeforeRelease else { fail("A drag wrote after its connection ended") }
+        speedSlider().wrappedValue = 1.4
+        wait("a drag of the present page") { value("speed") == .real(1.4) && !context.session.currentStatus.busy }
         model.set(speedForReceipt, to: 0.5, generation: model.controlGeneration(speedForReceipt.id))
         wait("the original profile speed") { value("speed") == .real(0.5) && !context.session.currentStatus.busy }
 
@@ -3199,6 +3250,57 @@ struct DeclaredPackJourney {
                 model.state?.controls["editSubject"]?.variants?["alpha"]?.choices?.map(\.id) == ["a", "a2"] &&
                 model.state?.controls["editorAcquire"]?.binding != nil && !context.session.currentStatus.busy
         }
+        // The log can miss the line that ends a load. Then only the player's own refresh helps,
+        // and only if the report shows that the scene really changed.
+        func report(_ scene: [String: Any]?) {
+            var params: [String: Any] = ["mode": "attachable", "hide": false, "connected": true]
+            if let scene { params["scene"] = scene }
+            model.send("fixture_readiness", params: params, operation: "fixture scene")
+            wait("the scene is reported") { !context.session.currentStatus.busy }
+        }
+        func owned(by owners: [String: String]) { report(["phase": "ready", "owners": owners]) }
+        func refresh(_ message: String, admits: Bool) {
+            let asked = commands("status")
+            model.refreshFromHost()
+            wait(message) { commands("status") == asked + 1 && !context.session.currentStatus.busy }
+            guard admits ? model.following.runtimeReadiness == nil && model.state?.controls["gold"]?.value != nil : retiredRuntime()
+            else { fail("Refresh without a completed load: " + message) }
+        }
+        func leaveScene() {
+            signal(runtimeOnly ? "mainMenu" : "roomTransitionStarted")
+            wait("the scene ends without a completion line") { retiredRuntime() && !context.session.currentStatus.busy }
+        }
+        owned(by: ["hero": "h1", "room": "r1"])
+        leaveScene()
+        refresh("the scene before the load does not come back", admits: false)
+        owned(by: ["hero": "h1", "room": "r2"])
+        guard retiredRuntime() else { fail("Another command's receipt restored a retired scene") }
+        let unasked = commands("status")
+        model.hostDidBecomeActive()
+        guard commands("status") == unasked else { fail("A missed completion line made the page poll") }
+        refresh("a room that changed ends the wait", admits: true)
+        leaveScene()
+        report(nil)
+        refresh("a report without a certain scene changes nothing", admits: false)
+        owned(by: ["hero": "h1"])
+        refresh("a report that omits the room is no other room", admits: false)
+        report(["phase": "loading"])
+        refresh("a loading scene without an owner is not playable yet", admits: false)
+        report(nil)
+        refresh("an incomplete report after it is not playable either", admits: false)
+        owned(by: ["hero": "h1", "room": "r2"])
+        refresh("the same owner may return after the game was seen loading", admits: true)
+        leaveScene()
+        report(["phase": "loading"])
+        refresh("a loading scene is seen", admits: false)
+        report(["phase": "menu"])
+        refresh("a menu after it forgets the load", admits: false)
+        owned(by: ["hero": "h1", "room": "r2"])
+        refresh("the owner from before that menu does not come back", admits: false)
+        owned(by: ["hero": "h2", "room": "r2"])
+        refresh("another hero ends the wait", admits: true)
+        report(nil)
+
         if runtimeOnly {
             let start = commandHistory().count
             // Both events are emitted by a single outstanding Worker request.

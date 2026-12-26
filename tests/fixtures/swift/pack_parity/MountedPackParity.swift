@@ -154,7 +154,7 @@ final class MountedPackParity {
     }
 
     func options(_ id: String, in root: NSView? = nil) -> [NSMenuItem] {
-        popup(id, in: root)?.itemArray.filter { $0.representedObject != nil } ?? []
+        popup(id, in: root)?.itemArray.flatMap { [$0] + ($0.submenu?.items ?? []) }.filter { $0.representedObject != nil } ?? []
     }
 
     func picked(_ id: String, in root: NSView? = nil) -> String? {

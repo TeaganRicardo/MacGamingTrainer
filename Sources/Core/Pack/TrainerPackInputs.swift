@@ -327,7 +327,7 @@ extension TrainerPackModel {
                 var terms = (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
                     choice.title.map { search.names.string($0.key, arguments: $0.arguments ?? [], language: language) }
                 }
-                terms += choice.searchTerms ?? []
+                terms += (choice.searchTerms ?? []) + Array(choice.menu?.values ?? [:].values)
                 if editorRow != nil {
                     terms += [choice.id] + Array(choice.help?.values ?? [:].values) + Array(choice.sectionNames?.values ?? [:].values)
                     if let group = choice.group, let row = editorRow,
@@ -484,6 +484,9 @@ extension WorkbenchState {
                 }
             }
         }
+        if let scene, scene.phase == .ready ? scene.owners?.isEmpty != false : scene.owners != nil {
+            throw fail("a \(scene.phase.rawValue) scene with the wrong owners")
+        }
         for (id, control) in controls {
             if let choices = control.choices { try checkIDs(choices, grouped: dependent.contains(id)) }
             // A single global reading cannot identify which group's choice
@@ -511,6 +514,9 @@ extension WorkbenchState {
                 if let names = item.sectionNames,
                    item.section != nil || Set(names.keys) != ["en", "zh-CN"] || names.values.contains(where: { $0.isEmpty }) {
                     throw fail("invalid localized choice section")
+                }
+                if let names = item.menu, Set(names.keys) != ["en", "zh-CN"] || names.values.contains(where: { $0.isEmpty }) {
+                    throw fail("invalid localized choice menu")
                 }
             }
         }

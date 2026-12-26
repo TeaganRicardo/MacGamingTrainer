@@ -57,12 +57,14 @@ if os.environ["SELECTION"] == "all" and os.environ["FIXTURE_CPU"] == "6" and jso
     # The first Core and Worker compilers must really overlap (neither may
     # finish before the other starts). On six cores the Host's independent
     # games run in pairs, each with two jobs and two reserved Worker slots.
+    # A single game reserves one slot and has the rest of the Host's jobs.
     games = json.loads(os.environ["GAME_NAMES"])
+    host = 6 - min(2, len(games))
     if name == "TrainerCore" or worker:
-        assert jobs == (1 if worker else 4)
+        assert jobs == (1 if worker else host)
         wait_for(lambda started: "TrainerCore" in started and any(x.endswith("-worker") for x in started))
     elif name in games:
-        assert jobs == 2
+        assert jobs == (2 if len(games) > 1 else host)
         start = games.index(name) // 2 * 2
         wave = set(games[start:start+2])
         wait_for(lambda started: wave <= started)

@@ -127,6 +127,46 @@ enum DeadCellsPackLiveJourney {
             !session.currentStatus.busy && model.state?.waiting == true && !model.connected
         }
         precondition(operations(142) == 0 && number("gold") == nil)
+
+        // On the title screen the Worker can learn that this process will not answer again.
+        // Then only a restart of the game helps: the page stops asking and keeps saying why.
+        func signalIsNotAnswered(_ message: String) {
+            let asked = ledger().count
+            model.lifecycle!.onEvent!(.runtimeReady)
+            model.hostDidBecomeActive()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            precondition(ledger().count == asked && !session.currentStatus.busy, message)
+        }
+        func issues() -> [String] { model.hostCurrentIssues.map(\.id) }
+        try install(["running": true, "waiting": true, "run": 12, "refusal":
+            ["code": "restart_required", "presentation": "host.backend.error.sessionRestartRequired"]])
+        model.refreshFromHost()
+        wait("a definite refusal replaces the waiting status") {
+            !session.currentStatus.busy && model.state?.waiting != true && issues() == ["runtime"]
+        }
+        precondition(!model.connected && !session.currentStatus.requiresTargetRestart
+                     && model.hostCurrentIssues[0].text.key == "host.backend.error.sessionRestartRequired")
+        signalIsNotAnswered("a refused process was asked again")
+        let ammo = model.workbench.toggles.first { $0.id == "infiniteAmmo" }!
+        for wanted in [true, false] {
+            model.toggle(ammo, generation: model.controlGeneration(ammo.id))
+            wait("an offline setting is saved beside the refusal") {
+                !session.currentStatus.busy && model.state?.settings?["infiniteAmmo"] == .bool(wanted)
+            }
+            precondition(issues() == ["runtime"], "an offline edit hid why the game must restart")
+        }
+        model.refreshFromHost()
+        wait("a manual refresh") { !session.currentStatus.busy }
+        precondition(issues() == ["runtime"] && model.state?.waiting != true)
+        try install(["running": false])
+        monitor.refresh()
+        wait("the refusal ends with its process") { !session.currentStatus.busy && issues().isEmpty }
+        try install(["running": true, "waiting": true, "run": 12])
+        monitor.refresh()
+        wait("the next process is discovered") { monitor.isRunning && !session.currentStatus.busy }
+        model.connectFromHost(reason: .manual)
+        wait("the next process waits for a run") { !session.currentStatus.busy && model.state?.waiting == true }
+
         try install(["running": true, "run": 12, "refusePreferences": true])
         model.connectFromHost(reason: .manual)
         wait("definite preference refusal still installs the confirmed owned run") {
@@ -278,6 +318,22 @@ enum DeadCellsPackLiveJourney {
         precondition(session.currentStatus.requiresTargetRestart && !model.connected && number("gold") == nil
                      && operations(142) == 4 && commands("pack_connect").count == deniedConnect
                      && commands("pack_action").count == deniedActions && commands("pack_set_desired").count == deniedDesired)
+
+        // The same wait can end with an unknown outcome. Core alone says so and fences the process.
+        try install(["running": true, "waiting": true, "pid": 6543, "run": 3])
+        monitor.refresh()
+        wait("another replacement is admitted") { !session.currentStatus.busy && !session.currentStatus.requiresTargetRestart }
+        model.connectFromHost(reason: .manual)
+        wait("the replacement waits on its title screen") { !session.currentStatus.busy && model.state?.waiting == true }
+        try install(["running": true, "waiting": true, "pid": 6543, "run": 3, "refusal":
+            ["code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"]])
+        model.refreshFromHost()
+        wait("an unknown outcome ends the wait") {
+            !session.currentStatus.busy && session.currentStatus.requiresTargetRestart && model.state?.waiting != true
+        }
+        precondition(!model.connected && issues().isEmpty
+                     && context.feedback.currentIssues.contains { $0.id == "target-restart" })
+        signalIsNotAnswered("a process with an unknown outcome was asked again")
         print("deadcells_pack_native_live_owner_receipts_ok")
     }
 }
