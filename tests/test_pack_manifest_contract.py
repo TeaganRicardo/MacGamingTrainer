@@ -112,6 +112,117 @@ class PackManifestContractTests(unittest.TestCase):
         )
         return pack_dir / "pack.json"
 
+    def test_candidate_pair_not_replaced_on_known_failure(self) -> None:
+        # Exercise the real wrapper publication logic, independently of the
+        # signed Mac compiler journey, without building another Worker.
+        with tempfile.TemporaryDirectory(prefix="mgt-candidate-pair-") as td:
+            base = Path(td)
+            tool = base / "verifier"
+            tool.write_text('''#!/bin/bash
+set -euo pipefail
+case "$1" in
+    build-pack)
+        mkdir -p "$5"
+        printf '%s' '{"id":"reference_pack","packVersion":"1.0.0"}' > "$5/pack.json"
+        ;;
+    verify-pack)
+        while [[ "$1" != --archive ]]; do shift; done
+        printf '%s' verified-candidate > "$2"
+        [[ "${MGT_TEST_VERIFY_FAIL:-}" != yes ]]
+        ;;
+    *) exit 3 ;;
+esac
+''')
+            tool.chmod(0o755)
+            if sys.platform != "darwin":
+                # Only the shell transaction is under test; the platform and
+                # verifier spies do not represent a valid signed artifact.
+                uname = base / "uname"
+                uname.write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
+                uname.chmod(0o755)
+            revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
+            output = base / "candidates"
+            output.mkdir()
+            archive = output / f"MacGamingTrainer-reference_pack-1.0.0-{revision}.zip"
+            checksum = Path(str(archive) + ".sha256")
+            command = ["bash", str(ROOT / "Tools/prepare_release_artifact.sh"), "pack", str(MODULE_DIRS["reference_pack"]), str(output)]
+            env = {**os.environ, "MGT_BUILD_TOOL": str(tool), "MGT_PACKAGING_SDK": "27.2", "PATH": str(base) + os.pathsep + os.environ["PATH"]}
+            archive.write_bytes(b"prior-archive")
+            checksum.mkdir()
+            refusal = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertIn("Invalid release candidate destination", refusal.stderr)
+            self.assertEqual(archive.read_bytes(), b"prior-archive")
+            self.assertTrue(checksum.is_dir())
+            checksum.rmdir()
+            checksum.write_bytes(b"prior-checksum")
+            refusal = subprocess.run(command, env={**env, "MGT_TEST_VERIFY_FAIL": "yes"}, cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertEqual(archive.read_bytes(), b"prior-archive")
+            self.assertEqual(checksum.read_bytes(), b"prior-checksum")
+            passed = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True, check=True)
+            self.assertIn("MGT_ARTIFACT_RESULT ", passed.stdout)
+            self.assertEqual(archive.read_bytes(), b"verified-candidate")
+            self.assertEqual(checksum.read_text(), hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name + "\n")
+            self.assertEqual(set(output.iterdir()), {archive, checksum})
+
+    @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")
+    def test_independent_pack_source_and_hello_contract(self) -> None:
+        # Cheap portable negative controls: no game, no second Mac compiler run.
+        # The actual built Worker/ZIP is exercised by the native pack journey.
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-source-probe-") as td:
+            root = Path(td)
+            source = MODULE_DIRS["reference_pack"]
+            pack = root / "reference.pack"
+            self.stage_pack_tree("reference_pack", source, pack)
+            manifest = json.loads((pack / "pack.json").read_bytes())
+            worker = pack / manifest["worker"]["path"]
+            game = {"id": manifest["id"], "displayName": manifest["displayName"],
+                    "protocolVersion": manifest["moduleProtocolVersion"], "targetApplication": manifest["targetApplication"]}
+            if save := manifest.get("saveManagement"):
+                game["saveManagement"] = {"supported": True, **{k: save[k] for k in ("hotBackup", "restorePolicy", "stagedRestore")}}
+            host = manifest["hostProtocolRange"]["maximum"]
+
+            def seal(version: str) -> None:
+                reply = {"type": "result", "id": "hello", "gameID": manifest["id"], "protocolVersion": host,
+                         "moduleProtocolVersion": manifest["moduleProtocolVersion"], "ok": True,
+                         "result": {"backendVersion": version, "game": game, "hostProtocolVersion": host,
+                                    "hostProtocolRange": manifest["hostProtocolRange"]}}
+                worker.write_text("#!/bin/sh\nread line || exit 1\nprintf '%s\\n' " +
+                                  shlex.quote(json.dumps(reply)) + "\nif read another; then exit 3; fi\n")
+                args = ["emit-pack-manifest", "--manifest", source / "module.json", "--pack-dir", pack,
+                        "--worker", manifest["worker"]["path"]]
+                self.run_tool(*args)
+
+            seal(manifest["packVersion"])
+            args = ("verify-pack", pack, "--module-dir", source, "--probe-local-worker")
+            result = json.loads(self.run_tool(*args).stdout)
+            self.assertTrue(result["localWorkerProbed"])
+            self.assertEqual(result["verification"], "portable-source")
+
+            seal("99.0.0")
+            self.run_tool("verify-pack", pack)  # hash-consistent, but wrong Worker version
+            self.assertIn("backendVersion mismatch", self.run_tool(*args, check=False).stderr)
+            seal(manifest["packVersion"])
+
+            extra = pack / "unowned.txt"
+            extra.write_text("sealed but not declared")
+            seal(manifest["packVersion"])
+            self.assertIn("outside its declared resources", self.run_tool(*args, check=False).stderr)
+            extra.unlink()
+            resource = pack / "items.json"
+            content = resource.read_bytes()
+            resource.write_bytes(content + b"\n")
+            seal(manifest["packVersion"])
+            self.assertIn("differs from source", self.run_tool(*args, check=False).stderr)
+            resource.write_bytes(content)
+            seal(manifest["packVersion"])
+            self.run_tool(*args)
+            zip_path = root / "not-macos.zip"
+            refusal = self.run_tool(*args, "--archive", zip_path, "--linked-sdk", "27.2", check=False)
+            self.assertIn("requires macOS", refusal.stderr)
+            self.assertFalse(zip_path.exists())
+
     def test_emit_and_verify_pack_for_all_modules(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-emit-all-") as td:
             base = Path(td)

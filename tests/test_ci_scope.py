@@ -66,7 +66,7 @@ def check_plan(root: Path, base: str, scopes: str, lanes: str, apps: str, reason
     plan = planned(root, base, mode, **options)
     unified, *diagnostics = apps.split() if apps.startswith("app") else ["", *apps.split()]
     expected = {
-        "run": bool(scopes), "scopes": scopes.split(), "app": bool(unified), "diagnostics": diagnostics,
+        "run": bool(scopes), "scopes": scopes.split(), "app": bool(unified), "diagnostics": diagnostics, "packs": [],
         "macos_jobs": [{"name": lane, "scopes": lane.split("+")} for lane in lanes.split()],
     }
     actual = plan.pop("reason")
@@ -119,6 +119,7 @@ def check_scenarios(root: Path) -> None:
         artifacts = planned(root, base, "--artifacts", full=full)
         assert artifacts["app"] is apps.startswith("app"), (base, artifacts)
         assert artifacts["diagnostics"] == apps.removeprefix("app").split(), (base, artifacts)
+        assert artifacts["packs"] == [], (base, artifacts)
         if not reason.endswith("..."):
             assert artifacts["reason"] == (reason.split("; ")[-1] if scopes else TESTS_ONLY), (base, artifacts)
         if not full:
@@ -941,6 +942,65 @@ def check_discovery(root: Path) -> None:
     assert weights(root, "core", "alpha") == {"alpha": 5, "core": 40}
 
 
+def check_independent_pack_routes(root: Path) -> None:
+    git, write, commit = fixture_repository(root)
+    write("app.json", json.dumps({"modules": ["alpha"]}))
+    write("Modules/alpha/module.json", json.dumps({"id": "alpha"}))
+    for owner in ("beta", "gamma", "transitional"):
+        raw = {"id": owner, "hostCapabilities": {"recoversLostOutcomes": False,
+                "quitResetSettingsPaths": [], "presentationKeyPrefix": owner + ".", "workbench": "workbench.json"}}
+        if owner == "transitional":
+            raw["frontend"] = {"swiftModule": "Legacy"}
+        write(f"Modules/{owner}/module.json", json.dumps(raw))
+        write(f"Modules/{owner}/workbench.json", "{}")
+    for owner in ("alpha", "beta", "gamma", "transitional"):
+        write(f"Modules/{owner}/tests/test_worker.py", MAC)
+    write("tests/test_core.py", MAC)
+    base = commit()
+
+    def check(base: str, *, app=False, diagnostics=(), packs=(), scopes=(), full=False, event="push") -> None:
+        artifacts = planned(root, base, "--artifacts", full=full, event=event)
+        assert (artifacts["app"], artifacts["diagnostics"], artifacts["packs"]) == (app, list(diagnostics), list(packs)), artifacts
+        mac = planned(root, base, "--macos-plan", full=full, event=event)
+        assert mac["app"] == app and mac["packs"] == list(packs), mac
+        assert mac["diagnostics"] == ([] if app and event == "pull_request" and not full else list(diagnostics)), mac
+        assert mac["scopes"] == list(scopes), mac
+        linux = planned(root, base, "--plan", full=full, event=event)
+        assert linux["scopes"] == list(scopes) and linux["packs"] == list(packs), linux
+
+    write("Modules/beta/workbench.json", '{"version": 1}')
+    beta = commit()
+    for event in ("push", "pull_request"):
+        check(base, packs=("beta",), scopes=("beta",), event=event)
+
+    write("Modules/gamma/workbench.json", '{"version": 1}')
+    gamma = commit()
+    check(base, packs=("beta", "gamma"), scopes=("beta", "gamma"))
+    check(beta, packs=("gamma",), scopes=("gamma",))
+
+    write("Modules/alpha/worker/Worker.swift", "let value = 1")
+    write("Modules/beta/workbench.json", '{"version": 2}')
+    mixed = commit()
+    check(gamma, diagnostics=("alpha",), packs=("beta",), scopes=("alpha", "beta"))
+
+    write("Sources/Core/Runtime/Contract.swift", "let value = 2")
+    shared = commit()
+    scopes = ("core", "alpha", "beta", "gamma", "transitional")
+    for event in ("push", "pull_request"):
+        check(mixed, app=True, diagnostics=("alpha",), packs=("beta", "gamma"), scopes=scopes, event=event)
+    check(shared, app=True, diagnostics=("alpha",), packs=("beta", "gamma"), scopes=scopes, full=True)
+
+    write("Modules/beta/tests/test_worker.py", MAC + "assert True")
+    tests = commit()
+    check(shared, scopes=("beta",))
+
+    # A declared but still legacy SwiftUI module (not yet bundled) retains
+    # its existing isolated-development / full product verification policy.
+    write("Modules/transitional/workbench.json", '{"version": 2}')
+    commit()
+    check(tests, app=True, diagnostics=("alpha",), scopes=("transitional",))
+
+
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
     modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
@@ -949,9 +1009,13 @@ def check_repository() -> None:
         ["bash", REPO / "Tools/ci_scope.sh", "--base", "HEAD", mode], text=True, env={**os.environ, "MGT_CI_FULL": "1"},
     )) for mode in ("--macos-plan", "--native-preview-plan"))
     lanes = plan.pop("macos_jobs")
+    bundled = json.loads((REPO / "app.json").read_text())["modules"]
+    packs = sorted(module for module in modules if module not in bundled and (
+        (raw := json.loads((REPO / "Modules" / module / "module.json").read_text())).get("frontend") is None
+        and raw.get("hostCapabilities", {}).get("workbench") is not None))
     assert plan == {
         "run": True, "scopes": scopes, "app": True, "reason": FULL_RUN,
-        "diagnostics": json.loads((REPO / "app.json").read_text())["modules"],
+        "diagnostics": bundled, "packs": packs,
     }, plan
     assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
     assert len(lanes) == 2 and sorted(scope for lane in lanes for scope in lane["scopes"]) == sorted(scopes), lanes
@@ -1017,6 +1081,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-declared-module-") as temporary:
     check_declared_module_scopes(Path(temporary))
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-independent-packs-") as temporary:
+    check_independent_pack_routes(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     check_discovery(Path(temporary))

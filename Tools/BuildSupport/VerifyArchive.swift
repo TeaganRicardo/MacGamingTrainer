@@ -138,22 +138,26 @@ enum BuildVerify {
         return try dictionary(PropertyListSerialization.propertyList(from: data, format: nil)) as NSDictionary
     }
     static func verifyWorker(_ file: URL, module: [String: Any], selection: [String: Any], root: URL, sdk: String?) throws {
-        try regular(file); try check(fm.isExecutableFile(atPath: file.path), "Worker is not executable: \(file.path)")
         let frontend = try dictionary(selection["frontend"])
-        let arches = frontend["architectures"] as? [String] ?? []
-        try architectures(file, arches)
-        _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", file.path])
         let requirements = try dictionary(module["buildRequirements"])
         let entitlementPath = requirements["entitlements"] as? String ?? ""
         let expected: NSDictionary = entitlementPath.isEmpty ? [:] : try plist(root.appendingPathComponent(entitlementPath))
-        let identifier = "Identifier=\(try BuildSigning.workerIdentifier(module))"
+        try verifySignedWorker(file, arches: frontend["architectures"] as? [String] ?? [],
+                               identifier: BuildSigning.workerIdentifier(module), expected: expected,
+                               minimum: string(frontend["minimumMacOS"]), sdk: sdk)
+    }
+    static func verifySignedWorker(_ file: URL, arches: [String], identifier: String,
+                                   expected: NSDictionary, minimum: String, sdk: String?) throws {
+        try regular(file); try check(fm.isExecutableFile(atPath: file.path), "Worker is not executable: \(file.path)")
+        try architectures(file, arches)
+        _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", file.path])
         for arch in arches {
             let (out, err) = try runTool(["codesign", "--display", "--verbose=2", "--architecture", arch, "--entitlements", "-", "--xml", file.path])
-            try check(String(decoding: err, as: UTF8.self).split(separator: "\n").contains(Substring(identifier)), "Worker signature identity mismatch: \(file.path)")
+            try check(String(decoding: err, as: UTF8.self).split(separator: "\n").contains(Substring("Identifier=\(identifier)")), "Worker signature identity mismatch: \(file.path)")
             let actual = try entitlements(out)
             try check(actual == expected, "Worker entitlement mismatch: \(file.path)")
         }
-        try buildVersion(file, arches, minimum: try string(frontend["minimumMacOS"]), sdk: sdk)
+        try buildVersion(file, arches, minimum: minimum, sdk: sdk)
     }
     static func luaSyntax(_ file: URL) throws {
         let env = ProcessInfo.processInfo.environment
@@ -263,67 +267,100 @@ enum BuildVerify {
         }
         if python || lldb { try check(images.isEmpty, "Expected Mach-O images missing: \(images)") }
     }
+    static func integer(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.rounded() == number.doubleValue else { return nil }
+        return number.intValue
+    }
+
     static func hello(_ app: URL, selection: [String: Any]) throws {
         for module in selection["modules"] as? [[String: Any]] ?? [] {
             let id = try string(module["id"])
-            let home = try temp("mgt-hello-"); defer { try? fm.removeItem(at: home) }
-            let session = home.appendingPathComponent("mgt-ipc-" + UUID().uuidString)
-            try fm.createDirectory(at: session, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            try JSONSerialization.data(withJSONObject: ["version": 1, "inlineBytes": 4096, "hostPID": getpid()]).write(to: session.appendingPathComponent("session.json"))
-            let stdin = Pipe(), stdout = Pipe(), process = Process()
-            let errors = session.appendingPathComponent("stderr"); fm.createFile(atPath: errors.path, contents: nil)
-            let errorHandle = try FileHandle(forWritingTo: errors); defer { try? errorHandle.close() }
-            process.executableURL = app.appendingPathComponent("Contents/Helpers/\(id)-worker")
-            process.arguments = [app.appendingPathComponent("Contents/Resources/Modules/\(id)/module.json").path, "--game", id]
-            process.currentDirectoryURL = home
-            process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "TMPDIR": session.path, "PATH": "/usr/bin:/bin", "MGT_JSONL_SESSION_V1": session.path]
-            process.standardInput = stdin; process.standardOutput = stdout; process.standardError = errorHandle
-            try process.run()
-            defer {
-                try? stdin.fileHandleForWriting.close(); try? stdout.fileHandleForReading.close()
-                if process.isRunning { process.terminate(); Thread.sleep(forTimeInterval: 0.1); if process.isRunning { kill(process.processIdentifier, SIGKILL) }; process.waitUntilExit() }
+            guard let host = integer(module["hostProtocolVersion"]), let proto = integer(module["protocolVersion"]) else {
+                throw Failure(description: "Missing Worker protocol identity: \(id)")
             }
-            try stdin.fileHandleForWriting.write(contentsOf: Data("{\"id\":\"hello\",\"command\":\"hello\"}\n".utf8))
-            let fd = stdout.fileHandleForReading.fileDescriptor
-            var bytes = Data(); let deadline = Date().addingTimeInterval(6)
-            while bytes.last != 10 {
-                let remaining = deadline.timeIntervalSinceNow
-                try check(remaining > 0, "Worker hello deadline exceeded: \(id)")
-                var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                let status = poll(&pollFD, 1, Int32(max(1, remaining * 1000)))
-                if status < 0 && errno == EINTR { continue }
-                try check(status > 0, "Worker hello did not reply: \(id)")
-                var buffer = [UInt8](repeating: 0, count: 4096)
-                let readCount = read(fd, &buffer, buffer.count)
-                try check(readCount > 0, "Worker closed stdout before hello: \(id)")
-                bytes.append(contentsOf: buffer.prefix(readCount))
-                try check(bytes.count <= 4096 && !bytes.dropLast().contains(10), "Invalid Worker JSONL control frame")
-            }
-            var reply = try dictionary(JSONSerialization.jsonObject(with: bytes))
-            if reply["type"] as? String == "mgt.file" {
-                let name = try string(reply["file"])
-                try check(Set(reply.keys) == Set(["id", "type", "file", "bytes"]) && reply["id"] as? String == "hello", "Invalid Worker file envelope")
-                try check(try !matches(name, #"^payload-[0-9a-f]{32}\.json$"#).isEmpty, "Invalid Worker payload name")
-                guard let count = reply["bytes"] as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.intValue >= 4096 else { throw Failure(description: "Invalid payload size") }
-                let payload = session.appendingPathComponent(name); try regular(payload)
-                let data = try Data(contentsOf: payload)
-                try check(data.count == count.intValue, "Worker payload size mismatch")
-                reply = try dictionary(JSONSerialization.jsonObject(with: data)); try fm.removeItem(at: payload)
-            }
-            func integer(_ value: Any?) -> Int? { guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.rounded() == number.doubleValue else { return nil }; return number.intValue }
-            try check(reply["type"] as? String == "result" && reply["id"] as? String == "hello" && reply["gameID"] as? String == id && integer(reply["protocolVersion"]) == integer(module["hostProtocolVersion"]) && integer(reply["moduleProtocolVersion"]) == integer(module["protocolVersion"]), "Worker hello identity mismatch: \(id)")
-            guard let ok = reply["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue, reply["error"] == nil else { throw Failure(description: "Worker hello failed: \(id)") }
-            let result = try dictionary(reply["result"]), game = try dictionary(result["game"])
             var expected: [String: Any] = [:]
-            for key in ["id", "displayName", "protocolVersion", "targetApplication", "saveManagement"] { if let value = module[key] { expected[key] = value } }
-            try check((game as NSDictionary) == (expected as NSDictionary) && integer(result["hostProtocolVersion"]) == integer(module["hostProtocolVersion"]), "Worker hello metadata mismatch: \(id)")
-            try stdin.fileHandleForWriting.close()
-            let shutdown = Date().addingTimeInterval(2)
-            while process.isRunning && Date() < shutdown { Thread.sleep(forTimeInterval: 0.01) }
-            try check(!process.isRunning, "Worker did not shut down on EOF: \(id)")
-            process.waitUntilExit(); try check(process.terminationStatus == 0, "Worker exit status \(process.terminationStatus): \(id)")
+            for key in ["id", "displayName", "protocolVersion", "targetApplication", "saveManagement"] {
+                if let value = module[key] { expected[key] = value }
+            }
+            try probeHello(executable: app.appendingPathComponent("Contents/Helpers/\(id)-worker"),
+                           manifest: app.appendingPathComponent("Contents/Resources/Modules/\(id)/module.json"),
+                           id: id, hostProtocolVersion: host, moduleProtocolVersion: proto, expected: expected)
             print("\(id) (Swift, local slice): extracted worker hello and shutdown verified")
         }
+    }
+
+    /// The App and standalone pack acceptance use the same local-only probe.
+    /// This sends exactly hello, closes stdin and waits for clean shutdown.
+    static func probeHello(executable: URL, manifest: URL, id: String, hostProtocolVersion: Int,
+                           moduleProtocolVersion: Int, expected: [String: Any],
+                           backendVersion: String? = nil, hostRange: GamePackManifest.ProtocolRange? = nil,
+                           expectedWorkerRange: GamePackManifest.ProtocolRange? = nil) throws {
+        let home = try temp("mgt-hello-"); defer { try? fm.removeItem(at: home) }
+        let session = home.appendingPathComponent("mgt-ipc-" + UUID().uuidString)
+        try fm.createDirectory(at: session, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        var sessionConfig: [String: Any] = ["version": 1, "inlineBytes": 4096, "hostPID": getpid()]
+        if let hostRange {
+            sessionConfig["hostProtocolRange"] = ["minimum": hostRange.minimum, "maximum": hostRange.maximum]
+        }
+        try JSONSerialization.data(withJSONObject: sessionConfig).write(to: session.appendingPathComponent("session.json"))
+        let stdin = Pipe(), stdout = Pipe(), process = Process()
+        let errors = session.appendingPathComponent("stderr"); fm.createFile(atPath: errors.path, contents: nil)
+        let errorHandle = try FileHandle(forWritingTo: errors); defer { try? errorHandle.close() }
+        process.executableURL = executable
+        process.arguments = [manifest.path, "--game", id]
+        process.currentDirectoryURL = home
+        process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "TMPDIR": session.path, "PATH": "/usr/bin:/bin", "MGT_JSONL_SESSION_V1": session.path]
+        process.standardInput = stdin; process.standardOutput = stdout; process.standardError = errorHandle
+        try process.run()
+        defer {
+            try? stdin.fileHandleForWriting.close(); try? stdout.fileHandleForReading.close()
+            if process.isRunning { process.terminate(); Thread.sleep(forTimeInterval: 0.1); if process.isRunning { kill(process.processIdentifier, SIGKILL) }; process.waitUntilExit() }
+        }
+        try stdin.fileHandleForWriting.write(contentsOf: Data("{\"id\":\"hello\",\"command\":\"hello\"}\n".utf8))
+        let fd = stdout.fileHandleForReading.fileDescriptor
+        var bytes = Data(); let deadline = Date().addingTimeInterval(6)
+        while bytes.last != 10 {
+            let remaining = deadline.timeIntervalSinceNow
+            try check(remaining > 0, "Worker hello deadline exceeded: \(id)")
+            var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let status = poll(&pollFD, 1, Int32(max(1, remaining * 1000)))
+            if status < 0 && errno == EINTR { continue }
+            try check(status > 0, "Worker hello did not reply: \(id)")
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            let readCount = read(fd, &buffer, buffer.count)
+            try check(readCount > 0, "Worker closed stdout before hello: \(id)")
+            bytes.append(contentsOf: buffer.prefix(readCount))
+            try check(bytes.count <= 4096 && !bytes.dropLast().contains(10), "Invalid Worker JSONL control frame")
+        }
+        var reply = try dictionary(JSONSerialization.jsonObject(with: bytes))
+        if reply["type"] as? String == "mgt.file" {
+            let name = try string(reply["file"])
+            try check(Set(reply.keys) == Set(["id", "type", "file", "bytes"]) && reply["id"] as? String == "hello", "Invalid Worker file envelope")
+            try check(try !matches(name, #"^payload-[0-9a-f]{32}\.json$"#).isEmpty, "Invalid Worker payload name")
+            guard let count = reply["bytes"] as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.intValue >= 4096 else { throw Failure(description: "Invalid payload size") }
+            let payload = session.appendingPathComponent(name); try regular(payload)
+            let data = try Data(contentsOf: payload)
+            try check(data.count == count.intValue, "Worker payload size mismatch")
+            reply = try dictionary(JSONSerialization.jsonObject(with: data)); try fm.removeItem(at: payload)
+        }
+        try check(reply["type"] as? String == "result" && reply["id"] as? String == "hello" && reply["gameID"] as? String == id && integer(reply["protocolVersion"]) == hostProtocolVersion && integer(reply["moduleProtocolVersion"]) == moduleProtocolVersion, "Worker hello identity mismatch: \(id)")
+        guard let ok = reply["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue, reply["error"] == nil else { throw Failure(description: "Worker hello failed: \(id)") }
+        let result = try dictionary(reply["result"]), game = try dictionary(result["game"])
+        try check((game as NSDictionary) == (expected as NSDictionary) && integer(result["hostProtocolVersion"]) == hostProtocolVersion, "Worker hello metadata mismatch: \(id)")
+        if let backendVersion {
+            try check(result["backendVersion"] as? String == backendVersion, "Worker backendVersion mismatch: \(id)")
+        }
+        if let expectedWorkerRange {
+            let range = try dictionary(result["hostProtocolRange"])
+            try check(integer(range["minimum"]) == expectedWorkerRange.minimum &&
+                      integer(range["maximum"]) == expectedWorkerRange.maximum, "Worker hostProtocolRange mismatch: \(id)")
+        }
+        try stdin.fileHandleForWriting.close()
+        let shutdown = Date().addingTimeInterval(2)
+        while process.isRunning && Date() < shutdown { Thread.sleep(forTimeInterval: 0.01) }
+        try check(!process.isRunning, "Worker did not shut down on EOF: \(id)")
+        process.waitUntilExit(); try check(process.terminationStatus == 0, "Worker exit status \(process.terminationStatus): \(id)")
     }
     static func linkedModules(_ app: URL, selection: [String: Any]) throws {
         let frontend = try dictionary(selection["frontend"]), swift = try dictionary(frontend["swift"]), spec = try dictionary(selection["app"])
@@ -337,6 +374,21 @@ enum BuildVerify {
             try check(actual == expected, "Host linked modules mismatch (\(arch)): expected \(expected), got \(actual)")
         }
     }
+    /// Publish only the ZIP whose fresh extraction passed its product verifier.
+    static func archiveDirectory(_ directory: URL, to destination: URL, verify: (URL) throws -> Void) throws {
+        let old = try? attrs(destination)
+        if let old { try check(old[.type] as? FileAttributeType == .typeRegular, "ZIP destination must be a regular file") }
+        let staging = destination.deletingLastPathComponent().appendingPathComponent(".mgt-archive-" + UUID().uuidString)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: staging) }
+        let candidate = staging.appendingPathComponent(destination.lastPathComponent), extraction = staging.appendingPathComponent("extracted")
+        _ = try runTool(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", directory.path, candidate.path])
+        _ = try runTool(["ditto", "-x", "-k", candidate.path, extraction.path])
+        let delivered = extraction.appendingPathComponent(directory.lastPathComponent)
+        try verify(delivered)
+        if let current = try? attrs(destination) { try check(current[.type] as? FileAttributeType == .typeRegular, "ZIP destination changed type"); if let mode = current[.posixPermissions] { try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: candidate.path) } }
+        try check(rename(candidate.path, destination.path) == 0, "Cannot publish verified ZIP: \(String(cString: strerror(errno)))")
+    }
+
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         guard command == "verify-module-build" else { return false }
         var selectionID: String?, manifest: String?, dist = "dist", archive: String?, sdk: String?, worker: String?
@@ -394,20 +446,12 @@ enum BuildVerify {
         let app = URL(fileURLWithPath: dist).standardizedFileURL.appendingPathComponent(appName)
         if let archive {
             let destination = URL(fileURLWithPath: archive).standardizedFileURL
-            let old = try? attrs(destination)
-            if let old { try check(old[.type] as? FileAttributeType == .typeRegular, "ZIP destination must be a regular file") }
-            let staging = destination.deletingLastPathComponent().appendingPathComponent(".mgt-archive-" + UUID().uuidString)
-            try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: staging) }
-            let candidate = staging.appendingPathComponent(destination.lastPathComponent), extraction = staging.appendingPathComponent("extracted")
-            _ = try runTool(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app.path, candidate.path])
-            _ = try runTool(["ditto", "-x", "-k", candidate.path, extraction.path])
-            let delivered = extraction.appendingPathComponent(appName)
-            try verify(app: delivered, selection: selection, root: root, sdk: sdk, python: python, lldb: lldb)
-            _ = try runTool(["codesign", "--verify", "--deep", "--strict", delivered.path])
-            if hostSelection { try linkedModules(delivered, selection: selection) }
-            if probe { try hello(delivered, selection: selection) }
-            if let current = try? attrs(destination) { try check(current[.type] as? FileAttributeType == .typeRegular, "ZIP destination changed type"); if let mode = current[.posixPermissions] { try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: candidate.path) } }
-            try check(rename(candidate.path, destination.path) == 0, "Cannot publish verified ZIP: \(String(cString: strerror(errno)))")
+            try archiveDirectory(app, to: destination) { delivered in
+                try verify(app: delivered, selection: selection, root: root, sdk: sdk, python: python, lldb: lldb)
+                _ = try runTool(["codesign", "--verify", "--deep", "--strict", delivered.path])
+                if hostSelection { try linkedModules(delivered, selection: selection) }
+                if probe { try hello(delivered, selection: selection) }
+            }
             print("\(selectionID): verified \(destination.path)")
         } else {
             try verify(app: app, selection: selection, root: root, sdk: sdk, python: python, lldb: lldb)

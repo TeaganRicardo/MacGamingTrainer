@@ -64,15 +64,7 @@ enum BuildPackBuilder {
         try MGTBuildManifest.check(architectures == [BuildIO.hostArchitecture],
             "Portable Worker builds support only the current host architecture.")
         #endif
-        let minimumMacOS: String
-        if let requestedMinimumMacOS, !requestedMinimumMacOS.isEmpty {
-            _ = try MGTBuildManifest.version(requestedMinimumMacOS, "minimum-macos")
-            minimumMacOS = requestedMinimumMacOS
-        } else if let rawMin = frontend["minimumMacOS"] {
-            minimumMacOS = try MGTBuildManifest.version(rawMin, "frontend.minimumMacOS")
-        } else {
-            minimumMacOS = "26.0"
-        }
+        let minimumMacOS = try minimumMacOS(frontend: frontend, requested: requestedMinimumMacOS)
 
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         try MGTBuildManifest.check(
@@ -249,6 +241,17 @@ enum BuildPackBuilder {
         )
 
         return try installPackDirectory(from: stageDir, to: cleanOutput, tempRoot: tempRoot, id: stagedManifest.id)
+    }
+
+    static func minimumMacOS(frontend: [String: Any], requested: String?) throws -> String {
+        if let requested, !requested.isEmpty {
+            _ = try MGTBuildManifest.version(requested, "minimum-macos")
+            return requested
+        }
+        if let rawMin = frontend["minimumMacOS"] {
+            return try MGTBuildManifest.version(rawMin, "frontend.minimumMacOS")
+        }
+        return "26.0"
     }
 
     private static func resolveArchitectures(_ requested: [String], frontend: [String: Any]) throws -> [String] {
