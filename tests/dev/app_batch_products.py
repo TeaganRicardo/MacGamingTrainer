@@ -16,10 +16,15 @@ def check_app_batch(native, root):
         scratch = Path(tmp)
         compiler = scratch / "compiler"
         compiler.write_text(f"#!{sys.executable}\n" + r'''
-import json, os, pathlib, sys
+import fcntl, json, os, pathlib, sys, time
 args = sys.argv[1:]
 name = args[args.index("-module-name")+1]
+target = args[args.index("-target")+1]
 assert "-warnings-as-errors" in args and "-O" in args
+worker = name == "MGTWorker"
+jobs = 1 if worker else int(args[args.index("-j")+1])
+assert ("-whole-module-optimization" in args) == worker
+assert "-num-threads" not in args
 if "-emit-module-path" in args:
     pathlib.Path(args[args.index("-emit-module-path")+1]).write_text(name)
 if name == "MGTWorker":
@@ -30,9 +35,43 @@ elif name == "TrainerApp":
     libs = [pathlib.Path(s) for s in args if s.endswith(".a")]
     assert all(s.is_file() for s in libs)
     name += ":" + ",".join(s.read_text() for s in libs)
-with open(os.environ["CALL_LOG"], "a") as fp:
-    print(json.dumps([name, args[args.index("-target")+1]]), file=fp)
+log = pathlib.Path(os.environ["CALL_LOG"])
+def record(stage):
+    with log.open("a+") as fp:
+        fcntl.flock(fp, fcntl.LOCK_EX)
+        print(json.dumps([stage, name, target, jobs]), file=fp, flush=True)
+
+def wait_for(predicate):
+    deadline = time.monotonic() + 10
+    while True:
+        with log.open() as fp:
+            fcntl.flock(fp, fcntl.LOCK_SH)
+            rows = [json.loads(line) for line in fp]
+        if predicate({row[1] for row in rows if row[0] == "start"}):
+            return
+        assert time.monotonic() < deadline, (name, rows)
+        time.sleep(0.01)
+
+record("start")
+if os.environ["SELECTION"] == "all" and os.environ["FIXTURE_CPU"] == "6":
+    # The first Core and Worker compilers must really overlap (neither may
+    # finish before the other starts). On six cores the Host's independent
+    # games run in pairs, each with two jobs and two reserved Worker slots.
+    games = json.loads(os.environ["GAME_NAMES"])
+    if name == "TrainerCore" or worker:
+        assert jobs == (1 if worker else 4)
+        wait_for(lambda started: "TrainerCore" in started and any(x.endswith("-worker") for x in started))
+    elif name in games:
+        assert jobs == 2
+        start = games.index(name) // 2 * 2
+        wave = set(games[start:start+2])
+        wait_for(lambda started: wave <= started)
+
+if name == os.environ["FAIL_NAME"]:
+    record("fail")
+    sys.exit(23)
 pathlib.Path(args[args.index("-o")+1]).write_text(name)
+record("finish")
 ''')
         compiler.chmod(0o755)
         # Normalize the CPU in the synthetic selections: the hosted Mac is arm64;
@@ -46,6 +85,8 @@ build_many() {
     printf '%s\n' "$MGT_APP_BUILD_BATCH_DIR" > "$OUTPUT/batch-dir"
     local count=0 selected
     for selected in "$@"; do
+        BUILD_SELECTION="$selected"
+        export SELECTION="$selected"
         count=$((count + 1))
         GENERATED_DIR="$OUTPUT/$count"
         mkdir "$GENERATED_DIR"
@@ -63,15 +104,36 @@ build_many() {
 }
 with_app_build_batch build_many "$@"
 '''
-        call_log = scratch / "compiler.jsonl"
-        subprocess.run(["bash", "-c", script, "exercise", "all", *ids, ":core", ids[0]], check=True, cwd=root,
-                       env={**os.environ, "ROOT": str(root), "MGT_BUILD_ROOT": str(root), "SDK": "/fixture-sdk",
-                            "SWIFTC": str(compiler), "BUILD_TOOL": str(native), "OUTPUT": str(scratch),
-                            "PYTHON": sys.executable, "BUILD_MODE": "release", "DEVELOPMENT_WORKER": "0",
-                            "SWIFT_JOBS": "8", "CALL_LOG": str(call_log),
-                            "MGT_PARALLEL_SWIFT_WORKERS": "1"}, timeout=90)
-        assert not Path((scratch / "batch-dir").read_text().strip()).exists(), "batch artifacts escaped their invocation"
-        rows = [json.loads(row) for row in call_log.read_text().splitlines()]
+        def run_batch(output, selections, failure="", budget=6):
+            output.mkdir(exist_ok=True)
+            call_log = output / "compiler.jsonl"
+            result = subprocess.run(
+                ["bash", "-c", script, "exercise", *selections], cwd=root, capture_output=True, text=True,
+                env={**os.environ, "ROOT": str(root), "MGT_BUILD_ROOT": str(root), "SDK": "/fixture-sdk",
+                     "SWIFTC": str(compiler), "BUILD_TOOL": str(native), "OUTPUT": str(output),
+                     "PYTHON": sys.executable, "BUILD_MODE": "release", "DEVELOPMENT_WORKER": "0",
+                     "SWIFT_JOBS": str(budget), "FIXTURE_CPU": str(budget),
+                     "CALL_LOG": str(call_log), "GAME_NAMES": json.dumps(list(names.values())),
+                     "FAIL_NAME": failure}, timeout=90)
+            assert (result.returncode != 0) == bool(failure), result
+            assert not Path((output / "batch-dir").read_text().strip()).exists(), "batch artifacts escaped their invocation"
+            events = [json.loads(row) for row in call_log.read_text().splitlines()]
+            active = {}
+            for stage, name, target, jobs in events:
+                key = name, target
+                if stage == "start":
+                    assert key not in active
+                    active[key] = jobs
+                    assert sum(active.values()) <= budget, active
+                else:
+                    assert active.pop(key) == jobs
+            assert not active, active
+            failures = [name for stage, name, _, _ in events if stage == "fail"]
+            assert failures == ([failure] if failure else []), failures
+            return events
+
+        events = run_batch(scratch, ["all", *ids, ":core", ids[0]])
+        rows = [(name, target) for stage, name, target, _ in events if stage == "start"]
         # Same minimum => compile each Core/game/Worker once; Host gets its own
         # catalog/link for each selection. Different minimum => recompile all three.
         for target, selections in [("98.0", [[ids[0]]]), (json.loads((root / "app.json").read_text())["minimumMacOS"],
@@ -86,6 +148,21 @@ with_app_build_batch build_many "$@"
             contents = scratch / str(index) / "Contents"
             assert (contents / "MacOS/Selected").read_text() == "TrainerApp:" + ",".join(["TrainerCore", *(names[i] for i in selected)])
             assert sorted(p.read_text() for p in (contents / "Helpers").glob("*")) == sorted(i + "-worker" for i in selected)
+        # The same entrypoint works when there is no spare CPU to overlap.
+        serial = scratch / "serial"
+        run_batch(serial, ["all"], budget=1)
+        assert (serial / "1/Contents/MacOS/Selected").read_text() == (scratch / "1/Contents/MacOS/Selected").read_text()
+        assert sorted(p.read_text() for p in (serial / "1/Contents/Helpers").glob("*")) == sorted(i + "-worker" for i in ids)
+
+        # Failures must be observed after all already-started compilers have
+        # ended: neither a Host failure nor a Worker failure may return success.
+        for failure in ("TrainerCore", names[ids[0]], ids[0] + "-worker"):
+            output = scratch / ("failed-" + failure)
+            events = run_batch(output, ["all"], failure)
+            workers = {name for stage, name, _, _ in events if stage == "start" and name.endswith("-worker")}
+            assert workers == {i + "-worker" for i in ids}, workers
+            if not failure.endswith("-worker"):
+                assert not (output / "1/Contents/MacOS/Selected").exists()
     print("native_app_batch_reuses_selected_products_ok")
 
 
