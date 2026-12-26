@@ -7,6 +7,7 @@ final class PreviewUITests: XCTestCase {
             let text: String
 
             let model: Double
+            let worker: Double
             let writes: Int
         }
         struct Evidence: Decodable {
@@ -30,7 +31,13 @@ final class PreviewUITests: XCTestCase {
                     // app's native fixture-only button after foregrounding it.
                     let nonce = UUID().uuidString
                     let result = folder.appendingPathComponent("preview-result-\(nonce).json")
-                    app.launchArguments = [work.path, scenario, locale, FixturePaths.python, startText, nonce]
+                    let home = folder.appendingPathComponent("home-\(nonce)")
+                    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+                    app.launchEnvironment = [
+                        "HOME": home.path, "CFFIXED_USER_HOME": home.path,
+                        "MGT_PREVIEW_LEDGER": folder.appendingPathComponent("commands-\(nonce).jsonl").path,
+                    ]
+                    app.launchArguments = [work.path, scenario, locale, startText, nonce]
                     app.launch()
                     defer { app.terminate() }
                     guard app.windows["Workbench Speed Preview"].waitForExistence(timeout: 10) else {
@@ -86,6 +93,7 @@ final class PreviewUITests: XCTestCase {
                     }
                     for stage in [evidence.origin, evidence.away, evidence.returned, evidence.refreshed] {
                         XCTAssertEqual(stage.model, unchanged)
+                        XCTAssertEqual(stage.worker, unchanged)
                         XCTAssertEqual(stage.writes, evidence.origin.writes, "preview or return wrote speed")
                     }
                     XCTAssertTrue(evidence.refreshedStatus)

@@ -76,7 +76,8 @@ import SwiftUI
         enableNativeAccessibility()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
-        let model = TrainerSaveEditorModel(session: session)
+        let recoveryState = TrainerSaveRecoveryState()
+        let model = TrainerSaveEditorModel(session: session, repairState: recoveryState)
         let windows = TrainerToolWindowStore()
         let window = windows.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
             model.windowContent()
@@ -196,11 +197,43 @@ import SwiftUI
         wait("Malformed receipt blocks replays") { !model.busy && model.repairUnconfirmed }
         model.confirmRepair(); model.previewRepair()
         precondition(model.repairReceipt == nil && !model.canPreviewRepair && !model.canApply)
-        model.acknowledgeRepairReview()
-        wait("Recovery acknowledged") { !model.busy && !model.repairUnconfirmed }
-        precondition(model.repairSourceID.isEmpty && model.repairTargetID.isEmpty)
         window.performClose(nil)
-        wait("Workspace not released") { model.workspaceID == nil && !session.currentStatus.busy }
+        wait("Workspace not released") { model.workspaceID == nil && !session.currentStatus.busy && !window.isVisible }
+
+        // A lost/malformed install receipt belongs to the live save set,
+        // not the window which issued the one-use confirmation.
+        let omittedDefault = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("omit-default")
+        try Data().write(to: omittedDefault)
+        let reopened = TrainerSaveEditorModel(session: session, repairState: recoveryState)
+        let other = windows.open(id: "offline-recovery-reopened", title: "Editor", localization: localization, theme: .standard) {
+            reopened.windowContent()
+        }
+        let otherRoot = other.contentView!
+        wait("Reopened recovery review") {
+            otherRoot.layoutSubtreeIfNeeded()
+            return reopened.workspaceID == "editor" && reopened.selectedSourceID == "main/Slot1.json"
+                && !reopened.busy && !reopened.queryLoading && reopened.repairUnconfirmed && !reopened.canPreviewRepair && !reopened.canApply
+                && namedNativeControl(otherRoot, role: "AXButton", name: recoveryTitle)?.enabled == true
+        }
+        precondition(namedNativeControl(otherRoot, role: "AXButton", name: recoveryTitle)?.press() == true)
+        let acknowledge = localization.localized("host.saveEditor.recovery.acknowledgeReview")
+        wait("Reopened explicit recovery acknowledgement") {
+            guard let sheet = other.attachedSheet?.contentView else { return false }
+            sheet.layoutSubtreeIfNeeded()
+            return namedNativeControl(sheet, role: "AXButton", name: acknowledge)?.enabled == true
+        }
+        let review = other.attachedSheet!.contentView!
+        precondition(namedNativeControl(review, role: "AXButton", name: acknowledge)?.press() == true)
+        wait("Recovery acknowledged") { !reopened.busy && !reopened.repairUnconfirmed }
+        precondition(reopened.repairSourceID.isEmpty && reopened.repairTargetID.isEmpty)
+        wait("Review cancel control") {
+            review.layoutSubtreeIfNeeded()
+            return namedNativeControl(review, role: "AXButton", name: localization.localized("host.cancel"))?.enabled == true
+        }
+        precondition(namedNativeControl(review, role: "AXButton", name: localization.localized("host.cancel"))?.press() == true)
+        wait("Review sheet closes") { other.attachedSheet == nil }
+        other.performClose(nil)
+        wait("Reopened workspace released") { reopened.workspaceID == nil && !session.currentStatus.busy }
         session.stop()
     }
 }

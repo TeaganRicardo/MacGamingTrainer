@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+@testable import TrainerCore
 
 /// A per-launch, in-process start gate. XCTest's native click is the only
 /// event that grants it; the overlay must disappear before the drag starts.
@@ -33,78 +34,70 @@ private struct PreviewStartControl: View {
 struct WorkbenchPreviewHost {
     @MainActor
     static func main() throws {
-        NSApplication.shared.setActivationPolicy(.regular)
         let arguments = CommandLine.arguments
-        precondition(arguments.count == 7 && UUID(uuidString: arguments[6]) != nil,
-                     "expected directory, scenario, language, Python, rendered value, and preview ID")
-        let work = URL(fileURLWithPath: arguments[1])
-        let scenario = arguments[2]
-        let folder = work.appendingPathComponent("peers").appendingPathComponent(scenario)
-        let language: TrainerPresentationLanguage = arguments[3] == "zh-CN" ? .zhCN : .en
-        let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
-            executableURL: URL(fileURLWithPath: arguments[4]), argumentsPrefix: ["-I", "-u"])))
-        defer { session.stop() }
-        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-        localization.language = language
-        let worker = folder.appendingPathComponent("worker.py")
-        let log = TrainerLogSink(url: folder.appendingPathComponent("host.log"))
-
-        let content: AnyView
-
-        let target: HostedSpeedPreviewTarget
-        switch scenario {
-        case "hades-preview":
-            localization.registerModulePresentation(prefix: HadesGameModule.presentationKeyPrefix,
-                                                     resolver: HadesGameModule.presentationText)
-            let model = makeFixtureModel(HadesGameModule.self, session: session, logSink: log, backendScriptURL: worker) {
-                HadesModel(services: $0, defaults: InMemoryDefaults())
-            }
-
-            content = AnyView(HadesCommonControlsSection(model: model))
-            target = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
-                ledger: folder.appendingPathComponent("commands.jsonl"),
-                observe: {
-                    guard model.settings.pendingGameSpeedIntents.isEmpty else { return -1 }
-                    return model.settings.observedFeature(.gameSpeed)?.actualNumber ?? -1
-                },
-                busy: { model.busy }, refresh: { model.refreshFromHost() }, speedCommand: "set_feature")
-        case "hades2-preview":
-            localization.registerModulePresentation(prefix: Hades2GameModule.presentationKeyPrefix) {
-                Hades2GameModule.presentationText(key: $0, arguments: $1, language: $2)
-            }
-            let model = makeFixtureModel(Hades2GameModule.self, session: session, logSink: log, backendScriptURL: worker) {
-                Hades2Model(services: $0, shortcutDefaults: InMemoryDefaults())
-            }
-
-            model.values.numericControlsExpanded = true
-            content = AnyView(Hades2CommonControlsSection(model: model))
-            target = .init(mapping: TrainerTimeWarpRow.defaultMapping, start: 2, away: 1,
-                ledger: folder.appendingPathComponent("percent-commands.jsonl"),
-                observe: { model.settings.gameSpeed }, busy: { model.busy }, refresh: { model.refreshFromHost() })
-        case "deadcells":
-            localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) {
-                DeadCellsGameModule.presentationText(key: $0, arguments: $1, language: $2)
-            }
-            let model = makeFixtureModel(DeadCellsGameModule.self, session: session, logSink: log, backendScriptURL: worker) {
-                DeadCellsModel(services: $0, defaults: InMemoryDefaults())
-            }
-
-            content = AnyView(DeadCellsCommonControlsSection(model: model))
-            target = .init(mapping: .wholeGameSpeed, start: 0.25, away: 0.5,
-                ledger: folder.appendingPathComponent("numeric-requests.jsonl"),
-                observe: { model.settings.acknowledgedGameSpeed }, busy: { model.busy }, refresh: { model.refreshFromHost() })
-        default:
-            preconditionFailure("unsupported preview scenario " + scenario)
+        if arguments.count == 4 && arguments[2] == "--game" {
+            try PackSpeedPreviewWorker.run(arguments)
+            return
         }
+        NSApplication.shared.setActivationPolicy(.regular)
+        precondition(arguments.count == 6 && UUID(uuidString: arguments[5]) != nil,
+                     "expected directory, scenario, language, rendered value, and preview ID")
+        let work = URL(fileURLWithPath: arguments[1])
+        let scenario = arguments[2], nonce = arguments[5]
+        let folder = work.appendingPathComponent("peers").appendingPathComponent(scenario)
+        let directory = folder.appendingPathComponent("pack")
+        let ledger = folder.appendingPathComponent("commands-\(nonce).jsonl")
+        precondition(BackendDataLayout.home.resolvingSymlinksInPath().path
+            == folder.appendingPathComponent("home-\(nonce)").resolvingSymlinksInPath().path)
+        precondition(ProcessInfo.processInfo.environment["MGT_PREVIEW_LEDGER"] == ledger.path)
+
+        let pack = try TrainerGamePack(verifying: directory)
+        let seed = try SpeedPreviewSeed.load(directory)
+        precondition(seed.id == scenario && seed.module == pack.location.moduleID)
+        let speedRows = pack.workbench.rows.filter { $0.kind == .speed }
+        precondition(speedRows.count == 1)
+        let row = speedRows[0]
+        let section = pack.workbench.sections.first { section in
+            section.groups.contains { group in
+                if case .rows(let rows) = group { return rows.contains(where: { $0.id == row.id }) }
+                return false
+            }
+        }!
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.language = arguments[3] == "zh-CN" ? .zhCN : .en
+        let session = TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
+            admission: pack.commands, recoversLostOutcomes: pack.identity.recoversLostOutcomes)
+        defer { session.stop() }
+        let monitor = TrainerTargetProcessMonitor {
+            TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42, runningProcessIdentifiers: [42])
+        }
+        let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
+            targetMonitor: monitor, localization: localization, startsBackendOnDemand: true,
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands,
+                                          services: $0, defaults: InMemoryDefaults()) })
+        context.startBackendIfNeeded()
+        let model = context.model
+        let target = HostedSpeedPreviewTarget(
+            mapping: row.speedPercent == nil ? .wholeGameSpeed : .gameSpeed(within: row.speedField.encodedBounds),
+            field: row.speedField, start: seed.start, away: seed.away,
+            ledger: ledger, observe: { context.model.connected ? context.model.number(row.id) ?? -1 : -1 },
+            busy: { session.currentStatus.busy }, refresh: { context.model.refreshFromHost() },
+            speedCommands: Set([row.action.live, row.action.offline].compactMap { $0 }.map(\.command)),
+            refreshCommand: pack.workbench.session.refresh.live.command)
         let theme = TrainerTheme.standard
         let width = theme.contentMinWidth - 2 * theme.pagePadding
-        // Speed sits at the bottom of the full Common Controls section.
-        // Keep the real 704-point content width without clipping that row.
+        // Mount the actual declaration-driven full page at its normal width.
+        // Reveal the bottom of its Common Controls section, which owns speed.
         let start = PreviewStartGate()
-        let view = ScrollView { content.frame(width: width) }
-            .defaultScrollAnchor(.bottom)
-            .environmentObject(localization).trainerTheme(theme)
-            .overlay(alignment: .topTrailing) { PreviewStartControl(gate: start) }
+        let view = ScrollViewReader { proxy in
+            ScrollView { TrainerPackView(model: model).frame(width: width) }
+                .onAppear { DispatchQueue.main.async { proxy.scrollTo(section.id, anchor: .bottom) } }
+                .onChange(of: model.connected) { _, ready in
+                    if ready { proxy.scrollTo(section.id, anchor: .bottom) }
+                }
+        }
+        .environmentObject(localization).trainerTheme(theme)
+        .overlay(alignment: .topTrailing) { PreviewStartControl(gate: start) }
         let viewportHeight = min(704, (NSScreen.main?.visibleFrame.height ?? 784) - 80)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: viewportHeight),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -116,9 +109,9 @@ struct WorkbenchPreviewHost {
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
         Task { @MainActor in
-            let fieldID = "gameSpeed.field"
-            let sliderID = "gameSpeed.slider"
-            let output = folder.appendingPathComponent("preview-result-\(arguments[6]).json")
+            let fieldID = "trainer.speed.\(row.id).field"
+            let sliderID = "trainer.speed.\(row.id).slider"
+            let output = folder.appendingPathComponent("preview-result-\(nonce).json")
             // XCTest activates the app and clicks the fixture-only native
             // button. Do not post a pointer event before that control is gone.
             // The XCTest runner need not write into the fixture's filesystem.
@@ -137,7 +130,7 @@ struct WorkbenchPreviewHost {
                 host.layoutSubtreeIfNeeded()
                 if window.isKeyWindow, NSApp.isActive, !target.busy(), target.observe() == target.start,
                    let field = findField(in: host, matches: { $0.identifier?.rawValue == fieldID }),
-                   field.isEnabled, field.stringValue == arguments[5],
+                   field.isEnabled, field.stringValue == arguments[4],
                    let slider = frame(in: host, identifier: sliderID, window: window), !slider.isEmpty {
                     _ = window.makeFirstResponder(nil)
                     HostedSpeedPreview(window: window,
