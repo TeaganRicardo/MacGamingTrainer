@@ -839,11 +839,11 @@ package struct TrainerModuleVersion {
     }
 
     /// A pack is read and checked before this; only opening it is left.
-    init(_ pack: TrainerGamePack) {
+    init(_ pack: TrainerGamePack, defaults: UserDefaults) {
         id = pack.identity.descriptor.id
         version = pack.version
         presentationKeyPrefix = pack.identity.presentationKeyPrefix
-        makeContext = { AnyTrainerGameContext(TrainerGameContext<TrainerPackGame>(pack: pack), version: pack.version) }
+        makeContext = { AnyTrainerGameContext(TrainerGameContext<TrainerPackGame>(pack: pack, defaults: defaults), version: pack.version) }
     }
 }
 

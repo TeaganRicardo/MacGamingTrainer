@@ -35,6 +35,7 @@ private final class Journey {
     nonisolated static let trialSeconds: TimeInterval = 3
     nonisolated static let game = "reference_pack", other = "other_pack"
     let packs: URL
+    private let defaults = InMemoryDefaults()
     var log: [String] = []
     var logged: ((String) -> Void)?
     var readManifest: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
@@ -60,11 +61,11 @@ private final class Journey {
 
     func open() {
         // A restarted App starts without registered texts.
-        localization = TrainerLocalizationStore(defaultLanguage: .en)
+        localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
         application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         library = TrainerPackLibrary(application: application, store: TrainerPackStore(readManifest: readManifest),
-                                     trialSeconds: Self.trialSeconds) { [weak self] in
+                                     defaults: defaults, trialSeconds: Self.trialSeconds) { [weak self] in
             self?.log.append($0)
             self?.logged?($0)
         }

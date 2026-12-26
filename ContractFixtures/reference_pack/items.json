@@ -1,0 +1,5 @@
+[
+  {"id": "sword", "names": {"en": "Sword", "zh-CN": "剑"}, "help": {"en": "Cuts in a wide arc.", "zh-CN": "大范围挥砍。"}},
+  {"id": "bow", "names": {"en": "Bow", "zh-CN": "弓"}, "help": {"en": "Hits from a distance.", "zh-CN": "远距离攻击。"}},
+  {"id": "bomb", "names": {"en": "Bomb", "zh-CN": "炸弹"}, "help": {"en": "Explodes after a moment.", "zh-CN": "片刻后爆炸。"}}
+]

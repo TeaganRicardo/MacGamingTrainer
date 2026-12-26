@@ -38,6 +38,8 @@
 "host.percent.invalid" = "Enter a valid percentage.";
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";
 "host.percent.points" = "pp";
+"host.percent.native" = "Default";
+"host.percent.restoreNative" = "Restore Default";
 "host.count.range" = "Enter a whole number from {0} to {1}.";
 "host.number.range" = "Enter a number from {0} to {1}.";
 "host.clock.range" = "Enter 0 to {0} seconds, or minutes:seconds.";
@@ -343,11 +345,17 @@
 "host.workbench.busy" = "Wait for the current action to finish.";
 "host.workbench.notReported" = "The game module has not reported this control.";
 "host.workbench.precision" = "The value cannot be edited without losing precision.";
+"host.workbench.capacityTooLow" = "The current capacity is below the lowest value that can be set.";
+"host.workbench.choose" = "Choose…";
+"host.workbench.chooseFirst" = "Choose an option first.";
+"host.workbench.nothingToChoose" = "There is nothing to choose from right now.";
+"host.workbench.unchanged" = "Choose a different value first.";
 "host.workbench.unreadable" = "This App cannot read the state that the game module reported. Update the module or the App.";
 "host.disclosure.expand" = "Expand";
 "host.disclosure.collapse" = "Collapse";
 "host.workbench.search" = "Search functions…";
 "host.workbench.searchEmpty" = "No matching functions.";
+"host.workbench.searchChoices" = "Search…";
 "host.workbench.unavailable" = "This control is unavailable right now.";
 "host.profile.title" = "Custom Profiles";
 "host.profile.name" = "Profile Name";
