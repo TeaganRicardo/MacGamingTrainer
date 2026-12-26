@@ -629,6 +629,9 @@ esac
                 plan["layout"] = {}
 
             refusals = {
+                "management.fileTransform needs the commands missing_catalog, missing_export": lambda plan:
+                    plan["management"].update(fileTransform={"labels": "referencePack.file.", "icon": "workshop",
+                        "catalog": "missing_catalog", "export": "missing_export", "categories": [], "ruleIcons": {}}),
                 "Unsupported workbenchVersion 2": newer,
                 "Unknown field in pack: color": lambda plan: metric(plan).update(color="red"),
                 "Unknown workbench row kind slider": lambda plan: row(plan).update(kind="slider"),
@@ -724,6 +727,21 @@ esac
                     # Matching hashes are not enough to make a valid declaration.
                     reseal(workbench, json.dumps(plan))
                     verify_refused(reason)
+
+            # The complete offline tool in a pack with a different ID and two string tables.
+            sample = json.loads(original)
+            tool = {"labels": "referencePack.file.", "icon": "workshop", "catalog": "status", "export": "set_value",
+                    "categories": [{"id": "data", "title": "referencePack.gold", "icon": "box"}], "ruleIcons": {"count": "chart"}}
+            sample["management"]["fileTransform"] = tool
+            reseal(workbench, json.dumps(sample))
+            self.run_tool("verify-pack", pack)
+            tool["labels"] = "referencePack.file"
+            reseal(workbench, json.dumps(sample))
+            verify_refused("fileTransform labels needs a localization prefix ending in a dot.")
+            tool["labels"] = "referencePack.file."
+            tool["categories"] *= 2
+            reseal(workbench, json.dumps(sample))
+            verify_refused("fileTransform needs distinct categories.")
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):

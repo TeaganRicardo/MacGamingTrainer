@@ -465,14 +465,44 @@ class PackRootResolutionTests(unittest.TestCase):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=True, requiresTargetOwnership=True)
                 if row["name"] in ("load_profile", "save_editor_stage"):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=False, requiresTargetOwnership=True)
+            # Offer the same bounded offline tool under another ID and vocabulary.
+            for name in ["fixture_file_catalog", "fixture_file_export"]:
+                rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
             commands.write_text(json.dumps(rows), encoding="utf-8")
+            plan["management"]["fileTransform"] = {
+                "labels": "referencePack.file.", "icon": "workshop", "catalog": "fixture_file_catalog", "export": "fixture_file_export",
+                "categories": [{"id": "data", "title": "referencePack.section.equipment", "icon": "box"}], "ruleIcons": {"count": "chart"},
+            }
+            declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
+            worker.write_text(worker.read_text(encoding="utf-8").replace("case .status: break", """case .fixtureFileCatalog, .fixtureFileExport:
+            guard case .string(let path)? = params["source"],
+                  let value = Int(try String(contentsOfFile: path, encoding: .utf8)) else { throw WorkerFailure.invalid("unreadable source") }
+            if command == .fixtureFileExport {
+                guard case .string(let destination)? = params["destination"], case .object(let changes)? = params["changes"],
+                      case .integer(let next)? = changes["count"] else { throw WorkerFailure.invalid("missing changes") }
+                let out = URL(fileURLWithPath: destination).appendingPathComponent("fixture-export", isDirectory: true)
+                try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+                try String(next).write(to: out.appendingPathComponent("count"), atomically: true, encoding: .utf8)
+                return WorkerReply(["sourcePath": path, "folder": out.path, "changed": ["count": 1]]).wireResponse
+            }
+            if case .object(let changes)? = params["preview"], case .integer(let next)? = changes["count"] {
+                return WorkerReply(["sourcePath": path, "changed": ["count": 1],
+                                   "examples": ["count": ["before": String(value), "after": String(next)]]]).wireResponse
+            }
+            let echoed = value == 91 ? path + "-other" : path
+            return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
+                               "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
+        case .status: break"""), encoding="utf-8")
             # Exercise the actual independently built and extracted candidate
             # rather than a second compilation just to verify delivery.
             candidates = tmp / "candidates"
             env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
             prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
                                        "pack", str(source), str(candidates)], cwd=ROOT, env=env,
-                                      check=True, capture_output=True, text=True)
+                                      check=False, capture_output=True, text=True)
+            self.assertEqual(prepared.returncode, 0,
+                             f"Release candidate wrapper failed ({prepared.returncode})\n"
+                             f"stdout:\n{prepared.stdout}\nstderr:\n{prepared.stderr}")
             receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
             print(receipt_line)
             receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
