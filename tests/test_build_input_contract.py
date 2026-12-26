@@ -146,7 +146,7 @@ def test_static_development_package():
     # ownership, and rejected inputs are exercised through the shipping CLI below.
 
 
-def test_product_typecheck_entry(native: Path, work: Path):
+def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path):
     """Run the actual build.sh option, selection and compiler dispatch without a macOS SDK."""
     tools = work / "typecheck-tools"
     tools.mkdir()
@@ -164,13 +164,17 @@ def test_product_typecheck_entry(native: Path, work: Path):
     output = work / "not-published"
     env = dict(os.environ, MGT_BUILD_TOOL=str(native), MGT_BUILD_OUTPUT_DIR=str(output),
                PATH=str(tools) + os.pathsep + os.environ["PATH"], FIXTURE_TOOLS=str(tools))
-    run = subprocess.run(["bash", ROOT / "build.sh", "--typecheck", "--core-only"], env=env,
-                         capture_output=True, text=True, check=True)
-    assert "MGT_BUILD_TIMING mode=typecheck selection=:core phase=swift-typecheck" in run.stdout
-    calls = (tools / "invocations").read_text().splitlines()
-    assert len(calls) == 2 and "-emit-module" in calls[0] and "-module-name TrainerCore" in calls[0]
-    assert "-typecheck" in calls[1] and "-module-name TrainerApp" in calls[1]
-    assert not output.exists()
+    for checkout, args, selected in [(ROOT, ["--core-only"], ":core"),
+                                     (empty_checkout, ["--all"], "all"),
+                                     (empty_checkout, [], "all")]:
+        run = subprocess.run(["bash", checkout / "build.sh", "--typecheck", *args], env=env,
+                             capture_output=True, text=True, check=True)
+        assert f"MGT_BUILD_TIMING mode=typecheck selection={selected} phase=swift-typecheck" in run.stdout
+        calls = (tools / "invocations").read_text().splitlines()
+        assert len(calls) == 2 and "-emit-module" in calls[0] and "-module-name TrainerCore" in calls[0]
+        assert "-typecheck" in calls[1] and "-module-name TrainerApp" in calls[1]
+        assert not output.exists()
+        (tools / "invocations").unlink()
     for retired in ("--swiftpm", "--direct"):
         assert subprocess.run(["bash", ROOT / "build.sh", retired], env=env, capture_output=True).returncode == 2
 
@@ -663,7 +667,6 @@ def test_native_direct_inputs_and_worker_routes():
             return result.stdout
 
         subprocess.run([sys.executable, ROOT / "tests/dev/app_batch_products.py", native], check=True)
-        test_product_typecheck_entry(native, work)
         test_packaged_worker_build_slots(native)
 
         def oracle(root, tool_name, *args):
@@ -688,7 +691,47 @@ def test_native_direct_inputs_and_worker_routes():
         exported = work / "module-only export"
         reference = create_swift_project(exported)
         assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
-        games = json.loads((ROOT / "app.json").read_text())["modules"]
+        # The actual final product has an empty list of bundled modules, not
+        # a dummy module or a second compiler path. Exercise it in a disposable
+        # checkout and keep every existing nonempty-product control.
+        config = json.loads((ROOT / "app.json").read_text())
+        exported_config = exported / "app.json"
+        exported_config.write_text(json.dumps({**config, "modules": []}))
+        try:
+            empty_plan = work / "empty-product.json"
+            empty = plan(exported, "all", empty_plan)
+            explicit = plan(exported, ":core", work / "explicit-core.json")
+            assert empty == explicit and empty["id"] == "core-only"
+            assert empty["moduleIDs"] == empty["swiftWorkerIDs"] == empty["appResources"] == []
+            assert [module["role"] for module in empty["frontend"]["swift"]["modules"]] == ["core", "app"]
+            assert json.loads(call(exported, "product-selection", "--all")) == json.loads(
+                oracle(exported, "product_support.py", "--", "--all")) == empty
+            test_product_typecheck_entry(native, work, exported)
+
+            bad_dist = work / "invalid-app"
+            bad_dist.mkdir()
+            (bad_dist / (empty["app"]["displayName"] + ".app")).write_text("not an App directory")
+            def verify_empty(selector, *args):
+                return subprocess.run([native, "verify-module-build", selector,
+                                       "--dist-dir", bad_dist, *args], cwd=exported,
+                                      env={**native_env, "MGT_BUILD_ROOT": str(exported)},
+                                      capture_output=True, text=True, timeout=30)
+
+            equivalent = [verify_empty(selector) for selector in ("all", ":core", "core-only")]
+            assert all(result.returncode == 2 for result in equivalent)
+            assert len({result.stderr for result in equivalent}) == 1, [r.stderr for r in equivalent]
+            assert "Expected directory" in equivalent[0].stderr, equivalent[0].stderr
+            assert verify_empty("all", "--manifest", empty_plan).stderr == equivalent[0].stderr
+            call(exported, "product-selection", "all", "--swift-worker", MODULE_ID, success=False)
+            exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
+            assert "Selection mismatch" in verify_empty("all", "--manifest", empty_plan).stderr
+            for bad in [None, [MODULE_ID, MODULE_ID], [""]]:
+                exported_config.write_text(json.dumps({**config, "modules": bad}))
+                call(exported, "product-selection", "all", success=False)
+                assert tool(exported, "product_support.py", "all", check=False).returncode != 0
+        finally:
+            exported_config.unlink()
+        games = config["modules"]
         cases = [(ROOT, selection, ()) for selection in ("all", *games, ":core", ",".join(reversed(games)))]
         cases += [(ROOT, "all", ("--swift-worker", games[0])), (exported, MODULE_ID, ())]
         for index, (root, selection, options) in enumerate(cases):

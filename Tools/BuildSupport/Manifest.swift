@@ -254,9 +254,12 @@ extension MGTModuleManifestContract {
         let ids: [String]
         if selection == ":core" { ids = [] }
         else if selection.contains(",") { ids = selection.components(separatedBy: ",") }
-        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be a non-empty array of unique game IDs.") }; ids = v }
+        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be an array of unique game IDs.") }; ids = v }
         else { ids = [selection] }
-        try check((selection == ":core" || !ids.isEmpty) && Set(ids).count == ids.count, "Selection modules must be unique and non-empty.")
+        // An empty bundled product is the one Core-only selection. Explicit
+        // diagnostic/list selections must still name actual modules.
+        try check((product && !selection.contains(",") || !ids.isEmpty) && Set(ids).count == ids.count,
+                  "Selection modules must be unique.")
         let modules = try ids.map { try loadModule(root: root, id: $0) }
         if let swiftWorker { try check(ids.contains(swiftWorker), "Swift worker is not in the selected App: \(swiftWorker)") }
         let fronts = modules.map { $0["frontend"] as! Object }

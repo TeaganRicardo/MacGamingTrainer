@@ -1002,6 +1002,31 @@ def check_independent_pack_routes(root: Path) -> None:
     commit()
     check(tests, app=True, diagnostics=("alpha",), scopes=("transitional",))
 
+    # Cutover: default App is Core-only, all four declarations independently
+    # built. A module change must not build Core or any sibling; a shared
+    # change checks Core plus all packs and no legacy diagnostic Apps.
+    prior = git("rev-parse", "HEAD")
+    write("app.json", json.dumps({"modules": []}))
+    for owner in ("alpha", "transitional"):
+        write(f"Modules/{owner}/module.json", json.dumps({"id": owner, "hostCapabilities": {
+            "recoversLostOutcomes": False, "quitResetSettingsPaths": [], "presentationKeyPrefix": owner + ".",
+            "workbench": "workbench.json"}}))
+        write(f"Modules/{owner}/workbench.json", "{}")
+    cutover = commit()
+    all_packs = ("alpha", "beta", "gamma", "transitional")
+    check(prior, app=True, packs=all_packs, scopes=scopes)
+    for owner in all_packs:
+        write(f"Modules/{owner}/workbench.json", '{"version": 5}')
+        newer = commit()
+        for event in ("push", "pull_request"):
+            check(cutover, packs=(owner,), scopes=(owner,), event=event)
+        cutover = newer
+    write("Sources/Core/Runtime/Contract.swift", "let value = 3")
+    core_change = commit()
+    for event in ("push", "pull_request"):
+        check(cutover, app=True, packs=all_packs, scopes=scopes, event=event)
+    check(core_change, app=True, packs=all_packs, scopes=scopes, full=True)
+
 
 def check_linux_event_policy(root: Path) -> None:
     """Run the workflow's actual shell with the real router over whole Git ranges."""
