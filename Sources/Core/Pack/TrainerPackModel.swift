@@ -12,12 +12,12 @@ final class TrainerPackModel: TrainerHostModel {
 
     let workbench: GamePackWorkbench
     @ObservationIgnored let services: TrainerModuleServices
-    @ObservationIgnored private let commands: TrainerCommandAdmissionTable
+    @ObservationIgnored let commands: TrainerCommandAdmissionTable
     @ObservationIgnored private var statusObserver: UUID?
     /// The Host announces only the first Worker. A replacement has to be asked too.
     @ObservationIgnored private var hadWorker = false
     @ObservationIgnored private var askedAfterStaleReply = false
-    private var status: TrainerBackendStatus
+    private(set) var status: TrainerBackendStatus
 
     /// Nil until the Worker reports, and again once a report no longer applies.
     private(set) var state: WorkbenchState?
@@ -39,6 +39,8 @@ final class TrainerPackModel: TrainerHostModel {
     func controlGeneration(_ id: String) -> UInt64 {
         generation &+ (bindingRevisions[id] ?? 0)
     }
+
+    var management = TrainerPackManagement()
 
     var shortcuts: TrainerPackShortcuts
     var shortcutSettingsPresented = false
@@ -92,8 +94,32 @@ final class TrainerPackModel: TrainerHostModel {
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
 
+    /// The Host refuses a second launch while the first one is under way.
+    var launchActionFromHost: (@MainActor () -> Void)? {
+        guard let launch = workbench.session.launch else { return nil }
+        return { [weak self] in
+            guard let self, self.hostActionsEnabled, self.issue(launch) == nil else { return }
+            self.services.launchGame { self.send(launch, operation: "host.launchGame", announceSuccess: false, completion: $0) }
+        }
+    }
+
+    /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
+    var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        let session = workbench.session
+        let (action, title): (Action?, String) = connected ? (session.disconnect, "host.disconnectGame")
+            : session.launch == nil || services.targetObservation.isRunning ? (session.connect, "host.connectGame")
+            : (session.launch, "host.launchGame")
+        guard let action, let reason = issue(action) else { return nil }
+        return .unavailable(title: .init(key: title), reason: reason)
+    }
+
     func refreshFromHost() {
-        guard hostActionsEnabled, issue(workbench.session.refresh) == nil else { return }
+        if hostActionsEnabled { refresh() }
+    }
+
+    /// Waits behind the requests already sent.
+    private func refresh() {
+        guard issue(workbench.session.refresh) == nil else { return }
         send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
     }
 
@@ -115,7 +141,11 @@ final class TrainerPackModel: TrainerHostModel {
 
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         // Settings a Worker reports without the game outlive the process.
-        if connected { retire() }
+        guard connected else { return }
+        retire()
+        // The Host asks again by itself, except while an unknown outcome locks the game.
+        // The settings can still be read then, once the session knows about the change.
+        if status.requiresTargetRestart { DispatchQueue.main.async { [weak self] in self?.refresh() } }
     }
 
     private func retire() {
@@ -124,7 +154,14 @@ final class TrainerPackModel: TrainerHostModel {
         pendingToggles = [:]
         drafts = [:]
         searches = [:]
+        management.checks = []
         generation &+= 1
+    }
+
+    /// Profiles and diagnostics arrive beside the state, which is applied as usual.
+    func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
+        applyManagementReply(reply)
+        return false
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
@@ -217,7 +254,11 @@ final class TrainerPackModel: TrainerHostModel {
     /// Core answers for the Worker, target ownership and an unknown outcome.
     /// A control, its lock button, its shortcut and its search result all read this.
     private func issue(_ action: Action, afterBarrier: Bool = false) -> TrainerTextToken? {
-        status.admissionIssue(forCommandName: action.request(connected: connected).command, using: commands, connected: connected)
+        issue(action.request(connected: connected).command, afterBarrier: afterBarrier)
+    }
+
+    func issue(_ command: String, afterBarrier: Bool) -> TrainerTextToken? {
+        status.admissionIssue(forCommandName: command, using: commands, connected: connected)
             ?? (afterBarrier && status.blocksFollowingAction ? TrainerTextToken(key: "host.workbench.busy") : nil)
     }
 
@@ -372,15 +413,24 @@ final class TrainerPackModel: TrainerHostModel {
         for (name, constant) in request.params { params[name] = constant.foundation }
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
+        send(request.command, params: params, operation: operation, interaction: interaction,
+             announceSuccess: announceSuccess, completion: completion)
+    }
+
+    /// Every command that reads or changes what the page shows answers with the complete state.
+    func send(
+        _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
+        announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil
+    ) {
         services.session.send(
-            commandName: request.command, using: commands, connected: connected, params: params, operation: operation,
+            commandName: command, using: commands, connected: connected, params: params, operation: operation,
             interaction: interaction, announceSuccess: announceSuccess,
             reply: { [weak self] reply in
                 // This callback runs even when a successful reply has no result.
                 // Other session replies (hello, management, failures) are not
                 // workbench commands and need not include the report.
                 if reply.success, reply.isForCurrentTarget, reply.result?[WorkbenchState.payloadKey] == nil {
-                    self?.invalidateReport("Workbench command \(request.command) returned no state.")
+                    self?.invalidateReport("Workbench command \(command) returned no state.")
                 }
             },
             completion: completion

@@ -60,7 +60,8 @@ struct DeclaredPackJourney {
             nativeAccessibilityControls(host).first { $0.identifier == id }
         }
         func press(_ id: String) {
-            guard let target = control(id), target.enabled, target.press() else { fail("Could not press \(id)") }
+            // The page takes no click during a request or while its last sheet closes.
+            wait("a click on \(id)") { control(id).map { $0.enabled && $0.press() } == true }
         }
         func field(_ id: String, in view: NSView) -> NSTextField? {
             // The shared search field has only its placeholder.
@@ -548,6 +549,101 @@ struct DeclaredPackJourney {
         wait("the closed settings") { window.attachedSheet == nil }
         model.performShortcut("disableAll")
         wait("Disable All") { value("speed") == .integer(1) && value("enabled") == .bool(false) }
+
+        // A profile keeps the Worker's settings together with Core's shortcuts.
+        func shortcut(_ digit: Int) { if model.setShortcut("addGold", chord: .controlOptionDigit(digit)!) != .applied { fail("No shortcut \(digit)") } }
+        press("trainer.toggle.enabled")
+        type("50", "trainer.speed.speed.field")
+        wait("the settings to save") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
+        press("trainer.management.profiles")
+        wait("the profile sheet") { window.attachedSheet != nil && !context.session.currentStatus.busy }
+        guard model.management.profiles.isEmpty else { fail("Unexpected profiles") }
+        func save(_ name: String) -> Bool {
+            var saved: Bool?
+            model.saveProfile(name) { saved = $0 }
+            wait("the answer for \(name)") { saved != nil }
+            return saved!
+        }
+        guard save("Fast"), model.management.profiles.map(\.name) == ["Fast"] else { fail("The profile was not saved") }
+        guard !save("a/b"), context.session.currentStatus.error == "referencePack.error.profileName" else {
+            fail("An unusable name was not explained: \(context.session.currentStatus.error)")
+        }
+        shortcut(8)
+        model.disableAll()
+        wait("other settings") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
+        model.loadProfile("Fast")
+        wait("the loaded profile") { value("enabled") == .bool(true) && value("speed") == .real(0.5) && !context.session.currentStatus.busy }
+        guard model.shortcutText("addGold") == "⌃⌥9", model.management.profileWarning == nil, value("gold") == .integer(9999) else {
+            fail("The profile did not bring its shortcuts, or changed more than its settings")
+        }
+        // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let profiles = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("profiles")
+        guard let saved = try FileManager.default.contentsOfDirectory(at: profiles, includingPropertiesForKeys: nil).first(where: { $0.pathExtension == "json" }) else {
+            fail("No profile file")
+        }
+        let original = try String(contentsOf: saved, encoding: .utf8)
+        let newer = original.replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":2")
+        guard newer != original else { fail("Unexpected profile format: \(original)") }
+        try newer.write(to: saved, atomically: true, encoding: .utf8)
+        model.loadProfile("Fast")
+        wait("the refused newer profile") { context.session.currentStatus.error == "referencePack.error.profileNewer" }
+        model.listProfiles()
+        wait("the newer profile") { model.management.profiles.map(\.newerSchemaVersion) == ["2"] }
+        guard try String(contentsOf: saved, encoding: .utf8) == newer, value("speed") == .real(0.5) else { fail("A newer profile was used") }
+        try String(original.dropLast()).write(to: saved, atomically: true, encoding: .utf8)
+        guard save("Fast"), model.management.profileWarning?.key == "host.profile.damagedCopy",
+              model.management.profiles.map(\.newerSchemaVersion) == [nil] else {
+            fail("A damaged profile was not kept: \(model.management)")
+        }
+        model.deleteProfile("Fast")
+        wait("the deleted profile") { model.management.profiles.isEmpty && !context.session.currentStatus.busy }
+        model.management.profilesPresented = false
+        wait("the closed profiles") { window.attachedSheet == nil }
+
+        // The Worker's checks show in the pack's words, and the same reply is what the player exports.
+        press("trainer.management.diagnostics")
+        wait("the checks") { model.management.checks.count == 2 && window.attachedSheet != nil }
+        func sheetText(_ text: String) -> Bool {
+            window.attachedSheet?.contentView.map { nativeAccessibilityControls($0).contains { $0.text?.contains(text) == true } } ?? false
+        }
+        wait("the readable checks") { sheetText("Saved Profiles") && sheetText("Readable profiles: 0.") }
+        var exported: Data?
+        model.exportDiagnostics { data, _, done in exported = data; done(.cancelled) }
+        wait("the export") { exported != nil && !context.session.currentStatus.busy }
+        guard let report = String(data: exported!, encoding: .utf8), report.contains("reference_pack"), report.contains("profiles") else {
+            fail("The export is empty")
+        }
+        model.management.diagnosticsPresented = false
+        wait("the closed diagnostics") { window.attachedSheet == nil }
+
+        // The Save Editor is Core's own. The Worker reads and writes only the format.
+        press("trainer.management.saveEditor")
+        wait("the Save Editor") {
+            NSApp.windows.contains { tool in
+                tool !== window && tool.contentView.map { view in
+                    ["Purse", "Gold"].allSatisfy { name in nativeAccessibilityControls(view).contains { $0.text == name } }
+                } == true
+            }
+        }
+        wait("the idle editor") { !context.session.currentStatus.busy }
+        context.toolWindows.closeAll()
+        wait("the closed editor") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        guard context.backupEditor(localization: localization) != nil else { fail("A backup cannot be opened in the declared editor") }
+        let editing = TrainerSaveEditorModel(session: context.session)
+        editing.open(language: .en)
+        wait("the save's gold") { !editing.busy && !editing.queryLoading && editing.rows.map(\.id) == ["gold"] }
+        guard editing.rows[0].value == .int(100) else { fail("Wrong gold: \(editing.rows)") }
+        _ = editing.commitText(editing.rows[0], text: "250", workspace: editing.workspaceID)
+        wait("the staged gold") { editing.review.count == 1 && editing.canApply }
+        editing.apply(baseline: editing.baselineGeneration)
+        wait("the written save") { editing.receipt != nil && !editing.busy }
+        guard try String(contentsOf: home.appendingPathComponent("ReferencePack/Saves/Slot1.sav"), encoding: .utf8) == "name=Hero\ngold=250\n" else { fail("The save was not written as expected") }
+        editing.close()
+        wait("the released editor") { !context.session.currentStatus.busy }
+        guard value("gold") == .integer(9999) else { fail("Another command changed the page") }
+        model.disableAll()
+        wait("the settings before the profiles") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
 
         // While the game is connected the switch sends its live request, and no earlier pick is sent.
         model.drafts["quality"] = "plain"

@@ -56,16 +56,29 @@ enum TrainerPackGame: TrainerGameWorkbench {
     static func makeManagementCatalog(
         model: TrainerPackModel, localization: TrainerLocalizationStore, toolWindows: TrainerToolWindowActions
     ) -> TrainerManagementCatalog? {
-        TrainerManagementCatalog(
+        let offered = model.workbench.management, ready = { model.hostActionsEnabled }
+        return TrainerManagementCatalog(
             refresh: .init(.refreshStatus, localization: localization,
-                           enabled: { model.hostActionsEnabled }, action: model.refreshFromHost),
+                           enabled: ready, action: model.refreshFromHost),
             disableAll: model.workbench.session.disableAll == nil ? nil : .init(
                 .disableAll, localization: localization, searchUnavailableReason: { model.disableAllIssue },
                 enabled: { model.disableAllIssue == nil }, action: model.disableAll),
+            profiles: offered?.profiles == nil ? nil : .init(
+                .profiles, localization: localization, enabled: ready, action: model.openProfiles),
             shortcuts: model.shortcuts.entries.isEmpty ? nil : .init(.shortcuts, localization: localization) {
                 model.shortcutSettingsPresented = true
+            },
+            diagnostics: offered?.diagnostics == nil ? nil : .init(
+                .diagnostics, localization: localization, enabled: ready, action: model.openDiagnostics),
+            saveEditor: offered?.saveEditor == nil ? nil : .init(.saveEditor, localization: localization, enabled: ready) {
+                toolWindows.open("save-editor", localization.string("host.saveEditor.title")) { model.makeSaveEditor() }
             }
         )
+    }
+
+    /// Core offers it only for a pack that declares a Save Editor.
+    static var managedBackupEditor: (@MainActor (TrainerPackModel, TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
+        { model, snapshot in model.makeSaveEditor(snapshotID: snapshot.id) }
     }
 }
 

@@ -394,15 +394,20 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             theme: theme
         ) {
             self.saveManager.refresh()
+            let editor = self.backupEditor(localization: localization, theme: theme)
             return TrainerToolWindowContent(canClose: { !self.saveManager.busy }) {
-                TrainerSaveManagerView(
-                    model: self.saveManager,
-                    managedBackupEditor: Module.managedBackupEditor.map { factory in
-                        { snapshot in factory(self.model, snapshot) }
-                    }
-                )
+                TrainerSaveManagerView(model: self.saveManager, managedBackupEditor: editor)
             }
         }
+    }
+
+    /// A game that offers no Save Editor cannot open a backup in one either.
+    func backupEditor(
+        localization: TrainerLocalizationStore, theme: TrainerTheme = .standard
+    ) -> (@MainActor (TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
+        guard let open = Module.managedBackupEditor,
+              resolvedManagementCatalog(localization: localization, theme: theme)?.saveEditor != nil else { return nil }
+        return { snapshot in open(self.model, snapshot) }
     }
 
     package func resolvedManagementCatalog(

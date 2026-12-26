@@ -45,6 +45,18 @@
     "referencePack.error.range": "请输入 {0} 到 {1} 之间的数字。",
     "referencePack.error.changed": "金币数量已变化，请重试。",
     "referencePack.error.choice": "该选项不可用。请刷新后重试。",
-    "referencePack.error.notRunning": "示例没有正在运行的游戏。"
+    "referencePack.error.notRunning": "示例没有正在运行的游戏。",
+    "referencePack.profiles.help": "配置保存示例开关、生命、箭矢、攻击力、掉落概率和游戏速度。",
+    "referencePack.diagnostics.help": "检查示例的 Worker 和已保存的配置。",
+    "referencePack.diagnostics.session": "示例 Worker",
+    "referencePack.diagnostics.session.detail": "正在为 {0} 运行。",
+    "referencePack.diagnostics.profiles": "已保存的配置",
+    "referencePack.diagnostics.profiles.detail": "可读取 {0} 个配置。",
+    "referencePack.save.purse": "钱袋",
+    "referencePack.save.player": "玩家",
+    "referencePack.error.profileName": "请输入不超过 64 个字符且不含斜杠的名称。",
+    "referencePack.error.profileMissing": "该配置已不存在。",
+    "referencePack.error.profileNewer": "该配置由更新的版本保存。",
+    "referencePack.error.profileUnavailable": "无法读取或保存该配置。"
   }
 }

@@ -70,20 +70,70 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// Without `connect` and `disconnect` the pack works offline only.
         public let connect: Action?
         public let disconnect: Action?
+        /// Starts the game. Core sends it once and then waits for the game's process.
+        public let launch: Action?
         public let disableAll: Action?
         /// Sent before the App quits, so the Worker can release what must not outlive it.
         public let quit: Action?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, disableAll, quit }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             refresh = try fields.decode(Action.self, forKey: .refresh)
             connect = try fields.decodeStrictOptional(Action.self, forKey: .connect)
             disconnect = try fields.decodeStrictOptional(Action.self, forKey: .disconnect)
+            launch = try fields.decodeStrictOptional(Action.self, forKey: .launch)
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
         }
+    }
+
+    /// What the management group offers beside the session and the shortcuts.
+    /// Core owns these sheets and windows, and their commands have the same
+    /// names in every game.
+    public struct Management: Decodable, Hashable, Sendable {
+        public struct Sheet: Decodable, Hashable, Sendable {
+            /// What this game keeps in a profile, or checks in its diagnostics.
+            public let help: String
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case help }
+
+            public init(from decoder: Decoder) throws {
+                help = try decodeStrictContainer(CodingKeys.self, from: decoder).decode(String.self, forKey: .help)
+            }
+        }
+
+        public struct SaveEditor: Decodable, Hashable, Sendable {
+            /// The icon of each domain the Worker reports, by domain ID.
+            public let icons: [String: String]
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case icons }
+
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                icons = try fields.decodeStrictOptional([String: String].self, forKey: .icons) ?? [:]
+            }
+        }
+
+        public let profiles: Sheet?
+        public let diagnostics: Sheet?
+        public let saveEditor: SaveEditor?
+
+        private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            profiles = try fields.decodeStrictOptional(Sheet.self, forKey: .profiles)
+            diagnostics = try fields.decodeStrictOptional(Sheet.self, forKey: .diagnostics)
+            saveEditor = try fields.decodeStrictOptional(SaveEditor.self, forKey: .saveEditor)
+        }
+
+        /// The commands each entry needs. `commands.json` declares them like any other.
+        fileprivate static let profileCommands = ["list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"]
+        fileprivate static let saveEditorCommands = [
+            "inventory", "open", "target", "query", "detail", "stage", "unstage", "review", "cancel", "apply", "close",
+        ].map { "save_editor_" + $0 }
     }
 
     /// The numbers an editor accepts. The Worker still validates every edit.
@@ -347,14 +397,16 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
     public let workbenchVersion: Int
     public let session: Session
+    public let management: Management?
     public let sections: [Section]
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case workbenchVersion, session, sections }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case workbenchVersion, session, management, sections }
 
     public init(from decoder: Decoder) throws {
         let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
         workbenchVersion = try fields.decode(Int.self, forKey: .workbenchVersion)
         session = try fields.decode(Session.self, forKey: .session)
+        management = try fields.decodeStrictOptional(Management.self, forKey: .management)
         sections = try fields.decode([Section].self, forKey: .sections)
     }
 
@@ -415,6 +467,9 @@ extension GamePackWorkbench {
         // The Host starts a Worker on quit for these paths, and only `quit` tells it why.
         guard manifest.capabilities.quitResetSettingsPaths.isEmpty || workbench.session.quit != nil else {
             throw GamePackValidationError.invalidField("Pack workbench: quitResetSettingsPaths needs session.quit.")
+        }
+        guard workbench.management?.saveEditor == nil || manifest.saveManagement != nil else {
+            throw GamePackValidationError.invalidField("Pack workbench: management.saveEditor needs saveManagement.")
         }
         return workbench
     }
@@ -501,11 +556,28 @@ extension GamePackWorkbench {
             }
         }
         for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
-                              ("disconnect", session.disconnect), ("disableAll", session.disableAll),
-                              ("quit", session.quit)] {
+                              ("disconnect", session.disconnect), ("launch", session.launch),
+                              ("disableAll", session.disableAll), ("quit", session.quit)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
+        try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
+        func offers(_ name: String, _ needed: [String]) throws {
+            let missing = needed.filter { !commands.contains($0) }
+            try require(missing.isEmpty, "management.\(name) needs the commands \(missing.joined(separator: ", ")).")
+        }
+        if let profiles = management?.profiles {
+            try text(profiles.help)
+            try offers("profiles", Management.profileCommands)
+        }
+        if let diagnostics = management?.diagnostics {
+            try text(diagnostics.help)
+            try offers("diagnostics", ["diagnostics"])
+        }
+        if let editor = management?.saveEditor {
+            try offers("saveEditor", Management.saveEditorCommands)
+            for name in editor.icons.values { try icon(name) }
+        }
         try require(!sections.isEmpty, "declare at least one section.")
 
         let identifier = "[A-Za-z][A-Za-z0-9_]{0,63}"

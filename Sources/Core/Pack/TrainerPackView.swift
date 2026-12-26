@@ -7,11 +7,19 @@ struct TrainerPackView: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
+        @Bindable var sheets = model
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ForEach(model.workbench.sections) { TrainerPackSection(model: model, section: $0) }
         }
-        .sheet(isPresented: Bindable(model).shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }
-        .trainerDismissOnPageHidden([Bindable(model).shortcutSettingsPresented])
+        .sheet(isPresented: $sheets.shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }
+        .sheet(isPresented: $sheets.management.profilesPresented) {
+            TrainerPackProfiles(model: model, help: model.workbench.management?.profiles?.help ?? "")
+        }
+        .sheet(isPresented: $sheets.management.diagnosticsPresented) {
+            TrainerPackDiagnostics(model: model, help: model.workbench.management?.diagnostics?.help ?? "")
+        }
+        .trainerDismissOnPageHidden([$sheets.shortcutSettingsPresented, $sheets.management.profilesPresented,
+                                     $sheets.management.diagnosticsPresented])
     }
 }
 

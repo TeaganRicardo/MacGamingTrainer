@@ -428,6 +428,58 @@ private func recovery(_ app: Journey) throws {
     app.wait("the second rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
 }
 
+/// A pack whose Worker starts its game. Nothing here depends on the game of the other journeys.
+@MainActor
+private func launch(_ app: Journey) {
+    app.install("launching")
+    app.wait("the installed game") { app.status(Journey.other) == .installed }
+    app.application.selectedGameID = Journey.other
+    let context = app.context(Journey.other)!, model = context.model
+    var card: TrainerConnectionStatusCard { context.connectionStatusCard(onLaunch: model.launchActionFromHost) }
+    func starts() -> BackendValue? { model.state?.controls["gifts"]?.value }
+    func idle(_ message: String, _ title: String, enabled: Bool = true) {
+        app.wait(message) { !context.backendStatus.busy && card.primaryActionTitleKey == title && card.primaryActionEnabled == enabled }
+    }
+    /// macOS announces only applications, and this game is a bare process. So Core has to look.
+    func running() -> Bool { app.application.targetIsRunning(Journey.other) }
+    func end() { kill(pid_t(context.services.targetObservation.processIdentifier!), SIGKILL) }
+    app.wait("the first report") { starts() == .integer(0) }
+    idle("the launch button", "host.launchGame")
+
+    // A second click before the game appears starts nothing.
+    let click = model.launchActionFromHost!
+    click()
+    click()
+    guard context.services.launch.isPending, !card.primaryActionEnabled else { fail("A launch under way can be repeated") }
+    app.wait("the running game") { running() && !context.services.launch.isPending }
+    if !model.connected { idle("the connect button", "host.connectGame"); card.performPrimaryAction() }
+    app.wait("the connected game") { model.connected && starts() == .integer(1) }
+    idle("the disconnect button", "host.disconnectGame")
+    click()
+    app.settle(0.5)
+    guard starts() == .integer(1) else { fail("A running game was started again") }
+
+    // After an unknown outcome the button says why it cannot work. A new game process works again.
+    context.session.requireTargetRestart()
+    guard case .unavailable(let title, let reason)? = model.primaryConnectionAction, title.key == "host.disconnectGame",
+          reason.key == "host.backend.admission.targetRestartRequired", !card.primaryActionEnabled else {
+        fail("The button does not say why: \(String(describing: model.primaryConnectionAction))")
+    }
+    end()
+    app.wait("the ended game") { !running() && !model.connected && starts() == .integer(1) }
+    idle("the launch button again", "host.launchGame")
+    card.performPrimaryAction()
+    app.wait("the second game") { running() && starts() == .integer(2) }
+
+    // This pack manages saves without a Save Editor, so its backups open in none.
+    let catalog = context.resolvedManagementCatalog(localization: app.localization)
+    guard catalog?.saveManagement != nil, catalog?.saveEditor == nil, context.backupEditor(localization: app.localization) == nil else {
+        fail("An editor was offered that the pack does not declare")
+    }
+    end()
+    app.wait("the last game's end") { !running() }
+}
+
 @main
 struct PackLifecycleJourney {
     @MainActor
@@ -437,6 +489,7 @@ struct PackLifecycleJourney {
         switch CommandLine.arguments[1] {
         case "changes": try changes(app, game: CommandLine.arguments[3])
         case "recovery": try recovery(app)
+        case "launch": launch(app)
         case let name: fail("unknown journey \(name)")
         }
         app.quit()

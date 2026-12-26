@@ -9,7 +9,7 @@ A game pack carries no Swift UI. It declares its workbench as data, its Worker r
 | Rendering, focus, unsubmitted text, search, requests in flight | Core | [`Sources/Core/Pack`](../../Sources/Core/Pack) |
 | Timeout, target trust and ownership of each command | Pack: `commands.json`, enforced by Core | [`TrainerCommandAdmission`](../../Sources/Core/Runtime/TrainerCommandAdmission.swift) |
 
-Version 1 is still being built out and has not shipped in a released pack. Stage 4 of #2077 extends it with what Dead Cells still needs (profiles, diagnostics, Save Editor windows, launching the game). It is frozen when the first pack is released; from then on, a change that an older Core cannot show needs a new `workbenchVersion`.
+Version 1 is still being built out and has not shipped in a released pack. Stage 4 of #2077 extends it with what Dead Cells still needs. It is frozen when the first pack is released; from then on, a change that an older Core cannot show needs a new `workbenchVersion`.
 
 ## Declare a workbench
 
@@ -19,9 +19,9 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 "hostCapabilities": { "workbench": "workbench.json", "presentationKeyPrefix": "referencePack.", ... }
 ```
 
-`workbench.json` has a `session` and `sections`:
+`workbench.json` has a `session`, `sections` and an optional `management`:
 
-- `session.refresh` is required. `connect` and `disconnect` come together; without them the pack is offline only. `disableAll` is optional. Core sends `quit` before the App quits, so the Worker can release what must not outlive it; a pack that declares `quitResetSettingsPaths` needs it.
+- `session.refresh` is required. `connect` and `disconnect` come together; without them the pack is offline only. `launch` starts the game and needs both. Core offers it while the game is not running, sends it once and then waits for the game's process. `disableAll` is optional. Core sends `quit` before the App quits, so the Worker can release what must not outlive it; a pack that declares `quitResetSettingsPaths` needs it.
 - A section has an `id`, a `title` key, an `icon` and `groups`. A group is `metrics` (number cards; `collapsed` ones appear when the player expands the section), `rows`, `acquisition` or `management`, which appears exactly once.
 - An `action` names a command from `commands.json`, optional fixed `params`, and a `valueParam` when the control has a value to send. Its optional `offline` is sent instead while the state is not `connected`; a `command`, `params` or `valueParam` that `offline` leaves out is the same as when connected.
 - Titles and help are keys of the pack's own tables. The only Host texts a pack may name are the three standard section titles (`GamePackWorkbench.hostTexts`). Icons are `TrainerSemanticIcon` names and tints are `TrainerMetricTint` names.
@@ -44,6 +44,20 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 - An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is.
 - An `acquisition` group holds one `action` as its `row` and shows a panel with a search field. The last input is the searched item; up to two before it are settings, which stay set after the action.
 - `"shortcut": true` gives a toggle or an action a global shortcut. Core assigns the defaults in page order, stores changes under the game ID and the control ID, and shows them in Shortcut Settings. Game speed and `session.disableAll` always have their dedicated keys. Keep control IDs stable, or the player loses changed shortcuts.
+
+### Management
+
+The sheets and windows of the management group are Core's own. `management` says which of them the pack offers beside refreshing, disabling everything and shortcuts:
+
+| Entry | Declares | Commands in `commands.json` |
+| --- | --- | --- |
+| `profiles` | `help`: what this game keeps in a profile | `list_profiles`, `save_profile`, `load_profile`, `delete_profile`, `manage_newer_profile` |
+| `diagnostics` | `help`: what the checks look at | `diagnostics` |
+| `saveEditor` | Optional `icons` by domain ID | `save_editor_` + `inventory`, `open`, `target`, `query`, `detail`, `stage`, `unstage`, `review`, `cancel`, `apply`, `close` |
+
+These commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
+
+Save Management follows from `saveManagement` in `module.json`, which `saveEditor` needs. A pack that manages saves without a `saveEditor` offers no editor for its backups either.
 
 There are no conditions or expressions. If what a control may do depends on the game, the Worker decides and reports it.
 
