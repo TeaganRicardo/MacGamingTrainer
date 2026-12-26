@@ -76,9 +76,18 @@ enum DirectWorkers {
                       sourceOverrides: [String: URL] = [:]) throws {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let inputs = try inputs(root: root, moduleDirectory: moduleDirectory)
+        // Unlike build.sh, a standalone pack may not inherit SDKROOT. The
+        // Swift driver's clang linker must use the same SDK as its -sdk flag.
+        var compilerEnvironment: [String: String]? = nil
+        if let sdk, !sdk.isEmpty {
+            var environment = ProcessInfo.processInfo.environment
+            environment["SDKROOT"] = sdk
+            compilerEnvironment = environment
+        }
         try compileWorker(
             root: root, inputs: inputs, output: output, compiler: compiler,
-            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides,
+            environment: compilerEnvironment
         )
     }
 
@@ -91,7 +100,8 @@ enum DirectWorkers {
         sdk: String?,
         typecheck: Bool,
         optimize: Bool,
-        sourceOverrides: [String: URL]
+        sourceOverrides: [String: URL],
+        environment: [String: String]? = nil
     ) throws {
         try withTemporaryDirectory { directory in
             var sources = inputs.sources
@@ -115,14 +125,21 @@ enum DirectWorkers {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
             }
-            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path])
+            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path], env: environment)
         }
     }
 
     private static func buildSelection(_ args: [String]) throws {
+        let usage = "build-swift-workers MANIFEST CONTENTS COMPILER [--typecheck | --jobs COUNT]"
         let typecheck = args.last == "--typecheck"
-        guard args.count == (typecheck ? 4 : 3) else {
-            throw BuildToolError("build-swift-workers MANIFEST CONTENTS COMPILER [--typecheck]")
+        let jobs: Int
+        switch args.count {
+        case 3: jobs = 1
+        case 4 where typecheck: jobs = 1
+        case 5 where args[3] == "--jobs":
+            guard let count = Int(args[4]), count > 0 else { throw BuildToolError(usage) }
+            jobs = count
+        default: throw BuildToolError(usage)
         }
         let selection = try BuildIO.json(args[0])
         let frontend = try MGTBuildManifest.object(selection["frontend"], "frontend")
@@ -159,10 +176,11 @@ enum DirectWorkers {
             }
         }
 
-        // Retain the hosted unified App build's opt-in two-worker fanout.
-        if !typecheck, ids.count > 1, ProcessInfo.processInfo.environment["MGT_PARALLEL_SWIFT_WORKERS"] == "1" {
+        // Each optimized Worker uses one WMO frontend; its flags and binary
+        // identity are independent of how many other Workers are built.
+        if !typecheck, ids.count > 1, jobs > 1 {
             let queue = OperationQueue()
-            queue.maxConcurrentOperationCount = 2
+            queue.maxConcurrentOperationCount = min(jobs, ids.count)
             let failures = Failures()
             for (index, id) in ids.enumerated() {
                 queue.addOperation {

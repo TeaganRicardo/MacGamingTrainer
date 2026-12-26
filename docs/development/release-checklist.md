@@ -69,3 +69,39 @@ Verify the actual release ZIP separately if it differs from the tested ZIP. A st
 5. Check a global hotkey while the App is in the background and quit while connected.
 
 For an example with an exact artifact and a bounded result, see the [2026-12-16 offline smoke](../reference/core/release-candidate-smoke-2026-12-16.md).
+
+
+## Independent local candidates (#2077)
+
+On macOS, prepare one candidate without tagging, publishing, or rebuilding the
+other product type:
+
+```bash
+bash Tools/prepare_release_artifact.sh core /tmp/mgt-candidates
+bash Tools/prepare_release_artifact.sh pack ContractFixtures/reference_pack /tmp/mgt-candidates
+```
+
+The Core candidate uses Info.plist's version/build and the real Core-only
+App build. A pack uses its source module's packVersion, worker and declared
+resources; the archive has no Core executable or sibling pack. The Reference
+pack is only a test fixture. Each verified ZIP has its own SHA-256 sidecar,
+byte count and build/verification timings in an `MGT_ARTIFACT_RESULT` receipt.
+The optional revision in the name/receipt identifies the build checkout, not
+a claim that an external module or local working tree is unchanged.
+
+The existing `verify-pack <directory>` is the portable manifest/hash check.
+For a locally built macOS pack, `verify-pack <directory> --module-dir <source>
+--archive <zip> --linked-sdk <version> --probe-local-worker` verifies a fresh
+ZIP extraction against the declared source, exact file inventory, Worker
+architecture, local signatures, entitlements, linked SDK and actual hello/EOF
+receipt. The probe never connects to a game. The verified archive replaces
+an existing ZIP only after verification succeeds.
+
+An unbundled module with a declared workbench and no legacy frontend is routed
+as an independent pack: its own build input change prepares only that pack.
+Shared/Core contract changes check all independent packs. Still-bundled games
+and standalone legacy frontends keep the existing App checks during migration.
+The current public Release workflow is unchanged; the final default Core/pack
+distribution switch waits for four-game parity. These are local integrity
+checks, not publisher trust, notarization or a Gatekeeper/downloaded clean-Mac
+acceptance.

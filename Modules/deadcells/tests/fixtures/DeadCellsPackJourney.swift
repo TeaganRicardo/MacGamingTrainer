@@ -47,7 +47,13 @@ struct DeadCellsPackJourney {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderBack(nil)
-        try DeadCellsPackAssertions.run(home: home, context: context, host: host, localization: localization, defaults: defaults)
+        try DeadCellsPackAssertions.run(home: home, context: context, localization: localization, defaults: defaults,
+            control: { id in
+                let matches = nativeAccessibilityControls(host).filter { $0.identifier == id }
+                return matches.count == 1 ? matches[0] : nil
+            }, text: { name in
+                nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == name }
+            })
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true && !context.session.isStarted }
