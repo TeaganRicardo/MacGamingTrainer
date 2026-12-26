@@ -51,7 +51,16 @@ package struct TrainerPackStore: Sendable {
 
     package struct Item: Sendable {
         let name: String
+        let trace: Trace
         let result: Result<Candidate, Problem>
+    }
+
+    /// Tells an unusable item from another one that took its place.
+    struct Trace: Equatable, Sendable {
+        let kind: String?
+        let device: UInt64?
+        let file: UInt64?
+        let changed: Date?
     }
 
     /// The version that is open. It is written before that version opens, so a
@@ -108,20 +117,26 @@ package struct TrainerPackStore: Sendable {
     private func item(_ name: String) throws -> Item? {
         guard !name.hasPrefix(".") else { return nil }
         let source = directory.appendingPathComponent(name, isDirectory: true)
-        guard try isFolder(source) else { return isArchive(source) ? Item(name: name, result: .failure(Problem(Archive()))) : nil }
-        return Item(name: name, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
+        guard let trace = try look(at: source) else { return nil }
+        guard trace.kind == FileAttributeType.typeDirectory.rawValue else {
+            return isArchive(source) ? Item(name: name, trace: trace, result: .failure(Problem(Archive()))) : nil
+        }
+        return Item(name: name, trace: trace, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
     }
 
     private func isArchive(_ source: URL) -> Bool {
         source.pathExtension.lowercased() == "zip" && GamePackValidator.nodeKind(atPath: source.path) == .regular
     }
 
-    /// An item that cannot be looked at may still be a pack, so that is an error. A link is no folder.
-    private func isFolder(_ item: URL) throws -> Bool {
-        do {
-            let kind = try files.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
-            return kind == .typeDirectory
-        } catch CocoaError.fileReadNoSuchFile { return false }
+    /// An item that cannot be looked at may still be a pack, so that is an error. A link is not followed.
+    private func look(at item: URL) throws -> Trace? {
+        let found: [FileAttributeKey: Any]
+        do { found = try files.attributesOfItem(atPath: item.path) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+        return Trace(kind: (found[.type] as? FileAttributeType)?.rawValue,
+                     device: (found[.systemNumber] as? NSNumber)?.uint64Value,
+                     file: (found[.systemFileNumber] as? NSNumber)?.uint64Value,
+                     changed: found[.modificationDate] as? Date)
     }
 
     private func candidate(at source: URL, item: String) throws -> Candidate {
@@ -159,13 +174,13 @@ package struct TrainerPackStore: Sendable {
     }
 
     /// Remove an item unless another one has taken its place since it was listed.
-    /// Nothing but its name is known about an unusable one.
     func remove(_ listed: Item) throws {
         guard let current = try item(listed.name) else { return }
         switch (listed.result, current.result) {
         case (.success(let old), .success(let new)):
             guard old.isSameContent(as: new) else { throw Replaced() }
-        case (.failure, .failure): break
+        case (.failure, .failure):
+            guard listed.trace == current.trace else { throw Replaced() }
         default: throw Replaced()
         }
         try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
