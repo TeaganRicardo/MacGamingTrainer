@@ -461,14 +461,14 @@ class PackRootResolutionTests(unittest.TestCase):
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [
-                ('"speed": 0.25...3', '"speed": 0...10, "gain": 1...100, "clock": 0...999999, "relative": 0...1000'),
-                ('"luck": nativeLuck]', '"luck": nativeLuck, "gain": 2, "clock": 65.25, "relative": 100]'),
+                ('"speed": 0.25...3', '"speed": 0...10, "gain": 1...100, "clock": 0...999999, "relative": 0...1000, "luckOther": 0...100'),
+                ('"luck": nativeLuck]', '"luck": nativeLuck, "gain": 2, "clock": 65.25, "relative": 100, "luckOther": 20]'),
                 ('        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }',
                  '        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }\n'
                  '        if values["luck"] == Self.nativeLuck { controls["luck"]?.value = .null }\n'
                  '        controls["relative"]?.readback = .init(kind: .configured, value: .integer(85))\n'
                  '        controls["clearRelative"] = .init()\n        controls["confirmFixture"] = .init()\n'
-                 '        controls["generateLuck"] = .init(value: .integer(Int64(generated)))'),
+                 '        controls["generateLuck"] = .init(value: .integer(Int64(generated)))\n        controls["generateOther"] = .init()'),
                 ('        case .setValue:\n', '        case .clearRelative: values["relative"] = 100\n'
                  '        case .generateLuck: generated += 1\n'
                  '        case .setValue:\n'
@@ -602,7 +602,15 @@ class PackRootResolutionTests(unittest.TestCase):
                     for row in group.get("rows", []) if row["id"] == "luck")
             luck["percent"]["reset"] = None
             luck["pairedAction"] = {"id": "generateLuck", "button": "referencePack.gold", "shortcut": True,
-                                    "action": {"command": "generate_luck"}}
+                                    "shortcutTitle": "referencePack.health", "action": {"command": "generate_luck"}}
+            chance_group = next(group for section in plan["sections"] for group in section["groups"]
+                                if luck in group.get("rows", []))
+            chance_group["rows"].append({
+                **luck, "id": "luckOther", "title": "referencePack.arrows",
+                "action": {"command": "set_value", "params": {"field": "luckOther"}, "valueParam": "value"},
+                "pairedAction": {"id": "generateOther", "button": "referencePack.gold", "shortcut": True,
+                                 "shortcutTitle": "referencePack.power", "action": {"command": "clear_relative"}},
+            })
             plan["sections"][0]["groups"][0]["columns"] = 5
             plan["sections"][1]["groups"][0]["rows"].append({
                 "id": "confirmFixture", "kind": "action", "title": "referencePack.health", "icon": "shield",

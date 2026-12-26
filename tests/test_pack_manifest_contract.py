@@ -903,7 +903,7 @@ done
             verify_refused("speed has a speed reset outside its editable range.")
             declared = json.loads(original)
             own(declared, "luck")["percent"]["reset"] = None
-            own(declared, "luck")["pairedAction"] = {"id": "pairedLuck", "button": "referencePack.gold", "shortcut": True, "action": {"command": "status"}}
+            own(declared, "luck")["pairedAction"] = {"id": "pairedLuck", "button": "referencePack.gold", "shortcut": True, "shortcutTitle": "referencePack.health", "action": {"command": "status"}}
             own(declared, "enabled")["multiplier"] = {"id": "gain", "percent": {"minimum": 100, "maximum": 10000, "factor": True, "step": None},
                 "preset": 2, "action": {"command": "set_value", "params": {"field": "gain"}, "valueParam": "value"}}
             metric(declared).update(help="referencePack.power.help")

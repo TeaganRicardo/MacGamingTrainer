@@ -245,8 +245,8 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                     next.controls[id]!.readback!.value = value
                 }
-                if let ceiling = raw["ceiling"] {
-                    let value = try BackendValue(ceiling)
+                if next.controls[id]!.ceiling != nil {
+                    let value = try BackendValue(raw["ceiling"]!)
                     guard value.numberText != nil else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid ceiling for \(id)")) }
                     next.controls[id]!.ceiling = value
                 }
