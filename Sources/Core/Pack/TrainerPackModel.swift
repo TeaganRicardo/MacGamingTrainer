@@ -421,14 +421,21 @@ final class TrainerPackModel: TrainerHostModel {
             applyStaleBackendPayload(payload)
             return true
         }
-        if reply.success, services.session.acceptsCurrentReply(reply), let payload = reply.result,
-           let report = payload[WorkbenchState.payloadKey] as? [String: Any], report["notice"] != nil {
-            // Decode and admit the complete report first. This exact receipt,
-            // not mutable page state or a subsequent command, owns the notice.
+        if services.session.acceptsCurrentReply(reply), let payload = reply.success ? reply.result : reply.state,
+           let report = payload[WorkbenchState.payloadKey] as? [String: Any], let raw = report["notice"] as? [String: Any] {
+            // Failure may present only a warning, never a success. The complete
+            // report and the original transport outcome keep their authority.
+            guard reply.success || raw["tone"] as? String == "warning" else { return false }
             applyBackendPayload(payload)
             if let notice = state?.notice, !unreadableState {
-                services.feedback.suppressNextStatus()
-                services.feedback.present(notice.text.token, tone: notice.tone == .success ? .success : .information)
+                let tone: TrainerFeedbackTone = switch notice.tone {
+                case .success: .success
+                case .information: .information
+                case .warning: .warning
+                }
+                // Suppress the generic toast, not the error/restart blocker.
+                services.feedback.suppressNextStatus(error: !reply.success)
+                services.feedback.present(notice.text.token, tone: tone)
             }
             return true
         }
@@ -809,9 +816,25 @@ final class TrainerPackModel: TrainerHostModel {
         issue(action.request(connected: connected).command, afterBarrier: afterBarrier)
     }
 
-    func issue(_ command: String, afterBarrier: Bool) -> TrainerTextToken? {
-        status.admissionIssue(forCommandName: command, using: commands, connected: connected)
-            ?? (afterBarrier && status.blocksFollowingAction ? .busy : nil)
+    func issue(_ command: String, afterBarrier: Bool, repeatable: Bool = false) -> TrainerTextToken? {
+        if let failure = status.admissionIssue(forCommandName: command, using: commands, connected: connected) { return failure }
+        guard afterBarrier else { return nil }
+        return (repeatable ? !status.permitsRepeatableAction : status.blocksFollowingAction || status.hasRepeatableActions) ? .busy : nil
+    }
+
+    /// Only explicit, owned runtime one-shots may join this FIFO. A modal
+    /// choice on the same button still reserves the ordinary barrier.
+    private func repeatableAction(_ row: Row) -> Bool {
+        guard row.repeatable || row.repeatableChoice != nil,
+              connected, !binding(row.id).isEmpty,
+              commands.rule(for: row.action.request(connected: true).command)?.requiresTrustedTarget(connected: true) == true else { return false }
+        let intent = actionIntent(row)
+        guard (!intent.latched || reviewedAdjustments.contains(row.id)), !intent.destructive else { return false }
+        if let id = row.repeatableChoice, let input = row.inputs.first(where: { $0.id == id }),
+           case .string(let selected) = value(of: input, in: row) {
+            return choices(input, in: row).contains { $0.id == selected && $0.repeatable == true && $0.isEnabled }
+        }
+        return row.repeatable
     }
 
     /// Not whether it can be sent now: an edit in flight keeps a held shortcut alive.
@@ -819,8 +842,8 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.
-    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
-        if let action, let issue = issue(action, afterBarrier: true) { return issue }
+    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool, repeatable: Bool = false) -> TrainerTextToken? {
+        if let action, let issue = issue(action.request(connected: connected).command, afterBarrier: true, repeatable: repeatable) { return issue }
         guard let control = state?.controls[id] else { return .notReported }
         if let issue = control.issue { return issue.token }
         guard hasReading else { return .notReported }
@@ -845,7 +868,8 @@ final class TrainerPackModel: TrainerHostModel {
         case .speed: reading(row.id) != nil
         case .action, .select: true // These need a control report, not a scalar value.
         }
-        if let reason = unavailableReason(row.id, row.action, inputs: row.inputs, hasReading: hasReading) { return reason }
+        if let reason = unavailableReason(row.id, row.action, inputs: row.inputs, hasReading: hasReading,
+                                          repeatable: repeatableAction(row)) { return reason }
         switch row.kind {
         case .toggle: return nil
         case .percent(let percent) where percent.resetsToNative && state?.controls[row.id]?.value == .null: return nil
@@ -948,7 +972,9 @@ final class TrainerPackModel: TrainerHostModel {
         for input in row.inputs where input.retainChoice {
             if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.preferenceKey] = chosen }
         }
-        send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
+        send(row.action, with: binding(row.id), inputs: values, operation: row.title,
+             interaction: repeatableAction(row) ? .repeatableAction : .barrier,
+             reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
     }
 

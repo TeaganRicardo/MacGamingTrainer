@@ -246,6 +246,15 @@ def configure_readiness_fixture(source: Path) -> None:
             if state == .attachable {
                 fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
             }
+            if params["warning"] == .bool(true) {
+                fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .warning)
+                if params["refuse"] == .bool(true) {
+                    let report = WorkbenchReport(workbench: workbench)
+                    let fields = try JSONDecoder().decode(BackendFields.self, from: JSONEncoder().encode(report))
+                    committedProfileFailure = WorkerErrorObservation(fields: fields, target: .independent)
+                    throw WorkerFailure("fixture_native_refused", "referencePack.error.notRunning")
+                }
+            }
         case .fixtureReacquire:
             fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
         case .fixtureLifecycleSignal:
@@ -871,8 +880,8 @@ class PackRootResolutionTests(unittest.TestCase):
             .init(id: "locked", names: ["en": "Locked", "zh-CN": "锁定"])
         ], selected: .string("alpha"))
         controls["repeatChoice"] = .init(value: lastTarget.map { .string($0) }, choices: [
-            .init(id: "a1", names: ["en": "Alpha 1", "zh-CN": "甲一"], group: "alpha", selected: true),
-            .init(id: "a2", names: ["en": "Alpha 2", "zh-CN": "甲二"], group: "alpha"),
+            .init(id: "a1", names: ["en": "Alpha 1", "zh-CN": "甲一"], group: "alpha", selected: true, repeatable: true),
+            .init(id: "a2", names: ["en": "Alpha 2", "zh-CN": "甲二"], group: "alpha", repeatable: true),
             .init(id: "b1", names: ["en": "Alpha Shared", "zh-CN": "甲共享"], group: "alpha"),
             .init(id: "b1", names: ["en": "Beta 1", "zh-CN": "乙一"], group: "beta"),
             .init(id: "b2", names: ["en": "Beta 2", "zh-CN": "乙二"], group: "beta", selected: true),
@@ -906,6 +915,13 @@ class PackRootResolutionTests(unittest.TestCase):
             let options = group == "alpha" ? ["a1", "a2", "b1"] : group == "beta" ? ["b1", "b2"] : groupLocked ? ["c2"] : ["c1", "c2"]
             lastTarget = try option(params["target"], of: options)
             lastGroup = group
+            if fixtureConnected {
+                let output = try FileHandle(forWritingTo: commandTrace)
+                defer { try? output.close() }
+                _ = try output.seekToEnd()
+                try output.write(contentsOf: Data(("repeat:" + group + ":" + lastTarget! + "\\n").utf8))
+                Thread.sleep(forTimeInterval: 0.45)
+            }
             if group == "locked" { groupLocked = false }
             targetCount += 1
         case .disableAll:\n"""),
@@ -952,6 +968,7 @@ class PackRootResolutionTests(unittest.TestCase):
             equipment["groups"][0]["rows"].append({
                 "kind": "action", "id": "repeatTarget", "title": "referencePack.repeat.title", "icon": "gift",
                 "button": "referencePack.repeat.button", "action": {"command": "repeat_target"}, "retainsSelection": True,
+                "repeatableChoice": "repeatChoice",
                 "inputs": [
                     {"id": "repeatGroup", "kind": "choice", "title": "referencePack.repeat.group", "param": "group"},
                     {"id": "repeatChoice", "kind": "choice", "title": "referencePack.repeat.target", "param": "target"},
@@ -979,6 +996,7 @@ class PackRootResolutionTests(unittest.TestCase):
             })
             editor = choice_editor()["editor"]
             editor["actions"][0]["action"]["command"] = "editor_acquire"
+            editor["actions"][0]["repeatable"] = True
             editor["actions"][1]["action"]["command"] = "editor_remove"
             plan["sections"][1]["groups"].append({"kind": "editor", "editor": editor})
             plan["sections"][0]["groups"][0]["columns"] = 5

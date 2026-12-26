@@ -29,6 +29,10 @@ struct WorkbenchState: Codable, Equatable {
             if let tag = report?["shortcutFeedback"] as? String {
                 guard let declared = Self(rawValue: tag) else { return .unconfirmed }
                 // An independent toggle can change durable intent, never a live effect.
+                // An explicitly confirmed OFF intent needs no live effect.
+                if independent, declared == .disabled, expectedToggle == false, let controlID,
+                   let control = (report?["controls"] as? [String: Any])?[controlID] as? [String: Any],
+                   let value = control["value"], (try? BackendValue(value)) == .bool(false) { return .disabled }
                 if independent, expectedToggle != nil, [.enabled, .disabled, .completed].contains(declared) { return .deferred }
                 return declared
             }
@@ -55,7 +59,7 @@ struct WorkbenchState: Codable, Equatable {
         var title: Text? = nil
     }
     struct ReceiptNotice: Codable, Equatable {
-        enum Tone: String, Codable { case success, information }
+        enum Tone: String, Codable { case success, information, warning }
         var text: Text
         var tone: Tone
     }
@@ -105,11 +109,13 @@ struct WorkbenchState: Codable, Equatable {
         /// False identifies the acknowledged choice of a frozen group.
         /// The other groups remain editable.
         var inputEnabled: Bool?
+        /// A reported option may explicitly be repeated by its declared action.
+        var repeatable: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
              section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
-             selected: Bool? = nil, inputEnabled: Bool? = nil) {
+             selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -125,6 +131,7 @@ struct WorkbenchState: Codable, Equatable {
             self.latched = latched
             self.selected = selected
             self.inputEnabled = inputEnabled
+            self.repeatable = repeatable
         }
     }
 
