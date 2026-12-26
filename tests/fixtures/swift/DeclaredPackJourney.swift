@@ -172,12 +172,157 @@ struct DeclaredPackJourney {
         model.set(gifts, to: 2, generation: model.controlGeneration(gifts.id))
         wait("the restored reading") { shows(gold: "150", gifts: "2") && !context.session.currentStatus.busy }
 
+        // A choice and a number share a native action row. Applying it installs
+        // an owned plan, freezes both inputs, and renders Cancel from the Worker.
+        let leaseRow = model.workbench.rows.first { $0.id == "leaseAction" }!
+        let epoch = model.controlGeneration(leaseRow.id)
+        let leaseTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        func leaseCalls() -> Int {
+            (try! String(contentsOf: leaseTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "change_lease" }.count
+        }
+        let beforeLease = leaseCalls()
+        wait("a choice and fixed number in the same row") {
+            guard let menu = popup("trainer.input.leaseChoice", in: host),
+                  let number = field("trainer.input.leaseAmount", in: host) else { return false }
+            let menuFrame = menu.convert(menu.bounds, to: host), numberFrame = number.convert(number.bounds, to: host)
+            return abs(menuFrame.midY - numberFrame.midY) < 4 && menuFrame.maxX < numberFrame.minX
+                && menuFrame.width > numberFrame.width
+        }
+        pick("beta", "trainer.input.leaseChoice")
+        type("7", "trainer.input.leaseAmount")
+        wait("the chosen target and amount") {
+            model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta")
+                && model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7)
+        }
+        guard leaseCalls() == beforeLease, !model.actionLatched(leaseRow), model.unavailableReason(leaseRow) == nil,
+              options("trainer.input.leaseChoice").first(where: { $0.representedObject as? String == "refused" })?.isEnabled == false else {
+            fail("Selection wrote a plan or admitted a refused choice")
+        }
+        press("trainer.action.leaseAction")
+        wait("the installed, frozen plan") {
+            model.actionLatched(leaseRow) && model.unavailableReason(leaseRow) == nil
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == false
+                && field("trainer.input.leaseAmount", in: host)?.isEnabled == false
+                && control("trainer.action.leaseAction")?.text == "Cancel plan"
+                && control("trainer.action.leaseAction")?.enabled == true
+        }
+        guard leaseCalls() == beforeLease + 1,
+              model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta"),
+              model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7) else {
+            fail("The cancel action lost its confirmed input")
+        }
+        let frozen = model.controlGeneration(leaseRow.id)
+        model.choose("alpha", for: leaseRow.inputs[0], in: leaseRow, generation: frozen)
+        model.type("9", for: leaseRow.inputs[1], in: leaseRow, generation: frozen)
+        model.perform(leaseRow, generation: epoch)
+        guard model.drafts["leaseChoice"] == nil, model.drafts["leaseAmount"] == nil,
+              leaseCalls() == beforeLease + 1 else { fail("A frozen input or stale callback changed the plan") }
+        var staleLease: BackendFailure?
+        context.session.send(commandName: "change_lease", connected: false,
+                             params: ["epoch": 0, "choice": "beta", "amount": 7], operation: "stale plan",
+                             reply: { staleLease = $0.failure })
+        wait("the Worker refused the stale plan") { staleLease != nil && !context.session.currentStatus.busy }
+        guard staleLease?.code == "stale_action", model.actionLatched(leaseRow),
+              leaseCalls() == beforeLease + 2 else { fail("The stale plan cancelled the current lease") }
+        press("trainer.action.leaseAction")
+        wait("the same owner cancelled its plan") {
+            !model.actionLatched(leaseRow) && !context.session.currentStatus.busy
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == true
+                && field("trainer.input.leaseAmount", in: host)?.isEnabled == true
+                && control("trainer.action.leaseAction")?.text == "Apply plan"
+        }
+        guard leaseCalls() == beforeLease + 3 else { fail("Plan application or cancellation was replayed") }
+        // The same renderer also reads a row-wide latch, rather than the
+        // chosen option's latch. Apply the reported default plan and cancel it.
+        press("trainer.action.leaseAction")
+        wait("the row-wide latch") {
+            model.state?.controls["leaseAction"]?.latched == true && model.actionLatched(leaseRow)
+                && model.unavailableReason(leaseRow) == nil && !context.session.currentStatus.busy
+        }
+        press("trainer.action.leaseAction")
+        wait("the row-wide cancellation") { !model.actionLatched(leaseRow) && !context.session.currentStatus.busy }
+        guard leaseCalls() == beforeLease + 5 else { fail("A row-wide latch did not settle exactly once") }
+
         let search = TrainerPackGame.workbenchSearch(model: model)!
         guard let observed = model.state else { fail("No confirmed workbench") }
         func apply(_ report: WorkbenchState) {
             let object = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(report))
             model.applyBackendPayload(["workbench": object])
         }
+        // A receipt may change only presentation, with exactly the same
+        // values and bindings. Every such update must install, not be dropped
+        // by state equality before the mounted control sees it.
+        var presentation = observed
+        presentation.controls["leaseAction"]?.button = .init("referencePack.lease.cancel")
+        apply(presentation)
+        wait("a label-only receipt") { control("trainer.action.leaseAction")?.text == "Cancel plan" }
+        presentation.controls["leaseAction"]?.latched = true
+        apply(presentation)
+        guard model.actionLatched(leaseRow) else { fail("A latch-only receipt was dropped") }
+        presentation.controls["leaseChoice"]?.inputEnabled = false
+        apply(presentation)
+        wait("a freeze-only receipt") {
+            !model.canChoose(leaseRow.inputs[0], in: leaseRow)
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == false
+                && model.unavailableReason(leaseRow) != nil
+        }
+        apply(observed)
+        wait("a presentation-only restoration") {
+            !model.actionLatched(leaseRow) && control("trainer.action.leaseAction")?.text == "Apply plan"
+                && popup("trainer.input.leaseChoice", in: host)?.isEnabled == true
+        }
+
+        // The Worker may freeze/unfreeze the same owner. A native callback
+        // captured before the freeze cannot mutate the thawed input.
+        let thawedGeneration = model.controlGeneration(leaseRow.id)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: thawedGeneration)
+        model.type("8", for: leaseRow.inputs[1], in: leaseRow, generation: thawedGeneration)
+        var freeze = observed
+        freeze.controls["leaseChoice"]?.inputEnabled = false
+        freeze.controls["leaseChoice"]?.value = .string("beta")
+        freeze.controls["leaseChoice"]?.selected = .string("alpha")
+        freeze.controls["leaseAmount"]?.inputEnabled = false
+        freeze.controls["leaseAmount"]?.value = .integer(7)
+        freeze.controls["leaseAmount"]?.selected = .integer(1)
+        apply(freeze)
+        guard model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta"),
+              model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7),
+              model.startText(leaseRow.inputs[1]) == "7" else { fail("A suggested default replaced a frozen receipt") }
+        // A mere suggestion is not a value acknowledged by the installed
+        // plan; the Host must not send it as a replacement cancellation.
+        freeze.controls["leaseChoice"]?.value = nil
+        freeze.controls["leaseAmount"]?.value = nil
+        freeze.controls["leaseAction"]?.latched = true
+        apply(freeze)
+        guard model.value(of: leaseRow.inputs[0], in: leaseRow) == nil,
+              model.value(of: leaseRow.inputs[1], in: leaseRow) == nil,
+              model.startText(leaseRow.inputs[1]).isEmpty, model.unavailableReason(leaseRow) != nil else {
+            fail("An unacknowledged frozen value became an actionable suggestion")
+        }
+        model.perform(leaseRow, generation: model.controlGeneration(leaseRow.id))
+        guard leaseCalls() == beforeLease + 5, !context.session.currentStatus.busy else {
+            fail("A cancellation with no confirmed input reached the Worker")
+        }
+        apply(observed)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: thawedGeneration)
+        model.type("8", for: leaseRow.inputs[1], in: leaseRow, generation: thawedGeneration)
+        guard model.controlGeneration(leaseRow.id) != thawedGeneration, model.drafts.isEmpty,
+              leaseCalls() == beforeLease + 5 else { fail("A thaw revived a retired input") }
+
+        // An action whose current lease belongs to just one selectable option
+        // (not the entire row) follows the actual pick, not the stale option.
+        var chosenLease = observed
+        let option = chosenLease.controls["leaseChoice"]!.choices!.firstIndex { $0.id == "beta" }!
+        chosenLease.controls["leaseChoice"]?.choices?[option].latched = true
+        apply(chosenLease)
+        model.choose("beta", for: leaseRow.inputs[0], in: leaseRow, generation: model.controlGeneration(leaseRow.id))
+        guard model.actionLatched(leaseRow) else { fail("The selected plan did not become reversible") }
+        model.choose("alpha", for: leaseRow.inputs[0], in: leaseRow, generation: model.controlGeneration(leaseRow.id))
+        guard !model.actionLatched(leaseRow), leaseCalls() == beforeLease + 5 else { fail("An unrelated option took the plan's latch") }
+        model.drafts = [:]
+        apply(observed)
+
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }
             return result?.isAvailable == false && result?.unavailableReason == localization.string(reason)
