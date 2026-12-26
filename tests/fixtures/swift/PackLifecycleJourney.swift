@@ -198,11 +198,20 @@ private func contents(_ folder: URL) throws -> [String: Data] {
 private func coldStart(_ packs: URL) throws {
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
+    // An App that ended during an install left its copy. The other name is not Core's.
+    let unfinished = store.directory.appendingPathComponent(".incoming-" + UUID().uuidString)
+    let foreign = store.directory.appendingPathComponent(".incoming-copy")
+    for folder in [unfinished, foreign] {
+        try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: folder)
+    }
     let app = Journey(packs: packs) { url in
         if url.path.contains("/.active/\(Journey.game)/") {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         return try Data(contentsOf: url)
+    }
+    guard !FileManager.default.fileExists(atPath: unfinished.path), FileManager.default.fileExists(atPath: foreign.path) else {
+        fail("The launch removed the wrong copies")
     }
     func checkBoth(since start: Int) {
         app.wait("two installed games at launch") {
@@ -228,6 +237,23 @@ private func coldStart(_ packs: URL) throws {
     try store.recordTrial(other.version, previous: nil)
     _ = app.restart()
     checkBoth(since: start)
+    // A folder that cannot be listed is not an empty one: every game and its copies stay, also at launch.
+    var seen = app.log.count
+    func unlisted() -> Bool { app.log[seen...].contains { $0.contains("folder not listed") } }
+    func allowListing(_ allowed: Bool) throws {
+        try FileManager.default.setAttributes([.posixPermissions: allowed ? 0o755 : 0o300], ofItemAtPath: store.directory.path)
+    }
+    let games = app.application.contexts.map { ObjectIdentifier($0) }
+    try allowListing(false)
+    app.install("damaged")
+    app.wait("the folder that cannot be listed") { unlisted() }
+    guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("An unreadable folder removed a game") }
+    seen = app.log.count
+    _ = app.restart()
+    guard unlisted(), app.copies.count == 1 else { fail("An unreadable folder removed a copy at launch") }
+    try allowListing(true)
+    app.becomeActive()
+    checkBoth(since: seen)
     app.quit()
 }
 

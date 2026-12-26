@@ -77,6 +77,7 @@ package struct TrainerPackStore: Sendable {
     struct NewerRecord: Error {}
 
     static let itemExtension = "mgtpack"
+    private static let incomingPrefix = ".incoming-"
     let directory: URL
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
@@ -90,8 +91,11 @@ package struct TrainerPackStore: Sendable {
     // MARK: Folder items
 
     /// Read every item. An item can be incomplete while Finder still copies it.
-    func items() -> [Item] {
-        let names = (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
+    /// A folder that does not exist has no items. One that cannot be listed may have some.
+    func items() throws -> [Item] {
+        let names: [String]
+        do { names = try files.contentsOfDirectory(atPath: directory.path) }
+        catch CocoaError.fileReadNoSuchFile { names = [] }
         return names.sorted().compactMap { name in
             guard !name.hasPrefix(".") else { return nil }
             let source = directory.appendingPathComponent(name, isDirectory: true)
@@ -108,17 +112,25 @@ package struct TrainerPackStore: Sendable {
         return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(16)), source: source)
     }
 
+    /// Remove what an App that ended during an install left behind. Call it before anything can install.
+    func discardUnfinishedInstalls() {
+        for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasPrefix(Self.incomingPrefix) && UUID(uuidString: String(name.dropFirst(Self.incomingPrefix.count))) != nil {
+            try? files.removeItem(at: directory.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
     /// Put a pack from anywhere into the folder, replacing the same game's item.
     /// The previous item stays until the new one is complete and verified.
     func install(from source: URL) throws {
         let source = source.standardizedFileURL
         let offered = try candidate(at: source, item: source.lastPathComponent)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
+        let incoming = directory.appendingPathComponent(Self.incomingPrefix + UUID().uuidString, isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
         // The player may have renamed items, so a name does not say which game it holds.
-        let owners = Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
+        let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
         let id = offered.manifest.id
         let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
             .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
