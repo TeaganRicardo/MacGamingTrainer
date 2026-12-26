@@ -149,9 +149,10 @@ struct Router {
               Set(selected).count == selected.count, Set(selected).isSubset(of: modules) else {
             throw RoutingFailure("app.json must declare unique, discoverable product modules")
         }
-        // A still-bundled or standalone SwiftUI module keeps its existing App
-        // verification. Only a declared pack with no legacy frontend and no
-        // place in the bundled App is independently built and downloaded.
+        // A bundled game keeps its existing App verification. A bundled
+        // game with a declared workbench also gets its independently built
+        // pack candidate during staged native parity; the old App continues
+        // to own the bundled ID until that proof permits final cutover.
         let independent = try Set(modules.subtracting(selected).filter { id in
             let module = try MGTBuildManifest.json(root.appendingPathComponent("Modules/\(id)/module.json"))
             guard module["frontend"] == nil else { return false }
@@ -163,7 +164,12 @@ struct Router {
                 throw RoutingFailure("Core-only product requires independently declared packs for: \(missing.joined(separator: ", "))")
             }
         }
-        let allPacks = independent.sorted()
+        let bundledPacks = try Set(selected.filter { id in
+            let module = try MGTBuildManifest.json(root.appendingPathComponent("Modules/\(id)/module.json"))
+            return try MGTModuleManifestContract.hostCapabilities(raw: module)?["workbench"] != nil
+        })
+        let candidates = independent.union(bundledPacks)
+        let allPacks = candidates.sorted()
         if env["MGT_CI_FULL"] == "1" { return (true, selected, allPacks, "full run") }
         do {
             let changed = try paths ?? changedPaths(base)
@@ -174,8 +180,8 @@ struct Router {
             let sharedParity = parityPaths.contains {
                 $0 == "tests/stage5_pack_parity.py" || $0.hasPrefix("tests/fixtures/swift/pack_parity/")
             }
-            let parityPacks = sharedParity ? independent : Set(parityPaths.compactMap { path -> String? in
-                guard let id = owner(path), independent.contains(id),
+            let parityPacks = sharedParity ? candidates : Set(parityPaths.compactMap { path -> String? in
+                guard let id = owner(path), candidates.contains(id),
                       path.hasPrefix("Modules/\(id)/tests/pack_parity/") else { return nil }
                 return id
             })
@@ -189,7 +195,7 @@ struct Router {
                 guard let module = owner(path) else { return (true, selected, allPacks, "shared or unknown ownership in \(path)") }
                 owners.insert(module)
             }
-            let packs = owners.intersection(independent).union(parityPacks).sorted()
+            let packs = owners.intersection(candidates).union(parityPacks).sorted()
             let legacy = owners.subtracting(independent)
             if legacy.isEmpty && !packs.isEmpty {
                 return (false, [], packs, "build inputs only in independent packs (\(packs.joined(separator: ", ")))")

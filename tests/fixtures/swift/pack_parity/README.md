@@ -1,6 +1,6 @@
 # Mounted production pack parity (#2232, part of #2077)
 
-The shared four-pack driver is `tests/stage5_pack_parity.py`. It is not a discovered CI entry. When all four migrated declarations and their actual owner assertions are ready, invoke the driver once in the existing independent pack-candidate CI job, after the planned candidates have been verified. Do not rebuild any of those Workers in the Core tests. Relocate equivalent legacy frontend-only assertions before activation. Do not treat the dormant helper as completed game parity.
+The shared four-pack driver is `tests/stage5_pack_parity.py`. It is not a discovered CI entry. During staged production parity, the existing bundled App and old native test entrances remain in place. A bundled declaration with a workbench also builds its independent verified pack in the existing pack-candidate job. The driver mounts those exact candidates in the Core-only test host, without rebuilding their Workers. Dead Cells runs first in the single-pack scenarios, then the remaining selected packs; a complete selection also mounts all four together. The native completion marker must be present for every actual mounted scope. Only after this proof may the old frontends and equivalent test bodies be retired. The production App and release workflow remain bundled until final cutover.
 
 The candidate job must collect exactly one `MGT_ARTIFACT_RESULT` line per planned module, from the existing `prepare_release_artifact.sh` output, and pass the same native verifier used by that step:
 

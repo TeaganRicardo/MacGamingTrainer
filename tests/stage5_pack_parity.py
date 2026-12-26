@@ -108,7 +108,7 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
     all_inputs = owner_inputs()
     if not isinstance(selected, list) or not selected or len(selected) != len(set(selected)) or not set(selected) <= all_inputs.keys():
         raise AssertionError(f"Invalid selected production packs: {selected}")
-    inputs = {game: source for game, source in all_inputs.items() if game in selected}
+    inputs = {game: all_inputs[game] for game in selected}
     revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
     candidates = verified_candidates(receipts, candidate_dir, inputs, revision)
     verifier = verifier.resolve(strict=True)

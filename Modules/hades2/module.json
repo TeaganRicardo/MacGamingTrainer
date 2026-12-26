@@ -8,7 +8,43 @@
     "metadata": "commands.json",
     "portableNumericTest": "test_hades2_workbench_percent.py",
     "enumName": "Hades2Command",
-    "defaultTimeoutSeconds": 6
+    "defaultTimeoutSeconds": 6,
+    "sharedNumericEditorInventory": {
+      "Sections/Hades2Management.swift": {
+        "TrainerPercentField": 7
+      },
+      "Sections/Hades2Values.swift": {
+        "TrainerPercentField": 5
+      },
+      "Sections/Hades2WorkbenchPercent.swift": {
+        "TrainerPercentField": 4
+      },
+      "Views/Hades2BoonAcquisitionPanel.swift": {
+        "TrainerNumberField": 1
+      },
+      "Views/Hades2CommonControlsSection.swift": {
+        "TrainerTimeWarpRow": 2
+      },
+      "Views/Hades2CurrentRunEffectsPanel.swift": {
+        "TrainerNumberField": 2
+      },
+      "Views/Hades2ElementsPanel.swift": {
+        "TrainerAmountMetricCard": 1
+      },
+      "Views/Hades2OccurrenceSetting.swift": {
+        "TrainerPercentageSettingRow": 1
+      },
+      "Views/Hades2ResourcesSection.swift": {
+        "TrainerCheatMultiplierRow": 1
+      },
+      "Views/Hades2ValuesSection.swift": {
+        "TrainerAmountMetricCard": 1,
+        "TrainerCheatMultiplierCard": 1,
+        "TrainerCounterMetricCard": 1,
+        "TrainerStatMetricCard": 1,
+        "TrainerVitalMetricCard": 1
+      }
+    }
   },
   "steamAppId": "1145350",
   "buildRequirements": {
@@ -18,11 +54,7 @@
     "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
       "backend/runtime/hades.lua"
-    ],
-    "architectures": [
-      "arm64"
-    ],
-    "minimumMacOS": "26.0"
+    ]
   },
   "nativeLibraries": [
     {
@@ -116,5 +148,14 @@
     "originalExecutableSHA256": "933a2db2251a3fddd70900016f323338690235c7b3aae63edd4a78ca18c3bfe3",
     "referenceDirectory": "evidence/1.143476-25481925",
     "nativeUUIDHeader": "native/SupportedBuildIdentity.h"
+  },
+  "frontend": {
+    "sourceDirectory": "frontend",
+    "moduleType": "Hades2GameModule",
+    "architectures": [
+      "arm64"
+    ],
+    "minimumMacOS": "26.0",
+    "swiftModule": "Hades2"
   }
 }

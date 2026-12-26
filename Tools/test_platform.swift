@@ -106,7 +106,12 @@ private func packParityRequirement(_ scope: String) throws -> String? {
     }
     let manifest = try JSONDecoder().decode(Module.self,
         from: Data(contentsOf: root.appendingPathComponent("Modules/\(scope)/module.json")))
-    guard manifest.frontend == nil, manifest.hostCapabilities?.workbench != nil else { return nil }
+    guard manifest.hostCapabilities?.workbench != nil else { return nil }
+    if manifest.frontend != nil {
+        struct Product: Decodable { let modules: [String] }
+        let product = try JSONDecoder().decode(Product.self, from: Data(contentsOf: root.appendingPathComponent("app.json")))
+        guard product.modules.contains(scope) else { return nil }
+    }
     let owners = try trackedPaths([":(glob)Modules/\(scope)/tests/pack_parity/*PackParity.swift"])
     let driver = "tests/stage5_pack_parity.py"
     let shared = [driver, "tests/fixtures/swift/pack_parity/MountedPackParity.swift"]
