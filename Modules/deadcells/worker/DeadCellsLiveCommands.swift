@@ -1008,7 +1008,7 @@ final class DeadCellsLiveController {
     }
 
     private static func boolSetting(_ desired: DeadCellsPreferences.Fields, _ name: String) -> Bool {
-        bool(desired[name]) ?? false
+        DeadCellsPreferences.desiredKey(forLiveField: name).flatMap { bool(desired[$0]) } ?? false
     }
 
     private static func liveValue(_ field: DeadCellsLiveField, _ raw: Any?) -> DeadCellsLiveValue? {
