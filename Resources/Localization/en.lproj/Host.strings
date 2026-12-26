@@ -116,6 +116,7 @@
 "host.profile.copyHelp" = "Enter a new preset name above to save a separate copy.";
 "host.profile.deleteNewer" = "Delete this newer-format preset?";
 "host.profile.exportFailed" = "Could not export the original preset.";
+"host.profile.damagedCopy" = "A copy of the damaged preset was kept at {0}.";
 "host.save.recoveryCopiesWarning" = "Recovery copies from an interrupted restore were found. Inspect these files before deciding whether to restore again.";
 "host.save.leftover.setAsideRestore" = "A queued restore could not be used and was set aside. It will not run. If you still want it, restore the backup again.";
 "host.save.leftover.interruptedCapture" = "Incomplete save copies remain from interrupted operations. The game save was not changed by them. Delete them if you no longer need them.";

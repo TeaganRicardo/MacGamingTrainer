@@ -536,7 +536,18 @@ class PackManifestContractTests(unittest.TestCase):
                 "anotherGame.title is outside the pack's own keys": lambda plan: row(plan).update(title="anotherGame.title"),
                 "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
+                "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
+                "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
+                # What the management group offers.
+                "Unknown field in pack: workshop": lambda plan: plan["management"].update(workshop={}),
+                "Unknown field in pack: title": lambda plan: plan["management"]["profiles"].update(title="referencePack.gold"),
+                "Unknown field in pack: commands": lambda plan: plan["management"]["saveEditor"].update(commands=[]),
+                "referencePack.absent is not in both string tables":
+                    lambda plan: plan["management"]["diagnostics"].update(help="referencePack.absent"),
+                "host.diagnostics.title is not a Host text that packs may use":
+                    lambda plan: plan["management"]["profiles"].update(help="host.diagnostics.title"),
+                "unknown icon purse": lambda plan: plan["management"]["saveEditor"]["icons"].update(purse="purse"),
                 # Offline requests are checked like the connected ones.
                 "enabled uses the undeclared command save": lambda plan: row(plan)["action"]["offline"].update(command="save"),
                 "enabled sends value twice": lambda plan: row(plan)["action"]["offline"].update(params={"value": True}),
@@ -618,6 +629,35 @@ class PackManifestContractTests(unittest.TestCase):
             ]:
                 reseal(workbench, bad)
                 verify_refused(f"Duplicate JSON key '{key}'")
+            reseal(workbench, original)
+            # An entry needs all of its commands, and an editor needs saves to edit.
+            sealed = manifest.read_text(encoding="utf-8")
+            for entry, missing in [("profiles", "manage_newer_profile"), ("diagnostics", "diagnostics"),
+                                   ("saveEditor", "save_editor_apply")]:
+                with self.subTest(missing=missing):
+                    fewer = json.loads(sealed)
+                    fewer["commands"] = [rule for rule in fewer["commands"] if rule["name"] != missing]
+                    manifest.write_text(json.dumps(fewer), encoding="utf-8")
+                    verify_refused(f"management.{entry} needs the commands {missing}.")
+            # Replacing a damaged save is optional, but takes both of its commands.
+            recovery = [{"name": "save_editor_" + name, "timeoutSeconds": 30.0, "requiresTrustedTarget": False,
+                         "supportsOfflineIntent": False, "requiresTargetOwnership": False}
+                        for name in ("preview_recovery", "confirm_recovery")]
+            for present, missing in [recovery, recovery[::-1]]:
+                with self.subTest(missing=missing["name"]):
+                    partial = json.loads(sealed)
+                    partial["commands"].append(present)
+                    manifest.write_text(json.dumps(partial), encoding="utf-8")
+                    verify_refused(f"management.saveEditor needs the commands {missing['name']}.")
+            complete = json.loads(sealed)
+            complete["commands"] += recovery
+            manifest.write_text(json.dumps(complete), encoding="utf-8")
+            self.run_tool("verify-pack", pack)
+            saveless = json.loads(sealed)
+            del saveless["saveManagement"]
+            manifest.write_text(json.dumps(saveless), encoding="utf-8")
+            verify_refused("management.saveEditor needs saveManagement")
+            manifest.write_text(sealed, encoding="utf-8")
             # Exact versions, escaped unique keys and decimal bounds still work.
             valid = original.replace('"workbenchVersion"', r'"workbench\u0056ersion"', 1).replace('"minimum": 0', '"minimum": 0.0', 1)
             reseal(workbench, valid)

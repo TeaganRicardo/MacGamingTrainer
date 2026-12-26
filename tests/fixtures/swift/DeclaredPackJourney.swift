@@ -60,7 +60,8 @@ struct DeclaredPackJourney {
             nativeAccessibilityControls(host).first { $0.identifier == id }
         }
         func press(_ id: String) {
-            guard let target = control(id), target.enabled, target.press() else { fail("Could not press \(id)") }
+            // The page takes no click during a request or while its last sheet closes.
+            wait("a click on \(id)") { control(id).map { $0.enabled && $0.press() } == true }
         }
         func field(_ id: String, in view: NSView) -> NSTextField? {
             // The shared search field has only its placeholder.
@@ -549,6 +550,126 @@ struct DeclaredPackJourney {
         model.performShortcut("disableAll")
         wait("Disable All") { value("speed") == .integer(1) && value("enabled") == .bool(false) }
 
+        // A profile keeps the Worker's settings together with Core's shortcuts.
+        func shortcut(_ digit: Int) { if model.setShortcut("addGold", chord: .controlOptionDigit(digit)!) != .applied { fail("No shortcut \(digit)") } }
+        press("trainer.toggle.enabled")
+        type("50", "trainer.speed.speed.field")
+        wait("the settings to save") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
+        press("trainer.management.profiles")
+        wait("the profile sheet") { window.attachedSheet != nil && !context.session.currentStatus.busy }
+        guard model.management.profiles.isEmpty else { fail("Unexpected profiles") }
+        func save(_ name: String) -> Bool {
+            var saved: Bool?
+            model.saveProfile(name) { saved = $0 }
+            wait("the answer for \(name)") { saved != nil }
+            return saved!
+        }
+        guard save("Fast"), model.management.profiles.map(\.name) == ["Fast"] else { fail("The profile was not saved") }
+        guard !save("a/b"), context.session.currentStatus.error == "referencePack.error.profileName" else {
+            fail("An unusable name was not explained: \(context.session.currentStatus.error)")
+        }
+        shortcut(8)
+        model.disableAll()
+        wait("other settings") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
+        // Its settings replace the ones that a typed level, a captured action and a held key started from.
+        func typeLevel() { model.type("3", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel")) }
+        guard let faster = model.shortcuts.entries.first(where: { $0.action.rawValue == "increaseGameSpeed" }).flatMap(model.held),
+              let hold = faster.owner() else { fail("No held speed shortcut") }
+        let captured = (model.controlGeneration("setLevel"), model.controlGeneration(gold.id)), binding = model.state?.controls["setLevel"]?.binding
+        typeLevel()
+        guard model.drafts["level"] == "3" else { fail("No level to replace: \(model.drafts)") }
+        model.loadProfile("Fast")
+        wait("the loaded profile") { value("enabled") == .bool(true) && value("speed") == .real(0.5) && !context.session.currentStatus.busy }
+        guard model.shortcutText("addGold") == "⌃⌥9", model.management.profileWarning == nil, value("gold") == .integer(9999) else {
+            fail("The profile did not bring its shortcuts, or changed more than its settings")
+        }
+        guard binding != nil, model.state?.controls["setLevel"]?.binding == binding, model.drafts.isEmpty, faster.owner() != hold else {
+            fail("An edit or a held key outlived its profile: \(model.drafts)")
+        }
+        typeLevel()
+        model.perform(setLevel, generation: captured.0)
+        model.set(gold, to: 1, generation: captured.1)
+        idle("An action captured before the profile")
+        // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        let profiles = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("profiles")
+        guard let saved = try FileManager.default.contentsOfDirectory(at: profiles, includingPropertiesForKeys: nil).first(where: { $0.pathExtension == "json" }) else {
+            fail("No profile file")
+        }
+        let original = try String(contentsOf: saved, encoding: .utf8)
+        let newer = original.replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":2")
+        guard newer != original else { fail("Unexpected profile format: \(original)") }
+        try newer.write(to: saved, atomically: true, encoding: .utf8)
+        let kept = (model.controlGeneration("setLevel"), faster.owner())
+        model.loadProfile("Fast")
+        wait("the refused newer profile") { context.session.currentStatus.error == "referencePack.error.profileNewer" }
+        guard model.controlGeneration("setLevel") == kept.0, faster.owner() == kept.1, model.drafts["level"] == "3" else {
+            fail("A refused profile ended an edit")
+        }
+        model.drafts = [:]
+        model.listProfiles()
+        wait("the newer profile") { model.management.profiles.map(\.newerSchemaVersion) == ["2"] }
+        guard try String(contentsOf: saved, encoding: .utf8) == newer, value("speed") == .real(0.5) else { fail("A newer profile was used") }
+        try String(original.dropLast()).write(to: saved, atomically: true, encoding: .utf8)
+        guard save("Fast"), model.management.profileWarning?.key == "host.profile.damagedCopy",
+              model.management.profiles.map(\.newerSchemaVersion) == [nil] else {
+            fail("A damaged profile was not kept: \(model.management)")
+        }
+        model.deleteProfile("Fast")
+        wait("the deleted profile") { model.management.profiles.isEmpty && !context.session.currentStatus.busy }
+        model.management.profilesPresented = false
+        wait("the closed profiles") { window.attachedSheet == nil }
+
+        // The Worker's checks show in the pack's words, and the same reply is what the player exports.
+        press("trainer.management.diagnostics")
+        wait("the checks") { model.management.checks.count == 2 && window.attachedSheet != nil }
+        func sheetText(_ text: String) -> Bool {
+            window.attachedSheet?.contentView.map { nativeAccessibilityControls($0).contains { $0.text?.contains(text) == true } } ?? false
+        }
+        wait("the readable checks") { sheetText("Saved Profiles") && sheetText("Readable profiles: 0.") }
+        var exported: Data?
+        model.exportDiagnostics { data, _, done in exported = data; done(.cancelled) }
+        wait("the export") { exported != nil && !context.session.currentStatus.busy }
+        guard let report = String(data: exported!, encoding: .utf8), report.contains("reference_pack"), report.contains("profiles") else {
+            fail("The export is empty")
+        }
+        model.management.diagnosticsPresented = false
+        wait("the closed diagnostics") { window.attachedSheet == nil }
+
+        // The Save Editor is Core's own. The Worker reads and writes only the format.
+        press("trainer.management.saveEditor")
+        wait("the Save Editor") {
+            NSApp.windows.contains { tool in
+                tool !== window && tool.contentView.map { view in
+                    ["Purse", "Gold"].allSatisfy { name in nativeAccessibilityControls(view).contains { $0.text == name } }
+                } == true
+            }
+        }
+        wait("the idle editor") { !context.session.currentStatus.busy }
+        // The Worker names a damaged save, but the pack declares no command that replaces one.
+        guard !NSApp.windows.contains(where: { tool in
+            tool.contentView.map { nativeAccessibilityControls($0).contains { $0.text == "host.saveEditor.recovery.title" } } == true
+        }) else { fail("A recovery was offered that the pack does not declare") }
+        context.toolWindows.closeAll()
+        wait("the closed editor") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        guard context.backupEditor(localization: localization) != nil else { fail("A backup cannot be opened in the declared editor") }
+        let editing = TrainerSaveEditorModel(session: context.session)
+        editing.open(language: .en)
+        wait("the save's gold") { !editing.busy && !editing.queryLoading && editing.rows.map(\.id) == ["gold"] }
+        guard editing.rows[0].value == .int(100), editing.recoveryTargets.map(\.id) == ["main/Slot2.sav"] else {
+            fail("Wrong gold or damaged save: \(editing.rows) \(editing.recoveryTargets)")
+        }
+        _ = editing.commitText(editing.rows[0], text: "250", workspace: editing.workspaceID)
+        wait("the staged gold") { editing.review.count == 1 && editing.canApply }
+        editing.apply(baseline: editing.baselineGeneration)
+        wait("the written save") { editing.receipt != nil && !editing.busy }
+        guard try String(contentsOf: home.appendingPathComponent("ReferencePack/Saves/Slot1.sav"), encoding: .utf8) == "name=Hero\ngold=250\n" else { fail("The save was not written as expected") }
+        editing.close()
+        wait("the released editor") { !context.session.currentStatus.busy }
+        guard value("gold") == .integer(9999) else { fail("Another command changed the page") }
+        model.disableAll()
+        wait("the settings before the profiles") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
+
         // While the game is connected the switch sends its live request, and no earlier pick is sent.
         model.drafts["quality"] = "plain"
         var live = model.state!
@@ -561,6 +682,130 @@ struct DeclaredPackJourney {
         guard toggled == false, context.session.currentStatus.error == "referencePack.error.notRunning" else {
             fail("The connected switch sent its offline request: \(context.session.currentStatus.error)")
         }
+        // After an unknown outcome, everything of Core that this pack ties to the trusted game says why it waits.
+        // The commands that only touch files stay.
+        func catalog() -> TrainerManagementCatalog { context.resolvedManagementCatalog(localization: localization)! }
+        func tied() -> [TrainerManagementAction?] { [catalog().profiles, catalog().diagnostics, catalog().saveEditor] }
+        guard tied().allSatisfy({ $0?.isEnabled == true && $0?.searchUnavailableReason == nil }) else { fail("A management action is missing") }
+        context.session.requireTargetRestart()
+        let locked = "host.backend.admission.targetRestartRequired"
+        guard tied().allSatisfy({ $0?.isEnabled == false && $0?.searchUnavailableReason?.key == locked }), catalog().refresh?.isEnabled == true else {
+            fail("A management action hides what the session refuses")
+        }
+        for (id, _) in zip(["profiles", "diagnostics", "saveEditor"], tied()) {
+            wait("the closed action \(id)") { control("trainer.management." + id)?.enabled == false }
+        }
+        tied().forEach { $0?.perform() }
+        model.openProfiles()
+        model.openDiagnostics()
+        var refusedCheck = false
+        model.exportDiagnostics { _, _, _ in refusedCheck = true }
+        idle("A refused management action")
+        guard !model.management.profilesPresented, !model.management.diagnosticsPresented, !context.toolWindows.hasOpenWindows, !refusedCheck,
+              Set(model.profileIssues.keys) == [.listProfiles, .loadProfile, .manageNewerProfile],
+              model.profileIssues.values.allSatisfy({ $0.key == locked }) else {
+            fail("The sheets and the session disagree: \(model.profileIssues)")
+        }
+        guard save("Kept") else { fail("A command that only writes a file was refused") }
+
+        // The same declared command may be admitted detached but refused live.
+        // Count actual Worker invocations, including the workspace close.
+        let trace = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("admission-commands.txt")
+        func sent(_ command: String) -> Int {
+            (try! String(contentsOf: trace, encoding: .utf8)).split(separator: "\n").filter { $0 == command }.count
+        }
+        guard let keptProfile = model.management.profiles.first, let manage = model.profileActions.manageNewer else {
+            fail("Missing opaque profile action")
+        }
+        let keptFile = profiles.appendingPathComponent(keptProfile.id + ".json")
+        let originalKept = try String(contentsOf: keptFile, encoding: .utf8)
+        let newerKept = originalKept.replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":2")
+        guard newerKept != originalKept else { fail("Missing profile schema") }
+        try newerKept.write(to: keptFile, atomically: true, encoding: .utf8)
+        let manageBefore = sent("manage_newer_profile")
+        var liveExport: Bool?
+        manage(.export, keptProfile.id, nil) { _, ok in liveExport = ok }
+        guard liveExport == false, sent("manage_newer_profile") == manageBefore else { fail("A locked live export was dispatched") }
+
+        // Save Management may open an editor to explain a current refusal.
+        context.saveManager.refresh()
+        wait("the existing pre-apply backup") { !context.saveManager.busy && context.saveManager.snapshots.contains(where: \.valid) }
+        guard let backup = context.backupEditor(localization: localization),
+              let snapshot = context.saveManager.snapshots.first(where: \.valid) else { fail("No backup editor") }
+        let inventoryBefore = sent("save_editor_inventory")
+        let refusedWindow = context.toolWindows.open(id: "locked-backup-editor", title: "Backup editor",
+                                                     localization: localization, theme: .standard) {
+            backup(snapshot)
+        }
+        func visibleIssue(in tool: NSWindow, key: String) -> Bool {
+            tool.contentView.map { view in
+                nativeAccessibilityControls(view).contains { $0.text?.contains(localization.string(key)) == true }
+            } ?? false
+        }
+        wait("the backup editor's admission refusal") { visibleIssue(in: refusedWindow, key: locked) }
+        guard sent("save_editor_inventory") == inventoryBefore else { fail("A refused backup inventory reached the Worker") }
+        context.toolWindows.closeAll()
+        wait("the refused backup editor closes") { !context.toolWindows.hasOpenWindows }
+
+        // Create the editor while connected, then change the report. The
+        // connection intent belongs to each request, not the opening moment.
+        let detachedEditor = model.makeSaveEditorModel()
+        live.connected = false
+        model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
+        guard !model.connected, context.session.currentStatus.requiresTargetRestart,
+              model.profileIssues[.manageNewerProfile] == nil,
+              model.profileIssues[.loadProfile]?.key == locked, catalog().saveEditor?.isEnabled == true else {
+            fail("The detached pack computed the wrong command admission")
+        }
+        model.openProfiles()
+        wait("the detached profile sheet") {
+            model.management.profiles.map(\.newerSchemaVersion) == ["2"] && window.attachedSheet != nil && !context.session.currentStatus.busy
+        }
+        func profileButton(_ key: String) -> NativeAccessibilityControl? {
+            window.attachedSheet?.contentView.flatMap { view in
+                nativeAccessibilityControls(view).first { $0.role == "AXButton" && $0.text == localization.string(key) }
+            }
+        }
+        wait("the detached profile action states") {
+            profileButton("host.profile.exportOriginal")?.enabled == true && profileButton("host.profile.load")?.enabled == false
+        }
+        let loadBefore = sent("load_profile")
+        model.loadProfile("Kept")
+        guard sent("load_profile") == loadBefore, !context.session.currentStatus.busy else { fail("A trusted-only detached load was dispatched") }
+        var offlineExport: Bool?
+        var opaqueBytes: String?
+        manage(.export, keptProfile.id, nil) { encoded, ok in opaqueBytes = encoded; offlineExport = ok }
+        wait("the detached opaque profile export") { offlineExport != nil && !context.session.currentStatus.busy }
+        guard offlineExport == true, opaqueBytes.flatMap({ Data(base64Encoded: $0) }) == Data(newerKept.utf8),
+              sent("manage_newer_profile") == manageBefore + 1, try String(contentsOf: keptFile, encoding: .utf8) == newerKept else {
+            fail("The permitted detached opaque export did not reach the Worker exactly once")
+        }
+        model.management.profilesPresented = false
+        wait("the detached profile sheet closes") { window.attachedSheet == nil }
+
+        let openBefore = sent("save_editor_open"), stageBefore = sent("save_editor_stage"), closeBefore = sent("save_editor_close")
+        let saveWindow = context.toolWindows.open(id: "detached-editor", title: "Save editor",
+                                                  localization: localization, theme: .standard) {
+            detachedEditor.windowContent()
+        }
+        wait("the detached editor inventory and open") {
+            !detachedEditor.busy && !detachedEditor.queryLoading && detachedEditor.rows.map(\.id) == ["gold"]
+        }
+        guard sent("save_editor_inventory") == inventoryBefore + 1, sent("save_editor_open") == openBefore + 1 else {
+            fail("The admitted detached editor did not send inventory and open exactly once")
+        }
+        let row = detachedEditor.rows[0]
+        _ = detachedEditor.commitText(row, text: "251", workspace: detachedEditor.workspaceID)
+        wait("the trusted-only stage refusal") { detachedEditor.failures[row.id]?.key == locked && visibleIssue(in: saveWindow, key: locked) }
+        guard sent("save_editor_stage") == stageBefore, detachedEditor.review.count == 0,
+              try String(contentsOf: home.appendingPathComponent("ReferencePack/Saves/Slot1.sav"), encoding: .utf8) == "name=Hero\ngold=250\n" else {
+            fail("A trusted-only detached stage reached the Worker")
+        }
+        detachedEditor.discardDraft(row, workspace: detachedEditor.workspaceID)
+        context.toolWindows.closeAll()
+        wait("the detached workspace release") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy && sent("save_editor_close") == closeBefore + 1 }
+        context.session.targetLifetimeChanged()
+        guard tied().allSatisfy({ $0?.isEnabled == true }) else { fail("A management action stayed closed") }
         model.refreshFromHost()
         wait("the offline report") { !model.connected && value("enabled") == .bool(false) }
 

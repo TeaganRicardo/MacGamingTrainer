@@ -121,7 +121,7 @@ extension TrainerPackModel {
         return target == speed ? nil : target
     }
 
-    private func held(_ entry: TrainerPackShortcuts.Entry) -> TrainerHeldHotkey? {
+    func held(_ entry: TrainerPackShortcuts.Entry) -> TrainerHeldHotkey? {
         guard case .speed(let row, let decreasing) = entry.target else { return nil }
         return TrainerHeldHotkey(owner: { [weak self] in
             guard let self, !self.shortcutSettingsPresented, self.admitsSpeed,

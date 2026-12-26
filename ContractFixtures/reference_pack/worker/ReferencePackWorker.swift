@@ -3,7 +3,8 @@ import Foundation
 typealias SelectedWorkerAdapter = ReferencePackWorker
 
 /// The smallest Worker with a declared workbench. It has no game: its values
-/// live in this process, which is what an offline action needs.
+/// live in this process, which is what an offline action needs. Its profiles
+/// and its save file are real.
 final class ReferencePackWorker: WorkerAdapter {
     private struct Item {
         var id: String
@@ -31,13 +32,22 @@ final class ReferencePackWorker: WorkerAdapter {
     private var slots = ["main": Item(id: "sword"), "side": Item(id: "bow")]
     private var slot = "main"
     private var learned: Set<String> = []
+    private let profiles: ReferencePackProfiles
+    private let saves: WorkerSave<ReferencePackSave>
+    private let diagnostics = WorkerDiagnosticsReport()
 
     init(dataDirectory: URL) throws {
+        profiles = ReferencePackProfiles(dataDirectory: dataDirectory, ranges: Self.ranges, isNative: Self.isNative)
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: ReferencePackSave())
         let table = WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent("items.json")
         items = try JSONDecoder().decode([WorkbenchState.Choice].self, from: Data(contentsOf: table))
     }
 
-    func close() {}
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) { diagnostics.configure(identity: identity) }
+
+    func close() { saves.editor.close() }
+
+    private static func isNative(_ field: String, _ value: Double) -> Bool { field == "luck" && value == nativeLuck }
 
     private var workbench: WorkbenchState {
         let item = slots[slot]!
@@ -86,9 +96,31 @@ final class ReferencePackWorker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        // Core Save and its editor answer these; the sample only reads and writes the file format.
+        if request.command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(request.command, fields: request.params)
+        }
+        if request.command.hasPrefix("save_editor_") {
+            return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse
+        }
         let params = request.params
-        switch SelectedWorkerCommand(rawValue: request.command) {
+        let command = SelectedWorkerCommand(rawValue: request.command)
+        switch command {
         case .status: break
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
+            let result = try profiles.run(command, params: request.moduleParameters(), current: (enabled, values)) {
+                (enabled, values) = $0
+            }
+            guard command == .loadProfile else { return WorkerReply(result).wireResponse }
+            return TypedWorkerReply(body: WorkbenchReport(workbench: workbench, profiles: try result["profiles"].map(BackendValue.init),
+                                                          shortcuts: try result["shortcuts"].map(BackendValue.init)),
+                                    target: .independent)
+        case .diagnostics:
+            let checks = [("session", WorkerConfiguration.displayName), ("profiles", String(try profiles.count()))]
+            return WorkerReply(["diagnostics": diagnostics.make(checks: checks.map { id, detail in
+                ["id": id, "name": "referencePack.diagnostics." + id, "ok": true,
+                 "detail": "referencePack.diagnostics.\(id).detail", "detailArguments": [detail]]
+            }, state: ["enabled": enabled])]).wireResponse
         case .liveSet: throw WorkerFailure("not_running", "referencePack.error.notRunning")
         case .setEnabled:
             guard case .bool(let value)? = params["value"] else { throw WorkerFailure.invalid("value must be a boolean") }
@@ -107,7 +139,7 @@ final class ReferencePackWorker: WorkerAdapter {
         case .setValue:
             guard case .string(let field)? = params["field"], let range = Self.ranges[field],
                   let value = params["value"]?.number else { throw WorkerFailure.invalid("unknown value") }
-            guard range.contains(value) || field == "luck" && value == Self.nativeLuck else { throw outside(range) }
+            guard range.contains(value) || Self.isNative(field, value) else { throw outside(range) }
             values[field] = value
         case .selectSlot: slot = try option(params["slot"], of: slots.keys.sorted())
         case .setLevel: slots[try equippedSlot(params)]!.level = try integer(params["level"], in: Self.levels)
@@ -122,7 +154,7 @@ final class ReferencePackWorker: WorkerAdapter {
         case .disableAll:
             enabled = false
             values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
-        case nil: throw WorkerFailure.invalid("unknown reference-pack command")
+        default: throw WorkerFailure.invalid("unknown reference-pack command")
         }
         return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)
     }

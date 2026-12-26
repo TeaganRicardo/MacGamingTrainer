@@ -24,6 +24,12 @@
     "presentationKeyPrefix": "referencePack.",
     "workbench": "workbench.json"
   },
+  "saveManagement": {
+    "roots": [{"id": "main", "path": "~/ReferencePack/Saves", "include": ["Slot1.sav"]}],
+    "hotBackup": true,
+    "restorePolicy": "hotPreferred",
+    "stagedRestore": true
+  },
   "appResources": [
     {"source": "workbench.json", "destination": "workbench.json"},
     {"source": "items.json", "destination": "items.json"},

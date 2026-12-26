@@ -45,6 +45,18 @@
     "referencePack.error.range": "Enter a number from {0} to {1}.",
     "referencePack.error.changed": "The gold amount changed. Try again.",
     "referencePack.error.choice": "That option is not available. Refresh and try again.",
-    "referencePack.error.notRunning": "The sample has no running game."
+    "referencePack.error.notRunning": "The sample has no running game.",
+    "referencePack.profiles.help": "A profile keeps the sample switch, health, arrows, attack power, drop chance and game speed.",
+    "referencePack.diagnostics.help": "Checks the sample's Worker and its saved profiles.",
+    "referencePack.diagnostics.session": "Sample Worker",
+    "referencePack.diagnostics.session.detail": "Running for {0}.",
+    "referencePack.diagnostics.profiles": "Saved Profiles",
+    "referencePack.diagnostics.profiles.detail": "Readable profiles: {0}.",
+    "referencePack.save.purse": "Purse",
+    "referencePack.save.player": "Player",
+    "referencePack.error.profileName": "Enter a name of up to 64 characters without slashes.",
+    "referencePack.error.profileMissing": "That profile no longer exists.",
+    "referencePack.error.profileNewer": "That profile was saved by a newer version.",
+    "referencePack.error.profileUnavailable": "The profile could not be read or saved."
   }
 }

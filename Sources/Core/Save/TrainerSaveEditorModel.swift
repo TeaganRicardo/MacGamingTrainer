@@ -364,7 +364,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         sources.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
     }
     package var recoveryTargets: [TrainerSaveRecoveryFile] {
-        repairTargets.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
+        guard offersRecovery else { return [] }
+        return repairTargets.map { .init(rootID: $0.rootId, relativePath: $0.relativePath) }
     }
     package func refreshRecoveryInventory() { refreshInventory() }
     package let client: TrainerStructuredSaveEditorClient
@@ -372,6 +373,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     @Published package private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
     @Published private var repairTargets: [TrainerSaveEditorFile] = []
     package let repairState: TrainerSaveRecoveryState
+    /// A Worker without the recovery commands can still name damaged saves.
+    private let offersRecovery: Bool
     private var repairObserver: AnyCancellable?
     package var hasPendingRecoveryEdits: Bool {
         confirmingRead || confirmingClose || review.count > 0 || applying || editingRow != nil
@@ -410,10 +413,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package init(
         session: TrainerBackendSession,
         snapshotID: String? = nil,
-        repairState: TrainerSaveRecoveryState? = nil
+        repairState: TrainerSaveRecoveryState? = nil,
+        offersRecovery: Bool = true,
+        connected: @escaping () -> Bool = { true }
     ) {
         self.repairState = repairState ?? TrainerSaveRecoveryState()
-        client = TrainerStructuredSaveEditorClient(session: session)
+        self.offersRecovery = offersRecovery
+        client = TrainerStructuredSaveEditorClient(session: session, connected: connected)
         self.snapshotID = snapshotID
         repairObserver = self.repairState.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         clientObserver = client.objectWillChange.sink { [weak self] _ in
@@ -437,10 +443,11 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         session: TrainerBackendSession,
         snapshotID: String? = nil,
         repairState: TrainerSaveRecoveryState? = nil,
+        offersRecovery: Bool = true,
         titleKey: String = "host.saveEditor.title",
         domainIcons: [String: TrainerSemanticIcon] = [:]
     ) -> TrainerToolWindowContent {
-        TrainerSaveEditorModel(session: session, snapshotID: snapshotID, repairState: repairState)
+        TrainerSaveEditorModel(session: session, snapshotID: snapshotID, repairState: repairState, offersRecovery: offersRecovery)
             .windowContent(titleKey: titleKey, domainIcons: domainIcons)
     }
 
