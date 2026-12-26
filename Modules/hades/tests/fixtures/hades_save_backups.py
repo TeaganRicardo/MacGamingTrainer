@@ -280,7 +280,14 @@ def check_restored_selection(request, run, previous, expected):
     for label, recorded in expected.items():
         reply = actual[label]
         if label in ("archived", "staged", "confirmed"):
-            assert reply["ok"] and substitute(reply["result"], matches) == recorded, (label, reply)
+            assert reply["ok"], (label, reply)
+            stable = substitute(reply["result"], matches)
+            if label in ("archived", "confirmed"):
+                # The structural planner now advertises retained-draft support
+                # on workspace summaries. Assert it separately, retaining the
+                # exact historical receipt comparison for every other field.
+                assert stable.pop("retainsDrafts") is True, (label, reply)
+            assert stable == recorded, (label, reply)
         else:
             assert not reply["ok"] and {key: reply["error"][key] for key in recorded} == recorded, (label, reply)
     assert actual["confirmed"]["result"]["review"] == actual["staged"]["result"]

@@ -121,6 +121,26 @@ func readCommands(at url: URL) -> [[String: Any]] {
               TrainerSaveEditorJSONValue.parseJSON("1.0") == .double(1.0) &&
               TrainerSaveEditorJSONValue.parseJSON("-0.0") == .double(-0.0), "editable JSON prefill changed exact real spelling")
 
+        // Optional raw fields still distinguish a withheld query value and
+        // an unset review action from the actual typed text in Detail.
+        var typedWire = exactDefaultRow
+        typedWire["valueType"] = TrainerSaveEditorContract.typedText
+        typedWire["value"] = NSNull()
+        var listed = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorRow.self, from: typedWire)!
+        listed.attachWireFields(typedWire)
+        check(listed.value == nil, "query null carried a withheld typed-text value")
+        let rawTypedText = #"{"luaType":"number","value":4.5}"#
+        typedWire["value"] = rawTypedText
+        var detailed = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorRow.self, from: typedWire)!
+        detailed.attachWireFields(typedWire)
+        check(detailed.value == .string(rawTypedText) && detailed.sheetText(nil) == rawTypedText,
+              "detail lost Worker-owned typed text")
+        let unsetWire = try TrainerJSON.object(with: Data(#"{"baselineGeneration":"baseline","actions":[{"id":"defaults","name":"Defaults","before":"4.5","after":"","operation":"unset","valueType":"object","value":null,"effects":[]}],"count":1,"effectCount":0}"#.utf8)) as! [String: Any]
+        var unsetReview = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReview.self, from: unsetWire)!
+        unsetReview.attachWireFields(unsetWire)
+        check(unsetReview.actions.count == 1 && unsetReview.actions[0].value == nil,
+              "unset review acquired an after-value")
+
         // Part 1: Full generic Core Save Editor UI & end-to-end backend round-trip.
         let session = try makeSession()
         let model = TrainerSaveEditorModel(session: session)
@@ -695,12 +715,12 @@ func readCommands(at url: URL) -> [[String: Any]] {
         wait("isolated draft target ready") { !model5.busy && model5.selectedTargetID == "main/SlotDrafts.json" }
         let hero = model5.rows.first { $0.id == "player.heroName" }!
         let difficulty = model5.rows.first { $0.id == "player.difficulty" }!
-        let hardcore = model5.rows.first { $0.id == "player.hardcore" }!
-        let enabled = hardcore.value == .bool(true)
+        let continuityHardcore = model5.rows.first { $0.id == "player.hardcore" }!
+        let enabled = continuityHardcore.value == .bool(true)
         let oldBaseline = model5.baselineGeneration
         model5.updateTextDraft("Unsubmitted hero", row: hero, workspace: model5.workspaceID)
         model5.updateTextDraft("Retired choice text", row: difficulty, workspace: model5.workspaceID)
-        model5.stage(hardcore.id, operation: "set", value: !enabled, workspace: model5.workspaceID, baseline: hardcore.baselineGeneration)
+        model5.stage(continuityHardcore.id, operation: "set", value: !enabled, workspace: model5.workspaceID, baseline: continuityHardcore.baselineGeneration)
         wait("third row staged, other drafts untouched") { !model5.busy && !model5.queryLoading && model5.review.count == 1 && model5.canApply }
         model5.apply(baseline: oldBaseline)
         wait("apply rotated draft baseline") { !model5.busy && !model5.queryLoading && model5.baselineGeneration != oldBaseline && model5.receipt != nil }

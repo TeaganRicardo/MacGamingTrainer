@@ -326,7 +326,13 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
 
     mutating func attachWireFields(_ raw: [String: Any]) {
         navigation = raw["navigation"].flatMap(TrainerSaveEditorNavigation.init(raw:))
-        if let exact = raw["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) { value = exact }
+        // The existing optional row contract uses a null value as absence
+        // (typed text is withheld from queries and supplied only by Detail).
+        // Restore wire precision without turning that absence into a value.
+        if let rawValue = raw["value"] {
+            if rawValue is NSNull { value = nil }
+            else if let exact = TrainerSaveEditorJSONValue(any: rawValue) { value = exact }
+        }
         if let defaults = raw["appendDefaults"] as? [String: Any],
            let key = defaults["key"].flatMap(TrainerSaveEditorJSONValue.init(any:)),
            let value = defaults["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) {
@@ -380,7 +386,11 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
     mutating func attachWireFields(_ raw: [String: Any]) {
         guard let rows = raw["actions"] as? [[String: Any]], rows.count == actions.count else { return }
         for i in actions.indices {
-            if let exact = rows[i]["value"].flatMap(TrainerSaveEditorJSONValue.init(any:)) { actions[i].value = exact }
+            // A removed/unset action has no optional after-value.
+            if let rawValue = rows[i]["value"] {
+                if rawValue is NSNull { actions[i].value = nil }
+                else if let exact = TrainerSaveEditorJSONValue(any: rawValue) { actions[i].value = exact }
+            }
         }
     }
 }
