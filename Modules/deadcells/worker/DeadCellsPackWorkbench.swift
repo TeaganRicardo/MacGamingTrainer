@@ -118,7 +118,7 @@ struct DeadCellsPackWorkbench {
     private func choice(_ row: Fields, id: String? = nil, group: String? = nil) -> Fields? {
         guard let identifier = id ?? row["id"] as? String else { return nil }
         let names = row["names"] as? [String: String] ?? [:]
-        let fallback = row["title"] as? String ?? identifier
+        let fallback = (row["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row["itemId"] as? String ?? identifier
         var result: Fields = ["id": identifier, "names": ["en": names["en"] ?? fallback, "zh-CN": names["zh-CN"] ?? fallback]]
         result["group"] = group
         result["help"] = descriptions[row["itemId"] as? String ?? row["id"] as? String ?? identifier]
@@ -151,6 +151,9 @@ struct DeadCellsPackWorkbench {
         for setting in Self.settings {
             let reading = ready ? observed[setting.field] : desired[setting.desired]
             var result = control(value: reading, binding: ready ? runOwner : nil, issue: reading == nil ? unavailable : nil)
+            if setting.id == "gameSpeed" {
+                result["readback"] = ["kind": reading == nil ? "unavailable" : ready ? "coefficient" : "setting"]
+            }
             if setting.toggle, let value = reading as? Bool {
                 let equipped = gear.contains { item in
                     guard ["weapon1", "weapon2"].contains(item["slot"] as? String ?? "") else { return false }
@@ -199,14 +202,43 @@ struct DeadCellsPackWorkbench {
     }
 
     private func equipmentControls(into controls: inout [String: Fields]) {
+        let spawnRows = live?["spawnChoices"] as? [Fields] ?? []
+        func category(_ row: Fields) -> Fields? {
+            guard let value = row["category"] as? String, ["weapon", "skill"].contains(value) else { return nil }
+            return Self.text("deadcells.feature.equipment." + value)
+        }
+        func sharesName(_ first: Fields, _ second: Fields) -> Bool {
+            let a = first["names"] as? [String: String] ?? [:], b = second["names"] as? [String: String] ?? [:]
+            return ["en", "zh-CN"].contains { language in
+                let one = a[language] ?? first["title"] as? String
+                let two = b[language] ?? second["title"] as? String
+                return one != nil && one == two
+            }
+        }
+        func grade(_ row: Fields) -> String {
+            let quality = row["quality"] as? Int ?? 0
+            if row["legendary"] as? Bool == true { return "deadcells.feature.quality.legendary" }
+            return quality == 0 ? "deadcells.feature.quality.normal" : "deadcells.pack.quality." + String(quality)
+        }
         let slots = gear.compactMap { row -> Fields? in
             guard let slot = row["slot"] as? String, var entry = choice(row, id: slot) else { return nil }
-            let grade = row["legendary"] as? Bool == true ? "deadcells.feature.quality.legendary" : "deadcells.feature.quality.normal"
-            let quality = row["quality"] as? Int ?? 0
-            var detail = [Self.text("deadcells.live.level"), Self.text("deadcells.pack.equipmentLevel", arguments: [String(row["level"] as? Int ?? 0)])]
-            detail.append(quality == 0 || row["legendary"] as? Bool == true ? Self.text(grade)
-                          : Self.text("deadcells.pack.quality." + String(quality)))
-            entry["detail"] = detail
+            let matches = gear.filter { sharesName(row, $0) }
+            if matches.count > 1 {
+                let copies = matches.filter { $0["itemId"] as? String == row["itemId"] as? String }
+                var detail: [Fields] = []
+                if copies.count < matches.count,
+                   let source = spawnRows.first(where: { $0["id"] as? String == row["itemId"] as? String }), let label = category(source) {
+                    detail.append(label)
+                }
+                if copies.count > 1, let level = row["level"] as? Int {
+                    detail += [Self.text("deadcells.pack.equipmentLevel", arguments: [String(level)]), Self.text(grade(row))]
+                    let identical = copies.filter { $0["level"] as? Int == level && grade($0) == grade(row) }
+                    if identical.count > 1, let index = identical.firstIndex(where: { $0["slot"] as? String == slot }) {
+                        detail.append(Self.text("deadcells.pack.equipmentCopy", arguments: [String(index + 1)]))
+                    }
+                }
+                if !detail.isEmpty { entry["detail"] = detail }
+            }
             return entry
         }
         controls["equippedSlot"] = optionControl(slots, value: selectedSlot, issue: slots.isEmpty ? unavailable : nil)
@@ -256,7 +288,11 @@ struct DeadCellsPackWorkbench {
         }
         controls["setModifier"] = owned(itemOwner, issue: (remove + add).contains { $0["enabled"] as? Bool != false } ? nil : "deadcells.feature.equipment.noEditableModifiers")
         controls["modifierChoice"] = optionControl(remove + add)
-        let spawn = choices("spawnChoices")
+        let spawn = spawnRows.compactMap { row -> Fields? in
+            guard var entry = choice(row) else { return nil }
+            if spawnRows.filter({ sharesName(row, $0) }).count > 1, let label = category(row) { entry["detail"] = [label] }
+            return entry
+        }
         controls["acquireEquipment"] = owned(sceneOwner, issue: spawn.isEmpty ? "deadcells.feature.acquireEquipment.empty" : nil)
         controls["spawnLevel"] = ["selected": 1]
         controls["spawnQuality"] = optionControl(Self.qualityChoices, selected: "0")
