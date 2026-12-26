@@ -163,6 +163,9 @@ struct WorkbenchState: Codable, Equatable {
     }
 
     var connected: Bool
+    /// Module-reported identity for the existing current game-session record.
+    var gameVersion: String?
+    var runtimeRevision: String?
     var connectionMode: ConnectionMode?
     var sessionIssues: [String: Text]?
     var currentIssues: [CurrentIssue]?
@@ -182,8 +185,11 @@ struct WorkbenchState: Codable, Equatable {
     init(connected: Bool, waiting: Bool? = nil, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
          lists: [String: [Choice]]? = nil, settings: BackendFields? = nil,
          connectionMode: ConnectionMode? = nil, sessionIssues: [String: Text]? = nil,
-         currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil) {
+         currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil,
+         gameVersion: String? = nil, runtimeRevision: String? = nil) {
         self.connected = connected
+        self.gameVersion = gameVersion
+        self.runtimeRevision = runtimeRevision
         self.connectionMode = connectionMode
         self.sessionIssues = sessionIssues
         self.currentIssues = currentIssues
@@ -194,6 +200,16 @@ struct WorkbenchState: Codable, Equatable {
         self.controls = controls
         self.lists = lists
         self.settings = settings
+    }
+
+    /// Metadata is a single bounded version identifier, not paths or free-form logs.
+    static func identityToken(_ value: String?) -> String? {
+        guard let value, (1...128).contains(value.utf8.count),
+              value.utf8.allSatisfy({ byte in
+                  (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+                    || [45, 46, 95, 43, 58].contains(byte)
+              }) else { return nil }
+        return value
     }
 
     func choices(_ id: String) -> [Choice] {

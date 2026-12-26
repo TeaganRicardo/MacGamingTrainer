@@ -33,12 +33,31 @@ extension TrainerPackModel {
         lifecycle.onEvent = { [weak self] signal in
             guard let self, !following.ending else { return }
             if signal.endsReadings { retireReadings() }
+            if workbench.session.deferAutomaticConnectUntilReady {
+                switch signal {
+                case .bootReady, .mainMenu, .runtimeReady, .roomLoaded:
+                    launchReadiness.observeRuntimeReady()
+                case .runtimeReset: launchReadiness.observeRuntimeReset()
+                default: break
+                }
+                // The native connect consumes this readiness event itself.
+                if consumeDeferredLaunchConnect() { return }
+            }
             following.signalled = true
             askAfterSignal()
         }
         // A new subscription cannot use what an earlier one announced.
         lifecycle.onAvailability = { [weak self] available in
-            if available != true { self?.following.signalled = false }
+            guard let self else { return }
+            if available != true { following.signalled = false }
+            guard workbench.session.deferAutomaticConnectUntilReady else { return }
+            if available == nil {
+                launchReadiness.observeRuntimeReset()
+            } else if available == false, launchReadiness.isPending {
+                // No lifecycle source can answer; preserve the normal attach path.
+                launchReadiness.observeRuntimeReady()
+                _ = consumeDeferredLaunchConnect()
+            }
         }
         lifecycle.targetLifetimeChanged(running: target.isRunning, pid: target.processIdentifier)
     }
@@ -48,6 +67,7 @@ extension TrainerPackModel {
         following.search?.cancel()
         following.signalled = false
         following.connects = false
+        launchReadiness.cancel()
     }
 
     /// Whether the player disconnected from the game that runs now.
@@ -78,10 +98,25 @@ extension TrainerPackModel {
         connectAgain()
     }
 
+    /// Only the actual readiness signal may spend the new-launch attach intent.
+    /// The same existing gate is used by the two incumbent Hades frontends.
+    @discardableResult
+    func consumeDeferredLaunchConnect() -> Bool {
+        guard launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
+              let connect = workbench.session.connect, sessionIssue(.connect) == nil,
+              !workbench.session.observedReadiness || connectionMode == .attachable,
+              launchReadiness.consumeIfEligible(backendAvailable: status.backendAvailable,
+                   busy: status.busy, connected: connected, exiting: following.ending,
+                   requiresTargetRestart: status.requiresTargetRestart) else { return false }
+        following.signalled = false
+        send(connect, operation: "host.connectGame", announceSuccess: false)
+        return true
+    }
+
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
     func connectAgain() -> Bool {
-        guard waiting, !isHeld, !following.ending, services.targetObservation.isRunning,
+        guard waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return false }
         send(connect, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
@@ -113,7 +148,10 @@ extension TrainerPackModel {
                 following.disconnected = .init(process: observation.processIdentifier)
             }
         }
-        if previous != observation { retireMaintenance() }
+        if previous != observation {
+            launchReadiness.targetLifetimeChanged()
+            retireMaintenance()
+        }
         lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
         if connected {
             retire()
