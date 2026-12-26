@@ -101,6 +101,9 @@ enum HadesPackParity: MountedPackParityOwner {
                         journey.field("trainer.resource.permanentResources.amount")?.isEnabled == false,
                         "a detached resource acquired an editable dummy reading")
         let exact = row("acquireExact")
+        journey.require(Set(workbench.rows.filter(\.repeatable).map(\.id)) ==
+                        ["acquireExact", "spawnOlympian", "spawnPickup", "spawnSpecial"],
+                        "the original repeatable spawn/acquisition lane changed")
         let source = exact.inputs.first { $0.id == "exactSource" }!
         journey.require(model.choices(source, in: exact).count > 5 && model.unavailableReason(exact) != nil,
                         "shipped acquisition is missing or could write without Hero ownership")

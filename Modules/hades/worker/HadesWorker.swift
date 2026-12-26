@@ -61,9 +61,17 @@ final class HadesWorker: WorkerAdapter {
         }
         let params = request.moduleParameters()
         let selection = declaredWorkbench ? selectedTrait(command: request.command, params: params) : nil
+        let hub: [String: Any]? = declaredWorkbench ? session?.observation.flatMap { observation in
+            ["house", "courtyard"].contains(observation.scene) ? observation.sceneReply().payload : nil
+        } : nil
         let received = try dispatch(request.command, params: params, requestID: request.id)
         if let selection { traitSelection = selection }
-        let reply = projected(received, command: request.command, params: params)
+        let warning = hub.flatMap { before in
+            HadesPackReadings.successWarning(request.command, params: params, before: before, receipt: received.payload) { id in
+                ["keepsake", "companion"].contains(catalog.traitEntry(id)?["kind"] as? String ?? "")
+            }
+        }
+        let reply = projected(received, command: request.command, params: params, warning: warning)
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
@@ -104,11 +112,12 @@ final class HadesWorker: WorkerAdapter {
 
     /// Both a successful response and a definite failure can contain an
     /// authoritative readback. Never attach shortcut-success feedback to failure.
-    private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:]) -> WorkerReply {
+    private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:], warning: String? = nil) -> WorkerReply {
         guard declaredWorkbench, var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards,
             gainChoices: catalog.gainResourceChoices, chamberObjects: catalog.chamberObjects) else { return received }
         catalog.addPackTraits(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
         if let command { report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(command, params: params, receipt: received.payload) }
+        if let warning { report["notice"] = ["text": ["key": warning], "tone": "warning"] as [String: Any] }
         var fields = received.payload
         fields["workbench"] = report
         return WorkerReply(fields, target: received.target)

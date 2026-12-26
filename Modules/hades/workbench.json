@@ -953,6 +953,7 @@
             "actions": [
               {
                 "id": "acquireExact",
+                "repeatable": true,
                 "button": "hades.acquire",
                 "action": {
                   "command": "add_trait"
@@ -1270,6 +1271,7 @@
             {
               "kind": "action",
               "id": "spawnOlympian",
+              "repeatable": true,
               "title": "hades.shortcut.spawnOlympian",
               "icon": "gift",
               "button": "hades.generate",
@@ -1293,6 +1295,7 @@
             {
               "kind": "action",
               "id": "spawnPickup",
+              "repeatable": true,
               "title": "hades.shortcut.spawnPickup",
               "icon": "dropCrystal",
               "button": "hades.generate",
@@ -1316,6 +1319,7 @@
             {
               "kind": "action",
               "id": "spawnSpecial",
+              "repeatable": true,
               "title": "hades.shortcut.spawnSpecial",
               "icon": "person",
               "button": "hades.generate",
