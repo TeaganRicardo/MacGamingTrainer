@@ -44,6 +44,12 @@ extension DaveLive {
         "itemCount"
     ]
 
+    /// Whole fields preserve every integer digit from the native Float, while
+    /// real controls use the shortest decimal that round-trips to that Float.
+    static func displayedValue(_ field: String, _ value: Float) -> Double {
+        integerFields.contains(field) ? Double(value) : Double(String(value))!
+    }
+
     // Paired settings and supplies use their native toggle instead.
     static let lockable = Set(fields).subtracting([
         "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "gameSpeed",

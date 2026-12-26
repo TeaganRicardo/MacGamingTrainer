@@ -44,7 +44,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setMultiplier, .setItemCount, .waterCrops, .ripenCrops, .breedFish: return true
+        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .quit, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setMultiplier, .setItemCount, .waterCrops, .ripenCrops, .breedFish: return true
         default: return false
         }
     }
