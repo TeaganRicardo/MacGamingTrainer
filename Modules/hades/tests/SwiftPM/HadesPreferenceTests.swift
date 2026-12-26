@@ -67,6 +67,8 @@ final class HadesPreferenceTests: XCTestCase {
         let curse = try XCTUnwrap(lists["chaosCurses"]?.first)
         XCTAssertNotEqual(curse["enabled"] as? Bool, false)
         XCTAssertNotNil(initial["acquireExact"]?["issue"])
+        XCTAssertEqual(initial["acquireExact"]?["allowedSubjects"] as? [String], [])
+        XCTAssertEqual(initial["acquireChaos"]?["allowedSubjects"] as? [String], [])
         let levels = try XCTUnwrap(initial["exactLevel"]?["variants"] as? [String: [String: Any]])
         XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["value"] as? Int, 1)
         XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["inputEnabled"] as? Bool, false)
@@ -81,6 +83,8 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["traits"] = [a, b]
         catalog.addPackTraits(to: &report, receipt: receipt)
         let live = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertFalse((live["acquireExact"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
+        XCTAssertFalse((live["acquireChaos"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
         let choices = try XCTUnwrap(live["currentTrait"]?["choices"] as? [[String: Any]])
         XCTAssertEqual(choices.map { $0["id"] as! String }, ["one", "two"])
         XCTAssertEqual(live["setTraitLevel"]?["allowedSubjects"] as? [String], ["one"])
