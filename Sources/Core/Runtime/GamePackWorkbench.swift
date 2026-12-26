@@ -329,12 +329,19 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let id: String
             public let count: Count
             public let action: Action
-            private enum CodingKeys: String, CodingKey, CaseIterable { case id, count, action }
+            /// The second field has its own search entry when the pack names it.
+            public let title: String?
+            public let help: String?
+            public let searchTerms: [String]
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, count, action, title, help, searchTerms }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
                 id = try f.decode(String.self, forKey: .id)
                 count = try f.decode(Count.self, forKey: .count)
                 action = try f.decode(Action.self, forKey: .action)
+                title = try f.decodeStrictOptional(String.self, forKey: .title)
+                help = try f.decodeStrictOptional(String.self, forKey: .help)
+                searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             }
         }
 
@@ -426,7 +433,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let preset: Double
         public let resetTitle: String?
         public let action: Action
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, percent, preset, resetTitle, action }
+        /// The rate field can be found independently from its paired switch.
+        public let title: String?
+        public let help: String?
+        public let searchTerms: [String]
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, percent, preset, resetTitle, action, title, help, searchTerms }
         public init(from decoder: Decoder) throws {
             let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try f.decode(String.self, forKey: .id)
@@ -434,6 +445,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             preset = try f.decode(Double.self, forKey: .preset)
             resetTitle = try f.decodeStrictOptional(String.self, forKey: .resetTitle)
             action = try f.decode(Action.self, forKey: .action)
+            title = try f.decodeStrictOptional(String.self, forKey: .title)
+            help = try f.decodeStrictOptional(String.self, forKey: .help)
+            searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
         }
     }
     public struct Confirmation: Decodable, Hashable, Sendable {
@@ -927,6 +941,10 @@ extension GamePackWorkbench {
             }
             if let multiplier = row.multiplier {
                 try control(multiplier.id)
+                try text(multiplier.title); try text(multiplier.help)
+                for term in multiplier.searchTerms { try text(term) }
+                try require(multiplier.title != nil || (multiplier.help == nil && multiplier.searchTerms.isEmpty),
+                            "\(multiplier.id) needs a title for independent search.")
                 try action(multiplier.action, for: multiplier.id, hasValue: true)
                 try percent(multiplier.percent, for: multiplier.id)
                 try text(multiplier.resetTitle)
@@ -989,6 +1007,10 @@ extension GamePackWorkbench {
                         if let maximum = metric.maximumEdit {
                             try require(metric.style == .vital, "Only vital cards have a maximum.")
                             try control(maximum.id)
+                            try text(maximum.title); try text(maximum.help)
+                            for term in maximum.searchTerms { try text(term) }
+                            try require(maximum.title != nil || (maximum.help == nil && maximum.searchTerms.isEmpty),
+                                        "\(maximum.id) needs a title for independent search.")
                             try bounds(maximum.count.minimum, maximum.count.maximum, for: maximum.id)
                             try action(maximum.action, for: maximum.id, hasValue: true)
                         }
