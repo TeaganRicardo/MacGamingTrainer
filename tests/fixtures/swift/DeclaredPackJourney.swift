@@ -628,9 +628,18 @@ struct DeclaredPackJourney {
             fail("A frozen group accepted a draft")
         }
         pick("alpha", "trainer.input.repeatGroup")
+        // The installed group's freeze retired the dependent draft above.
+        // Unlike the earlier retained b1 selection, Alpha now uses the
+        // Worker's explicit a1 default, not the last Beta receipt's b1.
+        guard model.drafts["repeatChoice"] == nil,
+              model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("a1"),
+              !model.actionIntent(repeatRow).latched,
+              repeatCalls() == beforeRepeat + 3 else {
+            fail("A frozen group overrode another group's reported default")
+        }
         wait("another group remains independent") {
             popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
-                && picked("trainer.input.repeatChoice") == "Alpha Shared"
+                && picked("trainer.input.repeatChoice") == "Alpha 1"
                 && control("trainer.action.repeatTarget")?.text == "Generate"
         }
         pick("locked", "trainer.input.repeatGroup")
