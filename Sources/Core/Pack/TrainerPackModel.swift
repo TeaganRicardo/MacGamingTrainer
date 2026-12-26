@@ -507,7 +507,6 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], currentResourceReadings: Bool) {
         acceptedWorkbenchReceiptID = nil
-        applyCommittedProfileShortcuts(payload)
         guard var report = payload[WorkbenchState.payloadKey] else { return }
         if !currentResourceReadings, var raw = report as? [String: Any],
            var controls = raw["controls"] as? [String: Any] {
@@ -725,7 +724,6 @@ final class TrainerPackModel: TrainerHostModel {
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
         acceptedWorkbenchReceiptID = nil
-        applyCommittedProfileShortcuts(payload)
         refreshAfterStaleReport(payload)
     }
 

@@ -2171,6 +2171,25 @@ struct DeclaredPackJourney {
 
         // A profile keeps the Worker's settings together with Core's shortcuts.
         func shortcut(_ digit: Int) { if model.setShortcut("addGold", chord: .controlOptionDigit(digit)!) != .applied { fail("No shortcut \(digit)") } }
+        // A syntactically valid shortcut object in an actual status receipt
+        // cannot apply the settings from a completely different command.
+        let wrong = resourceTrace.deletingLastPathComponent().appendingPathComponent("wrong-profile-shortcuts.json")
+        shortcut(8)
+        try JSONSerialization.data(withJSONObject: model.shortcuts.store.payload()).write(to: wrong)
+        shortcut(9)
+        let confirmedShortcuts = try JSONSerialization.data(withJSONObject: model.shortcuts.store.payload(), options: [.sortedKeys])
+        let unchangedGeneration = model.controlGeneration("enabled")
+        let wrongBefore = readinessCommands("status")
+        model.refreshFromHost()
+        wait("actual status with unrelated valid shortcut object") {
+            readinessCommands("status") == wrongBefore + 1 && !context.session.currentStatus.busy
+        }
+        try FileManager.default.removeItem(at: wrong)
+        guard model.shortcutText("addGold") == "⌃⌥9",
+              try JSONSerialization.data(withJSONObject: model.shortcuts.store.payload(), options: [.sortedKeys]) == confirmedShortcuts,
+              model.controlGeneration("enabled") == unchangedGeneration else {
+            fail("Wrong-command status applied a profile's shortcut object")
+        }
         var heard: [TrainerHotkeyFeedback] = []
         model.performShortcut("enabled", play: { heard.append($0) })
         wait("the acknowledged detached shortcut") { value("enabled") == .bool(true) && !context.session.currentStatus.busy && heard.count == 1 }
@@ -2242,8 +2261,19 @@ struct DeclaredPackJourney {
         }
         model.deleteProfile("Partial")
         wait("only the original profile remains") { model.management.profiles.map(\.name) == ["Fast"] && !context.session.currentStatus.busy }
+        let heldProfile = resourceTrace.deletingLastPathComponent().appendingPathComponent("hold-profile-receipt")
+        try Data().write(to: heldProfile)
+        let beforeHeldProfile = sent("load_profile")
         model.loadProfile("Fast")
-        wait("the original profile restored") { model.shortcutText("addGold") == "⌃⌥9" && !context.session.currentStatus.busy }
+        wait("actual admitted load still awaiting its committed receipt") {
+            sent("load_profile") == beforeHeldProfile + 1 && context.session.currentStatus.busy
+        }
+        context.session.invalidateTargetObservation()
+        try FileManager.default.removeItem(at: heldProfile)
+        wait("original profile restored across a retired target observation") {
+            model.shortcutText("addGold") == "⌃⌥9" && value("enabled") == .bool(true)
+                && value("speed") == .real(0.5) && !context.session.currentStatus.busy
+        }
         typeLevel()
         // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
@@ -2440,6 +2470,25 @@ struct DeclaredPackJourney {
         guard readinessCommands("fixture_observe") == lockedPassive + 2 && readinessCommands("diagnostics") == lockedLive,
               let passiveExport, String(data: passiveExport, encoding: .utf8)?.contains("reference_pack") == true else {
             fail("Export used the rejected live diagnostics route")
+        }
+        // A passive diagnostic has an independent transport scope, but its
+        // target observations must not repopulate checks after native retirement.
+        let heldDiagnostic = readinessTrace.deletingLastPathComponent().appendingPathComponent("hold-passive-diagnostics")
+        try Data().write(to: heldDiagnostic)
+        let beforeHeldDiagnostic = readinessCommands("fixture_observe")
+        model.runDiagnostics()
+        wait("actual passive diagnostic waiting for its receipt") {
+            readinessCommands("fixture_observe") == beforeHeldDiagnostic + 1 && context.session.currentStatus.busy
+        }
+        model.retireReadings()
+        guard model.management.checks.isEmpty else { fail("Native retirement did not clear old diagnostic checks") }
+        try FileManager.default.removeItem(at: heldDiagnostic)
+        wait("retired passive diagnostic receipt settled") { !context.session.currentStatus.busy }
+        guard model.management.checks.isEmpty else { fail("Retired passive report repopulated diagnostic checks") }
+        model.runDiagnostics()
+        wait("fresh passive report after retirement") {
+            readinessCommands("fixture_observe") == beforeHeldDiagnostic + 2 &&
+                model.management.checks.count == 2 && !context.session.currentStatus.busy
         }
         model.management.diagnosticsPresented = false
         wait("the passive diagnostics sheet closes") { window.attachedSheet == nil }

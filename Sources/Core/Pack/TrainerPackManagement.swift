@@ -34,7 +34,7 @@ extension TrainerPackModel {
         let passive = workbench.management?.diagnostics?.passive?.live.command
         if command == .diagnostics || reply.command == passive {
             if let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
-                guard reply.isForCurrentTarget else { return }
+                guard services.session.acceptsCurrentReply(reply) else { return }
                 management.checks = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
                 return
             }
@@ -49,19 +49,20 @@ extension TrainerPackModel {
                 management.profileWarning = TrainerTextToken(key: "host.profile.damagedCopy", arguments: [path])
             }
         }
-        // A profile without a shortcut object still replaces the earlier settings.
-        if command == .loadProfile, reply.success, !(reply.result?["shortcuts"] is [String: Any]) { retireEdits() }
-    }
-
-    /// A Worker may have committed the durable profile even if its native
-    /// replay failed or the process was replaced. Its returned shortcut
-    /// object owns that independent part of the receipt.
-    func applyCommittedProfileShortcuts(_ payload: [String: Any]) {
-        guard let values = payload["shortcuts"] as? [String: Any] else { return }
-        retireEdits()
-        let outcome = shortcuts.applyProfile(values)
-        management.profileWarning = outcome.warningToken
-        if outcome == .applied { installShortcuts() }
+        guard command == .loadProfile else { return }
+        // The admitted load may commit its durable settings before a native
+        // replay fails or its target retires. Only that command's receipt owns
+        // the independent shortcut object; status/diagnostic payloads never do.
+        let payload = reply.success ? reply.result : reply.state
+        if let values = payload?["shortcuts"] as? [String: Any] {
+            retireEdits()
+            let outcome = shortcuts.applyProfile(values)
+            management.profileWarning = outcome.warningToken
+            if outcome == .applied { installShortcuts() }
+        } else if reply.success {
+            // A profile without a shortcut object still replaces the earlier settings.
+            retireEdits()
+        }
     }
 
     /// Why one of Core's own sheets cannot send this command now.
