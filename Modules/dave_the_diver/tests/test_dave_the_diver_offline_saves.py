@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     # the fixture, not a SwiftPM parent that starts it later.
     result = launch_fixture(
         command, journey="dave_the_diver.offline_snapshot", budgets={"dave_the_diver.offline_snapshot": 20.0},
-        env=dict(os.environ, TMPDIR=str(folder), MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in (MODULE / "frontend/Presentation/Localization").glob("*.json")])), capture_output=True, text=True,
+        env=dict(os.environ, TMPDIR=str(folder), MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(MODULE / row["source"]) for row in json.loads((MODULE / "module.json").read_bytes())["appResources"] if row["destination"] in ("dave_the_diver.en.json", "dave_the_diver.zh-CN.json")])), capture_output=True, text=True,
     )
     print(result.stdout, end="")
     print(result.stderr, file=sys.stderr, end="")
