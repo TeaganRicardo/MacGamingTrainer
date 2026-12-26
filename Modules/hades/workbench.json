@@ -2,7 +2,10 @@
   "workbenchVersion": 1,
   "session": {
     "refresh": {
-      "command": "status"
+      "command": "status",
+      "offline": {
+        "command": "observe_status"
+      }
     },
     "connect": {
       "command": "connect"
@@ -182,7 +185,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -191,7 +195,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "incomingDamageMultiplier",
@@ -203,7 +208,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -212,7 +218,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "moveSpeedMultiplier",
@@ -224,7 +231,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -233,7 +241,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "attackSpeedMultiplier",
@@ -245,7 +254,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -254,7 +264,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "dashBonus",
@@ -283,7 +294,9 @@
                 "percent": {
                   "minimum": 0,
                   "maximum": 100,
-                  "factor": false
+                  "factor": false,
+                  "step": null,
+                  "meaning": "addedPoints"
                 },
                 "action": {
                   "command": "set_feature",
@@ -304,7 +317,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -313,7 +327,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "criticalBonus",
@@ -324,7 +339,9 @@
                 "percent": {
                   "minimum": 0,
                   "maximum": 100,
-                  "factor": false
+                  "factor": false,
+                  "step": null,
+                  "meaning": "addedPoints"
                 },
                 "action": {
                   "command": "set_feature",
@@ -345,7 +362,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -354,7 +372,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "enemyHealthMultiplier",
@@ -366,7 +385,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -375,7 +395,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "attackHitboxMultiplier",
@@ -388,7 +409,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -397,7 +419,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "specialHitboxMultiplier",
@@ -410,7 +433,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -419,7 +443,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             },
             {
               "id": "castDurationMultiplier",
@@ -432,7 +457,8 @@
                   "minimum": 10,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
                 "action": {
                   "command": "set_feature",
@@ -441,7 +467,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
             }
           ],
           "collapsed": true
@@ -710,6 +737,25 @@
                   "feature": "moneyMultiplierEnabled"
                 },
                 "valueParam": "value"
+              },
+              "multiplier": {
+                "id": "moneyMultiplier",
+                "percent": {
+                  "minimum": 100,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "preset": 2,
+                "resetTitle": "hades.percent.restoreOriginal",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "moneyMultiplier"
+                  },
+                  "valueParam": "value"
+                }
               }
             },
             {
@@ -725,46 +771,18 @@
                   "feature": "resourceMultiplierEnabled"
                 },
                 "valueParam": "value"
-              }
-            }
-          ]
-        },
-        {
-          "kind": "metrics",
-          "metrics": [
-            {
-              "id": "moneyMultiplier",
-              "title": "hades.moneyMultiplier",
-              "icon": "coinStacks",
-              "style": "percent",
-              "edit": {
+              },
+              "multiplier": {
+                "id": "resourceMultiplier",
                 "percent": {
                   "minimum": 100,
                   "maximum": 10000,
                   "factor": true,
-                  "reset": 1
+                  "reset": 1,
+                  "step": null
                 },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "moneyMultiplier"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "resourceMultiplier",
-              "title": "hades.resourceMultiplier",
-              "icon": "crystals",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 100,
-                  "maximum": 10000,
-                  "factor": true,
-                  "reset": 1
-                },
+                "preset": 2,
+                "resetTitle": "hades.percent.restoreOriginal",
                 "action": {
                   "command": "set_feature",
                   "params": {
@@ -835,15 +853,33 @@
               "retainsSelection": true
             },
             {
-              "kind": "action",
-              "id": "generateFishing",
+              "kind": "percent",
+              "id": "fishingChance",
               "title": "hades.fishing.title",
               "icon": "fish",
-              "button": "hades.generate",
-              "action": {
-                "command": "generate_fishing"
+              "help": "hades.fishing.probabilityHelp",
+              "percent": {
+                "minimum": 0,
+                "maximum": 100,
+                "step": null,
+                "factor": false,
+                "reset": null,
+                "meaning": "absoluteProbability"
               },
-              "shortcut": true
+              "action": {
+                "command": "set_fishing_chance",
+                "valueParam": "chance"
+              },
+              "pairedAction": {
+                "id": "generateFishing",
+                "button": "hades.generate",
+                "action": {
+                  "command": "generate_fishing"
+                },
+                "help": "hades.fishingHelp",
+                "shortcut": true,
+                "shortcutTitle": "hades.generateFishing"
+              }
             }
           ]
         }
@@ -925,15 +961,33 @@
               "retainsSelection": true
             },
             {
-              "kind": "action",
-              "id": "generateChaosGate",
+              "kind": "percent",
+              "id": "chaosGateChance",
               "title": "hades.chaosGate.title",
               "icon": "exit",
-              "button": "hades.generate",
-              "action": {
-                "command": "generate_chaos_gate"
+              "help": "hades.chaosGate.probabilityHelp",
+              "percent": {
+                "minimum": 0,
+                "maximum": 100,
+                "step": null,
+                "factor": false,
+                "reset": null,
+                "meaning": "absoluteProbability"
               },
-              "shortcut": true
+              "action": {
+                "command": "set_chaos_gate_chance",
+                "valueParam": "chance"
+              },
+              "pairedAction": {
+                "id": "generateChaosGate",
+                "button": "hades.generate",
+                "action": {
+                  "command": "generate_chaos_gate"
+                },
+                "help": "hades.chaosGateHelp",
+                "shortcut": true,
+                "shortcutTitle": "hades.generateChaosGate"
+              }
             },
             {
               "kind": "action",
