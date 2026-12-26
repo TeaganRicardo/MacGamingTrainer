@@ -468,12 +468,35 @@ private func launch(_ app: Journey, game: String) throws {
     app.wait("the first report") { starts() == .integer(0) }
     idle("the launch button", "host.launchGame")
 
+    // Work on the stopped game's files waits for its end. Core looks for the game itself before it sends anything.
+    let work = model.workbench.management!.maintenance[0], quitFirst = "host.workbench.quitFirst"
+    guard model.unavailableReason(work) == nil else { fail("The stopped game cannot be worked on") }
+    let unseen = Process()
+    unseen.executableURL = URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-launched")
+    unseen.standardOutput = FileHandle.nullDevice
+    unseen.standardError = FileHandle.nullDevice
+    try unseen.run()
+    guard !context.services.targetObservation.isRunning else { fail("The bare process was announced") }
+    model.perform(work, generation: model.controlGeneration(work.id))
+    guard context.services.targetObservation.isRunning, model.unavailableReason(work)?.key == quitFirst else { fail("The running game was not found") }
+    unseen.terminate()
+    unseen.waitUntilExit()
+    app.wait("the end of the unseen game") { !running() }
+    idle("the launch button after the unseen game", "host.launchGame")
+    app.wait("the stopped game's work") { model.unavailableReason(work) == nil }
+
     // A second click before the game appears starts nothing.
+    model.ask(work)
+    guard model.management.confirming != nil else { fail("The work on the stopped game does not ask") }
     let click = model.launchActionFromHost!
     click()
     click()
     guard context.services.launch.isPending, !card.primaryActionEnabled else { fail("A launch under way can be repeated") }
+    guard model.unavailableReason(work)?.key == quitFirst else { fail("The game's files can change during its launch") }
+    model.perform(work, generation: model.controlGeneration(work.id))
     app.wait("the running game") { running() && !context.services.launch.isPending }
+    guard model.management.confirming == nil, model.unavailableReason(work)?.key == quitFirst,
+          !commands().contains("forget_skills") else { fail("The running game's files can change: \(commands())") }
     if !model.connected { idle("the connect button", "host.connectGame"); card.performPrimaryAction() }
     app.wait("the connected game") { model.connected && starts() == .integer(1) }
     idle("the disconnect button", "host.disconnectGame")

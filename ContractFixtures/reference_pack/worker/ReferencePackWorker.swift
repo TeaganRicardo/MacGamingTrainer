@@ -75,6 +75,7 @@ final class ReferencePackWorker: WorkerAdapter {
                 return .init(id: id, title: .init("referencePack.skill." + id),
                              detail: known ? [.init("referencePack.skill.learned")] : nil, group: group, enabled: !known)
             }),
+            "forgetSkills": .init(issue: learned.isEmpty ? .init("referencePack.issue.noSkills") : nil),
             "changeCharm": .init(binding: equipped),
             "charm": .init(choices: charmChoices(for: item)),
             "takeItem": .init(binding: equipped),
@@ -164,6 +165,9 @@ final class ReferencePackWorker: WorkerAdapter {
         case .setQuality: slots[try equippedSlot(params)]!.quality = try option(params["quality"], of: Self.qualities)
         case .learnSkill:
             learned.insert(try option(params["skill"], of: Self.skills.map(\.0).filter { !learned.contains($0) }))
+        case .forgetSkills:
+            guard !learned.isEmpty else { throw WorkerFailure("nothing_to_do", "referencePack.issue.noSkills") }
+            learned = []
         case .changeCharm:
             let slot = try equippedSlot(params)
             let change = try option(params["charm"], of: charmChoices(for: slots[slot]!).map(\.id)).split(separator: ":").map(String.init)

@@ -12,6 +12,9 @@ struct TrainerPackManagement {
     var checks: [TrainerDiagnosticCheck] = []
 
     let saveRecovery = TrainerSaveRecoveryState()
+
+    /// The work on the stopped game that waits for the player's agreement, and the reading it started from.
+    fileprivate(set) var confirming: (entry: GamePackWorkbench.Management.Maintenance, generation: UInt64)?
 }
 
 extension TrainerPackModel {
@@ -47,6 +50,29 @@ extension TrainerPackModel {
 
     /// Why one of Core's own sheets cannot send this command now.
     func issue(_ command: BackendManagementCommand) -> TrainerTextToken? { issue(command.rawValue, afterBarrier: true) }
+
+    // MARK: Maintenance
+
+    /// These actions change files that a running game holds.
+    func unavailableReason(_ entry: GamePackWorkbench.Management.Maintenance) -> TrainerTextToken? {
+        if services.targetObservation.isRunning || services.launch.isPending { return TrainerTextToken(key: "host.workbench.quitFirst") }
+        return unavailableReason(entry.id, entry.action, hasReading: true)
+    }
+
+    func ask(_ entry: GamePackWorkbench.Management.Maintenance) {
+        let generation = controlGeneration(entry.id)
+        if entry.confirm == nil { perform(entry, generation: generation) } else { management.confirming = (entry, generation) }
+    }
+
+    /// The Host may not have noticed yet that the game started, so it looks once more.
+    func perform(_ entry: GamePackWorkbench.Management.Maintenance, generation: UInt64) {
+        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        services.refreshTargetPresence()
+        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        send(entry.action, with: binding(entry.id), operation: entry.title)
+    }
+
+    func cancelMaintenance() { if management.confirming != nil { management.confirming = nil } }
 
     // MARK: Profiles
 

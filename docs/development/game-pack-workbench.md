@@ -25,6 +25,7 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 - A section has an `id`, a `title` key, an `icon` and `groups`. A group is `metrics` (number cards; `collapsed` ones appear when the player expands the section), `rows`, `acquisition` or `management`, which appears exactly once.
 - An `action` names a command from `commands.json`, optional fixed `params`, and a `valueParam` when the control has a value to send. Its optional `offline` is sent instead while the state is not `connected`; a `command`, `params` or `valueParam` that `offline` leaves out is the same as when connected.
 - Titles and help are keys of the pack's own tables. The only Host texts a pack may name are the three standard section titles (`GamePackWorkbench.hostTexts`). Icons are `TrainerSemanticIcon` names and tints are `TrainerMetricTint` names.
+- Search finds a control by its title, its help and its section in every language. `searchTerms` on a metric or a row names further texts of the pack to search, such as "currency" for gold. They are never shown.
 
 | Metric `style` | Shows |
 | --- | --- |
@@ -54,11 +55,14 @@ The sheets and windows of the management group are Core's own. `management` says
 | --- | --- | --- |
 | `profiles` | `help`: what this game keeps in a profile | `list_profiles`, `save_profile`, `load_profile`, `delete_profile`, `manage_newer_profile` |
 | `diagnostics` | `help`: what the checks look at | `diagnostics` |
+| `maintenance` | Actions on the files of a stopped game | The command of each `action` |
 | `saveEditor` | Optional `icons` by domain ID | `save_editor_` + `inventory`, `open`, `target`, `query`, `detail`, `stage`, `unstage`, `review`, `cancel`, `apply`, `close` |
 
-These commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
+Except for `maintenance`, these commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
 
 An entry can be used when the session would accept its first command: `list_profiles`, `diagnostics` or `save_editor_inventory`. The buttons of the profile sheet follow their own commands. So after an unknown outcome, commands that `commands.json` ties to the trusted game wait with their reason, and commands that only touch files stay. A loaded profile ends the edits, captured actions and held shortcuts that started before it.
+
+Each `maintenance` entry has an `id`, a `title`, an `icon` and an `action` without `offline`, such as preparing or restoring the game's signature. Core refuses it while the game runs or is being launched, and looks for the game once more before it sends the command. Declare `confirm` with a text for something the player should agree to first; Core then asks, and drops the question if the game appears or the readings change. The entry is a control like any other: the Worker reports it under its ID, with an `issue` while there is nothing to do, still checks the game itself, and answers with the complete `workbench`.
 
 `saveEditor` can also offer to replace a damaged save. Declare `save_editor_preview_recovery` and `save_editor_confirm_recovery` together for that. Without them Core still shows which saves are damaged, but offers no recovery, even if the inventory names `recoveryTargets`.
 

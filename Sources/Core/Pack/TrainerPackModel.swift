@@ -203,6 +203,7 @@ final class TrainerPackModel: TrainerHostModel {
         pendingToggles = [:]
         drafts = [:]
         searches = [:]
+        cancelMaintenance()
         generation &+= 1
     }
 
@@ -322,7 +323,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.
-    private func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
+    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
         if let action, let issue = issue(action, afterBarrier: true) { return issue }
         guard let control = state?.controls[id] else { return .notReported }
         if let issue = control.issue { return issue.token }
@@ -498,7 +499,7 @@ final class TrainerPackModel: TrainerHostModel {
              interaction: .queuedEdit, announceSuccess: announceSuccess, completion: completion)
     }
 
-    private func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
+    func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
 
     /// `fields` go back to the Worker as it reported them.
     func send(

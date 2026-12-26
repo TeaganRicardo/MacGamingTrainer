@@ -776,6 +776,11 @@ struct DeclaredPackJourney {
             fail("Search and its control disagree: \(results)")
         }
 
+        // Other words find a control in both languages, and only the control that declares them.
+        for (query, id) in [("cash", "control.gold"), ("货币", "control.gold"), ("practice", "control.learnSkill"), ("练习", "control.learnSkill")] {
+            guard search.search(query, localization).map(\.id) == [id] else { fail("\(query) finds \(search.search(query, localization).map(\.id))") }
+        }
+
         // This program has no Host string table, so Host texts show as their keys.
         // Every number goes through its own card or row, in the unit the pack declared.
         type("50", "Health.current")
@@ -837,6 +842,44 @@ struct DeclaredPackJourney {
         pick("defense", "trainer.input.skillGroup")
         wait("the learned skill's note") {
             options("trainer.input.skill").map(\.title) == ["Block · Learned"] && options("trainer.input.skill")[0].isEnabled == false
+        }
+
+        // Work on the stopped game asks first, does nothing until the player agrees, and shows what is left to do.
+        let forget = model.workbench.management!.maintenance[0], forgetID = "trainer.management.maintenance.forgetSkills"
+        func alertButton(_ title: String) -> NSButton? {
+            func find(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.title == title { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return window.attachedSheet?.contentView.flatMap(find)
+        }
+        func answer(_ title: String) { alertButton(title)!.performClick(nil) }
+        func knows(_ skill: String) -> Bool { model.state?.choices("skill").first { $0.id == skill }?.enabled == false }
+        press(forgetID)
+        wait("the question") { alertButton("Forget Skills") != nil && alertButton("host.cancel") != nil }
+        guard nativeAccessibilityControls(window.attachedSheet!.contentView!).contains(where: { $0.text == "Every learned skill can be learned again." }) else {
+            fail("The question does not say what happens")
+        }
+        answer("host.cancel")
+        wait("the refused question") { window.attachedSheet == nil && model.management.confirming == nil }
+        idle("A refused question")
+        guard knows("block") else { fail("A refused question was sent") }
+        // A question about earlier readings disappears with them, and its answer is not sent.
+        press(forgetID)
+        wait("the second question") { alertButton("Forget Skills") != nil }
+        let asked = model.management.confirming!
+        model.retireEdits()
+        wait("the retired question") { window.attachedSheet == nil }
+        model.perform(asked.entry, generation: asked.generation)
+        idle("A retired question")
+        press(forgetID)
+        wait("the third question") { alertButton("Forget Skills") != nil }
+        answer("Forget Skills")
+        wait("the forgotten skills") { !knows("block") && window.attachedSheet == nil && control(forgetID)?.enabled == false }
+        guard model.unavailableReason(forget)?.key == "referencePack.issue.noSkills" else { fail("Nothing to do is not explained") }
+        let managed = context.resolvedWorkbenchSearch(localization: localization)!.search("遗忘", localization)
+        guard managed.map(\.id) == ["management.maintenance.forgetSkills"], managed[0].unavailableReason == "No skill has been learned." else {
+            fail("Search does not find the work on the stopped game: \(managed)")
         }
 
         // One picker with headings, counts and names in order. The pick decides what its button says and does.
