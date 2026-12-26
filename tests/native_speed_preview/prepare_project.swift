@@ -8,8 +8,8 @@ import Glibc
 struct PreparationError: Error, CustomStringConvertible { let description: String }
 
 func prepare(_ arguments: [String]) throws {
-    guard arguments.count == 2 else {
-        throw PreparationError(description: "Usage: swift prepare_project.swift OUTPUT PEER_INTERPRETER")
+    guard arguments.count == 1 else {
+        throw PreparationError(description: "Usage: swift prepare_project.swift OUTPUT")
     }
     let fm = FileManager.default
     let requested = URL(fileURLWithPath: arguments[0])
@@ -20,15 +20,25 @@ func prepare(_ arguments: [String]) throws {
     defer { free(resolved) }
     let root = URL(fileURLWithPath: String(cString: resolved))
     let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    let interpreter = arguments[1]
-    guard interpreter.hasPrefix("/"), fm.isExecutableFile(atPath: interpreter) else {
-        throw PreparationError(description: "Expected the absolute interpreter path for the existing scripted peers")
-    }
-
     for name in ["PreviewUITestApp.swift", "PreviewUITests.swift"] {
         try Data(contentsOf: source.appendingPathComponent(name)).write(to: root.appendingPathComponent(name), options: .atomic)
     }
-    let paths = "enum FixturePaths { static let home = \(String(reflecting: root.path)); static let python = \(String(reflecting: interpreter)) }\n"
+    // XCTest can read the staged fixture but its runner cannot create files there.
+    // Prepare each launch's private HOME before starting Xcode, not in the test.
+    struct Scenario: Decodable { let id: String }
+    let scenarios = try JSONDecoder().decode([Scenario].self,
+        from: Data(contentsOf: source.appendingPathComponent("fixture_scenarios.json")))
+    var nonces: [String: String] = [:]
+    for scenario in scenarios {
+        let folder = root.appendingPathComponent("peers/\(scenario.id)")
+        for locale in ["en", "zh-CN"] {
+            let nonce = UUID().uuidString
+            try fm.createDirectory(at: folder.appendingPathComponent("home-\(nonce)"),
+                                   withIntermediateDirectories: false)
+            nonces["\(scenario.id):\(locale)"] = nonce
+        }
+    }
+    let paths = "enum FixturePaths { static let home = \(String(reflecting: root.path)); static let nonces = \(String(reflecting: nonces)) }\n"
     try Data(paths.utf8).write(to: root.appendingPathComponent("FixturePaths.swift"), options: .atomic)
 
     // The staged App plist and SwiftPM graph already use the manifest's

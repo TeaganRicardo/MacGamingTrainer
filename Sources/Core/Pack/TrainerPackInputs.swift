@@ -327,6 +327,7 @@ extension TrainerPackModel {
                 var terms = (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
                     choice.title.map { search.names.string($0.key, arguments: $0.arguments ?? [], language: language) }
                 }
+                terms += choice.searchTerms ?? []
                 if editorRow != nil {
                     terms += [choice.id] + Array(choice.help?.values ?? [:].values) + Array(choice.sectionNames?.values ?? [:].values)
                     if let group = choice.group, let row = editorRow,
@@ -693,7 +694,7 @@ extension GamePackWorkbench.Percent {
         if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = reset }
         else {
             do { value = try field.parse(text) } catch let error as TrainerPercentField.InputError {
-                throw TrainerPackRejection(reason: field.rejection(error))
+                throw TrainerPackRejection(reason: field.declaredRejection(error))
             }
         }
         if let issue = floorIssue(floor) { throw TrainerPackRejection(reason: issue) }

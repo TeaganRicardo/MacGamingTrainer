@@ -70,7 +70,7 @@ final class DeadCellsLiveController {
     private var presenter = DeadCellsLivePresenter()
     private var observed: DeadCellsLiveObservation?
     private var pid: Int32?
-    private var lastObservedPID: Int32?
+    private var lastAttachingPID: Int32?
     private var errorState: WorkerReply?
     private var activeRequestID: String?
 
@@ -141,7 +141,11 @@ final class DeadCellsLiveController {
             recordStale(stale, preferences: &preferences)
             throw WorkerFailure("stale_run", "deadcells.live.staleRun")
         } catch let mismatch as DeadCellsLiveMismatch {
-            recordMismatch(mismatch, preferences: &preferences)
+            // A definitely refused preference apply still carries the
+            // verified native observation. It must not hide the run that
+            // finished connecting before the settings were refused.
+            recordMismatch(mismatch, preferences: &preferences,
+                           publishApplyReadback: command == "live_apply_preferences" && !mismatch.failure.outcomeUnknown)
             throw mismatch.failure
         }
     }
@@ -205,12 +209,13 @@ final class DeadCellsLiveController {
                                  target: ["kind": "process", "pid": Int(stale.pid)])
     }
 
-    private func recordMismatch(_ mismatch: DeadCellsLiveMismatch, preferences: inout DeadCellsPreferences) {
+    private func recordMismatch(_ mismatch: DeadCellsLiveMismatch, preferences: inout DeadCellsPreferences,
+                                publishApplyReadback: Bool) {
         pid = mismatch.pid
         let previousRun = observed?.runID
         guard let observation = Self.decodeObservation(mismatch.receipt) else { return }
         let recorded = record(observation, runChanged: previousRun != nil && observation.runID != previousRun)
-        guard mismatch.stateful, let catalog = try? loadCatalog() else { return }
+        guard mismatch.stateful || publishApplyReadback, let catalog = try? loadCatalog() else { return }
         let live = presenter.live(recorded, pid: mismatch.pid, catalog: catalog)
         errorState = WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                  target: ["kind": "process", "pid": Int(mismatch.pid)])
@@ -226,22 +231,32 @@ final class DeadCellsLiveController {
                            target: ["kind": "process", "pid": Int(pid)])
     }
 
+    /// A passive observation can retire an earlier attachment, but it
+    /// cannot claim the new game's pending preference application.
+    private func observePreferenceOwner(_ pid: Int32, readOnly: Bool, preferences: inout DeadCellsPreferences) {
+        if readOnly {
+            if lastAttachingPID != pid { lastAttachingPID = nil }
+        } else {
+            if lastAttachingPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
+                preferences.markPending(true)
+            }
+            lastAttachingPID = pid
+        }
+    }
+
     private func observeReply(_ read: DeadCellsLiveRead, readOnly: Bool,
                               preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         switch read {
         case .stopped:
             observed = nil
             pid = nil
-            lastObservedPID = nil
+            lastAttachingPID = nil
             presenter.reset()
             return preferences.observation(live: ["phase": "stopped", "rows": []])
         case .waiting(let pid):
-            if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
-                preferences.markPending(true)
-            }
+            observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
             observed = nil
             self.pid = pid
-            lastObservedPID = pid
             presenter.reset()
             return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []])
         case .ready(let pid, let receipt):
@@ -255,12 +270,9 @@ final class DeadCellsLiveController {
                 throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
-            if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
-                preferences.markPending(true)
-            }
+            observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
             observed = observation
             self.pid = pid
-            lastObservedPID = pid
             if !readOnly && preferences.preferencesPending { live["preferencesPending"] = true }
             return WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                target: ["kind": "process", "pid": Int(pid)])
@@ -1008,7 +1020,7 @@ final class DeadCellsLiveController {
     }
 
     private static func boolSetting(_ desired: DeadCellsPreferences.Fields, _ name: String) -> Bool {
-        bool(desired[name]) ?? false
+        DeadCellsPreferences.desiredKey(forLiveField: name).flatMap { bool(desired[$0]) } ?? false
     }
 
     private static func liveValue(_ field: DeadCellsLiveField, _ raw: Any?) -> DeadCellsLiveValue? {

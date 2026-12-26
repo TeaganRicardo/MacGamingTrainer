@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).with_name("fixtures")
 sys.path.insert(0, str(ROOT / "tests"))
 from offline_xctest import run_offline_xctest
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module
 
 
 MAIN = (Path(__file__).parent / "fixtures/Hades2ShortcutTests.swift").read_text(encoding="utf-8")
@@ -73,4 +73,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-portable-controls-") as temp
         ],
         methods=["testShortcuts", "testInvincibilityMigration", "testNavigation"],
         inputs={"LABELS": labels}, cwd=ROOT,
+    )
+
+    # The installed pack's own store, behind the App's start-up preparation.
+    installed = directory / "installed.swift"
+    installed.write_text("""import XCTest
+final class FixtureContracts: XCTestCase {
+    func testInstalledAliases() { installedShortcutAliases() }
+}
+""")
+    run_offline_xctest("hades2_installed_shortcuts",
+        modules=[SwiftModule(SWIFT_CORE_MODULE, (*portable_runtime_core_module(ROOT).sources,
+            ROOT / "Sources/Core/Input/HotkeyChord.swift",
+            ROOT / "Sources/Core/Input/TrainerShortcutStore.swift",
+            ROOT / "Sources/Core/Pack/TrainerPackShortcuts.swift",
+        ))],
+        test_sources=[
+            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "Sources/ProductMigrations.swift",
+            FIXTURES / "DeclaredHades2Shortcuts.swift",
+            FIXTURES / "InstalledShortcutAliases.swift",
+            installed,
+        ],
+        methods=["testInstalledAliases"], inputs={"WORKBENCH": ROOT / "Modules/hades2/workbench.json"}, cwd=ROOT,
     )

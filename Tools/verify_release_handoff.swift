@@ -28,7 +28,7 @@ func verify(_ path: String, revision: String, checksum: String) throws -> [Strin
             "LSArchitecturePriority": architectures,
         ], expectedIdentity: [
             "sourceRevision": revision, "sourceState": "clean", "origin": "ci",
-            "productSelection": "all", "moduleIDs": modules,
+            "productSelection": modules.isEmpty ? "core-only" : "all", "moduleIDs": modules,
         ], modules: modules)
     return [
         "revision": revision, "sha256": digest,

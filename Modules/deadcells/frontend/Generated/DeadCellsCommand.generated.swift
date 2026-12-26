@@ -51,6 +51,17 @@ enum DeadCellsCommand: String, TrainerCommandContract {
     case saveEditorCancel = "save_editor_cancel"
     case saveEditorApply = "save_editor_apply"
     case saveEditorClose = "save_editor_close"
+    case packStatus = "pack_status"
+    case packConnect = "pack_connect"
+    case packLaunch = "pack_launch"
+    case packDisconnect = "pack_disconnect"
+    case packQuit = "pack_quit"
+    case packDisableAll = "pack_disable_all"
+    case packResetDesired = "pack_reset_desired"
+    case packRestore = "pack_restore"
+    case packSetDesired = "pack_set_desired"
+    case packSelectEquipment = "pack_select_equipment"
+    case packAction = "pack_action"
 
     var timeout: TimeInterval {
         switch self {
@@ -91,27 +102,34 @@ enum DeadCellsCommand: String, TrainerCommandContract {
         case .saveEditorCancel: return 30.0
         case .saveEditorApply: return 30.0
         case .saveEditorClose: return 10.0
+        case .packStatus: return 15.0
+        case .packConnect: return 120.0
+        case .packLaunch: return 35.0
+        case .packDisconnect: return 15.0
+        case .packQuit: return 15.0
+        case .packDisableAll: return 15.0
+        case .packAction: return 15.0
         default: return 6.0
         }
     }
 
     var supportsOfflineIntent: Bool {
         switch self {
-        case .setDesired, .restoreDesired, .disableAll, .loadProfile: return true
+        case .setDesired, .restoreDesired, .disableAll, .loadProfile, .packResetDesired, .packRestore, .packSetDesired: return true
         default: return false
         }
     }
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .setDesired, .restoreDesired, .disableAll, .loadProfile, .liveLaunch: return true
+        case .setDesired, .restoreDesired, .disableAll, .loadProfile, .liveLaunch, .packConnect, .packLaunch, .packDisconnect, .packQuit, .packDisableAll, .packResetDesired, .packRestore, .packSetDesired, .packSelectEquipment, .packAction: return true
         default: return false
         }
     }
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .itemDescriptionCatalog, .liveLaunch, .liveObserve, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose: return false
+        case .status, .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile, .diagnostics, .exportWorkshop, .workshopCatalog, .itemDescriptionCatalog, .liveLaunch, .liveObserve, .saveEditorInventory, .saveEditorOpen, .saveEditorTarget, .saveEditorQuery, .saveEditorDetail, .saveEditorStage, .saveEditorUnstage, .saveEditorReview, .saveEditorCancel, .saveEditorApply, .saveEditorClose, .packStatus, .packLaunch, .packSelectEquipment: return false
         default: return true
         }
     }

@@ -161,7 +161,9 @@ struct TrainerPackPicker: View {
 
 extension TrainerLocalizationStore {
     func label(of choice: WorkbenchState.Choice) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: name(of: choice), metadata: (choice.detail ?? []).map { string($0.token) }, multiplicity: choice.count)
+        TrainerPopupLabel(primary: name(of: choice),
+                          metadata: (choice.detailNames?[language.rawValue] ?? []) + (choice.detail ?? []).map { string($0.token) },
+                          multiplicity: choice.count)
     }
 
     func sortedByName(_ choices: [WorkbenchState.Choice]) -> [WorkbenchState.Choice] {
@@ -465,10 +467,10 @@ struct TrainerPackSpeedRow: View {
             decrease: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
             increase: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
             commit: { edit in
-                edit.finished(showing: text(), localization: localization, parse: {
+                edit.finished(showing: text(), localization: localization, restoringOnRejection: true, parse: {
                     if let percent = row.speedPercent { return try percent.parse($0) }
                     do { return try field.parse($0) } catch let error as TrainerPercentField.InputError {
-                        throw TrainerPackRejection(reason: field.rejection(error))
+                        throw TrainerPackRejection(reason: field.declaredRejection(error))
                     }
                 }) { model.set(row, to: $0, generation: generation) }
             }

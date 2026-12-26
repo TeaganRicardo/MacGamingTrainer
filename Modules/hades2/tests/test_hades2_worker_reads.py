@@ -1,6 +1,7 @@
 # mgt-test: macos
 """Exercise Hades II Swift worker Host replies and session recovery contracts."""
 
+from hades2_test_resources import localization_files
 import json
 from pathlib import Path
 import re
@@ -42,7 +43,7 @@ def build(root, optimize=False):
     build_offline_fixture("hades2_recorded_reads_host", modules=[portable_runtime_core_module(ROOT)],
                           harness_sources=[main], output=root / "host")
     shutil.copyfile(MODULE / "module.json", root / "module.json")
-    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+    for table in localization_files(MODULE):
         shutil.copyfile(table, root / table.name)
     manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
     reference_dir = MODULE / manifest["supportedBuild"]["referenceDirectory"]
@@ -127,6 +128,74 @@ def fixture(root):
                       frames=frames)
     (root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False))
     (root / "requests.json").write_text(json.dumps(requests))
+
+
+def check_declared_read_ownership(root):
+    """The shipping Worker response path reads a catalog once per resident
+    generation, never on passive status, and recovers a missing UI directory."""
+    frames, requests = [], []
+
+    def request(command):
+        requests.append({"id": str(len(requests)), "command": command, "params": {}})
+
+    def observation(generation, revision, count):
+        return dict(scene="run", status="ready", version="1", health=20, maxHealth=50,
+                    capabilities={"setResource": True, "acquireExactReward": True},
+                    resources=[dict(id="Leaf", count=count, locked=False)], elements=[], currentRunTraits=[],
+                    __trainerObservation=dict(generation=generation, revision=revision, retained=[]))
+
+    def status(before, generation, revision, count, command="status", outcome=None):
+        request(command)
+        state = observation(generation, revision, count)
+        if outcome:
+            state["lastAction"] = dict(requestId="modal-observed", command="open_sell_traits", outcome=outcome)
+        frames.extend([[f"status:{before}", json.dumps(state)], ["ack", ""]])
+
+    def catalog(generation, identifier):
+        reward = dict(id=identifier, trait="Leaf", kind="trait", group="exact", acquisitionMode="ordinaryNative",
+                      sourceGroup={"id": "source", "title": "神祇", "englishTitle": "Source"},
+                      rarities=["Common"], supportsLevel=True)
+        frames.extend([[f"catalog:{generation}", json.dumps(dict(catalogGeneration=generation, rewards=[reward],
+                        boons=[], occurrenceTargets=[], nativeRarityOrder=["Common"]))], ["ack", ""]])
+
+    request("hello")
+    status(0, "A", 1, 0, outcome="accepted"); catalog("A", "exact-A")
+    request("observe_status"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
+    status(1, "A", 2, 9, outcome="failed")
+    status(2, "A", 3, 9, "resource_status", outcome="failed")
+    request("runtime_reset"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
+    status(0, "B", 1, 4); catalog("B", "exact-B")
+    transcript = dict(pid=4242, identity="birth-A", declaredWorkbench=True,
+                      resultLimit=LUA_TRANSPORT_RESULT_LIMIT_BYTES, seconds=LUA_EXPRESSION_TIMEOUT_SECONDS, frames=frames)
+    (root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False))
+    (root / "requests.json").write_text(json.dumps(requests))
+    replies = run(root, "swift", journey="hades2.declared_read_ownership")
+    assert all(reply["ok"] for reply in replies), replies
+    workbenches = [reply["result"]["workbench"] for reply in replies[1:]]
+    reports = [report["controls"] for report in workbenches]
+    assert workbenches[0]["notice"]["text"]["key"] == "hades2.receipt.accepted"
+    assert "notice" not in workbenches[1]  # No stale modal notice from passive observation.
+    assert workbenches[2]["notice"]["text"]["key"] == "hades2.receipt.failed"
+    assert workbenches[2]["notice"]["tone"] == "warning"
+    assert "notice" not in workbenches[3]
+    first, passive, second, refreshed, reset, replacement = [row["materials"]["resource"] for row in reports]
+    assert first["items"]["Leaf"]["value"] == 0 and first["catalog"]["items"]
+    version = first["catalogVersion"]
+    assert passive["catalogVersion"] == second["catalogVersion"] == refreshed["catalogVersion"] == version
+    assert "catalog" not in passive and "catalog" not in second and second["items"]["Leaf"]["value"] == 9
+    assert refreshed["catalog"] == first["catalog"] and refreshed["items"]["Leaf"]["value"] == 9
+    assert not reset["items"] and "binding" not in reports[-2]["acquireExactBoon"]
+    # The real catalog localizer derives the source group; the synthetic
+    # raw sourceGroup is not authoritative. The same exact group and row
+    # must remain browseable after reset, without any action authority.
+    source = reports[0]["exactSource"]["choices"][0]["id"]
+    assert [choice["id"] for choice in reports[-2]["exactSource"]["choices"]] == [source]
+    assert [choice["id"] for choice in reports[-2]["exactReward"]["variants"][source]["choices"]] == ["exact-A"]
+    assert not reports[-2]["acquireExactBoon"]["allowedSubjects"]
+    assert replacement["catalogVersion"] != version and replacement["items"]["Leaf"]["value"] == 4
+    assert reports[0]["acquireExactBoon"]["allowedSubjects"] == ["exact-A"]
+    assert reports[-1]["acquireExactBoon"]["allowedSubjects"] == ["exact-B"]
+    print("hades2_declared_native_catalog_and_passive_receipts_ok")
 
 
 def failed_page_release(root):
@@ -271,6 +340,7 @@ if __name__ == "__main__":
         assert actual[18]["error"]["code"] == "restart_required"
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
+        check_declared_read_ownership(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies checked")
         limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
         subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,

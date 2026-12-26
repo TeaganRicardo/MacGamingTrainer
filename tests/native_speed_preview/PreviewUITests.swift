@@ -7,6 +7,7 @@ final class PreviewUITests: XCTestCase {
             let text: String
 
             let model: Double
+            let worker: Double
             let writes: Int
         }
         struct Evidence: Decodable {
@@ -28,9 +29,21 @@ final class PreviewUITests: XCTestCase {
                     let folder = work.appendingPathComponent("peers/\(scenario)")
                     // XCTest grants this launch a start signal through the
                     // app's native fixture-only button after foregrounding it.
-                    let nonce = UUID().uuidString
+                    let nonce = try XCTUnwrap(FixturePaths.nonces["\(scenario):\(locale)"])
                     let result = folder.appendingPathComponent("preview-result-\(nonce).json")
-                    app.launchArguments = [work.path, scenario, locale, FixturePaths.python, startText, nonce]
+                    let home = folder.appendingPathComponent("home-\(nonce)")
+                    let ledger = folder.appendingPathComponent("commands-\(nonce).jsonl")
+                    guard FileManager.default.fileExists(atPath: home.path),
+                          !FileManager.default.fileExists(atPath: result.path),
+                          !FileManager.default.fileExists(atPath: ledger.path) else {
+                        XCTFail("Prepare a fresh staged preview before testing")
+                        return
+                    }
+                    app.launchEnvironment = [
+                        "HOME": home.path, "CFFIXED_USER_HOME": home.path,
+                        "MGT_PREVIEW_LEDGER": ledger.path,
+                    ]
+                    app.launchArguments = [work.path, scenario, locale, startText, nonce]
                     app.launch()
                     defer { app.terminate() }
                     guard app.windows["Workbench Speed Preview"].waitForExistence(timeout: 10) else {
@@ -86,6 +99,7 @@ final class PreviewUITests: XCTestCase {
                     }
                     for stage in [evidence.origin, evidence.away, evidence.returned, evidence.refreshed] {
                         XCTAssertEqual(stage.model, unchanged)
+                        XCTAssertEqual(stage.worker, unchanged)
                         XCTAssertEqual(stage.writes, evidence.origin.writes, "preview or return wrote speed")
                     }
                     XCTAssertTrue(evidence.refreshedStatus)

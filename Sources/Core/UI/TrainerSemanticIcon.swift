@@ -47,3 +47,8 @@ package enum TrainerSemanticIcon: String, CaseIterable, Hashable, Sendable {
         package static let disableAll = TrainerSemanticIcon.power
     }
 }
+
+extension TrainerSemanticIcon {
+    /// A pack is validated before it loads, so its icon names are known.
+    static func declared(_ name: String) -> TrainerSemanticIcon { TrainerSemanticIcon(rawValue: name) ?? .question }
+}

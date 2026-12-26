@@ -1,6 +1,7 @@
 # mgt-test: macos hades2.workbench_percent hades2_native_workbench_percent_ok
 """Run the mounted percent editors against an isolated JSON fixture, not the game."""
 
+from hades2_test_resources import localization_files
 import json
 import os
 from pathlib import Path
@@ -156,7 +157,7 @@ def main():
 
         # Reuse the shipping frontend layout; provide only its UI assets.
         # No packaged support code or game worker is staged or launched.
-        for locale in (ROOT / "Modules/hades2/frontend/Presentation/Localization").glob("hades2.*.json"):
+        for locale in localization_files():
             tables = temp / "Modules/hades2"
             tables.mkdir(parents=True, exist_ok=True)
             (tables / locale.name).write_bytes(locale.read_bytes())

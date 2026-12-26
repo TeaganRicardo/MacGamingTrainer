@@ -1,0 +1,1415 @@
+{
+  "workbenchVersion": 1,
+  "session": {
+    "refresh": {
+      "command": "status"
+    },
+    "connect": {
+      "command": "connect"
+    },
+    "disconnect": {
+      "command": "disconnect"
+    },
+    "launch": {
+      "command": "launch"
+    },
+    "disableAll": {
+      "command": "disable_all"
+    },
+    "quit": {
+      "command": "finish_session"
+    },
+    "passiveRefresh": {
+      "command": "observe_status"
+    },
+    "reacquire": {
+      "command": "reload_preferences"
+    },
+    "deferAutomaticConnectUntilReady": {
+      "ready": ["bootReady", "mainMenu", "roomLoaded"],
+      "reset": ["runtimeReset", "roomTransitionStarted"]
+    }
+  },
+  "management": {
+    "profiles": {
+      "help": "hades.profile.explanation"
+    },
+    "diagnostics": {
+      "help": "hades.diagnostics.explanation",
+      "passive": {
+        "command": "observe_status",
+        "params": {
+          "diagnostics": true
+        }
+      }
+    },
+    "saveEditor": {
+      "icons": {
+        "all": "bolt",
+        "resources": "box",
+        "progression": "layers",
+        "equipment": "armor",
+        "relationships": "people",
+        "narrative": "book",
+        "statistics": "chart",
+        "history": "history",
+        "advanced": "layers"
+      }
+    }
+  },
+  "sections": [
+    {
+      "id": "values",
+      "title": "host.section.values",
+      "icon": "chart",
+      "groups": [
+        {
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "health",
+              "title": "hades.health",
+              "icon": "heart",
+              "edit": {
+                "count": {
+                  "minimum": 1,
+                  "maximum": 1000000000
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "health"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "vital",
+              "maximumEdit": {
+                "id": "maxHealth",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 1000000000
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "maxHealth"
+                  },
+                  "valueParam": "value"
+                },
+                "title": "hades.maxHealth"
+              },
+              "lock": {
+                "id": "healthLock",
+                "action": {
+                  "command": "lock_vital",
+                  "params": {
+                    "vital": "health"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "tint": "vitality"
+            },
+            {
+              "id": "money",
+              "title": "hades.money",
+              "icon": "coin",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000000000
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "money"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "moneyLock",
+                "action": {
+                  "command": "lock_resource",
+                  "params": {
+                    "resource": "Money"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "tint": "currency"
+            },
+            {
+              "id": "rerolls",
+              "title": "hades.rerolls",
+              "icon": "dice",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000000000
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "rerolls"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "rerollsLock",
+                "action": {
+                  "command": "lock_rerolls",
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
+              "id": "godGauge",
+              "title": "hades.godGauge",
+              "icon": "gauge",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000000000
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "godGauge"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "fullGodGauge"
+            }
+          ]
+        },
+        {
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "damageMultiplier",
+              "title": "hades.damageMultiplier",
+              "icon": "burst",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "damageMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "incomingDamageMultiplier",
+              "title": "hades.incomingDamageMultiplier",
+              "icon": "inwardShield",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "incomingDamageMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "moveSpeedMultiplier",
+              "title": "hades.moveSpeedMultiplier",
+              "icon": "shoe",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "moveSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "attackSpeedMultiplier",
+              "title": "hades.attackSpeedMultiplier",
+              "icon": "slashes",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "attackSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "dashBonus",
+              "title": "hades.dashBonus",
+              "icon": "dash",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 20
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashBonus"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "id": "dodgeBonus",
+              "title": "hades.dodgeBonus",
+              "icon": "dodge",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 0,
+                  "maximum": 100,
+                  "factor": false,
+                  "step": null,
+                  "meaning": "addedPoints"
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dodgeBonus"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "id": "dashIntervalMultiplier",
+              "title": "hades.dashIntervalMultiplier",
+              "icon": "dash",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashIntervalMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "criticalBonus",
+              "title": "hades.criticalBonus",
+              "icon": "sharpStar",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 0,
+                  "maximum": 100,
+                  "factor": false,
+                  "step": null,
+                  "meaning": "addedPoints"
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "criticalBonus"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "id": "enemyProjectileSpeedMultiplier",
+              "title": "hades.enemyProjectileSpeedMultiplier",
+              "icon": "comet",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyProjectileSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "enemyHealthMultiplier",
+              "title": "hades.enemyHealthMultiplier",
+              "icon": "enemyHeart",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyHealthMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "attackHitboxMultiplier",
+              "title": "hades.attackHitboxMultiplier",
+              "icon": "sector",
+              "help": "hades.attackHitboxMultiplier.help",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "attackHitboxMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "specialHitboxMultiplier",
+              "title": "hades.specialHitboxMultiplier",
+              "icon": "wideField",
+              "help": "hades.specialHitboxMultiplier.help",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "specialHitboxMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            },
+            {
+              "id": "castDurationMultiplier",
+              "title": "hades.castDurationMultiplier",
+              "icon": "timer",
+              "help": "hades.castDurationMultiplier.help",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "castDurationMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "hades.percent.restoreOriginal"
+            }
+          ],
+          "collapsed": true
+        }
+      ]
+    },
+    {
+      "id": "common",
+      "title": "host.section.common",
+      "icon": "bolt",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "invincibility",
+              "title": "hades.invincibility",
+              "icon": "shield",
+              "help": "hades.invincibilityHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "invincibility"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteHealth",
+              "title": "hades.infiniteHealth",
+              "icon": "heart",
+              "help": "hades.infiniteHealthHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteHealth"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteMoney",
+              "title": "hades.infiniteMoney",
+              "icon": "coin",
+              "help": "hades.noConsumptionHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteMoney"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteRerolls",
+              "title": "hades.infiniteRerolls",
+              "icon": "dice",
+              "help": "hades.noConsumptionHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteRerolls"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "fullGodGauge",
+              "title": "hades.fullGodGauge",
+              "icon": "fullGauge",
+              "help": "hades.fullGodGaugeHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "fullGodGauge"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteAmmo",
+              "title": "hades.infiniteAmmo",
+              "icon": "charges",
+              "help": "hades.infiniteAmmoHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteAmmo"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "forceEnableRerolls",
+              "title": "hades.forceEnableRerolls",
+              "icon": "unlock",
+              "help": "hades.forceEnableRerollsHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "forceEnableRerolls"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "autoFishing",
+              "title": "hades.autoFishing",
+              "icon": "fish",
+              "help": "hades.autoFishingHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "autoFishing"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "freezeTightDeadline",
+              "title": "hades.freezeTightDeadline",
+              "icon": "timerOff",
+              "help": "hades.freezeTightDeadlineHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "freezeTightDeadline"
+                },
+                "valueParam": "value"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "speed",
+              "id": "gameSpeed",
+              "title": "hades.gameSpeed",
+              "icon": "speedometer",
+              "help": "hades.gameSpeed.hint",
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "gameSpeed"
+                },
+                "valueParam": "value"
+              },
+              "percent": {
+                "minimum": 0,
+                "maximum": 1000,
+                "step": null,
+                "factor": true,
+                "reset": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boons",
+      "title": "hades.section.boonsAndEffects",
+      "icon": "twinStars",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "boonRarityEnabled",
+              "title": "hades.boonRarityEnabled",
+              "icon": "starBase",
+              "help": "hades.boonRarityHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "boonRarityEnabled"
+                },
+                "valueParam": "value"
+              },
+              "options": [
+                {
+                  "kind": "toggle",
+                  "id": "forceLegendary",
+                  "title": "hades.rarity.forceLegendary",
+                  "icon": "crown",
+                  "action": {
+                    "command": "set_boon_rarity",
+                    "valueParam": "forceLegendary"
+                  }
+                },
+                {
+                  "kind": "toggle",
+                  "id": "forceDuo",
+                  "title": "hades.rarity.forceDuo",
+                  "icon": "twinStars",
+                  "action": {
+                    "command": "set_boon_rarity",
+                    "valueParam": "forceDuo"
+                  }
+                },
+                {
+                  "kind": "select",
+                  "id": "boonRarityTarget",
+                  "title": "hades.minimumRarity",
+                  "icon": "starBase",
+                  "action": {
+                    "command": "set_boon_rarity",
+                    "valueParam": "target"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "currentEffects",
+            "title": "hades.currentTraits",
+            "icon": "controls",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "currentTrait",
+                "title": "hades.currentTraits",
+                "param": "instanceId"
+              },
+              {
+                "kind": "number",
+                "id": "currentLevel",
+                "title": "hades.level",
+                "param": "level",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                },
+                "dependsOn": "currentTrait"
+              },
+              {
+                "kind": "choice",
+                "id": "currentRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "currentTrait"
+              },
+              {
+                "kind": "number",
+                "id": "currentUses",
+                "title": "hades.remainingUses",
+                "param": "uses",
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000,
+                  "whole": true
+                },
+                "dependsOn": "currentTrait",
+                "optional": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "setTraitLevel",
+                "button": "hades.setLevel",
+                "action": {
+                  "command": "set_trait_level"
+                },
+                "inputIDs": [
+                  "currentTrait",
+                  "currentLevel"
+                ],
+                "subject": "currentTrait",
+                "changes": [
+                  "currentLevel"
+                ]
+              },
+              {
+                "id": "setTraitRarity",
+                "button": "hades.setRarity",
+                "action": {
+                  "command": "set_trait_rarity"
+                },
+                "inputIDs": [
+                  "currentTrait",
+                  "currentRarity"
+                ],
+                "subject": "currentTrait",
+                "changes": [
+                  "currentRarity"
+                ]
+              },
+              {
+                "id": "removeTrait",
+                "button": "hades.remove",
+                "action": {
+                  "command": "remove_trait"
+                },
+                "inputIDs": [
+                  "currentTrait"
+                ],
+                "subject": "currentTrait",
+                "destructive": true
+              },
+              {
+                "id": "setTraitUses",
+                "button": "hades.apply",
+                "action": {
+                  "command": "set_trait_uses"
+                },
+                "inputIDs": [
+                  "currentTrait",
+                  "currentUses"
+                ],
+                "subject": "currentTrait",
+                "changes": [
+                  "currentUses"
+                ]
+              },
+              {
+                "id": "refreshTrait",
+                "button": "hades.refreshEffect",
+                "action": {
+                  "command": "refresh_trait"
+                },
+                "inputIDs": [
+                  "currentTrait"
+                ],
+                "subject": "currentTrait"
+              },
+              {
+                "id": "expireTrait",
+                "button": "hades.expireEffect",
+                "action": {
+                  "command": "expire_trait"
+                },
+                "inputIDs": [
+                  "currentTrait"
+                ],
+                "subject": "currentTrait"
+              }
+            ],
+            "searchInput": "currentTrait"
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "chaosAcquisition",
+            "title": "hades.chaosPair",
+            "icon": "focus",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "chaosBlessing",
+                "title": "hades.chaosBlessing",
+                "param": "blessing"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosCurse",
+                "title": "hades.chaosCurse",
+                "param": "curse"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "chaosBlessing",
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
+              },
+              {
+                "kind": "number",
+                "id": "chaosEncounters",
+                "title": "hades.chaosEncounters",
+                "param": "encounters",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                }
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireChaos",
+                "button": "hades.acquire",
+                "action": {
+                  "command": "add_chaos_pair"
+                },
+                "inputIDs": [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "chaosRarity",
+                  "chaosEncounters"
+                ],
+                "subject": "chaosBlessing",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "exactAcquisition",
+            "title": "hades.catalog",
+            "icon": "focus",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "exactSource",
+                "title": "hades.exactSource",
+                "param": "source"
+              },
+              {
+                "kind": "choice",
+                "id": "exactTrait",
+                "title": "hades.selectTrait",
+                "param": "trait",
+                "dependsOn": "exactSource"
+              },
+              {
+                "kind": "choice",
+                "id": "exactRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "exactTrait",
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
+              },
+              {
+                "kind": "number",
+                "id": "exactLevel",
+                "title": "hades.level",
+                "param": "level",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                },
+                "dependsOn": "exactTrait"
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireExact",
+                "repeatable": true,
+                "button": "hades.acquire",
+                "action": {
+                  "command": "add_trait"
+                },
+                "inputIDs": [
+                  "exactSource",
+                  "exactTrait",
+                  "exactRarity",
+                  "exactLevel"
+                ],
+                "subject": "exactTrait",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              }
+            ],
+            "searchInput": "exactTrait"
+          }
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "openSellTraits",
+              "title": "hades.purgingPool",
+              "icon": "coin",
+              "button": "hades.open",
+              "action": {
+                "command": "open_sell_traits"
+              },
+              "shortcut": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "resources",
+      "title": "hades.section.resourcesAndGathering",
+      "icon": "box",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "moneyMultiplierEnabled",
+              "title": "hades.moneyMultiplier",
+              "icon": "coinStacks",
+              "help": "hades.moneyMultiplierHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "moneyMultiplierEnabled"
+                },
+                "valueParam": "value"
+              },
+              "multiplier": {
+                "id": "moneyMultiplier",
+                "percent": {
+                  "minimum": 100,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "preset": 2,
+                "resetTitle": "hades.percent.restoreOriginal",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "moneyMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "resourceMultiplierEnabled",
+              "title": "hades.resourceMultiplier",
+              "icon": "crystals",
+              "help": "hades.resourceMultiplierHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "resourceMultiplierEnabled"
+                },
+                "valueParam": "value"
+              },
+              "multiplier": {
+                "id": "resourceMultiplier",
+                "percent": {
+                  "minimum": 100,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "preset": 2,
+                "resetTitle": "hades.percent.restoreOriginal",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "resourceMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "kind": "resourceEditor",
+          "editor": {
+            "id": "permanentResources",
+            "title": "hades.resources",
+            "icon": "shard",
+            "catalog": "data/resource_catalog.json",
+            "initialItem": "MetaPoints",
+            "count": {
+              "minimum": 0,
+              "maximum": 1000000000,
+              "whole": true
+            },
+            "action": {
+              "command": "set_resource",
+              "valueParam": "value"
+            },
+            "lock": {
+              "command": "lock_resource",
+              "valueParam": "locked"
+            },
+            "preferReported": true,
+            "lockedText": "hades.vital.lockedSuffix"
+          }
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "gainResource",
+              "title": "hades.gainResource",
+              "icon": "addCrystal",
+              "button": "hades.gain",
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "gainResourceChoice",
+                  "title": "hades.resources",
+                  "param": "resource"
+                },
+                {
+                  "kind": "number",
+                  "id": "gainAmount",
+                  "title": "hades.gainAmount",
+                  "param": "amount",
+                  "count": {
+                    "minimum": 1,
+                    "maximum": 1000000,
+                    "whole": true
+                  }
+                }
+              ],
+              "action": {
+                "command": "gain_resource"
+              },
+              "retainsSelection": true
+            },
+            {
+              "kind": "percent",
+              "id": "fishingChance",
+              "title": "hades.fishing.title",
+              "icon": "fish",
+              "help": "hades.fishing.probabilityHelp",
+              "percent": {
+                "minimum": 0,
+                "maximum": 100,
+                "step": null,
+                "factor": false,
+                "reset": null,
+                "meaning": "absoluteProbability"
+              },
+              "action": {
+                "command": "set_fishing_chance",
+                "valueParam": "chance"
+              },
+              "pairedAction": {
+                "id": "generateFishing",
+                "button": "hades.generate",
+                "action": {
+                  "command": "generate_fishing"
+                },
+                "help": "hades.fishingHelp",
+                "shortcut": true,
+                "shortcutTitle": "hades.generateFishing"
+              },
+              "searchTerms": [
+                "hades.fishing.probability"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rooms",
+      "title": "hades.section.roomsAndRewards",
+      "icon": "exit",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "applyWorldExit",
+              "title": "hades.worldActions.modifyExit",
+              "icon": "exit",
+              "button": "hades.apply",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "exitDoorChoice",
+                  "title": "hades.worldActions.exit",
+                  "param": "doorToken"
+                },
+                {
+                  "kind": "choice",
+                  "id": "exitTargetChoice",
+                  "title": "hades.worldActions.modifyExit",
+                  "param": "choice"
+                }
+              ],
+              "action": {
+                "command": "toggle_world_exit"
+              }
+            },
+            {
+              "kind": "action",
+              "id": "applyWorldOccurrence",
+              "title": "hades.occurrence.title",
+              "icon": "walk",
+              "button": "hades.apply",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "occurrenceChoice",
+                  "title": "hades.occurrence.title",
+                  "param": "targetID"
+                }
+              ],
+              "action": {
+                "command": "toggle_world_occurrence"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "generateChamberObject",
+              "title": "hades.chamberObject",
+              "help": "hades.chamberObject.help",
+              "icon": "pavilion",
+              "button": "hades.generate",
+              "shortcut": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "chamberObjectChoice",
+                  "title": "hades.chamberObject",
+                  "param": "object"
+                }
+              ],
+              "action": {
+                "command": "generate_chamber_object"
+              },
+              "retainsSelection": true
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "percent",
+              "id": "chaosGateChance",
+              "title": "hades.chaosGate.title",
+              "icon": "exit",
+              "help": "hades.chaosGate.probabilityHelp",
+              "percent": {
+                "minimum": 0,
+                "maximum": 100,
+                "step": null,
+                "factor": false,
+                "reset": null,
+                "meaning": "absoluteProbability"
+              },
+              "action": {
+                "command": "set_chaos_gate_chance",
+                "valueParam": "chance"
+              },
+              "pairedAction": {
+                "id": "generateChaosGate",
+                "button": "hades.generate",
+                "action": {
+                  "command": "generate_chaos_gate"
+                },
+                "help": "hades.chaosGateHelp",
+                "shortcut": true,
+                "shortcutTitle": "hades.generateChaosGate"
+              },
+              "searchTerms": [
+                "hades.chaosGate.probability"
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "spawnOlympian",
+              "repeatable": true,
+              "title": "hades.shortcut.spawnOlympian",
+              "icon": "gift",
+              "button": "hades.generate",
+              "shortcut": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "rewardOlympian",
+                  "title": "hades.reward",
+                  "param": "reward"
+                }
+              ],
+              "action": {
+                "command": "spawn_reward"
+              },
+              "retainsSelection": true,
+              "searchTerms": [
+                "hades.spawn.olympianBoons"
+              ]
+            },
+            {
+              "kind": "action",
+              "id": "spawnPickup",
+              "repeatable": true,
+              "title": "hades.shortcut.spawnPickup",
+              "icon": "dropCrystal",
+              "button": "hades.generate",
+              "shortcut": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "rewardPickup",
+                  "title": "hades.reward",
+                  "param": "reward"
+                }
+              ],
+              "action": {
+                "command": "spawn_reward"
+              },
+              "retainsSelection": true,
+              "searchTerms": [
+                "hades.spawn.pickupRewards"
+              ]
+            },
+            {
+              "kind": "action",
+              "id": "spawnSpecial",
+              "repeatable": true,
+              "title": "hades.shortcut.spawnSpecial",
+              "icon": "person",
+              "button": "hades.generate",
+              "shortcut": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "rewardSpecial",
+                  "title": "hades.reward",
+                  "param": "reward"
+                }
+              ],
+              "action": {
+                "command": "spawn_reward"
+              },
+              "retainsSelection": true,
+              "searchTerms": [
+                "hades.spawn.characterRewards"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "management",
+      "title": "host.section.management",
+      "icon": "settings",
+      "groups": [
+        {
+          "kind": "management"
+        }
+      ]
+    }
+  ],
+  "shortcuts": {
+    "slots": [
+      "invincibility",
+      "infiniteHealth",
+      "infiniteMoney",
+      "infiniteRerolls",
+      "fullGodGauge",
+      "infiniteAmmo",
+      "forceEnableRerolls",
+      "autoFishing",
+      "freezeTightDeadline",
+      null,
+      null,
+      "decreaseGameSpeed",
+      "increaseGameSpeed",
+      "boonRarityEnabled",
+      "openSellTraits",
+      "moneyMultiplierEnabled",
+      "resourceMultiplierEnabled",
+      "generateFishing",
+      "applyWorldExit",
+      "applyWorldOccurrence",
+      "generateChamberObject",
+      "generateChaosGate",
+      "spawnOlympian",
+      "spawnPickup",
+      "spawnSpecial",
+      "disableAll"
+    ],
+    "storageVersion": 6,
+    "aliases": {
+      "fullHealth": "infiniteHealth",
+      "moneyNoDecrease": "infiniteMoney",
+      "rerollsNoDecrease": "infiniteRerolls",
+      "forceRerolls": "forceEnableRerolls"
+    },
+    "retired": [
+      "heal",
+      "acquireChaosPair",
+      "acquireExactBoon"
+    ]
+  }
+}

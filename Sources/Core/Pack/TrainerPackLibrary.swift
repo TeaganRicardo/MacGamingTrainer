@@ -68,15 +68,18 @@ package final class TrainerPackLibrary: ObservableObject {
     private var logged: Set<String> = []
     /// Keeps the shortcuts of every pack.
     private let defaults: UserDefaults
+    private let protectedShortcutNamespaces: Set<String>
     /// How long a new version has to greet the Host before the previous one returns.
     private let trialSeconds: TimeInterval
 
     package init(application: TrainerApplicationCoordinator, store: TrainerPackStore = TrainerPackStore(),
                  defaults: UserDefaults = .standard, trialSeconds: TimeInterval = 15,
+                 protectedShortcutNamespaces: Set<String> = [],
                  log: @escaping (String) -> Void = { NSLog("%@", $0) }) {
         self.application = application
         self.store = store
         self.defaults = defaults
+        self.protectedShortcutNamespaces = protectedShortcutNamespaces
         self.trialSeconds = trialSeconds
         self.log = log
     }
@@ -322,7 +325,9 @@ package final class TrainerPackLibrary: ObservableObject {
 
     private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack, allowShortcutPersistence: Bool) -> Bool {
         let id = version.manifest.id
-        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults, allowShortcutPersistence: allowShortcutPersistence)) {
+        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults,
+            shortcutStorageAllowed: !protectedShortcutNamespaces.contains(id),
+            allowShortcutPersistence: allowShortcutPersistence)) {
             log("Game pack \(version.item) not opened: \(id) \(version.manifest.packVersion), \(refusal).")
             return false
         }
@@ -354,7 +359,9 @@ package final class TrainerPackLibrary: ObservableObject {
     private func change(_ id: String, to pack: TrainerGamePack, _ done: String, allowShortcutPersistence: Bool,
                         record: @escaping () -> Bool, completion: @escaping () -> Void) {
         changing = true
-        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults, allowShortcutPersistence: allowShortcutPersistence), record: record) { [self] refusal in
+        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults,
+            shortcutStorageAllowed: !protectedShortcutNamespaces.contains(id),
+            allowShortcutPersistence: allowShortcutPersistence), record: record) { [self] refusal in
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
@@ -405,7 +412,9 @@ package final class TrainerPackLibrary: ObservableObject {
             logOnce("Game pack \(id) \(version.name) still recorded as on trial: \(error.localizedDescription)")
             return
         }
-        application.context(id: id)?.typed(as: TrainerPackGame.self)?.model.activateShortcutPersistence(defaults: defaults)
+        if !protectedShortcutNamespaces.contains(id) {
+            application.context(id: id)?.typed(as: TrainerPackGame.self)?.model.activateShortcutPersistence(defaults: defaults)
+        }
         trials[id] = nil
         store.discardCopies(id: id, keeping: version)
     }
