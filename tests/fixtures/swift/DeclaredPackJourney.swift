@@ -32,6 +32,9 @@ struct DeclaredPackJourney {
         var log: [String] = []
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         let library = TrainerPackLibrary(application: application, defaults: defaults) { log.append($0) }
+        let installed = BackendDataLayout.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/Modules/reference")
+        let blocker = try TrainerBackendSession(packLocation: GamePackLocation.loadStandalonePack(at: installed))
+        guard blocker.hasTargetOwnership else { fail("Could not acquire the actual fixture's target lock") }
         library.start()
         guard application.contexts.map(\.id) == ["reference_pack"], application.contexts[0].moduleVersion.hasPrefix("1.0.0-"),
               application.selectedGameID == "reference_pack" else {
@@ -157,6 +160,29 @@ struct DeclaredPackJourney {
         wait("selected item locked") { model.resourceReading(resource, item: "other/201")?.locked == true && resourceCommands("lock_resource") == 1 }
         press(lock)
         wait("selected item unlocked") { model.resourceReading(resource, item: "other/201")?.locked == false && resourceCommands("lock_resource") == 2 }
+
+        // A real, definite refusal retires the save. The failed receipt itself
+        // carries the new owner and asks for fresh readings; do not leave both
+        // editors permanently busy or read stock ahead of observing that owner.
+        let refusedOwner = model.resourceGeneration(resource, item: "other/201")
+        let beforeStatus = resourceCommands("status"), beforeStatic = resourceCommands("read_static")
+        let beforeDynamic = resourceCommands("read_dynamic"), beforeRefusal = resourceCommands("set_resource")
+        type("13", amount)
+        wait("a refused item action and exactly one fresh owned observation") {
+            model.resourceReading(resource, item: "other/201")?.value == .integer(17) &&
+                field(amount, in: host)?.isEnabled == true && !context.session.currentStatus.busy &&
+                resourceCommands("status") == beforeStatus + 1 &&
+                resourceCommands("read_static") == beforeStatic + 1 &&
+                resourceCommands("read_dynamic") == beforeDynamic + 1
+        }
+        model.setResource(resource, item: "other/201", to: 21, generation: refusedOwner)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        guard resourceCommands("set_resource") == beforeRefusal + 1,
+              resourceCommands("status") == beforeStatus + 1,
+              resourceCommands("read_static") == beforeStatic + 1,
+              resourceCommands("read_dynamic") == beforeDynamic + 1 else {
+            fail("The refused owner dispatched or an observation retried")
+        }
         let searchID = "trainer.resource.resources.search"
         wait("the two distinct resource search fields") {
             control(searchID)?.role == "AXTextField" &&
@@ -244,6 +270,206 @@ struct DeclaredPackJourney {
         guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The declared page was not rendered")
         }
+
+        // The mounted page uses readiness from the actual Worker, not merely
+        // the presence of declaration commands. No fake game is launched.
+        let readinessTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        func readinessCommands(_ name: String) -> Int {
+            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
+        }
+        guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
+            fail("An occupied startup used the ordinary live status route")
+        }
+        let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
+        model.runDiagnostics()
+        wait("passive diagnostics during real ownership conflict") {
+            model.management.checks.count == 2 && readinessCommands("fixture_observe") == passiveBefore + 1 &&
+                !context.session.currentStatus.busy
+        }
+        guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
+        let ownedGeneration = model.controlGeneration("enabled")
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("Startup acquired an occupied session or ran its reacquire handler")
+        }
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("An unsuccessful ownership attempt sent the reacquire command")
+        }
+        // This independent blocker has never started a Worker.
+        blocker.releaseTargetOwnership()
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard model.controlGeneration("enabled") != ownedGeneration else {
+            fail("Reacquiring ownership left stale edits authorized")
+        }
+        wait("actual target ownership reacquisition receipt") {
+            context.session.hasTargetOwnership && readinessCommands("fixture_reacquire") == 1 &&
+                model.state != nil && !context.session.currentStatus.busy
+        }
+        let beforeOrdinaryRefresh = readinessCommands("status")
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        wait("ordinary refresh after owning the target") {
+            readinessCommands("status") == beforeOrdinaryRefresh + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_reacquire") == 1 else { fail("Ordinary refresh repeated reacquisition") }
+
+        let ordinaryDiagnostics = readinessCommands("diagnostics"), passiveAfter = readinessCommands("fixture_observe")
+        model.runDiagnostics()
+        wait("normal diagnostics with actual ownership") {
+            readinessCommands("diagnostics") == ordinaryDiagnostics + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
+
+        guard model.hostCurrentIssues.map(\.id) == ["reference.ready"], !model.hostActionsEnabled,
+              model.canRefreshFromHost, model.launchActionFromHost == nil, model.primaryConnectionAction == nil else { fail("Observed readiness or current issue was not applied") }
+        model.connectFromHost(reason: .manual)
+        model.disconnectFromHost()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        guard readinessCommands("fixture_connect") == 0, readinessCommands("fixture_disconnect") == 0,
+              readinessCommands("fixture_launch") == 0 else { fail("Unready session action dispatched") }
+        model.send("fixture_readiness", params: ["mode": "launchOwned", "hide": true], operation: "readiness fixture")
+        wait("observed owned launch and hidden numeric lock") {
+            model.connectionMode == .launchOwned && model.launchActionFromHost != nil &&
+            control("trainer.lock.enabled") == nil && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        model.launchActionFromHost?()
+        wait("the admitted launch reached only the fixture Worker") {
+            readinessCommands("fixture_launch") == 1 && !context.services.launch.isPending &&
+            context.session.currentStatus.errorCode == "fixture_launch_refused"
+        }
+        guard readinessCommands("fixture_connect") == 0 else { fail("Launch-owned state admitted an attachment") }
+
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "readiness fixture")
+        wait("exact Worker notice, restored single lock, attachable session") {
+            model.connectionMode == .attachable && control("trainer.lock.enabled") != nil &&
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+            context.services.feedback.notice?.tone == .information && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        wait("actual newly admitted connection request") { readinessCommands("fixture_connect") == 1 && !context.session.currentStatus.busy }
+        guard model.launchActionFromHost == nil else { fail("Attachable-only receipt offered launch") }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
+        wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
+
+        // The same mounted editor shares five typed inputs and two commands.
+        // These cases use the installed Worker's exact owner and parameter checks.
+        let choiceEditor = model.workbench.editors.first { $0.id == "editorFixture" }!
+        let acquire = choiceEditor.rows.first { $0.id == "editorAcquire" }!
+        let remove = choiceEditor.rows.first { $0.id == "editorRemove" }!
+        let subjectInput = choiceEditor.inputs.first { $0.id == "editSubject" }!
+        let gradeInput = choiceEditor.inputs.first { $0.id == "editGrade" }!
+        let levelInput = choiceEditor.inputs.first { $0.id == "editLevel" }!
+        let editorTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+            .appendingPathComponent("admission-commands.txt")
+        func editorCalls(_ command: String) -> Int {
+            ((try? String(contentsOf: editorTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == command }.count
+        }
+        wait("five-field choice editor is mounted") {
+            picked("trainer.input.editSource") == "Alpha" && picked("trainer.input.editGrade") == "Rare" &&
+                field("trainer.input.editLevel", in: host)?.stringValue == "2"
+        }
+        guard (model.inputRevisions[levelInput.id] ?? 0) == 0 else { fail("Initial editor observation advanced its input revision") }
+        pick("a2", "trainer.input.editSubject")
+        wait("a different owner in the same source has exactly one input revision") {
+            model.inputRevisions[levelInput.id] == 1 &&
+            field("trainer.input.editLevel", in: host)?.isEnabled == true
+        }
+        let retiredOne = model.inputGeneration(levelInput, in: acquire)
+        model.retireEdits()
+        guard model.canEdit(levelInput, in: acquire) else { fail("The replacement input should be editable") }
+        model.type("5", for: levelInput, in: acquire, generation: retiredOne)
+        guard model.drafts[levelInput.id] == nil, model.inputGeneration(levelInput, in: acquire) != retiredOne else {
+            fail("A single input revision collided with its owner's next generation")
+        }
+        wait("the original owner is restored after retirement") { picked("trainer.input.editSubject") == "First owner" }
+        let oldLevel = model.inputGeneration(levelInput, in: acquire)
+        type("4", "trainer.input.editLevel")
+        wait("the chosen level remains a local draft") {
+            model.value(of: levelInput, in: acquire) == .integer(4)
+        }
+        let staleRemove = model.actionIntent(remove), staleRemoveGeneration = model.controlGeneration(remove.id)
+        model.search("第二对象", for: subjectInput, names: localization)
+        wait("search reaches a different source without choosing it") {
+            picked("trainer.input.editSource") == "Alpha" && options("trainer.input.editSubject").contains { $0.representedObject as? String == "b" }
+        }
+        pick("b", "trainer.input.editSubject")
+        model.search("", for: subjectInput, names: localization)
+        wait("dependent grade adjusted and unsupported level omitted") {
+            picked("trainer.input.editGrade") == "Common" && popup("trainer.input.editGrade", in: host)?.isEnabled == false
+                && field("trainer.input.editLevel", in: host) == nil && control("trainer.action.editorRemove") == nil
+        }
+        model.type("5", for: levelInput, in: acquire, generation: oldLevel)
+        guard model.drafts[levelInput.id] == nil, editorCalls("editor_acquire") == 0 else { fail("Switching owner wrote or retained a draft") }
+        model.perform(remove, intent: staleRemove, generation: staleRemoveGeneration)
+        guard editorCalls("editor_remove") == 0 else { fail("Old subject button dispatched") }
+        press("trainer.action.editorAcquire")
+        wait("the adjusted grade requires explicit review") { model.actionIntent(acquire).button.key == "referencePack.health" }
+        guard editorCalls("editor_acquire") == 0 else { fail("The adjusted setting was silently dispatched") }
+        press("trainer.action.editorAcquire")
+        wait("the Worker accepted only B's typed fields") { value("editorAcquire") == .integer(1) && editorCalls("editor_acquire") == 1 }
+
+        pick("alpha", "trainer.input.editSource")
+        pick("a", "trainer.input.editSubject")
+        wait("the compatible grade survives and A gets its own level") {
+            model.value(of: gradeInput, in: acquire) == .string("common") &&
+                field("trainer.input.editLevel", in: host)?.stringValue == "2" &&
+                control("trainer.action.editorRemove")?.text == "Remove First"
+        }
+        model.type("9", for: levelInput, in: acquire, generation: model.inputGeneration(levelInput, in: acquire))
+        guard model.unavailableReason(acquire) != nil else { fail("Dynamic upper bound did not refuse a draft") }
+        model.perform(acquire, intent: model.actionIntent(acquire), generation: model.controlGeneration(acquire.id))
+        guard editorCalls("editor_acquire") == 1 else { fail("Out-of-range level reached Worker") }
+        type("3", "trainer.input.editLevel")
+        press("trainer.action.editorAcquire")
+        wait("actual A acquisition carries its new level") { value("editorAcquire") == .integer(2) && editorCalls("editor_acquire") == 2 }
+
+        pick("rare", "trainer.input.editGrade")
+        model.send("editor_narrow", params: [:], operation: "fixture catalog changed")
+        wait("same subject loses a selected option") {
+            model.value(of: gradeInput, in: acquire) == .string("common") && !context.session.currentStatus.busy
+        }
+        press("trainer.action.editorAcquire")
+        wait("same-subject fallback requires review") { model.actionIntent(acquire).button.key == "referencePack.health" }
+        guard editorCalls("editor_acquire") == 2 else { fail("A removed option wrote its automatic fallback") }
+        press("trainer.action.editorAcquire")
+        wait("the reviewed fallback arrives in the real Worker") { value("editorAcquire") == .integer(3) && editorCalls("editor_acquire") == 3 }
+
+        let oldInput = model.inputGeneration(levelInput, in: acquire)
+        model.retireEdits()
+        let newInput = model.inputGeneration(levelInput, in: acquire)
+        model.type("5", for: levelInput, in: acquire, generation: oldInput)
+        guard newInput != oldInput, model.drafts[levelInput.id] == nil else { fail("Retired input callback regained its generation") }
+
+        let expiredIntent = model.actionIntent(acquire), expiredGeneration = model.controlGeneration(acquire.id)
+        model.send("editor_advance", params: [:], operation: "editor owner")
+        wait("the Worker rotated the owner") { model.controlGeneration(acquire.id) != expiredGeneration }
+        model.perform(acquire, intent: expiredIntent, generation: expiredGeneration)
+        guard editorCalls("editor_acquire") == 3 else { fail("Expired binding sent a new action") }
+        var oldOwnerFailure: BackendFailure?
+        context.session.send(commandName: "editor_acquire", connected: false,
+            params: ["source": "alpha", "subject": "a", "grade": "common", "level": 3,
+                     "mode": "normal", "editorEpoch": 1],
+            operation: "retired editor owner", reply: { oldOwnerFailure = $0.failure })
+        wait("Worker independently refuses the captured owner") { oldOwnerFailure?.code == "stale_action" }
+        guard value("editorAcquire") == .integer(3) else { fail("Stale owner mutated the editor") }
+
+        // Ambiguous or undeclared variant fields cannot authorize UI writes.
+        let actualEditorState = model.state!
+        var brokenEditor = actualEditorState
+        brokenEditor.controls["editLevel"]?.variants?["wrongOwner"] = .init(value: .integer(1))
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unknown dependent owner accepted") }
+        brokenEditor = actualEditorState
+        brokenEditor.controls["editGrade"]?.variants?["a"] = .init(omitted: true)
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Required dependent field omitted") }
+        brokenEditor = actualEditorState
+        brokenEditor.controls["editGrade"]?.variants = nil
+        brokenEditor.controls["editGrade"]?.value = .string("rare")
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unscoped dependent field authorized a value") }
+        brokenEditor = actualEditorState
+        brokenEditor.controls["editorAcquire"]?.allowedSubjects = ["unknown"]
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unknown action subject accepted") }
 
         // An action goes to the Worker, and only its report changes the page. The Worker
         // refuses the live request of this switch, so this one was the offline request.
@@ -435,6 +661,28 @@ struct DeclaredPackJourney {
 
         let search = TrainerPackGame.workbenchSearch(model: model)!
         guard let observed = model.state else { fail("No confirmed workbench") }
+        let valueResults = search.search("", localization)
+        func searchResult(_ id: String) -> TrainerWorkbenchSearchCatalog.Result? {
+            valueResults.first { $0.id == "control." + id }
+        }
+        guard let maximumResult = searchResult("itemMaximum"), let vitalResult = searchResult("itemVital"),
+              let rateResult = searchResult("gain"), let toggleResult = searchResult("enabled"),
+              maximumResult.title == localization.string("referencePack.health"), maximumResult.sectionID == vitalResult.sectionID,
+              rateResult.title == localization.string("referencePack.power"), rateResult.sectionID == toggleResult.sectionID,
+              search.search(localization.string("referencePack.arrows", language: .zhCN), localization)
+                .contains(where: { $0.id == maximumResult.id }),
+              search.search(localization.string("referencePack.gifts", language: .zhCN), localization)
+                .contains(where: { $0.id == rateResult.id }) else { fail("Independent paired value search entries are missing") }
+        var unavailablePair = observed
+        unavailablePair.controls["itemMaximum"]?.issue = .init("referencePack.error.notRunning")
+        unavailablePair.controls["gain"]?.issue = .init("referencePack.error.notRunning")
+        apply(unavailablePair)
+        guard reason("itemMaximum") == localization.string("referencePack.error.notRunning"),
+              reason("gain") == localization.string("referencePack.error.notRunning"),
+              reason("itemVital") == vitalResult.unavailableReason, reason("enabled") == toggleResult.unavailableReason else {
+            fail("A paired field inherited the wrong search availability")
+        }
+        apply(observed)
         var noCeiling = observed
         noCeiling.controls["gifts"]?.ceiling = .null
         apply(noCeiling)
@@ -1185,6 +1433,32 @@ struct DeclaredPackJourney {
         wait("the paired shortcut") { value("generateLuck") == .integer(2) && !context.session.currentStatus.busy }
         model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
         wait("the restored native chance") { value("luck") == .null }
+        // Native compact option row: each subcontrol retains its own receipt and availability.
+        let rarity = row("rarityEnabled"), forceOne = row("forceOne"), forceTwo = row("forceTwo")
+        let selector = row("rarityChoice")
+        guard rarity.options?.map(\.id) == [forceOne.id, forceTwo.id, selector.id],
+              value(rarity.id) == .bool(false), value(forceOne.id) == .bool(false) else { fail("Missing compact option row") }
+        press("trainer.option.forceOne")
+        wait("the independent first option") { value(forceOne.id) == .bool(true) && value(rarity.id) == .bool(false) && !context.session.currentStatus.busy }
+        press("trainer.option.forceTwo")
+        wait("the independent second option") { value(forceTwo.id) == .bool(true) && !context.session.currentStatus.busy }
+        pick("fine", "trainer.select.rarityChoice")
+        wait("the compact picker receipt") { value(selector.id) == .string("fine") && !context.session.currentStatus.busy }
+        model.performShortcut(rarity.id)
+        wait("the main feature's shortcut") { value(rarity.id) == .bool(true) && !context.session.currentStatus.busy }
+        guard value(forceOne.id) == .bool(true), value(forceTwo.id) == .bool(true), value(selector.id) == .string("fine") else {
+            fail("The main switch changed an independent option")
+        }
+        let optionReport = model.state!
+        var refusedOption = optionReport
+        refusedOption.controls[forceOne.id]?.issue = .init("referencePack.error.choice")
+        apply(refusedOption)
+        model.toggle(forceOne, generation: model.controlGeneration(forceOne.id))
+        idle("A refused option")
+        guard value(forceOne.id) == .bool(true), model.unavailableReason(forceOne) != nil,
+              model.unavailableReason(forceTwo) == nil, model.unavailableReason(selector) == nil else { fail("An option's admission changed its neighbor") }
+        apply(optionReport)
+
         let priorGainToggle = value("enabled")
         type("250.125", "gain")
         wait("the independent multiplier") { value("gain") == .real(2.50125) && value("enabled") == priorGainToggle }
@@ -1435,7 +1709,17 @@ struct DeclaredPackJourney {
         wait("the settings to save") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
         press("trainer.management.profiles")
         wait("the profile sheet") { window.attachedSheet != nil && !context.session.currentStatus.busy }
-        guard model.management.profiles.isEmpty else { fail("Unexpected profiles") }
+        guard model.management.profiles.isEmpty, model.connectionMode == .offlineOnly else { fail("Unexpected profiles or readiness") }
+        let beforeProfileRefresh = sent("list_profiles")
+        wait("the usable offline-only profile refresh") {
+            guard let sheet = window.attachedSheet?.contentView else { return false }
+            return nativeAccessibilityControls(sheet).first {
+                $0.role == "AXButton" && $0.text == localization.string("host.refresh")
+            }.map { $0.enabled && $0.press() } == true
+        }
+        wait("the actual offline-only profile refresh") {
+            sent("list_profiles") == beforeProfileRefresh + 1 && !context.session.currentStatus.busy
+        }
         func save(_ name: String) -> Bool {
             var saved: Bool?
             model.saveProfile(name) { saved = $0 }
@@ -1468,6 +1752,29 @@ struct DeclaredPackJourney {
         model.perform(setLevel, intent: model.actionIntent(setLevel), generation: captured.0)
         model.set(gold, to: 1, generation: captured.1)
         idle("An action captured before the profile")
+        // The Worker committed the durable profile before its game replay failed.
+        shortcut(7)
+        guard save("Partial") else { fail("The partial profile was not saved") }
+        shortcut(8)
+        model.disableAll()
+        wait("the different settings before partial profile") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
+        typeLevel()
+        let partialOwner = model.controlGeneration("setLevel")
+        guard let partialHeld = faster.owner() else { fail("No held shortcut before partial profile") }
+        model.loadProfile("Partial")
+        wait("the committed profile with failed native replay") {
+            context.session.currentStatus.errorCode == "fixture_profile_replay_failed" &&
+                value("enabled") == .bool(true) && value("speed") == .real(0.5) &&
+                model.shortcutText("addGold") == "⌃⌥7" && !context.session.currentStatus.busy
+        }
+        guard model.drafts["level"] == nil, model.controlGeneration("setLevel") != partialOwner, faster.owner() != partialHeld else {
+            fail("A committed profile's failed replay retained old edits or held keys")
+        }
+        model.deleteProfile("Partial")
+        wait("only the original profile remains") { model.management.profiles.map(\.name) == ["Fast"] && !context.session.currentStatus.busy }
+        model.loadProfile("Fast")
+        wait("the original profile restored") { model.shortcutText("addGold") == "⌃⌥9" && !context.session.currentStatus.busy }
+        typeLevel()
         // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let profiles = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("profiles")
@@ -1581,6 +1888,7 @@ struct DeclaredPackJourney {
         // What an action is about shows before its button, and a switch without anything to act on waits.
         var shown = model.state!
         shown.connected = true
+        shown.connectionMode = .attachable
         shown.controls["enabled"] = .init(value: .bool(true), active: false, dormant: true)
         shown.controls["addGold"]?.subject = .init(id: "vault", names: ["en": "Vault", "zh-CN": "金库"], count: 3)
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown))])
@@ -1620,6 +1928,7 @@ struct DeclaredPackJourney {
         model.drafts["quality"] = "plain"
         var live = model.state!
         live.connected = true
+        live.connectionMode = .attachable
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
         guard model.connected, model.drafts.isEmpty else { fail("A pick outlived its connection") }
         var toggled: Bool?
@@ -1635,19 +1944,34 @@ struct DeclaredPackJourney {
         guard tied().allSatisfy({ $0?.isEnabled == true && $0?.searchUnavailableReason == nil }) else { fail("A management action is missing") }
         context.session.requireTargetRestart()
         let locked = "host.backend.admission.targetRestartRequired"
-        guard tied().allSatisfy({ $0?.isEnabled == false && $0?.searchUnavailableReason?.key == locked }), catalog().refresh?.isEnabled == true else {
-            fail("A management action hides what the session refuses")
+        let stillTied = [catalog().profiles, catalog().saveEditor]
+        guard stillTied.allSatisfy({ $0?.isEnabled == false && $0?.searchUnavailableReason?.key == locked }),
+              catalog().refresh?.isEnabled == true, catalog().diagnostics?.isEnabled == true,
+              model.issue("diagnostics", afterBarrier: true)?.key == locked else {
+            fail("Only the declared passive reads should remain available to the locked session")
         }
-        for (id, _) in zip(["profiles", "diagnostics", "saveEditor"], tied()) {
+        for id in ["profiles", "saveEditor"] {
             wait("the closed action \(id)") { control("trainer.management." + id)?.enabled == false }
         }
-        tied().forEach { $0?.perform() }
+        stillTied.forEach { $0?.perform() }
         model.openProfiles()
-        model.openDiagnostics()
-        var refusedCheck = false
-        model.exportDiagnostics { _, _, _ in refusedCheck = true }
-        idle("A refused management action")
-        guard !model.management.profilesPresented, !model.management.diagnosticsPresented, !context.toolWindows.hasOpenWindows, !refusedCheck,
+        let lockedPassive = readinessCommands("fixture_observe"), lockedLive = readinessCommands("diagnostics")
+        press("trainer.management.diagnostics")
+        wait("passive diagnostics sheet while last report is connected") {
+            model.management.diagnosticsPresented && window.attachedSheet != nil && model.management.checks.count == 2 &&
+                readinessCommands("fixture_observe") == lockedPassive + 1 && !context.session.currentStatus.busy
+        }
+        var passiveExport: Data?
+        model.exportDiagnostics { data, _, done in passiveExport = data; done(.cancelled) }
+        wait("export the actual passive diagnostic report") { passiveExport != nil && !context.session.currentStatus.busy }
+        guard readinessCommands("fixture_observe") == lockedPassive + 2 && readinessCommands("diagnostics") == lockedLive,
+              let passiveExport, String(data: passiveExport, encoding: .utf8)?.contains("reference_pack") == true else {
+            fail("Export used the rejected live diagnostics route")
+        }
+        model.management.diagnosticsPresented = false
+        wait("the passive diagnostics sheet closes") { window.attachedSheet == nil }
+        idle("Other management actions are still refused")
+        guard !model.management.profilesPresented, !model.management.diagnosticsPresented, !context.toolWindows.hasOpenWindows,
               Set(model.profileIssues.keys) == [.listProfiles, .loadProfile, .manageNewerProfile],
               model.profileIssues.values.allSatisfy({ $0.key == locked }) else {
             fail("The sheets and the session disagree: \(model.profileIssues)")
@@ -1689,10 +2013,23 @@ struct DeclaredPackJourney {
         context.toolWindows.closeAll()
         wait("the refused backup editor closes") { !context.toolWindows.hasOpenWindows }
 
+        // The last page report is still connected, but requiring a restart
+        // sends the declared passive observation without issuing another Connect.
+        let beforeLockedRead = readinessCommands("fixture_observe"), beforeLockedStatus = readinessCommands("status")
+        model.refreshFromHost()
+        wait("actual passive refresh of locked connected page") {
+            readinessCommands("fixture_observe") == beforeLockedRead + 1 && !context.session.currentStatus.busy && !model.connected
+        }
+        guard readinessCommands("status") == beforeLockedStatus && context.session.currentStatus.requiresTargetRestart else {
+            fail("Passive refresh used the live route or cleared the restart barrier")
+        }
+        model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
+
         // Create the editor while connected, then change the report. The
         // connection intent belongs to each request, not the opening moment.
         let detachedEditor = model.makeSaveEditorModel()
         live.connected = false
+        live.connectionMode = .offlineOnly
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
         guard !model.connected, context.session.currentStatus.requiresTargetRestart,
               model.profileIssues[.manageNewerProfile] == nil,
@@ -1818,6 +2155,21 @@ struct DeclaredPackJourney {
             fail("An unanswered setting came back: \(String(describing: value("luck")))")
         }
 
+        // The real Save service, not a guessed status transition, restores
+        // a fixture checkpoint. The module observes it exactly once.
+        context.saveManager.refresh()
+        wait("a native backup remains available to restore") {
+            !context.saveManager.busy && context.saveManager.snapshots.contains(where: \.valid) && !context.session.currentStatus.busy
+        }
+        let snapshotToRestore = context.saveManager.snapshots.first(where: \.valid)!
+        let beforeRestore = sent("core.save.restore"), beforeRestoreStatus = sent("status")
+        context.saveManager.restore(id: snapshotToRestore.id, preserveCurrent: true)
+        wait("one observation after the successful real restore") {
+            sent("core.save.restore") == beforeRestore + 1 && sent("status") == beforeRestoreStatus + 1 &&
+                !context.session.currentStatus.busy && !context.saveManager.busy
+        }
+        guard context.session.currentStatus.error.isEmpty else { fail("The real restore did not succeed") }
+
         // A termination barrier also closes questions if the page is still visible.
         apply(originalOwner)
         model.ask(forget, generation: model.controlGeneration(forget.id))
@@ -1834,6 +2186,82 @@ struct DeclaredPackJourney {
         wait("quit") { approved == true && !context.session.isStarted }
         window.contentView = nil
         window.close()
+        // The first real Worker stopped before this second Host takes the
+        // installed pack's ownership. A synthetic process observation and
+        // genuine fixture Worker events drive the production Host policy,
+        // without launching any game or invoking a native attachment.
+        context.release(localization)
+        try verifyAutomaticLaunchBarrier(installed: installed, localization: localization,
+                                         defaults: defaults, trace: readinessTrace)
         print("declared_pack_journey_ok")
+    }
+
+    @MainActor
+    private static func verifyAutomaticLaunchBarrier(installed: URL, localization: TrainerLocalizationStore,
+                                                    defaults: UserDefaults, trace: URL) throws {
+        let pack = try TrainerGamePack(verifying: installed)
+        var target = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+        let monitor = TrainerTargetProcessMonitor { target }
+        let context = TrainerGameContext<TrainerPackGame>(
+            identity: pack.identity,
+            session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
+                                           admission: pack.commands, recoversLostOutcomes: pack.identity.recoversLostOutcomes),
+            targetMonitor: monitor, localization: localization, startsBackendOnDemand: true,
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults) })
+        let model = context.model
+        guard context.session.hasTargetOwnership else { fail("Launch fixture does not own its verified pack") }
+        defer {
+            model.beginTerminationFromHost()
+            context.session.stop()
+            context.release(localization)
+        }
+        func count() -> Int {
+            ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == "fixture_connect" }.count
+        }
+        func signal(_ value: String) {
+            model.send("fixture_lifecycle_signal", params: ["signal": value], operation: "native lifecycle fixture")
+        }
+        context.startBackendIfNeeded()
+        wait("installed launch fixture's real Worker and observation channel") {
+            model.state != nil && model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
+        }
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "fixture supports attachment")
+        wait("observed attachment admitted") { model.connectionMode == .attachable && !context.session.currentStatus.busy }
+        let before = count()
+        target = .init(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+        monitor.refresh()
+        wait("new process waits for its existing readiness signal") {
+            model.launchReadiness.isPending && model.lifecycle?.canObserveLifecycle == true
+                && !context.session.currentStatus.busy
+        }
+        guard count() == before, model.connectionStatus == .loading else { fail("Launch alone sent a native Connect") }
+        signal("initialMenu")
+        wait("initial menu is not new native readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+        guard count() == before else { fail("An old initial menu released the startup gate") }
+        signal("bootReady")
+        wait("real Worker readiness spends exactly one deferred Connect") {
+            count() == before + 1 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+        }
+
+        target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 43)
+        monitor.refresh()
+        wait("replacement process denies the old readiness proof") {
+            model.launchReadiness.isPending && model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
+        }
+        guard count() == before + 1 else { fail("Retired process readiness authorized its replacement") }
+        model.connectFromHost(reason: .manual)
+        wait("manual Connect does not wait for automatic launch readiness") {
+            count() == before + 2 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+        }
+
+        target = .init(isRunning: true, launchGeneration: 3, processIdentifier: 44)
+        monitor.refresh()
+        wait("new pending launch while observation is available") {
+            model.launchReadiness.isPending && model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
+        }
+        signal("observationUnavailable")
+        wait("unavailable lifecycle falls back to the normal one-shot Connect") {
+            count() == before + 3 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+        }
     }
 }

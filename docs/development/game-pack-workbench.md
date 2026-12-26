@@ -58,7 +58,7 @@ The sheets and windows of the management group are Core's own. `management` says
 | `maintenance` | Actions on the files of a stopped game | The command of each `action` |
 | `saveEditor` | Optional `icons` by domain ID | `save_editor_` + `inventory`, `open`, `target`, `query`, `detail`, `stage`, `unstage`, `review`, `cancel`, `apply`, `close` |
 
-Except for `maintenance`, these commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
+Except for `maintenance`, these commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. If the Worker committed the durable profile but native replay failed, it returns that committed shortcut object beside its error-state workbench. Core applies this independent part even when the old target is no longer current; an ordinary refused load carries no committed shortcut object and leaves edits and keys alone. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
 
 An entry can be used when the session would accept its first command: `list_profiles`, `diagnostics` or `save_editor_inventory`. The buttons of the profile sheet follow their own commands. So after an unknown outcome, commands that `commands.json` ties to the trusted game wait with their reason, and commands that only touch files stay. A loaded profile ends the edits, captured actions and held shortcuts that started before it.
 
@@ -116,10 +116,13 @@ Core drops the whole state when the Worker stops or the connected game process c
 
 ### Connect and stay current
 
-Core connects when the game appears or the player asks. After the player disconnects, only the player connects to that process again, whatever the Worker answers. Until then Core sends `session.refresh` where it would connect, and the Connect button works also while the game is `waiting`. When Core quits or replaces the pack, it asks and connects no more; requests already sent still settle, and `session.quit` comes last.
+Core connects when the game appears or the player asks. `session.deferAutomaticConnectUntilReady` is an opt-in for a module whose existing Worker lifecycle reports a native boot barrier: automatic attachment of a newly launched process waits for readiness on that subscription, with the existing gate. Manual attachment and a genuinely unavailable observation source preserve the ordinary route; an old subscription's readiness cannot authorize a replacement process. After the player disconnects, only the player connects to that process again, whatever the Worker answers. Until then Core sends `session.refresh` where it would connect, and the Connect button works also while the game is `waiting`. When Core quits or replaces the pack, it asks and connects no more; requests already sent still settle, and `session.quit` comes last.
 
 - Report `waiting: true` while connecting is not finished: the game has no run to read yet, or settings still wait to be applied. It may stand beside `connected`. Meanwhile Core sends `session.connect` instead of a refresh, but not on a timer: when the game's process is found, when the Worker sends a [lifecycle signal](../../Sources/Backend/State/WorkerLifecycle.swift), when the App becomes active and when the player refreshes. The connection button shows `status` and gives `detail` as its reason. The Worker can therefore answer `connect` at once and never has to wait for the game.
 - A lifecycle signal says that the game moved on. It carries no reading. After `mainMenu`, `runtimeReset` and `roomTransitionStarted` the last report describes a scene that has ended: Core drops its controls, what the player had typed or picked, actions still queued for the game and any reply to an earlier request about the game. The connection stays. The other signals say only that there is something new to read. Core then asks once for all signals that arrive during a request.
+- An accepted connected report may include `gameVersion` and `runtimeRevision`, short version identifiers for the current session's existing diagnostic record. The Host does not record arbitrary payload text as identity. A module needing a readback after Core's Save restoration opts into `session.refreshAfterSaveRestore`: one existing refresh follows a confirmed successful restore, not a refused request or an idle timer.
+- Optional `session.passiveRefresh` and `management.diagnostics.passive` name declared read-only requests. Core chooses them only while target ownership is unavailable or the session requires a game restart after an unknown outcome, even if the last live report was connected. Otherwise the existing refresh/diagnostics routes apply. The passive diagnostics response uses the same shared diagnostics envelope. No additional periodic observation is introduced.
+- Optional `session.reacquire` (only a command) runs when the Host actually gains target ownership after losing access to another Host. Core first retires its old readings and edits; the Worker can reload durable settings and close an obsolete lease. This is not a startup request, ordinary refresh or polling mechanism. Packs without it use their existing refresh behavior.
 - `settings` are what the Worker keeps only in memory and would lose, such as the switches chosen before the game runs. Core does not read them. If a new Worker replaces one that stopped, Core sends the last reported `settings` back through `session.restore`, before anything else. They are settings a Worker had confirmed; a request without an answer is not repeated. Another version of the pack starts without them.
 
 ## Install, update and remove
@@ -205,6 +208,10 @@ A workbench may declare `shortcuts: {slots, storageVersion, actionPrefix?, alias
 
 For a command triggered by a shortcut, the Worker may put `shortcutFeedback` in that reply's workbench: `completed`, `enabled`, `disabled`, `deferred`, or `unconfirmed`. Core never treats a connected process as proof that an effect happened. Without an explicit outcome it can confirm a toggle only from the same receipt's matching desired and active Booleans; detached intent is deferred, and unknown outcomes have distinct feedback. Retired target replies stay silent. A held speed shortcut advances only when the current receipt confirms the requested numeric reading; declare optional `shortcuts.speedPrecision: "float32"` when that game reports a native single-precision coefficient. Other speed readings compare exactly. Unknown or missing effect confirmation cannot advance the held shortcut.
 
+A toggle may instead declare `options:[Row]`, with one or two ordinary toggle options (without shortcuts or nesting) followed by one ordinary select. Core renders the existing compact checkbox group, picker, shortcut and main toggle in one native row. Each option keeps its original ID, separate action binding, availability, receipt and search terms. The main row must not also declare a multiplier.
+
+A named `maximumEdit` or `multiplier` may declare localized `title`, optional `help`, and `searchTerms`. This gives that existing input its own search entry, using its actual admission and value availability. Selection navigates the parent section, without editing a value or sending a command. Omission adds no secondary result; help and search terms require a title.
+
 
 ### Resource editors
 
@@ -213,3 +220,23 @@ A group `{"kind":"resourceEditor","editor":{…}}` declares an `id`, localized `
 A static `catalog` names a sealed pack resource. It contains ordered `groups` with id/names and ordered `items` with id/group/names, optional descriptions/icon, and distinct typed `params` identifying the native item. Both languages, `en` and `zh-CN`, are required. The catalog is retained from the verified declaration; no command reads it from disk again. A dynamic editor omits the path and declares a distinct `refresh` command; its Worker supplies the same catalog object and `catalogVersion` with the first available observation and whenever the definitions change. Later reports from the same verified owner may carry only the version. After Worker or target replacement, even a repeated version must renew the directory; last-known names alone never authorize an edit. The explicit refresh must be able to return the complete catalog even if the Worker already sent it to an earlier Host.
 
 The editor's control reports `resource:{items:{<id>:{value?,locked?,issue?,binding?}},catalogVersion?,catalog?,refreshNeeded?,missingIssue?}`. A missing reading is not zero; unknown locks are disabled. Reported values are authoritative, including an explicit zero. Core combines the verified item's typed parameters with declared constants, the panel binding, the item's binding and the submitted value, rejecting overlapping keys. New target, catalog or item-owner bindings retire old drafts. For an observation that needs a cache or inventory read, the editor's declared refresh runs once, coalesced, after the current admitted receipt; a failed read waits for the next eligible observation. There is no recurring timer or idle read. The Worker remains responsible for checking the returned native binding before any write.
+
+
+### Observed session readiness and feedback
+
+A pack whose connection or launch availability depends on its Worker can declare
+`session.observedReadiness: true`. Its complete reports carry `connectionMode`
+(`attachable`, `launchOwned`, or `offlineOnly`) and may carry `sessionIssues`,
+a dictionary of localized refusal tokens keyed by the declared session roles
+`refresh`, `connect`, `disconnect`, `launch`, and `disableAll`. Before a current
+observation, the opted-in pack cannot authorize attachment or launch. Process
+lifetime and activation events can refresh readiness; an idle connected pack
+does not acquire a recurring timer. The Worker still verifies every actual command.
+
+A report may carry persistent `currentIssues` (`[{id,text}]`) and, on a successful
+action receipt, a `notice:{text,tone}` with `success` or `information`. Core presents
+these through its existing issue and feedback surface; a stale receipt never
+presents a notice or reauthorizes the connection. A metric may report
+`lockVisible:false` to omit the declared lock on that card when one linked
+feature is displayed on another current metric. A visibility change retires
+captured metric-control interactions. Other packs keep the existing defaults.

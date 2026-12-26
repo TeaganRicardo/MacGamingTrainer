@@ -20,6 +20,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil for a pack that works offline only.
     @ObservationIgnored let lifecycle: TrainerWorkerLifecycleSource?
     @ObservationIgnored var following = TrainerPackFollowing()
+    var launchReadiness = TrainerLaunchReadinessGate()
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
     private(set) var status: TrainerBackendStatus
@@ -44,6 +45,10 @@ final class TrainerPackModel: TrainerHostModel {
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
+    var inputRevisions: [String: UInt64] = [:]
+    var adjustedInputs: Set<String> = []
+    var retainedChoiceValues: [String: String] = [:]
+    var reviewedAdjustments: Set<String> = []
     /// What the player typed in a panel's search field, by the ID of the input it narrows.
     var searches: [String: Search] = [:]
     var expandedSections: Set<String> = []
@@ -87,7 +92,24 @@ final class TrainerPackModel: TrainerHostModel {
             if self.status != current { self.status = current }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
             if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
-            if !current.busy { self.askAfterSignal() }
+            if self.workbench.session.refreshAfterSaveRestore,
+               previous.busy, !current.busy, previous.operation.key == "host.save.operation.restore",
+               current.backendAvailable, current.protocolCompatible, current.error.isEmpty {
+                // Core settles the Save reply before asking the module for a
+                // post-restore observation. Never refresh a refused restore.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.following.ending, self.status.error.isEmpty else { return }
+                    self.refreshFromHost()
+                }
+            }
+            if !current.busy {
+                if self.launchReadiness.isPending {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        if !self.consumeDeferredLaunchConnect() { self.askAfterSignal() }
+                    }
+                } else { self.askAfterSignal() }
+            }
         }
         followGame()
         installShortcuts()
@@ -102,35 +124,102 @@ final class TrainerPackModel: TrainerHostModel {
 
     var connected: Bool { state?.connected == true }
     var connectionStatus: TrainerConnectionStatus {
+        if launchReadiness.isPending { return .loading }
         if let text = state?.status { return .module(text.token) }
         return connected ? .connected : .disconnected
     }
     var connectionDetailText: TrainerTextToken { state?.detail?.token ?? statusTitle }
-    var connectionMode: TrainerHostConnectionMode { workbench.session.connect == nil ? .offlineOnly : .attachable }
-    var hostActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    var connectionMode: TrainerHostConnectionMode {
+        guard workbench.session.observedReadiness else { return workbench.session.connect == nil ? .offlineOnly : .attachable }
+        switch state?.connectionMode {
+        case .attachable: return .attachable
+        case .launchOwned: return .launchOwned
+        case .offlineOnly, nil: return .offlineOnly
+        }
+    }
+    var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    private var primaryRole: WorkbenchState.SessionRole {
+        if connected { return .disconnect }
+        return workbench.session.launch != nil && !services.targetObservation.isRunning ? .launch : .connect
+    }
+    var hostActionsEnabled: Bool {
+        guard transportActionsEnabled else { return false }
+        guard workbench.session.observedReadiness else { return true }
+        return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
+    }
     var hostCurrentIssues: [TrainerCurrentIssue] {
-        unreadableState ? [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] : []
+        if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] }
+        return (state?.currentIssues ?? []).compactMap {
+            // Core already owns this admission blocker.
+            if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
+            return .init(id: $0.id, text: $0.text.token)
+        }
+    }
+
+    /// Only these two trust barriers select a declared passive read. Being
+    /// detached alone is not evidence that the ordinary Worker route is unsafe.
+    var readsWithoutLiveTarget: Bool { status.targetOwnershipIssue != nil || status.requiresTargetRestart }
+
+    private var refreshAction: Action {
+        if readsWithoutLiveTarget, let passive = workbench.session.passiveRefresh { return passive }
+        return workbench.session.refresh
+    }
+
+    func diagnosticsRequest() -> GamePackWorkbench.Request {
+        if readsWithoutLiveTarget, let passive = workbench.management?.diagnostics?.passive { return passive.live }
+        return .init(command: "diagnostics", params: [:], valueParam: nil)
+    }
+
+    func sessionIssue(_ role: WorkbenchState.SessionRole, afterBarrier: Bool = false) -> TrainerTextToken? {
+        let session = workbench.session
+        let action: Action? = switch role {
+        case .refresh: refreshAction
+        case .connect: session.connect
+        case .disconnect: session.disconnect
+        case .launch: session.launch
+        case .disableAll: session.disableAll
+        }
+        guard let action else { return .notReported }
+        if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
+        if role == .refresh, readsWithoutLiveTarget, session.passiveRefresh != nil { return nil }
+        if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
+        return state?.sessionIssues?[role.rawValue]?.token
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard let connect = workbench.session.connect, !following.ending, hostActionsEnabled, issue(connect) == nil else { return }
-        if reason == .manual { following.disconnected = nil }
+        guard let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
+              !workbench.session.observedReadiness || connectionMode == .attachable else { return }
+        if reason == .manual {
+            following.disconnected = nil
+            launchReadiness.cancel()
+        }
         // macOS can report a launch late, after the player has connected and disconnected.
         if isHeld { return }
+        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady,
+           let lifecycle, launchReadiness.deferUntilReady(targetJustLaunched: targetJustLaunched,
+                                                                    canObserveLifecycle: lifecycle.canObserveLifecycle != false) {
+            lifecycle.start()
+            _ = consumeDeferredLaunchConnect()
+            return
+        }
         send(connect, operation: "host.connectGame", announceSuccess: false)
     }
 
     func disconnectFromHost() {
-        guard let disconnect = workbench.session.disconnect, hostActionsEnabled, issue(disconnect) == nil else { return }
+        guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
+              !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
+        launchReadiness.cancel()
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
 
     /// The Host refuses a second launch while the first one is under way.
     var launchActionFromHost: (@MainActor () -> Void)? {
         guard let launch = workbench.session.launch else { return nil }
+        if workbench.session.observedReadiness && (connectionMode == .offlineOnly || sessionIssue(.launch) != nil) { return nil }
         return { [weak self] in
-            guard let self, !self.following.ending, self.hostActionsEnabled, self.issue(launch) == nil else { return }
+            guard let self, !self.following.ending, self.transportActionsEnabled, self.sessionIssue(.launch) == nil,
+                  !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
             self.services.launchGame { finished in
                 self.following.disconnected = nil
                 self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
@@ -144,31 +233,53 @@ final class TrainerPackModel: TrainerHostModel {
     /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         let session = workbench.session
+        if session.observedReadiness, connectionMode == .offlineOnly,
+           !connected, !services.targetObservation.isRunning { return nil }
         if waiting, !connected, !isHeld, services.targetObservation.isRunning {
             return .unavailable(title: statusTitle, reason: connectionDetailText)
         }
         let (action, title): (Action?, String) = connected ? (session.disconnect, "host.disconnectGame")
             : session.launch == nil || services.targetObservation.isRunning ? (session.connect, "host.connectGame")
             : (session.launch, "host.launchGame")
-        guard let action, let reason = issue(action) else { return nil }
+        guard action != nil, let reason = sessionIssue(primaryRole) else { return nil }
         return .unavailable(title: .init(key: title), reason: reason)
     }
 
     /// While another App owns the game, the Host uses a refresh to ask for it again.
-    var canRefreshFromHost: Bool { hostActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
-    var refreshIssue: TrainerTextToken? { issue(workbench.session.refresh, afterBarrier: true) }
+    var canRefreshFromHost: Bool { transportActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
+    var refreshIssue: TrainerTextToken? { sessionIssue(.refresh, afterBarrier: true) }
 
     func refreshFromHost() {
-        if hostActionsEnabled { refresh() }
+        if transportActionsEnabled { refresh() }
+    }
+
+    func targetOwnershipAcquiredFromHost() {
+        guard let reacquire = workbench.session.reacquire else {
+            refreshFromHost()
+            return
+        }
+        guard !following.ending, services.session.hasTargetOwnership else { return }
+        status = services.backendStatus
+        guard issue(reacquire) == nil else { return }
+        // All readings and queued edits came from before the ownership handoff.
+        // Do not let a passive cached status authorize a change before the
+        // Worker has reloaded the durable settings under the new owner.
+        services.session.invalidateTargetObservation()
+        settings = nil
+        retire()
+        launchReadiness.observeRuntimeReset()
+        following.signalled = false
+        following.connects = false
+        send(reacquire, operation: "host.refreshStatus", announceSuccess: false)
     }
 
     /// Waits behind the requests already sent.
     func refresh() {
-        guard !following.ending, !connectAgain(), issue(workbench.session.refresh) == nil else { return }
-        send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
+        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
     }
 
-    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll.flatMap { issue($0, afterBarrier: true) } }
+    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true) }
 
     func disableAll() { disableAll(completion: nil) }
 
@@ -179,7 +290,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Only a new Worker needs the settings, and before anything else.
     private func restoreAndRefresh() {
-        guard !following.ending, hostActionsEnabled else { return }
+        guard !following.ending, transportActionsEnabled else { return }
         if let settings, let restore = workbench.session.restore, issue(restore) == nil {
             send(restore, with: settings, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         }
@@ -190,6 +301,13 @@ final class TrainerPackModel: TrainerHostModel {
         hadWorker = true
         refreshFromHost()
     }
+    /// A disconnected report can keep its durable settings, but the old
+    /// process observation must no longer authorize an automatic connection.
+    func retireObservedReadiness() {
+        state?.connectionMode = nil
+        state?.sessionIssues = nil
+    }
+
     func backendWillRestart() { retire() }
     func backendDidStop() { retire() }
 
@@ -221,6 +339,7 @@ final class TrainerPackModel: TrainerHostModel {
         resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
+        retireEditorDrafts()
         cancelMaintenance()
         generation &+= 1
     }
@@ -240,10 +359,29 @@ final class TrainerPackModel: TrainerHostModel {
                 self.refreshResources()
             }
         }
+        if workbench.session.observedReadiness, reply.success, !services.session.acceptsCurrentReply(reply),
+           let payload = reply.result, payload[WorkbenchState.payloadKey] != nil {
+            // Even an independent desired-setting acknowledgement cannot
+            // restore the primary action for a retired process observation.
+            applyStaleBackendPayload(payload)
+            return true
+        }
+        if reply.success, services.session.acceptsCurrentReply(reply), let payload = reply.result,
+           let report = payload[WorkbenchState.payloadKey] as? [String: Any], report["notice"] != nil {
+            // Decode and admit the complete report first. This exact receipt,
+            // not mutable page state or a subsequent command, owns the notice.
+            applyBackendPayload(payload)
+            if let notice = state?.notice, !unreadableState {
+                services.feedback.suppressNextStatus()
+                services.feedback.present(notice.text.token, tone: notice.tone == .success ? .success : .information)
+            }
+            return true
+        }
         return false
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
+        applyCommittedProfileShortcuts(payload)
         guard let report = payload[WorkbenchState.payloadKey] else { return }
         do {
             // Without fragments, a report that is not an object raises past `catch`.
@@ -286,6 +424,16 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                     next.controls[id]!.maximum = maximum
                 }
+                if let rawVariants = raw["variants"] as? [String: [String: Any]] {
+                    for (owner, wire) in rawVariants {
+                        var variant = next.controls[id]!.variants![owner]!
+                        if variant.value != nil { variant.value = try BackendValue(wire["value"]!) }
+                        if variant.selected != nil { variant.selected = try BackendValue(wire["selected"]!) }
+                        if variant.minimum != nil { variant.minimum = try BackendValue(wire["minimum"]!) }
+                        if variant.ceiling != nil { variant.ceiling = try BackendValue(wire["ceiling"]!) }
+                        next.controls[id]!.variants![owner] = variant
+                    }
+                }
                 if next.controls[id]!.binding != nil {
                     next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
@@ -320,9 +468,19 @@ final class TrainerPackModel: TrainerHostModel {
                 next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
             try next.check(for: workbench)
-            if next.connected != connected {
+            next.gameVersion = WorkbenchState.identityToken(next.gameVersion)
+            next.runtimeRevision = WorkbenchState.identityToken(next.runtimeRevision)
+            if next.connected {
+                services.logSink.updateCurrentSessionRuntimeIdentity(gameVersion: next.gameVersion,
+                                                                    runtimeRevision: next.runtimeRevision)
+            }
+            let connectedChanged = next.connected != connected
+            let oldScopes = connectedChanged ? [:] : editorInputScopes()
+            var retiredEditors = Set<String>()
+            if connectedChanged {
                 drafts = [:]
                 searches = [:]
+                retireEditorDrafts()
                 generation &+= 1
             }
             if let previous = state {
@@ -330,12 +488,27 @@ final class TrainerPackModel: TrainerHostModel {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
-                        || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
+                        || (old?.inputEnabled != false) != (new?.inputEnabled != false)
+                        || (old?.lockVisible != false) != (new?.lockVisible != false) {
                         // An input that goes and comes back may belong to another item, like its action.
-                        let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
-                        bindingRevisions[owner, default: 0] &+= 1
-                        pendingToggles[owner] = nil
-                        dropDrafts(of: owner)
+                        if let editor = workbench.editors.first(where: { editor in
+                            editor.inputs.contains(where: { $0.id == id }) || editor.rows.contains(where: { $0.id == id })
+                        }) {
+                            if retiredEditors.insert(editor.id).inserted {
+                                for row in editor.rows {
+                                    bindingRevisions[row.id, default: 0] &+= 1
+                                    dropDrafts(of: row.id)
+                                }
+                                for input in editor.inputs where input.preference == nil {
+                                    retainedChoiceValues[input.preferenceKey] = nil
+                                }
+                            }
+                        } else {
+                            let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
+                            bindingRevisions[owner, default: 0] &+= 1
+                            pendingToggles[owner] = nil
+                            dropDrafts(of: owner)
+                        }
                     } else if previous.frozenChoices(id) != next.frozenChoices(id),
                               let owner = workbench.rows.first(where: { $0.inputs.contains { $0.id == id } })?.id {
                         // Only this input changed ownership; do not forget which group was picked.
@@ -371,6 +544,7 @@ final class TrainerPackModel: TrainerHostModel {
             if state != next {
                 state = next
                 findChoices()
+                retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
             }
             unreadableState = false
             askedAfterStaleReply = false
@@ -389,6 +563,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// changed a setting. Ask once: a second stale answer means that the Host and
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
+        applyCommittedProfileShortcuts(payload)
         guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
         if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }
@@ -607,8 +782,16 @@ final class TrainerPackModel: TrainerHostModel {
         case .percent, .speed: return percentage(row)?.isEditable == true ? nil : .precision
         case .select: return choices(row.id).isEmpty ? .nothingToChoose : nil
         case .action(_, let inputs):
+            if let subject = row.subjectInput {
+                if let issue = selectedSubjectAction(row)?.issue { return issue.token }
+                guard selectedSubjectAction(row)?.hidden != true, let input = inputs.first(where: { $0.id == subject }),
+                      case .string(let selected) = value(of: input, in: row),
+                      state?.controls[row.id]?.allowedSubjects?.contains(selected) == true else { return .nothingToChoose }
+            }
             return inputs.lazy.compactMap {
-                self.unavailableReason($0.id, nil, hasReading: true) ?? self.missingReason($0, in: row)
+                if self.inputOmitted($0, in: row) { return nil }
+                return self.resolvedInput($0, in: row)?.issue?.token
+                    ?? self.unavailableReason($0.id, nil, hasReading: true) ?? self.missingReason($0, in: row)
             }.first ?? (changesNothing(row) ? .unchanged : nil)
         }
     }
@@ -680,8 +863,21 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false)
             return
         }
+        if row.confirmAdjustment != nil, needsAdjustmentReview(row),
+           !reviewedAdjustments.contains(row.id) {
+            reviewedAdjustments.insert(row.id)
+            completion?(false)
+            return
+        }
         var values: [String: Any] = [:]
-        for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
+        for input in row.inputs where !inputOmitted(input, in: row) {
+            values[input.param] = value(of: input, in: row)?.foundation
+        }
+        reviewedAdjustments.remove(row.id)
+        adjustedInputs.subtract(row.inputs.map(\.id))
+        for input in row.inputs where input.retainChoice {
+            if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.preferenceKey] = chosen }
+        }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
     }
@@ -870,6 +1066,28 @@ final class TrainerPackModel: TrainerHostModel {
                 if reply.success, reply.isForCurrentTarget, reply.result?[WorkbenchState.payloadKey] == nil {
                     self?.invalidateReport("Workbench command \(command) returned no state.")
                 }
+                // A definite refusal can itself retire the resource owner.
+                // Re-observe the target, then let the normal successful status
+                // receipt request the fresh catalog/amounts. A failed status
+                // or resource read never schedules another observation.
+                if let self, interaction != .observation, !reply.success, let failure = reply.failure,
+                   !failure.outcomeUnknown, !failure.earlierAction,
+                   reply.state?[WorkbenchState.payloadKey] != nil,
+                   self.services.session.acceptsCurrentReply(reply),
+                   self.services.session.canFollowUpObservation(admittedObservation: reply.admittedObservation),
+                   self.workbench.resourceEditors.contains(where: {
+                       self.state?.controls[$0.id]?.resource?.refreshNeeded == true
+                   }) {
+                    let owner = self.services.targetObservation, admission = reply.admittedObservation
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.services.targetObservation == owner, !self.status.requiresTargetRestart,
+                              self.services.session.canFollowUpObservation(admittedObservation: admission),
+                              self.workbench.resourceEditors.contains(where: {
+                                  self.state?.controls[$0.id]?.resource?.refreshNeeded == true
+                              }) else { return }
+                        self.refresh()
+                    }
+                }
                 replyCallback?(reply)
             },
             failed: failed,
@@ -885,7 +1103,7 @@ extension WorkbenchState.Text {
     var token: TrainerTextToken { TrainerTextToken(key: key, arguments: arguments ?? []) }
 }
 
-private extension GamePackWorkbench.Constant {
+extension GamePackWorkbench.Constant {
     var foundation: Any {
         switch self {
         case .bool(let value): value
