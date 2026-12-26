@@ -25,12 +25,19 @@ def configure_readiness_fixture(source: Path) -> None:
     plan = json.loads(declaration.read_bytes())
     plan["session"].update(observedReadiness=True,
                            connect={"command": "fixture_connect"}, disconnect={"command": "fixture_disconnect"},
-                           launch={"command": "fixture_launch"})
+                           launch={"command": "fixture_launch"}, reacquire={"command": "fixture_reacquire"})
+    plan["session"]["passiveRefresh"] = {"command": "fixture_observe"}
+    plan["management"]["diagnostics"]["passive"] = {"command": "fixture_observe", "params": {"diagnostics": True}}
     declaration.write_text(json.dumps(plan), encoding="utf-8")
     commands = source / "commands.json"
     rows = json.loads(commands.read_bytes())
-    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness"]:
+    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness", "fixture_reacquire", "fixture_observe"]:
         rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
+        if name == "fixture_reacquire":
+            rows[-1]["requiresTargetOwnership"] = True
+        if name == "fixture_observe":
+            rows[-1].update(requiresTargetOwnership=False, requiresTrustedTarget=False)
+
     commands.write_text(json.dumps(rows), encoding="utf-8")
     for language, label in [("en", "The observed game is ready."), ("zh-CN", "游戏状态已就绪。")]:
         table = source / f"reference_pack.{language}.json"
@@ -60,6 +67,11 @@ def configure_readiness_fixture(source: Path) -> None:
             notice: fixtureNotice
 '''),
         ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
+        ("        case .diagnostics:\n", """        case .fixtureObserve:
+            guard params["diagnostics"] == .bool(true) else { break }
+            fallthrough
+        case .diagnostics:
+"""),
         ("        case .status: break", """        case .fixtureReadiness:
             guard case .string(let mode)? = params["mode"], let state = WorkbenchState.ConnectionMode(rawValue: mode),
                   case .bool(let hide)? = params["hide"] else { throw WorkerFailure.invalid("readiness") }
@@ -69,6 +81,8 @@ def configure_readiness_fixture(source: Path) -> None:
             if state == .attachable {
                 fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
             }
+        case .fixtureReacquire:
+            fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
         case .fixtureConnect:
             guard fixtureMode == .attachable else { throw WorkerFailure.invalid("unexpected connect") }
         case .fixtureDisconnect:

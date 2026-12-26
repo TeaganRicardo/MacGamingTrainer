@@ -67,6 +67,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     /// Commands the Host itself offers for the game.
     public struct Session: Decodable, Hashable, Sendable {
         public let refresh: Action
+        /// A read-only observation while the Host cannot trust its live target.
+        public let passiveRefresh: Action?
         /// Without `connect` and `disconnect` the pack works offline only.
         public let connect: Action?
         public let disconnect: Action?
@@ -77,20 +79,25 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let quit: Action?
         /// Gives a replacement Worker the `settings` that the last one reported.
         public let restore: Action?
+        /// Reloads durable settings and retires an old lease when this Host
+        /// actually regains target ownership from another Host.
+        public let reacquire: Action?
         /// Wait for the Worker’s observed readiness rather than assuming attachment.
         public let observedReadiness: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit, restore, observedReadiness }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, observedReadiness }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             refresh = try fields.decode(Action.self, forKey: .refresh)
+            passiveRefresh = try fields.decodeStrictOptional(Action.self, forKey: .passiveRefresh)
             connect = try fields.decodeStrictOptional(Action.self, forKey: .connect)
             disconnect = try fields.decodeStrictOptional(Action.self, forKey: .disconnect)
             launch = try fields.decodeStrictOptional(Action.self, forKey: .launch)
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
             restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
+            reacquire = try fields.decodeStrictOptional(Action.self, forKey: .reacquire)
             observedReadiness = try fields.decodeStrictOptional(Bool.self, forKey: .observedReadiness) ?? false
         }
     }
@@ -107,6 +114,19 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
             public init(from decoder: Decoder) throws {
                 help = try decodeStrictContainer(CodingKeys.self, from: decoder).decode(String.self, forKey: .help)
+            }
+        }
+
+        public struct Diagnostics: Decodable, Hashable, Sendable {
+            public let help: String
+            /// A read-only diagnostics command while ownership or a
+            /// restart-required outcome prevents a trusted live request.
+            public let passive: Action?
+            private enum CodingKeys: String, CodingKey, CaseIterable { case help, passive }
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                help = try fields.decode(String.self, forKey: .help)
+                passive = try fields.decodeStrictOptional(Action.self, forKey: .passive)
             }
         }
 
@@ -190,7 +210,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let fileTransform: FileTransform?
         public let maintenance: [Maintenance]
         public let profiles: Sheet?
-        public let diagnostics: Sheet?
+        public let diagnostics: Diagnostics?
         public let saveEditor: SaveEditor?
 
         private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor, fileTransform, maintenance }
@@ -200,7 +220,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             fileTransform = try fields.decodeStrictOptional(FileTransform.self, forKey: .fileTransform)
             maintenance = try fields.decodeStrictOptional([Maintenance].self, forKey: .maintenance) ?? []
             profiles = try fields.decodeStrictOptional(Sheet.self, forKey: .profiles)
-            diagnostics = try fields.decodeStrictOptional(Sheet.self, forKey: .diagnostics)
+            diagnostics = try fields.decodeStrictOptional(Diagnostics.self, forKey: .diagnostics)
             saveEditor = try fields.decodeStrictOptional(SaveEditor.self, forKey: .saveEditor)
         }
 
@@ -677,15 +697,21 @@ extension GamePackWorkbench {
                             "\(id) has a bound that its editor refuses.")
             }
         }
-        for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
+        for (name, entry) in [("refresh", session.refresh), ("passiveRefresh", session.passiveRefresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("launch", session.launch),
                               ("disableAll", session.disableAll), ("quit", session.quit),
-                              ("restore", session.restore)] {
+                              ("restore", session.restore), ("reacquire", session.reacquire)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
         // It sends what a Worker reported, whose names a constant could replace, and always to a new Worker.
         if let restore = session.restore {
             try require(restore.live.params.isEmpty && restore.offline == nil, "session.restore has only a command.")
+        }
+        if let passive = session.passiveRefresh {
+            try require(passive.offline == nil, "session.passiveRefresh has no offline alternative.")
+        }
+        if let reacquire = session.reacquire {
+            try require(reacquire.live.params.isEmpty && reacquire.offline == nil, "session.reacquire has only a command.")
         }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
         try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
@@ -701,6 +727,10 @@ extension GamePackWorkbench {
         if let diagnostics = management?.diagnostics {
             try text(diagnostics.help)
             try offers("diagnostics", ["diagnostics"])
+            if let passive = diagnostics.passive {
+                try action(passive, for: "management.diagnostics.passive", hasValue: false)
+                try require(passive.offline == nil, "management.diagnostics.passive has no offline alternative.")
+            }
         }
         if let tool = management?.fileTransform {
             try offers("fileTransform", [tool.catalog, tool.export])

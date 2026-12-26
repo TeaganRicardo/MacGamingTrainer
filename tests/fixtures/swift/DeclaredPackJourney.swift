@@ -32,6 +32,9 @@ struct DeclaredPackJourney {
         var log: [String] = []
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         let library = TrainerPackLibrary(application: application, defaults: defaults) { log.append($0) }
+        let installed = BackendDataLayout.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/Modules/reference")
+        let blocker = try TrainerBackendSession(packLocation: GamePackLocation.loadStandalonePack(at: installed))
+        guard blocker.hasTargetOwnership else { fail("Could not acquire the actual fixture's target lock") }
         library.start()
         guard application.contexts.map(\.id) == ["reference_pack"], application.contexts[0].moduleVersion.hasPrefix("1.0.0-"),
               application.selectedGameID == "reference_pack" else {
@@ -111,6 +114,48 @@ struct DeclaredPackJourney {
         func readinessCommands(_ name: String) -> Int {
             ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
         }
+        guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
+            fail("An occupied startup used the ordinary live status route")
+        }
+        let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
+        model.runDiagnostics()
+        wait("passive diagnostics during real ownership conflict") {
+            model.management.checks.count == 2 && readinessCommands("fixture_observe") == passiveBefore + 1 &&
+                !context.session.currentStatus.busy
+        }
+        guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
+        let ownedGeneration = model.controlGeneration("enabled")
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("Startup acquired an occupied session or ran its reacquire handler")
+        }
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("An unsuccessful ownership attempt sent the reacquire command")
+        }
+        // This independent blocker has never started a Worker.
+        blocker.releaseTargetOwnership()
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard model.controlGeneration("enabled") != ownedGeneration else {
+            fail("Reacquiring ownership left stale edits authorized")
+        }
+        wait("actual target ownership reacquisition receipt") {
+            context.session.hasTargetOwnership && readinessCommands("fixture_reacquire") == 1 &&
+                model.state != nil && !context.session.currentStatus.busy
+        }
+        let beforeOrdinaryRefresh = readinessCommands("status")
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        wait("ordinary refresh after owning the target") {
+            readinessCommands("status") == beforeOrdinaryRefresh + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_reacquire") == 1 else { fail("Ordinary refresh repeated reacquisition") }
+
+        let ordinaryDiagnostics = readinessCommands("diagnostics"), passiveAfter = readinessCommands("fixture_observe")
+        model.runDiagnostics()
+        wait("normal diagnostics with actual ownership") {
+            readinessCommands("diagnostics") == ordinaryDiagnostics + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
+
         guard model.hostCurrentIssues.map(\.id) == ["reference.ready"], !model.hostActionsEnabled,
               model.canRefreshFromHost, model.launchActionFromHost == nil else { fail("Observed readiness or current issue was not applied") }
         model.connectFromHost(reason: .manual)
@@ -1248,19 +1293,34 @@ struct DeclaredPackJourney {
         guard tied().allSatisfy({ $0?.isEnabled == true && $0?.searchUnavailableReason == nil }) else { fail("A management action is missing") }
         context.session.requireTargetRestart()
         let locked = "host.backend.admission.targetRestartRequired"
-        guard tied().allSatisfy({ $0?.isEnabled == false && $0?.searchUnavailableReason?.key == locked }), catalog().refresh?.isEnabled == true else {
-            fail("A management action hides what the session refuses")
+        let stillTied = [catalog().profiles, catalog().saveEditor]
+        guard stillTied.allSatisfy({ $0?.isEnabled == false && $0?.searchUnavailableReason?.key == locked }),
+              catalog().refresh?.isEnabled == true, catalog().diagnostics?.isEnabled == true,
+              model.issue("diagnostics", afterBarrier: true)?.key == locked else {
+            fail("Only the declared passive reads should remain available to the locked session")
         }
-        for (id, _) in zip(["profiles", "diagnostics", "saveEditor"], tied()) {
+        for id in ["profiles", "saveEditor"] {
             wait("the closed action \(id)") { control("trainer.management." + id)?.enabled == false }
         }
-        tied().forEach { $0?.perform() }
+        stillTied.forEach { $0?.perform() }
         model.openProfiles()
-        model.openDiagnostics()
-        var refusedCheck = false
-        model.exportDiagnostics { _, _, _ in refusedCheck = true }
-        idle("A refused management action")
-        guard !model.management.profilesPresented, !model.management.diagnosticsPresented, !context.toolWindows.hasOpenWindows, !refusedCheck,
+        let lockedPassive = readinessCommands("fixture_observe"), lockedLive = readinessCommands("diagnostics")
+        press("trainer.management.diagnostics")
+        wait("passive diagnostics sheet while last report is connected") {
+            model.management.diagnosticsPresented && window.attachedSheet != nil && model.management.checks.count == 2 &&
+                readinessCommands("fixture_observe") == lockedPassive + 1 && !context.session.currentStatus.busy
+        }
+        var passiveExport: Data?
+        model.exportDiagnostics { data, _, done in passiveExport = data; done(.cancelled) }
+        wait("export the actual passive diagnostic report") { passiveExport != nil && !context.session.currentStatus.busy }
+        guard readinessCommands("fixture_observe") == lockedPassive + 2 && readinessCommands("diagnostics") == lockedLive,
+              let passiveExport, String(data: passiveExport, encoding: .utf8)?.contains("reference_pack") == true else {
+            fail("Export used the rejected live diagnostics route")
+        }
+        model.management.diagnosticsPresented = false
+        wait("the passive diagnostics sheet closes") { window.attachedSheet == nil }
+        idle("Other management actions are still refused")
+        guard !model.management.profilesPresented, !model.management.diagnosticsPresented, !context.toolWindows.hasOpenWindows,
               Set(model.profileIssues.keys) == [.listProfiles, .loadProfile, .manageNewerProfile],
               model.profileIssues.values.allSatisfy({ $0.key == locked }) else {
             fail("The sheets and the session disagree: \(model.profileIssues)")
@@ -1301,6 +1361,18 @@ struct DeclaredPackJourney {
         guard sent("save_editor_inventory") == inventoryBefore else { fail("A refused backup inventory reached the Worker") }
         context.toolWindows.closeAll()
         wait("the refused backup editor closes") { !context.toolWindows.hasOpenWindows }
+
+        // The last page report is still connected, but requiring a restart
+        // sends the declared passive observation without issuing another Connect.
+        let beforeLockedRead = readinessCommands("fixture_observe"), beforeLockedStatus = readinessCommands("status")
+        model.refreshFromHost()
+        wait("actual passive refresh of locked connected page") {
+            readinessCommands("fixture_observe") == beforeLockedRead + 1 && !context.session.currentStatus.busy && !model.connected
+        }
+        guard readinessCommands("status") == beforeLockedStatus && context.session.currentStatus.requiresTargetRestart else {
+            fail("Passive refresh used the live route or cleared the restart barrier")
+        }
+        model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
 
         // Create the editor while connected, then change the report. The
         // connection intent belongs to each request, not the opening moment.
