@@ -69,6 +69,7 @@ private struct TrainerPackSection: View {
                         .trainerGroupedRows()
                     }
                 case .acquisition(let row): TrainerPackAcquisition(model: model, row: row)
+                case .editor(let editor): TrainerPackChoiceEditor(model: model, editor: editor)
                 case .management:
                     TrainerManagementGroups(groups: managementGroups).trainerPanel()
                 }
