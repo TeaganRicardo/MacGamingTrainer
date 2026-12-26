@@ -717,7 +717,8 @@ private struct DavePackHost {
         model.hostDidBecomeActive()
         waitForPack("a reading after returning to the trainer") { (try? requestCount(log, "status")) != readsBeforeReturn && probe.ready }
         precondition(kept.string == "250" && field(fieldID(.swimSpeed))?.currentEditor() === kept, "returning to the trainer dropped a typed value")
-        _ = draft("130", in: fieldID(.swimSpeed))
+        // Focusing the field again would end this edit and submit it. Type the observed value back instead.
+        kept.insertText("130", replacementRange: NSRange(location: 0, length: kept.string.utf16.count))
         precondition(window.makeFirstResponder(nil) && step(41) == writes)
 
         // Real resource picker and save ownership, not a test-injected count.
@@ -747,7 +748,8 @@ private struct DavePackHost {
         waitForPack("replacement save owns the item") {
             field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.currentEditor() == nil && probe.ready
         }
-        precondition(window.makeFirstResponder(nil) && step(29) == 9 && step(41) == writes)
+        let released = window.makeFirstResponder(nil), held = step(29), written = step(41) - writes
+        precondition(released && held == 9 && written == 0, "an item draft of the last save: focus left \(released), \(held) ore, \(written) value edits")
         let itemRequestsAfter = try requestCount(log, "set_item_count")
         precondition(itemRequestsAfter == itemRequestsBefore, "retired item draft dispatched")
 
