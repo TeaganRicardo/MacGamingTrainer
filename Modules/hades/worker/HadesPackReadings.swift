@@ -1,6 +1,6 @@
 import Foundation
 
-/// The numeric and preference controls use the same receipt as the built-in page.
+/// What the numeric and preference controls show, read from the Worker's receipt.
 /// A detached receipt can confirm intent, but its placeholder zeroes are not Hero readings.
 enum HadesPackReadings {
     typealias Fields = [String: Any]

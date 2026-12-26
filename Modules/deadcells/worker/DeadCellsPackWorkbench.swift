@@ -1,6 +1,6 @@
 import Foundation
 
-/// Projects the same validated Worker receipt that the built-in page consumes.
+/// Projects the validated Worker receipt onto the declared page.
 /// The pack reports complete readings and opaque owners; only Core renders them.
 struct DeadCellsPackWorkbench {
     typealias Fields = [String: Any]
