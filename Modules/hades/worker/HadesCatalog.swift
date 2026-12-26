@@ -6,6 +6,7 @@ struct HadesCatalog {
     private let entries: [Row]
     private let traitsByID: [String: Row]
     let resources: [Row]
+    let gainResourceChoices: [Row]
     let packRewards: [String: [Row]]
     let rewardIDs: Set<Data>
     let resourceNames: [Data: [String: String]]
@@ -60,6 +61,13 @@ struct HadesCatalog {
                 throw CocoaError(.fileReadCorruptFile)
             }
             names[Data(key.utf8)] = labels
+        }
+        var money: Row = ["id": "Money", "title": ["key": "hades.money"]]
+        if let help = descriptions["Money"] { money["help"] = help }
+        gainResourceChoices = [money] + resources.map { resource in
+            var choice: Row = ["id": resource["id"]!, "names": resource["names"]!]
+            choice["help"] = resource["descriptions"]
+            return choice
         }
         resourceNames = names
         common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
