@@ -2323,23 +2323,58 @@ struct DeclaredPackJourney {
         wait("unavailable lifecycle falls back to the normal one-shot Connect") {
             count() == pending + 1 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
         }
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false, "connected": true], operation: "fixture live")
+        wait("connected fixture native reset admission") { model.connected && !context.session.currentStatus.busy }
+        func commandHistory() -> [String] {
+            ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func commands(_ name: String) -> Int { commandHistory().filter { $0 == name }.count }
+        let lateConnected = count(), lateStatus = commands("status")
+        target = .init(isRunning: true, launchGeneration: 5, processIdentifier: 45)
+        monitor.refresh()
+        wait("late definitive launch retains the already attached lease") {
+            model.connected && model.state?.controls["gold"]?.value != nil && !context.session.currentStatus.busy
+        }
+        guard count() == lateConnected, commands("status") == lateStatus else { fail("Late same-process notification reattached the live lease") }
+        signal("observationAvailable")
+        wait("actual lifecycle available again") { model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy }
+        let beforeRuntimeRead = commands("status"), beforeRuntimeReset = commands("fixture_runtime_reset")
+        signal(runtimeOnly ? "mainMenu" : "roomTransitionStarted")
+        wait("the connected native scene retires without authorizing its old reading") {
+            model.following.runtimeReadiness == .awaiting && model.state?.controls.isEmpty == true && !context.session.currentStatus.busy
+        }
+        guard commands("status") == beforeRuntimeRead else { fail("Retired native scene was read before readiness") }
+        model.hostDidBecomeActive()
         if runtimeOnly {
-            model.send("fixture_readiness", params: ["mode": "attachable", "hide": false, "connected": true], operation: "fixture live")
-            wait("connected fixture native reset admission") { model.connected && !context.session.currentStatus.busy }
-            func commandHistory() -> [String] {
-                ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-            }
-            let beforeReset = commandHistory().count
-            // Availability was deliberately disabled above; establish the
-            // existing event channel again before the native reset.
-            signal("observationAvailable")
-            wait("actual lifecycle available again") { model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy }
             signal("runtimeReset")
-            wait("Worker reset precedes its following Status read") {
-                let recent = Array(commandHistory().dropFirst(beforeReset))
+            wait("runtime invalidation settles, but does not authorize a reading") {
+                commands("fixture_runtime_reset") == beforeRuntimeReset + 1 &&
+                    model.following.runtimeReadiness == .awaiting && model.state?.controls.isEmpty == true && !context.session.currentStatus.busy
+            }
+        } else {
+            signal("mainMenu")
+            wait("Hades I's attached menu does not use its startup readiness proof") {
+                model.following.runtimeReadiness == .awaiting && model.state?.controls.isEmpty == true && !context.session.currentStatus.busy
+            }
+        }
+        guard commands("status") == beforeRuntimeRead else { fail("An activation or reset acknowledgement read the retired native scene") }
+        signal(runtimeOnly ? "runtimeReady" : "roomLoaded")
+        wait("native readiness authorizes exactly one fresh status") {
+            commands("status") == beforeRuntimeRead + 1 && model.following.runtimeReadiness == nil &&
+                model.state?.controls["gold"]?.value != nil && !context.session.currentStatus.busy
+        }
+        if runtimeOnly {
+            let start = commandHistory().count
+            // Both events are emitted by a single outstanding Worker request.
+            // The queued reset must still execute before a fresh status.
+            signal("runtimeReset", "runtimeReady")
+            wait("a same-batch reset survives readiness and precedes its read") {
+                let recent = Array(commandHistory().dropFirst(start))
                 guard let reset = recent.firstIndex(of: "fixture_runtime_reset"),
-                      let status = recent.lastIndex(of: "status") else { return false }
-                return reset < status && recent.filter { $0 == "fixture_runtime_reset" }.count == 1 && !context.session.currentStatus.busy
+                      let status = recent.firstIndex(of: "status") else { return false }
+                return reset < status && recent.filter { $0 == "fixture_runtime_reset" }.count == 1 &&
+                    recent.filter { $0 == "status" }.count == 1 &&
+                    model.following.runtimeReadiness == nil && !context.session.currentStatus.busy
             }
         }
     }

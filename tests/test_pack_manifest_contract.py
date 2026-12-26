@@ -745,6 +745,16 @@ done
                     change(altered["sections"][0]["groups"][-1]["editor"])
                     reseal("workbench.json", json.dumps(altered))
                     refused(fragment)
+            # Other newly declared session/diagnostics reads are not the
+            # independently coalesced resource refresh route either.
+            for alter in (
+                lambda d: d["session"].update(passiveRefresh={"command": "read_resources"}),
+                lambda d: d["management"]["diagnostics"].update(passive={"command": "read_resources"}),
+            ):
+                altered = json.loads(json.dumps(plan))
+                alter(altered)
+                reseal("workbench.json", json.dumps(altered))
+                refused("distinct resource refresh command")
             dynamic = json.loads(json.dumps(plan))
             dynamic["sections"][0]["groups"][-1]["editor"].pop("catalog")
             reseal("workbench.json", json.dumps(dynamic))
