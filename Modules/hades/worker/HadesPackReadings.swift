@@ -223,6 +223,12 @@ enum HadesPackReadings {
             }
         }
 
+        for id in ["fishingChance", "chaosGateChance"] {
+            // The Worker explicitly reports null for the native probability.
+            // Zero is an override, not the absence of one.
+            if let chance = receipt[id] { result[id] = ["value": chance] }
+        }
+
         let target = receipt["target"] as? [String: String]
         let ownsHero = ready && target?["heroId"]?.isEmpty == false
         let unavailable: Fields = ["key": connected ? "hades.error.heroNotReady" : "hades.error.notConnected"]
@@ -409,6 +415,6 @@ enum HadesPackReadings {
         case "incompatible": status = "host.status.incompatible"
         default: status = connected ? "host.connected" : "host.disconnected"
         }
-        return ["connected": connected, "status": ["key": status], "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
+        return ["connected": connected, "waiting": receipt["status"] as? String == "waiting", "status": ["key": status], "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
     }
 }

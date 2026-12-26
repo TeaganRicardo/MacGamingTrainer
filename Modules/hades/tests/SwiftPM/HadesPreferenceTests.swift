@@ -39,6 +39,23 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
     }
 
+    func testPackNativeProbabilityAndWaitingAreDistinctReadbacks() throws {
+        var prefs = HadesPreferences.defaults
+        prefs["fishingChance"] = 0
+        var receipt = HadesPreferences.detached(prefs)
+        let controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["fishingChance"]?["value"] as? Int, 0)
+        XCTAssertTrue(controls["chaosGateChance"]?["value"] is NSNull)
+        XCTAssertNil(controls["fishingChance"]?["issue"])
+        XCTAssertNotNil(controls["generateFishing"]?["issue"])
+        receipt["status"] = "waiting"
+        let waiting = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual(waiting["waiting"] as? Bool, true)
+        receipt["status"] = "not_running"
+        let stopped = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual(stopped["waiting"] as? Bool, false)
+    }
+
     func testPackRoomAndBoonControlsReturnExistingActionArguments() throws {
         var receipt = HadesPreferences.detached(HadesPreferences.defaults)
         receipt["connected"] = true
