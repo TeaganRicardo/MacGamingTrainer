@@ -655,9 +655,8 @@ extension GamePackWorkbench {
                     try require(!rows.isEmpty, "section \(section.id) has an empty group.")
                     for entry in rows {
                         try row(entry)
-                        let choices = entry.inputs.filter { $0.kind == .choice }
-                        try require(entry.inputs.count < 2 || entry.inputs.count == 2 && choices.count == 2,
-                                    "\(entry.id) may have one input or two choices.")
+                        try require(entry.inputs.count < 2 || entry.inputs.count == 2 && entry.inputs.first?.kind == .choice,
+                                    "\(entry.id) may have one input, two choices, or a choice followed by a number.")
                         if entry.kind == .speed {
                             speeds += 1
                             try require(rows.count == 1, "\(entry.id) needs a group of its own.")

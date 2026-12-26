@@ -130,3 +130,20 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 ```
 
 Drop `/tmp/reference_pack` on the App. A game built into the App takes precedence over a pack with the same ID.
+
+
+### Installed action plans
+
+A one-shot action can report a localized button label (`Control.button`) and a
+`latched` state, for example while an installed plan can be cancelled. When the
+state belongs to a particular option, the action uses the last choice input's
+selected option's `latched` state; a row-wide report takes precedence. An input
+may set `inputEnabled: false` to freeze its acknowledged `value` without
+making the action itself unavailable. A suggested `selected` default is not
+an acknowledged value: without a reported value the action cannot be sent.
+This permits cancellation using the same value and opaque row binding.
+A frozen input does not accept drafts or
+revive an old native callback; a changed binding or freeze state retires the
+row's editing generation. The Worker still owns all lease and command
+admission. A choice followed by a number uses the existing picker and fixed
+numeric editor in the same shared action row.

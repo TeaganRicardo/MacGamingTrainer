@@ -220,7 +220,8 @@ final class TrainerPackModel: TrainerHostModel {
             if let previous = state {
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
-                    if (old == nil) != (new == nil) || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
+                    if (old == nil) != (new == nil) || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
+                        || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
                         // An input that goes and comes back may belong to another item, like its action.
                         let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                         bindingRevisions[owner, default: 0] &+= 1

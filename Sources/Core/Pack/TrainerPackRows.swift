@@ -33,8 +33,8 @@ struct TrainerPackRow: View {
                 .environment(\.trainerDraftGeneration, generation)
         case .action(let button, let inputs):
             let hint = reason ?? help
-            if inputs.count == 2 {
-                TrainerDualPickerActionRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: hint) {
+            if inputs.count == 2 && inputs.allSatisfy({ $0.kind == .choice }) {
+                TrainerDualPickerActionRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: model.actionLatched(row), helpText: hint) {
                     TrainerPackInput(model: model, row: row, input: inputs[0], role: .layoutAllocated)
                 } secondPicker: {
                     TrainerPackInput(model: model, row: row, input: inputs[1], role: .layoutAllocated)
@@ -44,8 +44,8 @@ struct TrainerPackRow: View {
                     action(button, enabled: reason == nil, hint: hint)
                 }
             } else {
-                TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: hint,
-                                         layout: inputs.isEmpty ? .natural : .pickerAction) {
+                TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: model.actionLatched(row), helpText: hint,
+                                         layout: inputs.first?.kind == .choice ? .pickerAction : .natural) {
                     ForEach(inputs) { TrainerPackInput(model: model, row: row, input: $0, role: .rowAction) }
                     TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
                     action(button, enabled: reason == nil, hint: hint)
@@ -57,7 +57,9 @@ struct TrainerPackRow: View {
 
     private func action(_ button: String, enabled: Bool, hint: String) -> some View {
         let generation = model.controlGeneration(row.id)
-        return TrainerSecondaryActionButton(title: localization.string(button), enabled: enabled, helpText: hint) {
+        let title = localization.string(model.actionButton(row, fallback: button))
+        return TrainerSecondaryActionButton(title: title, enabled: enabled, latched: model.actionLatched(row),
+                                            subduedLatched: true, helpText: hint) {
             model.perform(row, generation: generation)
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
@@ -119,7 +121,7 @@ private struct TrainerPackInput: View {
                               reason: model.unavailableReason(row).map { localization.string($0) }) {
                 model.choose($0, for: input, in: row, generation: generation)
             }
-            .trainerPicker(role, state: choices.isEmpty ? .unavailable : .interactive)
+            .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
             let start = model.startText(input)
             TrainerNumberField(
@@ -247,8 +249,10 @@ struct TrainerPackAcquisition: View {
                         identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
                     ) { model.choose($0, for: item, in: row, generation: generation) }
-                    .trainerPicker(.expanding, state: choices.isEmpty ? .unavailable : .interactive)
-                    TrainerSecondaryActionButton(title: localization.string(button), enabled: reason == nil, widthRole: .compactRow,
+                    .trainerPicker(.expanding, state: model.canChoose(item, in: row) ? .interactive : .unavailable)
+                    let title = localization.string(model.actionButton(row, fallback: button))
+                    TrainerSecondaryActionButton(title: title, enabled: reason == nil, latched: model.actionLatched(row),
+                                                 subduedLatched: true, widthRole: .compactRow,
                                                  helpText: reason ?? row.help.map { localization.string($0) }) {
                         model.perform(row, generation: generation, keepingInputs: true)
                     }

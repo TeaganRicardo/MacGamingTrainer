@@ -446,6 +446,43 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(original), 1)
                 instrumented = instrumented.replace(original, traced)
+            # An installed plan has an immutable selection until cancellation.
+            # Drive the real Worker through both paths; no fake callback claims a receipt.
+            for original, lease in [
+                ("    private var learned: Set<String> = []", """    private var learned: Set<String> = []
+    private var leaseEpoch: Int64 = 0
+    private var lease: (choice: String, amount: Int64)?"""),
+                ("        controls[\"health\"]?.maximum", """        controls["leaseAction"] = .init(binding: ["epoch": .integer(leaseEpoch)],
+            button: lease == nil ? nil : .init("referencePack.lease.cancel"),
+            latched: lease?.choice == "alpha" ? true : nil)
+        controls["leaseChoice"] = .init(value: lease.map { .string($0.choice) },
+            choices: [
+                .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"]),
+                .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"], latched: lease?.choice == "beta"),
+                .init(id: "refused", names: ["en": "Unavailable", "zh-CN": "不可用"], enabled: false)
+            ], selected: .string(lease?.choice ?? "alpha"), inputEnabled: lease == nil)
+        controls["leaseAmount"] = .init(value: lease.map { .integer($0.amount) },
+            selected: .integer(lease?.amount ?? 1), inputEnabled: lease == nil)
+        controls["health"]?.maximum"""),
+                ("        case .disableAll:\n", """        case .changeLease:
+            guard params["epoch"] == .integer(leaseEpoch) else {
+                throw WorkerFailure("stale_action", "referencePack.error.changed")
+            }
+            let choice = try option(params["choice"], of: ["alpha", "beta"])
+            let amount = try integer(params["amount"], in: 1...10)
+            if let installed = lease {
+                guard installed.choice == choice, installed.amount == amount else {
+                    throw WorkerFailure("stale_action", "referencePack.error.choice")
+                }
+                lease = nil
+            } else {
+                lease = (choice, amount)
+            }
+            leaseEpoch += 1
+        case .disableAll:\n"""),
+            ]:
+                self.assertEqual(instrumented.count(original), 1)
+                instrumented = instrumented.replace(original, lease)
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -453,10 +490,30 @@ class PackRootResolutionTests(unittest.TestCase):
             self.assertEqual(gifts["id"], "gifts")
             gifts["edit"] = {"count": {"minimum": 0, "maximum": 9999, "whole": False},
                              "action": {"command": "set_gifts", "valueParam": "value"}}
+            equipment = next(section for section in plan["sections"] if section["id"] == "equipment")
+            equipment["groups"][0]["rows"].append({
+                "kind": "action", "id": "leaseAction", "title": "referencePack.lease.title", "icon": "unlock",
+                "button": "referencePack.lease.apply", "action": {"command": "change_lease"},
+                "inputs": [
+                    {"id": "leaseChoice", "kind": "choice", "title": "referencePack.lease.choice", "param": "choice"},
+                    {"id": "leaseAmount", "kind": "number", "title": "referencePack.lease.amount", "param": "amount",
+                     "count": {"minimum": 1, "maximum": 10}},
+                ],
+            })
             declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
+            for language, texts in {
+                "en": ["Plan", "Apply plan", "Cancel plan", "Target", "Amount"],
+                "zh-CN": ["方案", "应用方案", "取消方案", "目标", "数量"],
+            }.items():
+                strings = source / f"reference_pack.{language}.json"
+                table = json.loads(strings.read_bytes())
+                table["entries"].update(dict(zip(("referencePack.lease." + part for part in
+                    ("title", "apply", "cancel", "choice", "amount")), texts)))
+                strings.write_text(json.dumps(table), encoding="utf-8")
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
-            rows.append({**next(row for row in rows if row["name"] == "set_gold"), "name": "set_gifts"})
+            rows.extend({**next(row for row in rows if row["name"] == "set_gold"), "name": name}
+                        for name in ("set_gifts", "change_lease"))
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:

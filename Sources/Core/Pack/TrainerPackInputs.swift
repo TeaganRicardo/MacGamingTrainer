@@ -29,14 +29,19 @@ extension TrainerPackModel {
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
         let control = state?.controls[input.id]
+        let draft = control?.inputEnabled == false ? nil : drafts[input.id]
         switch input.kind {
         case .choice:
             let options = choices(input, in: row).filter(\.isEnabled).map { BackendValue.string($0.id) }
-            return [drafts[input.id].map(BackendValue.string), control?.selected, control?.value]
+            if control?.inputEnabled == false {
+                guard let reported = control?.value else { return nil }
+                return options.contains(reported) ? reported : nil
+            }
+            return [draft.map(BackendValue.string), control?.selected, control?.value]
                 .compactMap { $0 }.first(where: options.contains)
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
-            guard let draft = drafts[input.id] else {
+            guard let draft else {
                 return (try? count.parse(text, locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
             }
             return (try? count.parse(draft)).map(BackendValue.init(number:))
@@ -46,10 +51,36 @@ extension TrainerPackModel {
     /// The number an input starts with, as text.
     func startText(_ input: Input) -> String { state?.controls[input.id]?.start?.numberText ?? "" }
 
+    /// An installed plan can freeze an input without preventing its action
+    /// from receiving the reported value, for example to undo that very plan.
+    private func inputEnabled(_ input: Input) -> Bool {
+        guard let control = state?.controls[input.id] else { return false }
+        return control.issue == nil && control.inputEnabled != false
+    }
+
+    func canChoose(_ input: Input, in row: Row) -> Bool {
+        inputEnabled(input) && !choices(input, in: row).isEmpty
+    }
+
     /// Whether the player can change a number. One that the editor would round is only shown.
     func canEdit(_ input: Input) -> Bool {
-        guard case .number(let count) = input.kind, let start = state?.controls[input.id]?.start else { return false }
+        guard inputEnabled(input), case .number(let count) = input.kind,
+              let start = state?.controls[input.id]?.start else { return false }
         return count.holds(start)
+    }
+
+    func selectedActionChoice(_ row: Row) -> Choice? {
+        guard let input = row.inputs.last(where: { $0.kind == .choice }),
+              case .string(let id)? = value(of: input, in: row) else { return nil }
+        return choices(input, in: row).first { $0.id == id }
+    }
+
+    func actionLatched(_ row: Row) -> Bool {
+        state?.controls[row.id]?.latched ?? selectedActionChoice(row)?.latched ?? false
+    }
+
+    func actionButton(_ row: Row, fallback: String) -> TrainerTextToken {
+        state?.controls[row.id]?.button?.token ?? .init(key: fallback)
     }
 
     func missingReason(_ input: Input, in row: Row) -> TrainerTextToken? {
@@ -62,7 +93,7 @@ extension TrainerPackModel {
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !row.inputs.isEmpty && row.inputs.allSatisfy { input in
+        !actionLatched(row) && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
             guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
@@ -70,7 +101,7 @@ extension TrainerPackModel {
     }
 
     func choose(_ choice: String, for input: Input, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id),
+        guard generation == controlGeneration(row.id), canChoose(input, in: row),
               choices(input, in: row).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
         drafts[input.id] = choice
         dropMissingChoices()
@@ -135,7 +166,7 @@ extension WorkbenchState {
 
 extension WorkbenchState.Control {
     /// What an input shows before the player changes it.
-    var start: BackendValue? { selected ?? value }
+    var start: BackendValue? { inputEnabled == false ? value : selected ?? value }
 }
 
 extension WorkbenchState.Choice {
