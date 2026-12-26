@@ -30,13 +30,19 @@ extension TrainerPackModel {
 
     /// Profiles are files, so their list and shortcuts hold for any game process. Checks do not.
     func applyManagementReply(_ reply: BackendReply) {
-        guard let command = BackendManagementCommand(rawValue: reply.command) else { return }
-        if command == .diagnostics {
-            guard reply.isForCurrentTarget,
-                  let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) else { return }
-            management.checks = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
-            return
+        let command = BackendManagementCommand(rawValue: reply.command)
+        let passive = workbench.management?.diagnostics?.passive?.live.command
+        if command == .diagnostics || reply.command == passive {
+            if let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
+                guard reply.isForCurrentTarget else { return }
+                management.checks = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+                return
+            }
+            // The passive command can also be the ordinary read-only status
+            // command without diagnostics. That is not a diagnostics receipt.
+            if command == .diagnostics { return }
         }
+        guard let command else { return }
         if let answer = reply.decodeManagementResult(ProfileReply.self) {
             if let profiles = answer.profiles { management.profiles = profiles }
             if let path = answer.profileRecoveryPath {
@@ -54,7 +60,9 @@ extension TrainerPackModel {
     }
 
     /// Why one of Core's own sheets cannot send this command now.
-    func issue(_ command: BackendManagementCommand) -> TrainerTextToken? { issue(command.rawValue, afterBarrier: true) }
+    func issue(_ command: BackendManagementCommand) -> TrainerTextToken? {
+        issue(command == .diagnostics ? diagnosticsRequest().command : command.rawValue, afterBarrier: true)
+    }
 
     // MARK: Maintenance
 
@@ -144,10 +152,18 @@ extension TrainerPackModel {
         runDiagnostics()
     }
 
-    func runDiagnostics() { manage(.diagnostics, operation: "host.diagnostics.title", announceSuccess: false) }
+    func runDiagnostics() { manageDiagnostics(operation: "host.diagnostics.title") }
+
+    private func manageDiagnostics(operation: String, reply: ((BackendReply) -> Void)? = nil) {
+        let request = diagnosticsRequest()
+        guard issue(request.command, afterBarrier: true) == nil else { return }
+        services.session.send(commandName: request.command, using: commands, connected: connected,
+                              params: request.params.mapValues(\.foundation), operation: operation,
+                              announceSuccess: false, reply: reply)
+    }
 
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
-        manage(.diagnostics, operation: "host.diagnostics.export", announceSuccess: false) { [weak self] reply in
+        manageDiagnostics(operation: "host.diagnostics.export") { [weak self] reply in
             self?.services.exportDiagnosticReply(reply, saveHandler: saveHandler)
         }
     }
@@ -190,7 +206,7 @@ struct TrainerPackProfiles: View {
         let status = model.status
         TrainerProfileManagerView(
             labels: .init(localization: localization, explanation: localization.string(help)),
-            entries: model.management.profiles, busy: status.busy, enabled: model.hostActionsEnabled,
+            entries: model.management.profiles, busy: status.busy, enabled: model.transportActionsEnabled,
             issues: model.profileIssues.mapValues { localization.string($0) },
             warning: model.management.profileWarning.map { localization.string($0) } ?? "",
             error: status.error.isEmpty ? "" : localization.string(status.errorText),

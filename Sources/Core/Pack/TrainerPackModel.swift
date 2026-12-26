@@ -106,7 +106,7 @@ final class TrainerPackModel: TrainerHostModel {
         case .offlineOnly, nil: return .offlineOnly
         }
     }
-    private var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
     private var primaryRole: WorkbenchState.SessionRole {
         if connected { return .disconnect }
         return workbench.session.launch != nil && !services.targetObservation.isRunning ? .launch : .connect
@@ -125,10 +125,24 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// Only these two trust barriers select a declared passive read. Being
+    /// detached alone is not evidence that the ordinary Worker route is unsafe.
+    var readsWithoutLiveTarget: Bool { status.targetOwnershipIssue != nil || status.requiresTargetRestart }
+
+    private var refreshAction: Action {
+        if readsWithoutLiveTarget, let passive = workbench.session.passiveRefresh { return passive }
+        return workbench.session.refresh
+    }
+
+    func diagnosticsRequest() -> GamePackWorkbench.Request {
+        if readsWithoutLiveTarget, let passive = workbench.management?.diagnostics?.passive { return passive.live }
+        return .init(command: "diagnostics", params: [:], valueParam: nil)
+    }
+
     func sessionIssue(_ role: WorkbenchState.SessionRole, afterBarrier: Bool = false) -> TrainerTextToken? {
         let session = workbench.session
         let action: Action? = switch role {
-        case .refresh: session.refresh
+        case .refresh: refreshAction
         case .connect: session.connect
         case .disconnect: session.disconnect
         case .launch: session.launch
@@ -136,6 +150,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         guard let action else { return .notReported }
         if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
+        if role == .refresh, readsWithoutLiveTarget, session.passiveRefresh != nil { return nil }
         if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
         return state?.sessionIssues?[role.rawValue]?.token
     }
@@ -194,10 +209,29 @@ final class TrainerPackModel: TrainerHostModel {
         if transportActionsEnabled { refresh() }
     }
 
+    func targetOwnershipAcquiredFromHost() {
+        guard let reacquire = workbench.session.reacquire else {
+            refreshFromHost()
+            return
+        }
+        guard !following.ending, services.session.hasTargetOwnership else { return }
+        status = services.backendStatus
+        guard issue(reacquire) == nil else { return }
+        // All readings and queued edits came from before the ownership handoff.
+        // Do not let a passive cached status authorize a change before the
+        // Worker has reloaded the durable settings under the new owner.
+        services.session.invalidateTargetObservation()
+        settings = nil
+        retire()
+        following.signalled = false
+        following.connects = false
+        send(reacquire, operation: "host.refreshStatus", announceSuccess: false)
+    }
+
     /// Waits behind the requests already sent.
     func refresh() {
         guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
-        send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
     }
 
     var disableAllIssue: TrainerTextToken? { workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true) }
@@ -729,7 +763,7 @@ extension WorkbenchState.Text {
     var token: TrainerTextToken { TrainerTextToken(key: key, arguments: arguments ?? []) }
 }
 
-private extension GamePackWorkbench.Constant {
+extension GamePackWorkbench.Constant {
     var foundation: Any {
         switch self {
         case .bool(let value): value
