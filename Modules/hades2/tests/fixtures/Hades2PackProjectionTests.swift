@@ -98,6 +98,30 @@ extension FixtureContracts {
         XCTAssertEqual(browseable["acquireExactBoon"]?.allowedSubjects, [])
         XCTAssertNil(browseable["acquireExactBoon"]?.binding)
         XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:exact,state:cached))
+        // The actual live Worker projection separately identifies definitions
+        // that the old browser could display after the scene retired.
+        var report = WorkbenchState(connected:true, controls:c)
+        let sources = try XCTUnwrap(report.browseChoiceControl("exactSource"))
+        XCTAssertEqual(Set(sources.choices!.map(\.id)), ["god","equip"])
+        report.controls["exactReward"]?.variants?["god"]?.value = .string("A")
+        report.controls["exactReward"]?.variants?["god"]?.minimum = .integer(9)
+        report.controls["exactReward"]?.variants?["god"]?.inputEnabled = false
+        report.controls["exactReward"]?.variants?["god"]?.choices?.append(.init(id:"run-only",names:["en":"Runtime instance"],repeatable:true))
+        report.controls["exactReward"]?.variants?["god"]?.choices?[0].repeatable = true
+        report.controls["exactReward"]?.variants?["god"]?.choices?[0].latched = true
+        let staticTargets = try XCTUnwrap(report.browseChoiceControl("exactReward", parentIDs:Set(sources.choices!.map(\.id))))
+        let god = try XCTUnwrap(staticTargets.variants?["god"])
+        XCTAssertEqual(god.choices?.map(\.id), ["A"])
+        XCTAssertNil(god.value)
+        XCTAssertNil(god.minimum)
+        XCTAssertNil(god.inputEnabled)
+        XCTAssertNil(god.choices?.first?.repeatable)
+        XCTAssertNil(god.choices?.first?.latched)
+        XCTAssertNil(staticTargets.binding)
+        XCTAssertNil(report.browseChoiceControl("exactRarity",parentIDs:["A"]))
+        XCTAssertNil(report.browseChoiceControl("exactLevel",parentIDs:["A"]))
+        XCTAssertNil(report.browseChoiceControl("exactReward",parentIDs:["retired-native-source"]))
+
         var bad = exact
         bad["rarity"] = "Heroic"
         XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:bad,state:state))
@@ -147,6 +171,9 @@ extension FixtureContracts {
         XCTAssertEqual(admitted.1["leaseToken"] as? String,"L")
         XCTAssertThrowsError(try Hades2PackScenes.parameters("apply_world_exit",params:binding.merging(["doorToken":"d2","selection":one.id]){_,n in n},current:state))
         let subject = try XCTUnwrap(c["currentRunTrait"]?.choices?.first?.id)
+        XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("currentRunTrait"))
+        XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("worldExitTarget"))
+
         XCTAssertEqual(c["traitLevel"]?.variants?[subject]?.minimum,.integer(4))
         let edit = try XCTUnwrap(c["set_trait_level"]?.binding).mapValues(\.foundation).merging(["subject":subject,"targetLevel":4]){_,n in n}
         XCTAssertEqual(try Hades2PackScenes.parameters("set_trait_level",params:edit,current:state).1["instanceId"] as? String,"i1")
@@ -158,6 +185,11 @@ extension FixtureContracts {
         let rewards = Hades2PackScenes.project(rewardState)
         XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="reward"})?.repeatable,true)
         XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="native-choice:Source"})?.repeatable,false)
+        let retired = try XCTUnwrap(WorkbenchState(connected:true,controls:rewards).browseChoiceControl("specialReward"))
+        XCTAssertEqual(Set(retired.choices!.map(\.id)),["reward","native-choice:Source"])
+        XCTAssertTrue(retired.choices!.allSatisfy {$0.repeatable == nil && $0.button == nil && $0.enabled == nil})
+        XCTAssertNil(retired.binding)
+
         let spawn = try XCTUnwrap(rewards["spawnSpecial"]?.binding).mapValues(\.foundation).merging(
             ["packGroup":"special","selection":"reward"]) {_,new in new}
         XCTAssertEqual(try Hades2PackScenes.parameters("spawn_reward",params:spawn,current:rewardState).0,"spawn_reward")
