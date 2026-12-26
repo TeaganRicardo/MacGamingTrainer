@@ -434,6 +434,9 @@ final class Hades2Worker: WorkerAdapter {
             return try admit(candidate, deferred: params["probeRuntime"] as? Bool == false)
         }
         switch action {
+        case .finishSession:
+            guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected finish session parameters") }
+            return try finishSession(requestID: requestID)
         case .prepare, .restore:
             guard let preparation, let profiles else {
                 throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
@@ -807,6 +810,48 @@ final class Hades2Worker: WorkerAdapter {
             throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
                                 diagnostic: "Save Editor service is unavailable in this diagnostic fixture.")
         }
+    }
+
+    /// Quit clears durable desired settings even without the game. Native cleanup
+    /// belongs only to the lease the Worker held when quit began, never a new process.
+    private func finishSession(requestID: String) throws -> WorkerReply {
+        let owner = latest?.owner
+        func ownsQuitTarget() throws -> Bool {
+            guard let owner, let current = latest?.owner,
+                  current.same(owner) else { return false }
+            return try presence.observedApplication()?.lifetime.same(owner) == true
+        }
+        var resetFailure: Error?
+        do { _ = try dispatch("reset_desired", params: [:], requestID: requestID) }
+        catch { resetFailure = error }
+
+        var cleanupFailure: Error?
+        do {
+            if let owner, try ownsQuitTarget() {
+                _ = try dispatchDisableAll(["attachedPid": Int(owner.pid)])
+            }
+        } catch { cleanupFailure = error }
+
+        let stillOwned: Bool
+        do { stillOwned = try ownsQuitTarget() }
+        catch {
+            // Even a failed process observation must release the old lease.
+            if cleanupFailure == nil { cleanupFailure = error }
+            stillOwned = false
+        }
+        let result: WorkerReply
+        if stillOwned {
+            result = try dispatch("disconnect", params: [:], requestID: requestID)
+        } else {
+            // Close the old lease without a resident reset when ownership changed.
+            try retire()
+            result = try publish(configuration(.disconnect, [:]), full: true)
+        }
+        if let failure = resetFailure ?? cleanupFailure {
+            errorState = result
+            throw failure
+        }
+        return result
     }
 
     private func dispatchDisableAll(_ params: Object) throws -> WorkerReply {

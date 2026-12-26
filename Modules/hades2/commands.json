@@ -8,6 +8,7 @@
   {"name": "disconnect", "timeoutSeconds": 12.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "launch", "timeoutSeconds": 50.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "disable_all", "timeoutSeconds": 65.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "finish_session", "timeoutSeconds": 90.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "runtime_reset", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "reset_desired", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "set_desired", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
