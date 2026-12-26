@@ -59,7 +59,7 @@ def _read(directory, filename):
 def ordered_catalog_labels(directory, language):
     rows = {
         "catalog": _read(directory, "catalog.json")["entries"],
-        "resourceCatalog": _read(directory, "resource_catalog.json"),
+        "resourceCatalog": _read(directory, "resource_catalog.json")["items"],
     }
     return {key: [[item["id"], item["names"][language]] for item in entries] for key, entries in rows.items()}
 
@@ -70,7 +70,12 @@ class HadesCatalogContract:
         world = _read(directory, "world_catalog.json")
         self.entries = data["entries"]
         self.by_id = {item["id"]: item for item in self.entries}
-        self.resources = _read(directory, "resource_catalog.json")
+        resource_text_ids = {"MetaPoints": "MetaPoint", "Gems": "Gem", "LockKeys": "LockKey",
+                             "GiftPoints": "GiftPoint", "SuperGems": "SuperGem",
+                             "SuperGiftPoints": "SuperGiftPoint", "SuperLockKeys": "SuperLockKey"}
+        self.resources = [dict(id=row["id"], textId=resource_text_ids[row["id"]],
+                               names=row["names"], descriptions=row["descriptions"])
+                          for row in _read(directory, "resource_catalog.json")["items"]]
         self.common = {
             "traitNames": data["traitNames"],
             "traitDescriptions": data["traitDescriptions"],

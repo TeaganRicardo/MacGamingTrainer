@@ -15,7 +15,7 @@ struct HadesCatalog {
     private let descriptions: [String: Row]
     private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
 
-    init(directory: URL) throws {
+    init(directory: URL, declaredPack: Bool = false) throws {
         func load<T>(_ name: String) throws -> T {
             let data = try Data(contentsOf: directory.appendingPathComponent(name))
             guard let value = try JSONSerialization.jsonObject(with: data) as? T else {
@@ -33,20 +33,25 @@ struct HadesCatalog {
               let terms = world["terms"] as? [String: [String: String]], let descriptions = world["descriptions"] as? [String: [String: String]] else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        packRewards = try order.reduce(into: [String: [Row]]()) { groups, id in
-            let reward = rewards[id]!
-            guard let group = reward["group"] as? String, let names = reward["names"] as? [String: String] else {
-                throw CocoaError(.fileReadCorruptFile)
+        if declaredPack {
+            packRewards = try order.reduce(into: [String: [Row]]()) { groups, id in
+                let reward = rewards[id]!
+                guard let group = reward["group"] as? String, let names = reward["names"] as? [String: String] else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                var item: Row = ["id": id, "names": names]
+                if let help = descriptions[id] { item["help"] = help }
+                groups[group, default: []].append(item)
             }
-            var item: Row = ["id": id, "names": names]
-            if let help = descriptions[id] { item["help"] = help }
-            groups[group, default: []].append(item)
-        }
-        chamberObjects = try ["trove", "well", "purge"].map { id in
-            guard let names = terms[id] else { throw CocoaError(.fileReadCorruptFile) }
-            var choice: Row = ["id": id, "names": names]
-            if let help = descriptions[id] { choice["help"] = help }
-            return choice
+            chamberObjects = try ["trove", "well", "purge"].map { id in
+                guard let names = terms[id] else { throw CocoaError(.fileReadCorruptFile) }
+                var choice: Row = ["id": id, "names": names]
+                if let help = descriptions[id] { choice["help"] = help }
+                return choice
+            }
+        } else {
+            packRewards = [:]
+            chamberObjects = []
         }
         self.entries = entries
         rewardIDs = Set(rewards.keys.map { Data($0.utf8) })
@@ -61,7 +66,13 @@ struct HadesCatalog {
         }
         traitsByID = indexed
         self.descriptions = lookup
-        resources = try load("resource_catalog.json")
+        let resourceCatalog: Row = try load("resource_catalog.json")
+        guard let items = resourceCatalog["items"] as? [Row] else { throw CocoaError(.fileReadCorruptFile) }
+        // Preserve the old Host's reply shape while both frontends coexist.
+        resources = items.map { item in
+            let id = item["id"] as! String
+            return ["id": id, "textId": String(id.dropLast()), "names": item["names"]!, "descriptions": item["descriptions"]!]
+        }
         var names = [Data: [String: String]]()
         for item in resources {
             guard let key = item["id"] as? String, let labels = item["names"] as? [String: String] else {

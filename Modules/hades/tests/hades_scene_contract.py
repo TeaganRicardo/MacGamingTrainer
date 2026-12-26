@@ -21,7 +21,11 @@ def replay(binary, root):
     entries = [item("Pet", "companion", "伙伴"), item("Badge", "keepsake", "信物"), item("Buff", "temporary", "临时")]
     (root / "catalog.json").write_text(json.dumps(dict(entries=entries, traitNames={}, traitDescriptions={})))
     (root / "world_catalog.json").write_text(json.dumps(dict(rewards={}, rewardOrder=[], terms={}, descriptions={})))
-    (root / "resource_catalog.json").write_text(json.dumps([item("MetaPoints", "resource", "黑暗")]))
+    (root / "resource_catalog.json").write_text(json.dumps({
+        "groups": [{"id": "currencies", "names": {"en": "Currencies", "zh-CN": "基础资源"}}],
+        "items": [{"id": "MetaPoints", "group": "currencies", "icon": "shard", "params": {"resource": "MetaPoints"},
+                   "names": {"en": "MetaPoints", "zh-CN": "黑暗"}, "descriptions": {"en": "", "zh-CN": ""}}]
+    }))
     rows = []
 
     def receipt(method, scene, hero, status, **fields):

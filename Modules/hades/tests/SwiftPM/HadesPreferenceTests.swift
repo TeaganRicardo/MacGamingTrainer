@@ -178,8 +178,16 @@ final class HadesPreferenceTests: XCTestCase {
         let projected = HadesPackReadings.permanentResources(receipt)
         XCTAssertEqual(projected, ["Gems": .init(amount: 0, lockedAt: 0),
                                    "LockKeys": .init(amount: 3, lockedAt: nil)])
+        let observed = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(observed?["Gems"]?["locked"] as? Bool, true)
+        XCTAssertEqual(observed?["Gems"]?["value"] as? Double, 0)
         receipt["resourcesReady"] = false
+        receipt["lastRuntimeObservation"] = ["resources": ["Gems": 0]]
         XCTAssertTrue(HadesPackReadings.permanentResources(receipt).isEmpty)
+        let previous = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(previous?["Gems"]?["value"] as? Double, 0)
+        XCTAssertEqual((previous?["Gems"]?["issue"] as? [String: String])?["key"], "hades.error.resourcesNotReady")
+        XCTAssertNil(previous?["Gems"]?["locked"])
     }
 
     func testOfflineCatalogAndLegacyPreferenceFactors() throws {

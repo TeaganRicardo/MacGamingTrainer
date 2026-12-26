@@ -777,6 +777,31 @@
           ]
         },
         {
+          "kind": "resourceEditor",
+          "editor": {
+            "id": "permanentResources",
+            "title": "hades.resources",
+            "icon": "shard",
+            "catalog": "data/resource_catalog.json",
+            "initialItem": "MetaPoints",
+            "count": {
+              "minimum": 0,
+              "maximum": 1000000000,
+              "whole": true
+            },
+            "action": {
+              "command": "set_resource",
+              "valueParam": "value"
+            },
+            "lock": {
+              "command": "lock_resource",
+              "valueParam": "locked"
+            },
+            "preferReported": true,
+            "lockedText": "hades.vital.lockedSuffix"
+          }
+        },
+        {
           "kind": "rows",
           "rows": [
             {

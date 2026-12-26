@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
         "-o", binary,
     ], check=True, timeout=90)
     (root / "catalog.json").write_text(json.dumps(dict(entries=[], traitNames={}, traitDescriptions={})))
-    (root / "resource_catalog.json").write_text("[]")
+    (root / "resource_catalog.json").write_text('{"groups":[],"items":[]}')
     (root / "world_catalog.json").write_text(json.dumps(dict(
         rewards={"GemDrop": {}}, rewardOrder=["GemDrop"], terms={}, descriptions={})))
     (root / "cases.json").write_text(json.dumps(dict(receipts=PROVEN | UNPROVEN, requests={

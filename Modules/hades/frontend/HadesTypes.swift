@@ -414,7 +414,8 @@ struct HadesResourceDefinition: Decodable, Identifiable, Equatable {
         guard let data = TrainerModuleResources.data(moduleID: "hades", relativePath: "data/resource_catalog.json") else {
             throw CocoaError(.fileReadNoSuchFile)
         }
-        return try JSONDecoder().decode([Self].self, from: data)
+        struct Catalog: Decodable { let items: [HadesResourceDefinition] }
+        return try JSONDecoder().decode(Catalog.self, from: data).items
     }
 
     let id: String

@@ -13,8 +13,8 @@ enum HadesPackReadings {
     /// The save can be writable in the House before a Hero exists. A zero balance
     /// or zero-valued lock is not an absent resource; a retired save contributes none.
     static func permanentResources(_ receipt: Fields) -> [String: PermanentResource] {
-        guard receipt["connected"] as? Bool == true, receipt["resourcesReady"] as? Bool == true,
-              let balances = receipt["resources"] as? [String: NSNumber] else { return [:] }
+        guard receipt["connected"] as? Bool == true, receipt["scene"] as? String != "main_menu",
+              receipt["resourcesReady"] as? Bool == true, let balances = receipt["resources"] as? [String: NSNumber] else { return [:] }
         let locks = receipt["resourceLocks"] as? [String: Int] ?? [:]
         var result: [String: PermanentResource] = [:]
         for id in HadesPreferences.resources {
@@ -346,6 +346,19 @@ enum HadesPackReadings {
             result["chamberObjectChoice"] = ["choices": [Fields]()]
             result["generateChamberObject"] = ["issue": unavailable]
         }
+        let resourceIssue: Fields = ["key": connected ? "hades.error.resourcesNotReady" : "hades.error.notConnected"]
+        let writable = permanentResources(receipt)
+        var resourceItems: [String: Fields] = writable.mapValues { item in
+            ["value": item.amount, "locked": item.lockedAt != nil]
+        }
+        // Previously observed amounts are display-only and never revive a lock.
+        if writable.isEmpty, connected, !["main_menu", "loading"].contains(receipt["scene"] as? String ?? ""),
+           let last = (receipt["lastRuntimeObservation"] as? Fields)?["resources"] as? [String: NSNumber] {
+            for id in HadesPreferences.resources {
+                if let value = last[id] { resourceItems[id] = ["value": value.doubleValue, "issue": resourceIssue] }
+            }
+        }
+        result["permanentResources"] = ["resource": ["items": resourceItems, "missingIssue": resourceIssue] as Fields]
         result["gainResourceChoice"] = ["choices": gainChoices, "selected": "MetaPoints"]
         result["gainAmount"] = ["value": 100]
         if ownsHero, let target {
