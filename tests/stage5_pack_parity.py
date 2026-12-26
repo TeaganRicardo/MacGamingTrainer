@@ -1,10 +1,12 @@
-"""Mount all four actual independently built production packs in one Core.
+"""Mount the already-built signed pack candidates, compiling one test Core.
 
-Not a discovered test yet. The existing pack journey will call this helper
-once all four owner cases land; an early invocation fails, never skips.
+Not a discovered test: the existing pack-candidate job runs this only after
+all production modules have migrated. Full scope exercises four separate
+installations and then all together. A selected-pack run reuses that candidate.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -15,7 +17,6 @@ import subprocess
 import sys
 import tempfile
 
-from build_support_fixture import compile_build_tool
 from macos_fixture_policy import launch_fixture
 from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
@@ -69,24 +70,68 @@ if hook == 'prepare' or hook in owner:
 """, str(script), str(home), str(module), str(pack), hook], cwd=cwd, env=env, check=True)
 
 
-def run_stage5_pack_parity() -> None:
+def verified_candidates(receipts: Path, candidate_dir: Path, inputs: dict[str, tuple[Path, Path]],
+                        revision: str) -> dict[str, tuple[Path, str]]:
+    """Bind the planned selection to the exact ZIPs verified by the build step."""
+    result = {}
+    candidate_dir = candidate_dir.resolve(strict=True)
+    for line in receipts.read_text().splitlines():
+        prefix = "MGT_ARTIFACT_RESULT "
+        if not line.startswith(prefix):
+            raise AssertionError("Expected one build step receipt per planned pack")
+        receipt = json.loads(line.removeprefix(prefix))
+        game = receipt["id"]
+        if game not in inputs or game in result:
+            raise AssertionError(f"Unexpected or duplicate pack candidate: {game}")
+        module, _ = inputs[game]
+        version = json.loads((module / "module.json").read_bytes())["packVersion"]
+        archive = Path(receipt["archive"])
+        if (receipt["kind"], receipt["verification"], receipt["version"], receipt["revision"], receipt["build"]) != (
+                "pack", "local-macos", version, revision, ""):
+            raise AssertionError(f"{game}: release candidate receipt identity differs")
+        if archive.resolve(strict=True).parent != candidate_dir or archive.is_symlink():
+            raise AssertionError(f"{game}: candidate is outside the build output: {archive}")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        sidecar = archive.with_name(archive.name + ".sha256")
+        if (digest != receipt["sha256"] or archive.stat().st_size != receipt["bytes"] or
+                sidecar.read_text() != f"{digest}  {archive.name}\n"):
+            raise AssertionError(f"{game}: candidate bytes/checksum changed after verification")
+        result[game] = (archive, version)
+    if result.keys() != inputs.keys():
+        raise AssertionError(f"Missing planned pack candidates: {inputs.keys() - result.keys()}")
+    return result
+
+
+def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[str], verifier: Path) -> None:
     if sys.platform != "darwin":
         raise RuntimeError("Stage 5 mounted pack parity requires macOS")
-    inputs = owner_inputs()
+    all_inputs = owner_inputs()
+    if not isinstance(selected, list) or not selected or len(selected) != len(set(selected)) or not set(selected) <= all_inputs.keys():
+        raise AssertionError(f"Invalid selected production packs: {selected}")
+    inputs = {game: source for game, source in all_inputs.items() if game in selected}
+    revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
+    candidates = verified_candidates(receipts, candidate_dir, inputs, revision)
+    verifier = verifier.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mgt-stage5-pack-parity-") as temporary:
         base = Path(temporary)
         artifacts = base / "verified-packs"
         artifacts.mkdir()
-        verifier = compile_build_tool(base / "mgt-build-tool")
         build_env = {**os.environ, "MGT_BUILD_ROOT": str(ROOT)}
         fingerprints = {}
-        # Build each actual independent Worker and native pack exactly once.
-        # Every isolated installation below uses copies of these exact files.
-        for game, (module, _) in inputs.items():
-            pack = artifacts / f"{game}.pack"
-            subprocess.run([str(verifier), "build-pack", "--module-dir", str(module), "--output", str(pack)],
-                           cwd=ROOT, env=build_env, check=True)
+        # Never compile a Worker here. These are the exact signed candidate
+        # archives whose build/probe/extraction already ran in this CI step.
+        for game, (archive, version) in candidates.items():
+            extracted = base / (game + "-extracted")
+            extracted.mkdir()
+            subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
+            pack = extracted / f"{game}.pack"
+            if list(extracted.iterdir()) != [pack]:
+                raise AssertionError(f"{game}: candidate did not extract one expected pack root")
+            receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
+            if receipt["id"] != game or receipt["packVersion"] != version:
+                raise AssertionError(f"{game}: extracted pack identity differs from its candidate")
             fingerprints[game] = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
+            pack.rename(artifacts / pack.name)
 
         fixtures = ROOT / "tests/fixtures/swift"
         executable = base / "MountedPackParity"
@@ -103,7 +148,8 @@ def run_stage5_pack_parity() -> None:
                              *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
             output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
         )
-        for scope in (*inputs, "all"):
+        scopes = (*inputs, "all") if inputs.keys() == all_inputs.keys() else tuple(inputs)
+        for scope in scopes:
             games = tuple(inputs) if scope == "all" else (scope,)
             scenario = base / scope
             home = scenario / "home"
@@ -144,8 +190,14 @@ def run_stage5_pack_parity() -> None:
                 if preparation.is_file():
                     owner_hook(preparation, "verify", home=home, module=module, pack=installed / f"{game}.pack",
                                cwd=scenario, env=env)
-        print("stage5_four_pack_parity_ok")
+        print("stage5_four_pack_parity_ok" if inputs.keys() == all_inputs.keys() else "stage5_selected_pack_parity_ok")
 
 
 if __name__ == "__main__":
-    run_stage5_pack_parity()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--receipts", type=Path, required=True)
+    parser.add_argument("--candidate-dir", type=Path, required=True)
+    parser.add_argument("--selected", type=json.loads, required=True)
+    parser.add_argument("--verifier", type=Path, required=True)
+    args = parser.parse_args()
+    run_stage5_pack_parity(args.receipts, args.candidate_dir, args.selected, args.verifier)
