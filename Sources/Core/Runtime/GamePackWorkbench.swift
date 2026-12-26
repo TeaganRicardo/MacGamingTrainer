@@ -622,6 +622,10 @@ extension GamePackWorkbench {
                               ("restore", session.restore)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
+        // It sends what a Worker reported, whose names a constant could replace, and always to a new Worker.
+        if let restore = session.restore {
+            try require(restore.live.params.isEmpty && restore.offline == nil, "session.restore has only a command.")
+        }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
         try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
         func offers(_ name: String, _ needed: [String]) throws {

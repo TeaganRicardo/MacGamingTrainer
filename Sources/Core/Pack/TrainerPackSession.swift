@@ -4,14 +4,21 @@ import Foundation
 struct TrainerPackFollowing {
     /// What the Host last said about the game's process.
     var target: TrainerTargetObservation?
-    /// The process the player disconnected from. Only the player connects to it again.
-    var disconnected: Int32?
-    /// The Worker said that the game moved on, and nothing has asked for a report since.
+    /// The game the player disconnected from. Only the player connects to it again.
+    var disconnected: Disconnected?
+    /// The Host is ending this game's session, so nothing is asked or connected by itself any more.
+    var ending = false
+    /// The Worker sent a lifecycle signal, and nothing has asked for a report since.
     var signalled = false
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
     var connects = false
     var search: Task<Void, Never>?
+
+    struct Disconnected {
+        /// Nil until macOS names the process.
+        var process: Int32?
+    }
 }
 
 /// When to ask the Worker again without the player. Nothing here runs on a clock
@@ -23,9 +30,11 @@ extension TrainerPackModel {
         guard let lifecycle else { return }
         let target = services.targetObservation
         following.target = target
-        lifecycle.onEvent = { [weak self] _ in
-            self?.following.signalled = true
-            self?.askAfterSignal()
+        lifecycle.onEvent = { [weak self] signal in
+            guard let self, !following.ending else { return }
+            if signal.endsReadings { retireReadings() }
+            following.signalled = true
+            askAfterSignal()
         }
         // A new subscription cannot use what an earlier one announced.
         lifecycle.onAvailability = { [weak self] available in
@@ -38,6 +47,13 @@ extension TrainerPackModel {
         lifecycle?.stop()
         following.search?.cancel()
         following.signalled = false
+        following.connects = false
+    }
+
+    /// Whether the player disconnected from the game that runs now.
+    var isHeld: Bool {
+        guard let disconnected = following.disconnected else { return false }
+        return disconnected.process == services.targetObservation.processIdentifier
     }
 
     /// One question answers all signals so far, once no request is under way.
@@ -50,7 +66,8 @@ extension TrainerPackModel {
             following.asking = false
             guard following.signalled, !status.busy else { return }
             following.signalled = false
-            if waiting || connected { refresh() }
+            // A signal can also have cancelled the question for the first report.
+            if waiting || connected || state == nil { refresh() }
         }
     }
 
@@ -61,12 +78,11 @@ extension TrainerPackModel {
         connectAgain()
     }
 
-    /// False if the game is not there yet or the command is not admitted.
+    /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
     func connectAgain() -> Bool {
-        guard waiting, services.targetObservation.isRunning, let connect = workbench.session.connect, issue(connect) == nil else {
-            return false
-        }
+        guard waiting, !isHeld, !following.ending, services.targetObservation.isRunning,
+              let connect = workbench.session.connect, issue(connect) == nil else { return false }
         send(connect, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         return true
     }
@@ -74,6 +90,7 @@ extension TrainerPackModel {
     /// macOS announces only applications, and a Worker may start a bare process.
     func searchForLaunchedGame() {
         following.search?.cancel()
+        guard !following.ending else { return }
         following.search = Task { [weak self] in
             while !Task.isCancelled, let services = self?.services, services.launch.isPending {
                 services.refreshTargetPresence()
@@ -85,6 +102,9 @@ extension TrainerPackModel {
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = following.target
         following.target = observation
+        if let disconnected = following.disconnected, disconnected.process == nil {
+            following.disconnected = .init(process: observation.processIdentifier)
+        }
         lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
         if connected {
             retire()
@@ -92,8 +112,11 @@ extension TrainerPackModel {
             // The settings can still be read then.
             guard status.requiresTargetRestart else { return }
         } else if waiting {
-            if previous?.isRunning == true, observation.isRunning,
-               previous?.processIdentifier == observation.processIdentifier { return }
+            if previous?.isRunning == true {
+                if observation.isRunning, previous?.processIdentifier == observation.processIdentifier { return }
+                // The report is about a process that ended. One that macOS only names now goes on.
+                if !observation.isRunning || previous?.processIdentifier != nil { retire() }
+            }
         } else {
             // Settings a Worker reports without the game outlive the process. But the locked process
             // can also end while the page has no connection or no report.
@@ -107,5 +130,20 @@ extension TrainerPackModel {
         if connected || waiting { refreshFromHost() }
     }
 
-    func beginTerminationFromHost() { stopFollowing() }
+    /// Requests already sent still settle, and the Host sends `session.quit` itself.
+    func beginTerminationFromHost() {
+        following.ending = true
+        stopFollowing()
+    }
+}
+
+private extension BackendLifecycleSignal {
+    /// The game left what the last report describes. The others say that there is something new to read.
+    var endsReadings: Bool {
+        switch self {
+        case .mainMenu, .runtimeReset, .roomTransitionStarted: true
+        case .observationAvailable, .observationUnavailable, .initialMenu, .initialLoading, .bootReady, .roomLoaded,
+             .runtimeReady: false
+        }
+    }
 }

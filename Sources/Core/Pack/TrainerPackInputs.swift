@@ -13,6 +13,14 @@ extension TrainerPackModel {
         var found: Set<String>?
     }
 
+    /// A pick as the action's button shows it: what it sends and what that does.
+    struct Pick: Equatable {
+        let input: String
+        let choice: String
+        let button: WorkbenchState.Text?
+        let destructive: Bool?
+    }
+
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
     /// The options shown. One with a `group` follows the choice input before it, and a panel's search hides some.
@@ -43,12 +51,18 @@ extension TrainerPackModel {
         }
     }
 
-    /// The choice that says what the action does, if any does.
-    func picked(in row: Row) -> Choice? {
-        row.inputs.lazy.filter { $0.kind == .choice }.compactMap { input in
-            let value = self.value(of: input, in: row)
-            return self.choices(input, in: row).first { .string($0.id) == value }
-        }.last { $0.button != nil || $0.destructive != nil }
+    func picks(in row: Row) -> [Pick] {
+        row.inputs.filter { $0.kind == .choice }.compactMap { input in
+            let value = value(of: input, in: row)
+            return choices(input, in: row).first { .string($0.id) == value }.map {
+                Pick(input: input.id, choice: $0.id, button: $0.button, destructive: $0.destructive)
+            }
+        }
+    }
+
+    /// The pick that says what the action does, if any does. Only one input can.
+    func picked(in row: Row) -> Pick? {
+        picks(in: row).first { $0.button != nil || $0.destructive != nil }
     }
 
     /// The number an input starts with, as text.
@@ -127,16 +141,44 @@ extension TrainerPackModel {
     }
 }
 
+private extension WorkbenchState.Choice {
+    /// Says what the action does, instead of its row.
+    var decides: Bool { button != nil || destructive != nil }
+}
+
 extension WorkbenchState {
-    /// A list the Worker forgot would look like nothing to choose, and two choices with one ID like one.
-    func checkChoices() throws {
+    /// Refuse what the page could only show or send wrongly.
+    func check(for workbench: GamePackWorkbench) throws {
         func fail(_ message: String) -> DecodingError { .dataCorrupted(.init(codingPath: [], debugDescription: message)) }
         for (id, control) in controls {
+            // It would look like nothing to choose.
             if let list = control.list, lists?[list] == nil { throw fail("\(id) names the missing list \(list)") }
+            // The Worker could not tell which subject a button was pressed for.
+            if control.subject != nil, control.issue == nil, control.binding?.isEmpty != false {
+                throw fail("the subject of \(id) has no binding")
+            }
         }
         for choices in controls.values.compactMap(\.choices) + (lists ?? [:]).values {
             let ids = choices.map(\.id)
             if Set(ids).count != ids.count { throw fail("two choices with the same ID in \(ids)") }
+        }
+        for row in workbench.rows {
+            // Only the row's binding is sent, so an input's own would be lost without a word.
+            for input in row.inputs where controls[input.id]?.binding != nil { throw fail("the input \(input.id) has a binding") }
+        }
+        for group in workbench.sections.flatMap(\.groups) {
+            // One picker of an ordinary action can say what its button does. Nothing else shows that.
+            let (rows, limit) = switch group {
+            case .rows(let rows): (rows, 1)
+            case .acquisition(let row): ([row], 0)
+            case .metrics, .management: ([GamePackWorkbench.Row](), 0)
+            }
+            for row in rows {
+                let deciding = (row.kind == .select ? [row.id] : row.inputs.map(\.id)).filter { choices($0).contains(where: \.decides) }
+                if deciding.count > (row.kind == .select ? 0 : limit) {
+                    throw fail("the choices of \(deciding.joined(separator: " and ")) cannot change the button of \(row.id)")
+                }
+            }
         }
     }
 }

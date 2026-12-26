@@ -62,12 +62,19 @@ struct TrainerPackRow: View {
     }
 
     private func action(_ button: String, enabled: Bool, hint: String) -> some View {
-        let generation = model.controlGeneration(row.id), picked = model.picked(in: row)
+        let generation = model.controlGeneration(row.id), picks = model.picks(in: row), picked = model.picked(in: row)
         return TrainerSecondaryActionButton(title: localization.string(picked?.button?.token ?? .init(key: button)), enabled: enabled,
-                                            helpText: hint, role: row.destructive || picked?.destructive == true ? .destructive : nil) {
-            model.perform(row, generation: generation)
+                                            helpText: hint, role: model.buttonRole(row)) {
+            model.perform(row, picks: picks, generation: generation)
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
+    }
+}
+
+extension TrainerPackModel {
+    /// What the row declares, or what the current pick would do.
+    func buttonRole(_ row: Row) -> ButtonRole? {
+        row.destructive || picked(in: row)?.destructive == true ? .destructive : nil
     }
 }
 
@@ -255,7 +262,7 @@ struct TrainerPackAcquisition: View {
             let reason = model.unavailableReason(row).map { localization.string($0) }
             let choices = model.choices(item, in: row)
             let search = Binding(get: { model.searches[item.id]?.text ?? "" }, set: { model.search($0, for: item, names: localization) })
-            let generation = model.controlGeneration(row.id)
+            let generation = model.controlGeneration(row.id), picks = model.picks(in: row)
             TrainerAcquisitionPanel(
                 title: localization.string(row.title), icon: .declared(row.icon), search: search,
                 searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
@@ -279,7 +286,7 @@ struct TrainerPackAcquisition: View {
                     .trainerPicker(.expanding, state: choices.isEmpty ? .unavailable : .interactive)
                     TrainerSecondaryActionButton(title: localization.string(button), enabled: reason == nil, widthRole: .compactRow,
                                                  helpText: reason ?? row.help.map { localization.string($0) }) {
-                        model.perform(row, generation: generation, keepingInputs: true)
+                        model.perform(row, picks: picks, generation: generation, keepingInputs: true)
                     }
                     .accessibilityIdentifier("trainer.action.\(row.id)")
                 }

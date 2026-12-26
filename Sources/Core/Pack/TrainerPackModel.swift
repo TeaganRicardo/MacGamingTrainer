@@ -97,16 +97,16 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard let connect = workbench.session.connect, hostActionsEnabled, issue(connect) == nil else { return }
+        guard let connect = workbench.session.connect, !following.ending, hostActionsEnabled, issue(connect) == nil else { return }
         if reason == .manual { following.disconnected = nil }
         // macOS can report a launch late, after the player has connected and disconnected.
-        if let process = following.disconnected, process == services.targetObservation.processIdentifier { return }
+        if isHeld { return }
         send(connect, operation: "host.connectGame", announceSuccess: false)
     }
 
     func disconnectFromHost() {
         guard let disconnect = workbench.session.disconnect, hostActionsEnabled, issue(disconnect) == nil else { return }
-        following.disconnected = services.targetObservation.processIdentifier
+        following.disconnected = .init(process: services.targetObservation.processIdentifier)
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
 
@@ -114,8 +114,9 @@ final class TrainerPackModel: TrainerHostModel {
     var launchActionFromHost: (@MainActor () -> Void)? {
         guard let launch = workbench.session.launch else { return nil }
         return { [weak self] in
-            guard let self, self.hostActionsEnabled, self.issue(launch) == nil else { return }
+            guard let self, !self.following.ending, self.hostActionsEnabled, self.issue(launch) == nil else { return }
             self.services.launchGame { finished in
+                self.following.disconnected = nil
                 self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
                     finished(success)
                     self?.searchForLaunchedGame()
@@ -127,7 +128,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         let session = workbench.session
-        if waiting, !connected, services.targetObservation.isRunning {
+        if waiting, !connected, !isHeld, services.targetObservation.isRunning {
             return .unavailable(title: statusTitle, reason: connectionDetailText)
         }
         let (action, title): (Action?, String) = connected ? (session.disconnect, "host.disconnectGame")
@@ -147,7 +148,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Waits behind the requests already sent.
     func refresh() {
-        guard !connectAgain(), issue(workbench.session.refresh) == nil else { return }
+        guard !following.ending, !connectAgain(), issue(workbench.session.refresh) == nil else { return }
         send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
     }
 
@@ -162,7 +163,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Only a new Worker needs the settings, and before anything else.
     private func restoreAndRefresh() {
-        guard hostActionsEnabled else { return }
+        guard !following.ending, hostActionsEnabled else { return }
         if let settings, let restore = workbench.session.restore, issue(restore) == nil {
             send(restore, with: settings, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         }
@@ -179,6 +180,20 @@ final class TrainerPackModel: TrainerHostModel {
     func retire() {
         state = nil
         unreadableState = false
+        management.checks = []
+        retireEdits()
+    }
+
+    /// The game left what the readings describe, in the same process. The Worker is still connected to it,
+    /// but no reply, queued action or edit from before may reach the page or the game.
+    func retireReadings() {
+        services.session.invalidateTargetObservation()
+        guard var state, connected || waiting else { return }
+        state.controls = [:]
+        state.lists = nil
+        // While the game loads, the status still says so.
+        if connected { state.status = nil; state.detail = nil }
+        self.state = state
         management.checks = []
         retireEdits()
     }
@@ -228,15 +243,7 @@ final class TrainerPackModel: TrainerHostModel {
             if next.settings != nil {
                 next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
-            try next.checkChoices()
-            for row in workbench.rows {
-                for input in row.inputs {
-                    // Only the row's binding is sent, so an input's own would be lost without a word.
-                    if next.controls[input.id]?.binding != nil {
-                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the input \(input.id) has a binding"))
-                    }
-                }
-            }
+            try next.check(for: workbench)
             if next.connected != connected {
                 drafts = [:]
                 searches = [:]
@@ -245,7 +252,8 @@ final class TrainerPackModel: TrainerHostModel {
             if let previous = state {
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
-                    if (old == nil) != (new == nil) || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
+                    if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
+                        || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
                         // An input that goes and comes back may belong to another item, like its action.
                         let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                         bindingRevisions[owner, default: 0] &+= 1
@@ -277,8 +285,9 @@ final class TrainerPackModel: TrainerHostModel {
     /// changed a setting. Ask once: a second stale answer means that the Host and
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
-        guard payload[WorkbenchState.payloadKey] != nil, !askedAfterStaleReply else { return }
-        askedAfterStaleReply = true
+        guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
+        // A signal that retired the reply is no such disagreement. This question answers it too.
+        if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }
         refreshFromHost()
     }
 
@@ -379,8 +388,13 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
-    func perform(_ row: Row, generation: UInt64, keepingInputs: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { completion?(false); return }
+    /// A button passes the picks it was drawn with, and does nothing once others apply.
+    func perform(_ row: Row, picks: [Pick], generation: UInt64, keepingInputs: Bool = false,
+                 completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(row.id), picks == self.picks(in: row), unavailableReason(row) == nil else {
+            completion?(false)
+            return
+        }
         var values: [String: Any] = [:]
         for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title, completion: completion)

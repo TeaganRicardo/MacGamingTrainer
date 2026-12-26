@@ -137,7 +137,7 @@ struct DeclaredPackJourney {
         let unrelatedGeneration = model.controlGeneration("enabled")
         editor.selectAll(nil)
         editor.insertText("777", replacementRange: editor.selectedRange())
-        model.perform(addGold, generation: model.controlGeneration(addGold.id))
+        model.perform(addGold, picks: model.picks(in: addGold), generation: model.controlGeneration(addGold.id))
         wait("a new gold binding") { model.reading(gold) == .integer(150) }
         guard model.controlGeneration(gold.id) != staleGeneration,
               model.controlGeneration("enabled") == unrelatedGeneration else { fail("Control identity changed incorrectly") }
@@ -242,8 +242,58 @@ struct DeclaredPackJourney {
         pickFine(drawn)
         guard model.drafts.isEmpty else { fail("A pick for the earlier item was accepted") }
         pickFine(model.controlGeneration(quality.id))
-        model.perform(quality, generation: drawn)
+        model.perform(quality, picks: model.picks(in: quality), generation: drawn)
         guard model.drafts == ["quality": "fine"], !context.session.currentStatus.busy else { fail("A stale button was dispatched") }
+        // A button does only what it showed. A pick made since is not sent by an earlier click.
+        let changeCharm = row("changeCharm")
+        func choose(_ choice: String, in row: GamePackWorkbench.Row) {
+            model.choose(choice, for: row.inputs.last!, in: row, generation: model.controlGeneration(row.id))
+        }
+        func refusesEarlierClick(_ row: GamePackWorkbench.Row, _ earlier: String, then later: String) {
+            choose(earlier, in: row)
+            let drawn = (picks: model.picks(in: row), generation: model.controlGeneration(row.id))
+            choose(later, in: row)
+            guard drawn.picks.last?.choice == earlier, model.picks(in: row).last?.choice == later,
+                  model.controlGeneration(row.id) == drawn.generation, model.unavailableReason(row) == nil else {
+                fail("Wrong picks for \(row.id): \(model.picks(in: row))")
+            }
+            var performed: Bool?
+            model.perform(row, picks: drawn.picks, generation: drawn.generation) { performed = $0 }
+            guard performed == false, !context.session.currentStatus.busy, model.drafts[row.inputs.last!.id] == later else {
+                fail("A click for \(earlier) sent \(later)")
+            }
+        }
+        refusesEarlierClick(changeCharm, "add:frost", then: "remove:ember")
+        refusesEarlierClick(takeItem, "bow", then: "sword")
+        // Another count or name is still the same pick.
+        let removing = model.picks(in: changeCharm)
+        var counted = observed
+        counted.controls["charm"]!.choices![0].count = 7
+        counted.controls["charm"]!.choices![0].title = .init("referencePack.charm.echo")
+        apply(counted)
+        guard model.picks(in: changeCharm) == removing, removing.map(\.destructive) == [true] else { fail("A count changed what was picked") }
+        apply(observed)
+        // Only one picker of an ordinary action can say what its button does.
+        let act = WorkbenchState.Text("referencePack.charm.add")
+        for (place, change) in [
+            ("both pickers of an action", { $0.controls["skillGroup"]!.choices![1].button = act; $0.controls["skill"]!.choices![0].destructive = true }),
+            ("a select row", { $0.controls["slot"]!.choices![0].destructive = true }),
+            ("a panel", { $0.controls["item"]!.choices![0].button = act }),
+            ("a panel through a shared list", { $0.lists!["qualities"]![0].destructive = true }),
+        ] as [(String, (inout WorkbenchState) -> Void)] {
+            var report = observed
+            change(&report)
+            apply(report)
+            guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"] else { fail("\(place) changed a button") }
+        }
+        var second = observed
+        second.controls["skill"]!.choices![0].destructive = true
+        apply(second)
+        choose("strike", in: row("learnSkill"))
+        guard model.picked(in: row("learnSkill"))?.destructive == true else { fail("The second picker did not change the button") }
+        apply(observed)
+        model.drafts = [:]
+        pickFine(model.controlGeneration(quality.id))
         var collidingInput = observed
         collidingInput.controls["setQuality"]?.binding?["quality"] = .string("plain")
         apply(collidingInput)
@@ -279,8 +329,8 @@ struct DeclaredPackJourney {
             model.set(power, to: 1.5, generation: model.controlGeneration("power"))
             model.set(row("speed"), to: 0.5, generation: model.controlGeneration("speed"))
             model.type("7", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel"))
-            model.perform(setLevel, generation: model.controlGeneration("setLevel"))
-            model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+            model.perform(setLevel, picks: model.picks(in: setLevel), generation: model.controlGeneration("setLevel"))
+            model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
             guard model.drafts.isEmpty else { fail("A number without an exact text was edited") }
             idle("A rounded number")
         }
@@ -292,7 +342,7 @@ struct DeclaredPackJourney {
         guard model.unavailableReason(takeItem)?.key == "host.count.range", model.value(of: takeItem.inputs[0], in: takeItem) == nil else {
             fail("A level outside its bounds can be sent")
         }
-        model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+        model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
         idle("A level outside its bounds")
         model.type("50", for: takeItem.inputs[0], in: takeItem, generation: model.controlGeneration("takeItem"))
         guard model.unavailableReason(takeItem) == nil else { fail("A usable level was refused") }
@@ -307,7 +357,7 @@ struct DeclaredPackJourney {
         type("sword", "host.workbench.searchChoices")
         wait("the hidden suggestion") { picked("trainer.input.item") == "host.workbench.choose" && control("trainer.action.takeItem")?.enabled == false }
         guard unavailable("takeItem", reason: "host.workbench.chooseFirst") else { fail("A hidden item can be taken") }
-        model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+        model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
         idle("A hidden item")
         type("", "host.workbench.searchChoices")
         wait("the shown suggestion") { picked("trainer.input.item") == "Bow" && control("trainer.action.takeItem")?.enabled == true }
@@ -322,7 +372,7 @@ struct DeclaredPackJourney {
             fail("A refused quality can be sent")
         }
         wait("no picked quality") { picked("trainer.input.takeQuality") == "host.workbench.choose" }
-        model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+        model.perform(takeItem, picks: model.picks(in: takeItem), generation: model.controlGeneration("takeItem"))
         idle("A refused quality")
         apply(observed)
         model.drafts = [:]
@@ -341,7 +391,7 @@ struct DeclaredPackJourney {
         guard model.controlGeneration("setLevel") != earlier, model.drafts == ["takeLevel": "9"] else { fail("An input kept its owner: \(model.drafts)") }
         _ = window.makeFirstResponder(nil)
         model.type("7", for: setLevel.inputs[0], in: setLevel, generation: earlier)
-        model.perform(setLevel, generation: earlier)
+        model.perform(setLevel, picks: model.picks(in: setLevel), generation: earlier)
         wait("the reported level") { field("trainer.input.level", in: host)?.stringValue == "1" }
         guard model.drafts == ["takeLevel": "9"] else { fail("An earlier edit reached the new input: \(model.drafts)") }
         idle("An earlier level")
@@ -433,7 +483,7 @@ struct DeclaredPackJourney {
               model.unavailableReason(gold)?.key == "host.workbench.unreadable",
               model.unavailableReason(addGold)?.key == "host.workbench.unreadable" else { fail("A colliding binding was accepted") }
         model.set(gold, to: 12, generation: model.controlGeneration(gold.id))
-        model.perform(addGold, generation: model.controlGeneration(addGold.id))
+        model.perform(addGold, picks: model.picks(in: addGold), generation: model.controlGeneration(addGold.id))
         guard !context.session.currentStatus.busy else { fail("A colliding binding was dispatched") }
         model.refreshFromHost()
         wait("the real report after refused writes") {
@@ -514,17 +564,16 @@ struct DeclaredPackJourney {
         // One picker with headings, counts and names in order. The pick decides what its button says and does.
         func menu(_ id: String) -> [String] { popup(id, in: host)?.itemArray.map(\.title).filter { !$0.isEmpty } ?? [] }
         func button(_ id: String) -> String? { control("trainer.action.\(id)")?.label }
-        let changeCharm = row("changeCharm")
         guard menu("trainer.input.charm").suffix(5) == ["On This Item", "Ember ×2", "Available", "Echo", "Frost"],
-              button("changeCharm") == "Change", model.picked(in: changeCharm) == nil else {
+              button("changeCharm") == "Change", model.picked(in: changeCharm) == nil, model.buttonRole(changeCharm) == nil else {
             fail("Wrong charms: \(menu("trainer.input.charm")), \(String(describing: button("changeCharm")))")
         }
         pick("remove:ember", "trainer.input.charm")
-        wait("the removing button") { button("changeCharm") == "Remove" && model.picked(in: changeCharm)?.destructive == true }
+        wait("the removing button") { button("changeCharm") == "Remove" && model.buttonRole(changeCharm) == .destructive }
         press("trainer.action.changeCharm")
         wait("one charm less") { menu("trainer.input.charm").contains("Ember") && button("changeCharm") == "Change" }
         pick("add:frost", "trainer.input.charm")
-        wait("the adding button") { button("changeCharm") == "Add" && model.picked(in: changeCharm)?.destructive == false }
+        wait("the adding button") { button("changeCharm") == "Add" && model.buttonRole(changeCharm) == nil }
         press("trainer.action.changeCharm")
         wait("one charm more") { menu("trainer.input.charm").suffix(5) == ["On This Item", "Ember", "Frost", "Available", "Echo"] }
 
@@ -607,7 +656,7 @@ struct DeclaredPackJourney {
             fail("An edit or a held key outlived its profile: \(model.drafts)")
         }
         typeLevel()
-        model.perform(setLevel, generation: captured.0)
+        model.perform(setLevel, picks: model.picks(in: setLevel), generation: captured.0)
         model.set(gold, to: 1, generation: captured.1)
         idle("An action captured before the profile")
         // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
@@ -731,6 +780,30 @@ struct DeclaredPackJourney {
         shown.controls["enabled"]?.dormant = nil
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown))])
         guard model.togglePresentation(enabled).helpToken?.key == "host.feature.phase.mismatch" else { fail("A switch without effect looks well") }
+        // A button drawn for one subject does not act on the next, even with the same name and binding.
+        shown.controls["addGold"]?.issue = nil
+        shown.controls["addGold"]?.binding = ["expectedGold": .integer(1)]
+        apply(shown)
+        let forVault = model.controlGeneration("addGold")
+        shown.controls["addGold"]?.subject?.count = 4
+        apply(shown)
+        guard model.controlGeneration("addGold") == forVault, model.unavailableReason(addGold) == nil else { fail("A count changed the subject") }
+        shown.controls["addGold"]?.subject?.id = "chest"
+        apply(shown)
+        var opened: Bool?
+        model.perform(addGold, picks: [], generation: forVault) { opened = $0 }
+        guard opened == false, !context.session.currentStatus.busy else { fail("A button acted on another subject") }
+        opened = nil
+        model.perform(addGold, picks: [], generation: model.controlGeneration("addGold")) { opened = $0 }
+        wait("the action on the current subject") { opened != nil }
+        guard context.session.currentStatus.error == "referencePack.error.changed" else { fail("The action on the current subject was not sent") }
+        // Without a binding the Worker could not tell the subjects apart. A subject that cannot be acted on needs none.
+        shown.controls["addGold"]?.binding = nil
+        apply(shown)
+        guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"] else { fail("A subject without a binding was shown") }
+        shown.controls["addGold"]?.issue = .init("referencePack.issue.full", arguments: ["1"])
+        apply(shown)
+        guard model.state != nil, model.unavailableReason(addGold)?.key == "referencePack.issue.full" else { fail("An unavailable subject was refused") }
         model.refreshFromHost()
         wait("the real report after the shown one") { !model.connected && value("enabled") == .bool(false) }
 
@@ -913,6 +986,14 @@ struct DeclaredPackJourney {
         wait("the empty page") { control("trainer.action.addGold")?.enabled == false }
         wait("the new Worker's report") { model.state?.controls["gold"]?.value == .integer(100) }
         guard value("enabled") == .bool(true), value("speed") == .real(0.5) else { fail("The new Worker lost the settings") }
+
+        // A Worker that is lost before it answers leaves only what was confirmed. The request is not sent again.
+        let sentValues = sent("set_value"), restored = sent("restore_settings")
+        type("77", "trainer.percent.luck.field")
+        wait("the lost Worker") { sent("restore_settings") == restored + 1 && value("speed") == .real(0.5) && !context.session.currentStatus.busy }
+        guard value("enabled") == .bool(true), value("luck") != .integer(77), value("luck")?.number != 77, sent("set_value") == sentValues + 1 else {
+            fail("An unanswered setting came back: \(String(describing: value("luck")))")
+        }
 
         var approved: Bool?
         application.prepareForTermination { approved = $0 }

@@ -308,16 +308,28 @@ class PackRootResolutionTests(unittest.TestCase):
     private var live = false, wanted = false
     private func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) }
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
-        WorkerLogLifecycle<Void>(emit: emit, signal: { .runtimeReady }) { [weak self] enqueue, event in
-            .init(available: { true }, update: { request, _ in
-                guard request.running, self?.exists("loading") == true else { return [] }
-                Thread.detachNewThread {
-                    while self?.exists("loading") == true { Thread.sleep(forTimeInterval: 0.05) }
-                    enqueue { event(()) }
+        WorkerLogLifecycle<BackendLifecycleSignal>(emit: emit, signal: { $0 }) { [weak self] enqueue, event in
+            Thread.detachNewThread {
+                var loading = false
+                while let self {
+                    let now = self.exists("loading"), file = self.directory.appendingPathComponent("signal")
+                    if loading, !now { enqueue { event(.runtimeReady) } }
+                    loading = now
+                    if let name = try? String(contentsOf: file, encoding: .utf8), let signal = BackendLifecycleSignal(rawValue: name) {
+                        try? FileManager.default.removeItem(at: file)
+                        enqueue { event(signal) }
+                    }
+                    Thread.sleep(forTimeInterval: 0.02)
                 }
-                return []
-            }, stop: {})
+            }
+            return .init(available: { true }, update: { _, _ in [] }, stop: {})
         }
+    }
+    /// Answers with what it read before it had to wait. Each `hold` file delays one report.
+    private func waitIfHeld() {
+        let held = directory.appendingPathComponent("held")
+        guard (try? FileManager.default.moveItem(at: directory.appendingPathComponent("hold"), to: held)) != nil else { return }
+        while FileManager.default.fileExists(atPath: held.path) { Thread.sleep(forTimeInterval: 0.01) }
     }
     private var gifts""",
                 opening: opening + "\n        directory = dataDirectory",
@@ -342,10 +354,16 @@ class PackRootResolutionTests(unittest.TestCase):
             wanted = exists("loading")
             live = !wanted
         case .disconnect:
-            wanted = false
+            if exists("refuse") {{ throw WorkerFailure("busy", "referencePack.error.changed") }}
+            // This game goes on loading without the App.
+            wanted = exists("loading")
             live = false
         case .disableAll:\n""",
-                '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "launch": {"command": "launch_game"}, '
+                "        return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)\n":
+                    "        let report = workbench\n        if command == .status { waitIfHeld() }\n"
+                    "        return TypedWorkerReply(body: WorkbenchReport(workbench: report), "
+                    "target: report.connected ? .process(Int(process!.processIdentifier)) : .independent)\n",
+                '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "quit": {"command": "disable_all"}, "launch": {"command": "launch_game"}, '
                                                             '"connect": {"command": "connect"}, "disconnect": {"command": "disconnect"}',
                 ',\n    "saveEditor": {"icons": {"purse": "coin"}}': "",
                 '  {"name": "diagnostics"': f'  {rule("launch_game", False)},\n  {rule("connect", True)},\n'
@@ -450,6 +468,20 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(ordinary), 1)
                 instrumented = instrumented.replace(ordinary, real)
+            # Core hands settings on as they came, whatever they hold. One value ends the Worker before it answers.
+            opaque = '["deep": .array([.unsigned(.max), .integer(.min), .real(-0.0), .real(0.1), .bool(true), .null, .string("\\u{e9}/\\n"), .object([:])])]'
+            for ordinary, observed in [
+                ("    private var enabled = false\n", f"    private var enabled = false\n    private static let opaque: BackendFields = {opaque}\n"),
+                ("settings: [", 'settings: ["opaque": .object(Self.opaque), '),
+                ("            guard let settings = profiles.settings(request.moduleParameters()) else",
+                 '''            guard params["opaque"].map(String.init(describing:)) == String(describing: BackendValue.object(Self.opaque)) else {
+                throw WorkerFailure.invalid("the settings changed on their way: \\(String(describing: params["opaque"]))")
+            }
+            guard let settings = profiles.settings(request.moduleParameters().filter { $0.key != "opaque" }) else'''),
+                ("            values[field] = value\n", "            values[field] = value\n            if value == 77 { exit(3) }\n"),
+            ]:
+                self.assertEqual(instrumented.count(ordinary), 1, ordinary)
+                instrumented = instrumented.replace(ordinary, observed)
             # A Worker can name a damaged save that its pack has no commands to replace.
             editor = "return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse"
             self.assertEqual(instrumented.count(editor), 1)

@@ -542,6 +542,10 @@ class PackManifestContractTests(unittest.TestCase):
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
                 "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
+                # A constant could replace a setting that the Worker reported.
+                "session.restore has only a command": lambda plan: plan["session"]["restore"].update(params={"enabled": False}),
+                "Pack workbench: session.restore has only a command":
+                    lambda plan: plan["session"]["restore"].update(offline={"command": "status"}),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
                 # What the management group offers.
                 "Unknown field in pack: workshop": lambda plan: plan["management"].update(workshop={}),

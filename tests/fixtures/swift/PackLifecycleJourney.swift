@@ -74,9 +74,10 @@ private final class Journey {
         if application.context(id: Self.game) != nil { application.selectedGameID = Self.game }
     }
 
-    func quit() {
+    func quit(meanwhile: () -> Void = {}) {
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
+        meanwhile()
         wait("quit") { approved == true }
         // As the end of the process would.
         application.contexts.forEach { $0.typed(as: TrainerPackGame.self)?.session.releaseTargetOwnership() }
@@ -125,8 +126,17 @@ private final class Journey {
         wait("the idle Worker") { context()!.backendStatus.busy == false }
         return context()!.model.controlGeneration(control)
     }
-    func addGold() { context()!.model.perform(row(control: "addGold"), generation: generation("addGold")) }
+    func addGold() { context()!.model.perform(row(control: "addGold"), picks: [], generation: generation("addGold")) }
     func toggleEnabled() { context()!.model.toggle(row(control: "enabled"), generation: generation("enabled")) }
+    /// An edit made while a request is under way. The control's generation is the current one.
+    func setGoldBehindRequest(_ amount: Double, in game: String) {
+        let model = context(game)!.model
+        let metric = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let metrics, _) = group { metrics } else { [] }
+        }.first { $0.id == "gold" }!
+        guard model.unavailableReason(metric) == nil else { fail("The edit is refused: \(model.unavailableReason(metric)!)") }
+        model.set(metric, to: amount, generation: model.controlGeneration("gold"))
+    }
     func setGold(_ amount: Double) {
         let metric = context()!.model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
             if case .metrics(let metrics, _) = group { metrics } else { [] }
@@ -542,19 +552,45 @@ private func launch(_ app: Journey, game: String) throws {
     app.wait("the change after the lost launch", seconds: 20) { app.version(Journey.other) == "1.0.0" }
 }
 
+/// What the launched game's Worker does is up to files in its data folder. It lists every command it runs.
+private struct GameFiles {
+    let data = BackendDataLayout.directory(gameID: Journey.other)
+    var commands: [String] {
+        ((try? String(contentsOf: data.appendingPathComponent("commands.log"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+    func set(_ file: String, _ exists: Bool = true) {
+        let file = data.appendingPathComponent(file)
+        if exists { try! Data().write(to: file) } else { try! FileManager.default.removeItem(at: file) }
+    }
+    func exists(_ file: String) -> Bool { FileManager.default.fileExists(atPath: data.appendingPathComponent(file).path) }
+}
+
 /// A game that takes a while to load. The page follows it without a click and without a clock.
 @MainActor
-private func loading(_ app: Journey) throws {
+private func loading(_ app: Journey, game: String) throws {
     let context = app.context(Journey.other)!, model = context.model
     var card: TrainerConnectionStatusCard { context.connectionStatusCard(onLaunch: model.launchActionFromHost) }
     var observed: TrainerTargetObservation { context.services.targetObservation }
-    let data = BackendDataLayout.directory(gameID: Journey.other), marker = data.appendingPathComponent("loading")
-    func count(_ command: String) -> Int {
-        ((try? String(contentsOf: data.appendingPathComponent("commands.log"), encoding: .utf8)) ?? "")
-            .split(separator: "\n").filter { $0 == command }.count
-    }
+    let files = GameFiles(), marker = files.data.appendingPathComponent("loading"), data = files.data
+    func commands() -> [String] { files.commands }
+    func count(_ command: String) -> Int { commands().filter { $0 == command }.count }
     func idle(_ message: String, _ title: String) {
         app.wait(message) { !context.backendStatus.busy && card.primaryActionTitleKey == title && card.primaryActionEnabled }
+    }
+    func set(_ file: String, _ exists: Bool = true) { files.set(file, exists) }
+    func exists(_ file: String) -> Bool { files.exists(file) }
+    func signal(_ signal: BackendLifecycleSignal) {
+        try! Data(signal.rawValue.utf8).write(to: data.appendingPathComponent("signal"), options: .atomic)
+        app.wait("the signal \(signal)") { !exists("signal") }
+    }
+    /// What Core sends for `ask`, once nothing more follows.
+    func requests(_ ask: () -> Void) -> [String] {
+        app.wait("the idle Worker") { !context.backendStatus.busy }
+        let before = commands().count
+        ask()
+        app.settle(0.5)
+        app.wait("the answer") { !context.backendStatus.busy }
+        return Array(commands()[before...])
     }
     try? FileManager.default.removeItem(at: data.appendingPathComponent("late"))
     try Data().write(to: marker)
@@ -591,8 +627,122 @@ private func loading(_ app: Journey) throws {
     app.settle(0.7)
     guard count("connect") == connects, !model.connected else { fail("Core undid a disconnect") }
 
+    // While the game is connected, a signal says that there is something new to read, or that the last report has ended.
+    func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
+    let setLevel = model.workbench.rows.first { $0.id == "setLevel" }!
+    /// A report the Worker has read and not sent yet.
+    func held(_ ask: () -> Void) {
+        set("hold")
+        ask()
+        app.wait("the held report") { exists("held") }
+    }
+    guard requests({ card.performPrimaryAction() }) == ["connect"], model.connected else { fail("The player's own connection failed") }
+    held { signal(.runtimeReady) }
+    guard value("gold") == .integer(100) else { fail("A game that is ready lost its readings") }
+    set("held", false)
+    app.wait("the report after the signal") { !context.backendStatus.busy }
+    for scene in [BackendLifecycleSignal.runtimeReset, .mainMenu, .roomTransitionStarted] {
+        model.type("7", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel"))
+        guard model.drafts["level"] == "7", value("gold") == .integer(100) else { fail("No readings to end with \(scene)") }
+        let generation = model.controlGeneration("setLevel"), before = commands().count
+        held { model.refresh() }
+        // This edit waits behind the report. It was made for the scene that ends now.
+        app.setGoldBehindRequest(50, in: Journey.other)
+        guard commands().count == before + 1 else { fail("The edit did not wait") }
+        signal(scene)
+        app.wait("the end of the scene by \(scene)") { model.state?.controls.isEmpty == true }
+        guard model.connected, model.drafts.isEmpty, model.controlGeneration("setLevel") != generation,
+              model.connectionStatus == .connected else { fail("\(scene) left something of the last scene, or ended the connection") }
+        // Its delayed report arrives. Core shows none of it and asks once.
+        set("hold")
+        set("held", false)
+        app.wait("the question after \(scene)") { !exists("hold") && exists("held") }
+        guard model.connected, model.state?.controls.isEmpty == true else { fail("A report from before \(scene) was shown") }
+        set("held", false)
+        app.wait("the readings after \(scene)") { value("gold") == .integer(100) && !context.backendStatus.busy }
+        app.settle(0.3)
+        guard Array(commands()[before...]) == ["status", "status"] else { fail("Wrong requests around \(scene): \(commands()[before...])") }
+    }
+
+    // While the game loads, the player's disconnect holds whatever the Worker answers and whatever happens to the game.
+    /// Each of these connects to a loading game that the player did not disconnect from.
+    func expectsNoConnect(_ message: String) {
+        for (name, ask) in [("a ready game", { signal(.runtimeReady) }), ("an active App", { app.becomeActive() }),
+                            ("a refresh", { model.refreshFromHost() })] as [(String, () -> Void)] {
+            let sent = requests(ask)
+            guard sent == ["status"], model.waiting else { fail("\(message): Core sent \(sent) for \(name)") }
+        }
+        guard requests({ model.connectFromHost(reason: .automatic(targetJustLaunched: true)) }) == [] else {
+            fail("\(message): a late launch report connected")
+        }
+    }
+    set("loading")
+    guard requests({ model.disconnectFromHost() }) == ["disconnect"], model.waiting, !model.connected else { fail("A loading game was connected again") }
+    expectsNoConnect("After a disconnect")
+    idle("the connect button of a loading game", "host.connectGame")
+    guard requests({ card.performPrimaryAction() }) == ["connect"], model.waiting, !card.primaryActionEnabled else {
+        fail("The player could not connect to a loading game")
+    }
+    guard requests({ set("loading", false) }) == ["connect"], model.connected else { fail("The game was not followed after the player connected") }
+
+    // A disconnect that the Worker refused is still what the player wants.
+    set("refuse")
+    guard requests({ model.disconnectFromHost() }) == ["disconnect"], model.connected else { fail("The disconnect was not refused") }
+    set("unapplied")
+    expectsNoConnect("After a refused disconnect")
+    set("refuse", false)
+    guard requests({ card.performPrimaryAction() }) == ["disconnect"], !model.connected, model.waiting else { fail("The player could not disconnect again") }
+    guard requests({ card.performPrimaryAction() }) == ["connect"], model.connected, !model.waiting else { fail("The player could not connect again") }
+
+    // Another process of the game takes the last one's place while that is loading. Nothing of it stays.
+    set("loading")
+    _ = requests { model.disconnectFromHost() }
+    guard requests({ card.performPrimaryAction() }) == ["connect"], model.waiting else { fail("The game does not load") }
+    func start() throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-launched")
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        return process
+    }
+    let first = observed.processIdentifier!
+    connects = count("connect")
+    kill(pid_t(first), SIGKILL)
+    let second = try start()
+    defer { second.terminate() }
+    held {
+        app.wait("the second process") {
+            context.services.refreshTargetPresence()
+            return observed.processIdentifier == second.processIdentifier
+        }
+    }
+    guard model.state == nil else { fail("The page still shows the process that ended") }
+    set("held", false)
+    idle("the connect button of the second process", "host.connectGame")
+    guard count("connect") == connects else { fail("Core connected to a process that the Worker does not wait for") }
+
+    // The player can disconnect before macOS names the process. That holds once it does.
+    second.terminate()
+    second.waitUntilExit()
+    app.wait("the end of the second process") { context.services.refreshTargetPresence(); return !observed.isRunning }
+    guard requests({ model.disconnectFromHost() }) == ["disconnect"] else { fail("The disconnect was not sent") }
+    let third = try start()
+    defer { third.terminate() }
+    app.wait("the third process") { context.services.refreshTargetPresence(); return observed.processIdentifier == third.processIdentifier }
+    guard requests({ model.connectFromHost(reason: .automatic(targetJustLaunched: true)) }) == [] else { fail("Finding the process undid a disconnect") }
+    guard requests({ model.connectFromHost(reason: .manual) }) == ["connect"] else { fail("The player could not connect to the found process") }
+    // It ends with the process, or when the player launches the game before macOS has named one.
+    guard requests({ model.disconnectFromHost() }) == ["disconnect"], model.isHeld else { fail("The disconnect does not hold") }
+    third.terminate()
+    third.waitUntilExit()
+    app.wait("the end of the third process") { context.services.refreshTargetPresence(); return !observed.isRunning }
+    guard !model.isHeld, requests({ model.disconnectFromHost() }) == ["disconnect"], model.isHeld else { fail("The disconnect outlived its process") }
+
     // A game that ends while it loads leaves nothing to wait for.
-    try Data().write(to: marker)
+    if !exists("loading") { set("loading") }
+    idle("the launch button after the other processes", "host.launchGame")
+    connects = count("connect")
     card.performPrimaryAction()
     app.wait("the game that loads again") { count("connect") == connects + 1 && model.waiting && !context.backendStatus.busy }
     kill(pid_t(observed.processIdentifier!), SIGKILL)
@@ -602,6 +752,58 @@ private func loading(_ app: Journey) throws {
     }
     idle("the launch button after the loading game", "host.launchGame")
     guard count("connect") == connects + 1 else { fail("Core connected to a game that has ended") }
+
+    // After an unknown outcome a game that loads is locked like any other, also for the player.
+    set("loading", false)
+    launchAndConnect(app, context)
+    set("unapplied")
+    guard requests({ model.disconnectFromHost() }) == ["disconnect"], model.waiting else { fail("The last game does not wait") }
+    context.session.requireTargetRestart()
+    guard requests({ model.connectFromHost(reason: .manual); signal(.runtimeReady) }).contains("connect") == false,
+          !card.primaryActionEnabled else { fail("A locked game was connected") }
+    kill(pid_t(observed.processIdentifier!), SIGKILL)
+    app.wait("the end of the locked game") { context.services.refreshTargetPresence(); return !observed.isRunning && !context.runningTargetNeedsRestart }
+    set("unapplied", false)
+}
+
+/// As the player does it with a game that is ready at once.
+@MainActor
+private func launchAndConnect(_ app: Journey, _ context: TrainerGameContext<TrainerPackGame>) {
+    let model = context.model
+    for title in ["host.launchGame", "host.connectGame"] where !model.connected {
+        app.wait("the button \(title)") {
+            let card = context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+            guard !context.backendStatus.busy, card.primaryActionTitleKey == title, card.primaryActionEnabled else { return model.connected }
+            card.performPrimaryAction()
+            return true
+        }
+    }
+    app.wait("the connected game") { model.connected && !context.backendStatus.busy }
+}
+
+/// Quitting lets the request under way finish, then sends the quit command and nothing else.
+@MainActor
+private func ending(_ app: Journey, gameEnds: Bool) throws {
+    app.application.selectedGameID = Journey.other
+    let context = app.context(Journey.other)!, model = context.model, files = GameFiles()
+    launchAndConnect(app, context)
+    let before = files.commands.count, process = pid_t(context.services.targetObservation.processIdentifier!)
+    // The report would make Core connect: there are settings to apply. If the game ends as well, Core would ask again.
+    files.set("unapplied")
+    files.set("hold")
+    model.refresh()
+    app.wait("the held report") { files.exists("held") }
+    app.quit {
+        guard !context.canTerminate else { fail("Quitting did not wait for the request") }
+        if gameEnds {
+            kill(process, SIGKILL)
+            app.wait("the game's end while quitting") { context.services.refreshTargetPresence(); return !context.services.targetObservation.isRunning }
+        }
+        files.set("held", false)
+    }
+    guard files.commands[before...] == ["status", "disable_all"] else { fail("Wrong requests while quitting: \(files.commands[before...])") }
+    if !gameEnds { kill(process, SIGKILL) }
+    files.set("unapplied", false)
 }
 
 @main
@@ -615,7 +817,11 @@ struct PackLifecycleJourney {
         case "recovery": try recovery(app)
         case "launch":
             try launch(app, game: CommandLine.arguments[3])
-            try loading(app)
+            try loading(app, game: CommandLine.arguments[3])
+            try ending(app, gameEnds: false)
+            app.open()
+            try ending(app, gameEnds: true)
+            app.open()
         case let name: fail("unknown journey \(name)")
         }
         app.quit()
