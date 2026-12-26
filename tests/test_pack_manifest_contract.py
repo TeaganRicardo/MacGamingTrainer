@@ -732,6 +732,13 @@ done
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
                 "observedReadiness needs connect and disconnect": lambda plan: plan["session"].update(observedReadiness=True),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
+                "session.passiveRefresh uses the undeclared command keep": lambda plan: plan["session"].update(passiveRefresh={"command": "keep"}),
+                "session.passiveRefresh has no offline alternative": lambda plan: plan["session"].update(passiveRefresh={"command": "status", "offline": {"command": "set_enabled"}}),
+                "management.diagnostics.passive uses the undeclared command keep": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "keep"}),
+                "management.diagnostics.passive has no offline alternative": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "status", "offline": {"command": "set_enabled"}}),
+                "session.reacquire uses the undeclared command keep": lambda plan: plan["session"].update(reacquire={"command": "keep"}),
+                "session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "params": {"stale": True}}),
+                "Pack workbench: session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "offline": {"command": "set_enabled"}}),
                 "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
                 # A constant could replace a setting that the Worker reported.
                 "session.restore has only a command": lambda plan: plan["session"]["restore"].update(params={"enabled": False}),
