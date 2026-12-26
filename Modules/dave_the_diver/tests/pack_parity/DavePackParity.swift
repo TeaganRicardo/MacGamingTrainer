@@ -6,7 +6,7 @@ import TrainerCore
 /// no built-in frontend. Scene, save-owner and mailbox behavior is tested by
 /// the module's existing native Worker/runtime fixture.
 @MainActor
-enum DavePackParity {
+enum DavePackParity: MountedPackParityOwner {
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("dave_the_diver"), model = context.model
         let save = journey.home.appendingPathComponent("Library/Application Support/com.nexon.dave/SteamSData/90001/GameSave_00_GD.sav")
