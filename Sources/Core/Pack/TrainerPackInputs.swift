@@ -350,6 +350,7 @@ extension TrainerPackModel {
     }
 
     func editorInputScopes() -> [String: EditorInputScope] {
+        guard state != nil else { return [:] }
         var scopes: [String: EditorInputScope] = [:]
         for editor in workbench.editors {
             for input in editor.inputs where input.dependsOn != nil {
@@ -368,7 +369,8 @@ extension TrainerPackModel {
         adjustedInputs = []
         reviewedAdjustments = []
         retainedChoiceValues = [:]
-        inputRevisions = [:]
+        // Input revisions are monotonic across owner retirement. Resetting
+        // one would alias a captured callback after the global epoch advances.
     }
 
     func retireChangedEditorScopes(_ previous: [String: EditorInputScope], excluding retiredEditors: Set<String> = []) {
