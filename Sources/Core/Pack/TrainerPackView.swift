@@ -21,10 +21,10 @@ struct TrainerPackView: View {
         .sheet(isPresented: $sheets.management.diagnosticsPresented) {
             TrainerPackDiagnostics(model: model, help: model.workbench.management?.diagnostics?.help ?? "")
         }
-        .alert(question, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { model.cancelMaintenance() } }),
-               presenting: confirming) { asked in
-            Button(question) { model.perform(asked.entry, generation: asked.generation) }
-            Button(localization.string("host.cancel"), role: .cancel) {}
+        // Both buttons resolve their own question. SwiftUI can dismiss the alert before the action runs.
+        .alert(question, isPresented: .constant(confirming != nil), presenting: confirming) { asked in
+            Button(question) { model.answerMaintenance(asked.id, approved: true) }
+            Button(localization.string("host.cancel"), role: .cancel) { model.answerMaintenance(asked.id, approved: false) }
         } message: { asked in
             Text(asked.entry.confirm.map { localization.string($0) } ?? "")
         }

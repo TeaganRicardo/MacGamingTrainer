@@ -47,6 +47,14 @@ final class TrainerPackModel: TrainerHostModel {
 
     var management = TrainerPackManagement()
 
+    /// A process can start and stop without ever connecting. Keep unrelated offline drafts.
+    func retireMaintenance() {
+        cancelMaintenance()
+        for entry in workbench.management?.maintenance ?? [] {
+            bindingRevisions[entry.id, default: 0] &+= 1
+        }
+    }
+
     var shortcuts: TrainerPackShortcuts
     var shortcutSettingsPresented = false
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
@@ -564,7 +572,7 @@ private extension GamePackWorkbench.Constant {
 }
 
 extension TrainerTextToken {
-    fileprivate static let busy = TrainerTextToken(key: "host.workbench.busy")
+    static let busy = TrainerTextToken(key: "host.workbench.busy")
     static let notReported = TrainerTextToken(key: "host.workbench.notReported")
     static let precision = TrainerTextToken(key: "host.workbench.precision")
     static let capacityTooLow = TrainerTextToken(key: "host.workbench.capacityTooLow")

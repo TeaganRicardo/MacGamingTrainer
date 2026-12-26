@@ -166,6 +166,8 @@ final class ReferencePackWorker: WorkerAdapter {
         case .learnSkill:
             learned.insert(try option(params["skill"], of: Self.skills.map(\.0).filter { !learned.contains($0) }))
         case .forgetSkills:
+            // The game may have started while this offline request waited in the queue.
+            guard try !saves.service.running() else { throw WorkerFailure("game_running", "host.backend.error.gameRunning") }
             guard !learned.isEmpty else { throw WorkerFailure("nothing_to_do", "referencePack.issue.noSkills") }
             learned = []
         case .changeCharm:
