@@ -1,0 +1,120 @@
+import AppKit
+import SwiftUI
+import TrainerCore
+
+/// Search is navigation, not dispatch, and uses the real declared section,
+/// native controls, availability, semantic icons and both locale tables.
+@MainActor
+enum DeadCellsPackNavigation {
+    static func run(context: TrainerGameContext<TrainerPackGame>, localization: TrainerLocalizationStore) {
+        let model = context.model
+        let search = context.resolvedWorkbenchSearch(localization: localization)!
+        let expected: [(String, [String])] = [
+            ("values", ["health", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse", "malaise", "ammo", "ammoSecondary", "scrollFragments", "levelTime", "areaKills", "activeBossCells", "extraJumps", "damageMultiplier", "cellsMultiplier", "movementSpeed"]),
+            ("common", ["invincibility", "infiniteHealth", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer", "gameSpeed"]),
+            ("runActions", ["infiniteFlasks", "unlimitedJumps", "revealHidden", "oneHitKills", "noKnockback", "freeMovement", "ignoreDoorConditions", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop", "teleportToExit", "restockShop", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance", "blueprintDropChance"]),
+            ("mutations", ["removeMutation", "resetMutations", "acquireMutation"]),
+            ("equipment", ["equippedSlot", "gearLevel", "quality", "makeLegendary", "setModifier", "reforge", "acquireEquipment", "wearOutfit", "wearHead"]),
+            ("progression", ["bossStemCells", "forgeLevel", "forgeInvestedPlusPlus", "forgeInvestedS", "recyclingLevel", "goldReservesLevel", "unlockBlueprint", "unlockRune", "unlockOutfit", "collectorProgress"]),
+        ]
+        let management = ["refreshStatus", "saveEditor", "saveManagement", "disableAll", "profiles", "shortcuts",
+                          "log", "diagnostics", "logHistory", "clearLogs", "file-transform"]
+        let rules = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case let .metrics(metrics, _, _) = group { return metrics }; return []
+        }
+        let offline = Set(model.workbench.rows.filter { row in
+            row.action.offline != nil
+        }.map(\.id)).union(rules.filter { metric in
+            metric.edit?.action.offline != nil
+        }.map(\.id))
+        precondition(!model.connected)
+        let baseline = model.state
+
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            let results = search.search("", localization)
+            precondition(Set(results.map(\.id)).count == results.count)
+            for (section, ids) in expected {
+                let actual = results.filter { $0.sectionID == section }
+                precondition(actual.map(\.id) == ids.map { "control." + $0 }, "Wrong search inventory for \(section)")
+                let sectionTitle = model.workbench.sections.first { $0.id == section }!.title
+                for (id, result) in zip(ids, actual) {
+                    let metric = rules.first { $0.id == id }
+                    let row = model.workbench.rows.first { $0.id == id }
+                    let title = metric?.title ?? row!.title, icon = metric?.icon ?? row!.icon
+                    let reason = metric.map(model.unavailableReason) ?? row.map(model.unavailableReason) ?? nil
+                    precondition(result.title == localization.string(title) && result.icon == .declared(icon)
+                                 && result.detail == localization.string(sectionTitle) && result.canNavigate
+                                 && result.isAvailable == (reason == nil) && result.isAvailable == offline.contains(id)
+                                 && result.unavailableReason == reason.map { localization.string($0) })
+                    let query = localization.string(title, language: alternate) + " " + localization.string(sectionTitle, language: language)
+                    precondition(search.search(query, localization).contains { $0.id == result.id })
+                }
+            }
+            let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+            let projected = results.filter { $0.sectionID == "management" }
+            precondition(projected.map(\.id) == management.map { "management." + $0 } && actions.count == projected.count)
+            for (result, action) in zip(projected, actions) {
+                precondition(result.title == action.title && result.icon == action.icon && result.canNavigate
+                             && result.isAvailable == action.isEnabled
+                             && result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }))
+                precondition(search.search(localization.string(action.searchTitleKey!, language: alternate), localization)
+                    .contains { $0.id == result.id })
+                search.query.wrappedValue = result.title
+                search.reveal(result, navigate: { precondition($0 == "management") })
+                precondition(search.query.wrappedValue.isEmpty && model.state == baseline && !context.session.currentStatus.busy)
+            }
+            precondition(!results.contains { $0.id == "control.goldMultiplier" })
+            for id in ["health", "cells", "gold"] {
+                let row = results.first { $0.id == "control." + id }!
+                precondition(!row.isAvailable && row.unavailableReason?.isEmpty == false)
+            }
+            for id in ["health", "ammo", "movementSpeed"] {
+                model.expandedSections.remove("values")
+                search.query.wrappedValue = "Values"
+                search.reveal(results.first { $0.id == "control." + id }!, navigate: { precondition($0 == "values") })
+                precondition(model.expandedSections.contains("values") && search.query.wrappedValue.isEmpty)
+            }
+            let values = TrainerPackGame.workbenchSections(model: model).first { $0.id == "values" }!
+            model.expandedSections.remove("values")
+            search.query.wrappedValue = "Values"
+            search.selectSection(values, navigate: { precondition($0 == "values") })
+            precondition(model.expandedSections.contains("values") && search.query.wrappedValue.isEmpty)
+        }
+        localization.language = .en
+        precondition(model.state == baseline && !context.session.currentStatus.busy && !model.shortcutSettingsPresented)
+
+        // The declared page must render the same six genuine locks in Values,
+        // not checkboxes on numeric cards or substituted Common switches.
+        let host = NSHostingView(rootView: TrainerPackView(model: model)
+            .frame(width: 1050).environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1250),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderBack(nil)
+        defer { window.contentView = nil; window.close(); localization.language = .en }
+        let locks = Set(["infiniteHealth", "infiniteCells", "infiniteGold", "infiniteFlasks", "noMalaise", "freezeTimer"].map { "trainer.lock." + $0 })
+        for language in TrainerPresentationLanguage.allCases {
+            localization.language = language
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                host.layoutSubtreeIfNeeded()
+                let matches = nativeAccessibilityControls(host).filter { $0.identifier.map(locks.contains) == true }
+                if matches.count == locks.count && matches.allSatisfy({ $0.role == "AXButton" }) { break }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            }
+            let actual = nativeAccessibilityControls(host)
+            let matches = actual.filter { $0.identifier.map(locks.contains) == true }
+            precondition(Set(matches.compactMap(\.identifier)) == locks && matches.count == locks.count
+                         && matches.allSatisfy { $0.role == "AXButton" })
+            let valuesTitle = localization.string(model.workbench.sections.first { $0.id == "values" }!.title)
+            let commonTitle = localization.string(model.workbench.sections.first { $0.id == "common" }!.title)
+            guard let values = actual.first(where: { $0.role == "AXStaticText" && $0.text == valuesTitle }),
+                  let common = actual.first(where: { $0.role == "AXStaticText" && $0.text == commonTitle }) else {
+                preconditionFailure("Missing numeric or Common heading")
+            }
+            let low = min(values.frame.midY, common.frame.midY), high = max(values.frame.midY, common.frame.midY)
+            precondition(!actual.contains { $0.role == "AXCheckBox" && $0.frame.midY > low && $0.frame.midY < high })
+        }
+    }
+}

@@ -42,6 +42,7 @@ enum DeadCellsPackAssertions {
             wait("the \(id) control") { control(id).map { $0.enabled && $0.press() } == true }
         }
         wait("real Worker's first offline report") { model.state != nil && !context.session.currentStatus.busy }
+        DeadCellsPackNavigation.run(context: context, localization: localization)
         guard !model.connected, value("health") == nil, value("gold") == nil,
               value("gameSpeed")?.number == 1, value("infiniteHealth") == .bool(false),
               model.workbench.sections.map(\.id) == ["values", "common", "runActions", "mutations", "equipment", "progression", "management"] else {
