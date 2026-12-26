@@ -55,10 +55,18 @@ final class DeadCellsPackSession {
     }
 
     private func report(_ prefs: DeadCellsPreferences, extra: Fields = [:], scope: BackendTargetScope? = nil,
-                        feedback: String? = nil) -> WorkerReply {
+                        confirming control: String? = nil) -> WorkerReply {
         let page = workbench(prefs)
         var payload = extra, state = page.report
-        state["shortcutFeedback"] = feedback
+        if let control {
+            // Core checks a setting against its reading. One that waits for a weapon has no effect to check yet.
+            let dormant = (state["controls"] as? [String: Fields])?[control]?["dormant"] != nil
+            if !DeadCellsPackWorkbench.settings.contains(where: { $0.id == control }) {
+                state["shortcutFeedback"] = "completed"
+            } else if dormant {
+                state["shortcutFeedback"] = "deferred"
+            }
+        }
         payload["workbench"] = state
         let target = scope ?? (page.pid.map { .process($0) } ?? .observation)
         return WorkerReply(payload, scope: target)
@@ -137,7 +145,7 @@ final class DeadCellsPackSession {
             try ensureEmpty(params)
             guard ready else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
             _ = try send(controller, "live_disable", ["resetDesired": true], requestID: request.id, prefs: &prefs)
-            return report(prefs, feedback: "completed")
+            return report(prefs, confirming: "disableAll")
         case "pack_reset_desired":
             try ensureEmpty(params)
             guard !ready else { throw DeadCellsPreferences.invalid }
@@ -166,8 +174,7 @@ final class DeadCellsPackSession {
             let action = try admitted(params, prefs: prefs)
             let (command, arguments) = try nativeAction(action)
             _ = try send(controller, command, arguments, requestID: request.id, prefs: &prefs)
-            // Core checks a speed against the coefficient that the game reports.
-            return report(prefs, feedback: action.id == "gameSpeed" ? nil : "completed")
+            return report(prefs, confirming: action.id)
         default: throw DeadCellsPreferences.invalid
         }
     }
