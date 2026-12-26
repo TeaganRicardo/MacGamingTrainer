@@ -781,6 +781,36 @@
           "rows": [
             {
               "kind": "action",
+              "id": "gainResource",
+              "title": "hades.gainResource",
+              "icon": "addCrystal",
+              "button": "hades.gain",
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "gainResourceChoice",
+                  "title": "hades.resources",
+                  "param": "resource"
+                },
+                {
+                  "kind": "number",
+                  "id": "gainAmount",
+                  "title": "hades.gainAmount",
+                  "param": "amount",
+                  "count": {
+                    "minimum": 1,
+                    "maximum": 1000000,
+                    "whole": true
+                  }
+                }
+              ],
+              "action": {
+                "command": "gain_resource"
+              },
+              "retainsSelection": true
+            },
+            {
+              "kind": "action",
               "id": "generateFishing",
               "title": "hades.fishing.title",
               "icon": "fish",
@@ -804,6 +834,27 @@
           "rows": [
             {
               "kind": "action",
+              "id": "generateChamberObject",
+              "title": "hades.chamberObject",
+              "help": "hades.chamberObject.help",
+              "icon": "pavilion",
+              "button": "hades.generate",
+              "shortcut": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "chamberObjectChoice",
+                  "title": "hades.chamberObject",
+                  "param": "object"
+                }
+              ],
+              "action": {
+                "command": "generate_chamber_object"
+              },
+              "retainsSelection": true
+            },
+            {
+              "kind": "action",
               "id": "generateChaosGate",
               "title": "hades.chaosGate.title",
               "icon": "exit",
@@ -817,7 +868,7 @@
               "kind": "action",
               "id": "spawnOlympian",
               "title": "hades.shortcut.spawnOlympian",
-              "icon": "twinStars",
+              "icon": "gift",
               "button": "hades.generate",
               "shortcut": true,
               "inputs": [
@@ -830,13 +881,14 @@
               ],
               "action": {
                 "command": "spawn_reward"
-              }
+              },
+              "retainsSelection": true
             },
             {
               "kind": "action",
               "id": "spawnPickup",
               "title": "hades.shortcut.spawnPickup",
-              "icon": "crystal",
+              "icon": "dropCrystal",
               "button": "hades.generate",
               "shortcut": true,
               "inputs": [
@@ -849,13 +901,14 @@
               ],
               "action": {
                 "command": "spawn_reward"
-              }
+              },
+              "retainsSelection": true
             },
             {
               "kind": "action",
               "id": "spawnSpecial",
               "title": "hades.shortcut.spawnSpecial",
-              "icon": "gift",
+              "icon": "person",
               "button": "hades.generate",
               "shortcut": true,
               "inputs": [
@@ -868,7 +921,8 @@
               ],
               "action": {
                 "command": "spawn_reward"
-              }
+              },
+              "retainsSelection": true
             }
           ]
         }
