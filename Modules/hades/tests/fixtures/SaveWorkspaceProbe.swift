@@ -34,6 +34,52 @@ func saveWorkspace() throws {
                                       "value": HadesLuaValue.number(bits: amount.bitPattern).typed])
     }
 
+    // Exercise the declared pack against the real WorkerSave workspace, not a synthetic row.
+    do {
+        let opened = try worker.hades("save_editor_open", params: ["source": source, "target": target,
+            "language": "en"], declaredPack: true)
+        let domains = opened["domains"] as! [SaveObject]
+        precondition(domains.contains { $0["id"] as? String == "resources" && $0["title"] as? String == "Permanent Resources" })
+        func pack(_ command: String, _ extra: SaveObject = [:]) throws -> SaveObject {
+            var args = extra
+            args["workspaceId"] = opened["workspaceId"]
+            args["baselineGeneration"] = opened["baselineGeneration"]
+            args["language"] = "en"
+            return try worker.hades("save_editor_" + command, params: args, declaredPack: true)
+        }
+        let page = try pack("query", ["domain": "resources", "offset": 0, "limit": 100])
+        let first = (page["rows"] as! [SaveObject]).first { $0["id"] as? String == resource }!
+        precondition(first["domain"] as? String == "resources" && first["value"] is NSNumber && first["choices"] is [SaveObject])
+        let root = try pack("query", ["domain": "advanced", "limit": 25])
+        let table = (root["rows"] as! [SaveObject]).first { $0["navigation"] is String }!
+        let navigation = table["navigation"] as! String
+        let nested = try pack("query", ["domain": "advanced", "navigation": navigation])
+        let crumbs = nested["breadcrumbs"] as! [[String: String]]
+        precondition(crumbs.first?["navigation"] == nil && crumbs.last?["navigation"] == navigation)
+        precondition(nested["navigation"] as? String == navigation && (nested["rows"] as! [SaveObject]).count > 0)
+        let independent = try worker.hades("save_editor_open", params: ["source": source, "target": target], declaredPack: true)
+        let other = ["workspaceId": independent["workspaceId"]!, "baselineGeneration": independent["baselineGeneration"]!]
+        do {
+            _ = try worker.hades("save_editor_query", params: other.merging(["domain": "advanced", "navigation": navigation]) { _, v in v }, declaredPack: true)
+            preconditionFailure("Physical navigation escaped the workspace that produced it")
+        } catch let error as WorkerFailure { precondition(error.presentation == "hades.saveEditor.error.invalidTypedValue") }
+        _ = try worker.hades("save_editor_close", params: other, declaredPack: true)
+        let reviewed = try pack("stage", ["entryId": resource, "operation": "set", "value": 123])
+        let staged = (reviewed["actions"] as! [SaveObject]).first { $0["id"] as? String == resource }!
+        precondition((staged["value"] as? NSNumber)?.doubleValue == 123)
+        _ = try pack("cancel")
+        _ = try pack("close")
+        for opaque in [HadesLuaValue.number(bits: (-0.0).bitPattern), .number(bits: 0x7ff8000000000042),
+                       .string(Data([0x80, 0xFF])), .table(arrayCount: 0, entries: [
+                        (key: .number(bits: 12.0.bitPattern), value: .string(Data("12".utf8)))])] {
+            let encoded = try HadesSavePack.toLua(HadesSavePack.toEditor(opaque.typed))
+            let decoded = try HadesLuaValue.tree(encoded)
+            precondition(decoded.same(opaque))
+        }
+        let unchanged = try Data(contentsOf: sourceURL)
+        precondition(unchanged == original)
+    }
+
     let session = try worker.hades("save_editor_open", params: ["source": source, "target": target])
     let reviewed = try stage(session, 18)
     precondition(reviewed["count"] as? Int == 1)

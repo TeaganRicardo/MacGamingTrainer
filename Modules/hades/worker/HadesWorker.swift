@@ -5,6 +5,7 @@ typealias SelectedWorkerAdapter = HadesWorker
 /// One Swift worker, one selected process and at most one Direct lease.
 final class HadesWorker: WorkerAdapter {
     private let saves: WorkerSave<HadesSaveResources>
+    private let declaredWorkbench: Bool
     private let catalog: HadesCatalog
     private let profiles: ProfileStore
     private let preferenceStore: VersionedDocumentStore
@@ -22,6 +23,9 @@ final class HadesWorker: WorkerAdapter {
 
     init(dataDirectory: URL) throws {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+        let pack = WorkerConfiguration.manifestURL.lastPathComponent == "pack.json"
+        declaredWorkbench = try pack && (BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)["capabilities"]
+            as? [String: Any])?["workbench"] is String
         catalog = try HadesCatalog(directory: module.appendingPathComponent("data"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
                                provider: HadesSaveProvider())
@@ -51,7 +55,7 @@ final class HadesWorker: WorkerAdapter {
         }
         let received = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         let reply: WorkerReply
-        if WorkerConfiguration.manifestURL.lastPathComponent == "pack.json",
+        if declaredWorkbench,
            let report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards) {
             var fields = received.payload
             fields["workbench"] = report
@@ -70,7 +74,7 @@ final class HadesWorker: WorkerAdapter {
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
-            return WorkerReply(try saves.hades(command, params: params))
+            return WorkerReply(try saves.hades(command, params: params, declaredPack: declaredWorkbench))
         }
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
