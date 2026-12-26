@@ -183,11 +183,15 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                     raise AssertionError(f"{scope}/{game}: fixture preparation changed actual pack identity")
             # Each launch is separately observable under the existing
             # provisional watchdog; these are not separate CI entrypoints.
-            # The last one repeats every owner's journey in one process.
+            # The last one repeats every owner's journey in one process. Each
+            # open page slows the next: 141-163 s locally, where the hosted Mac
+            # takes up to twice as long for one game alone.
             completion = f"stage5_pack_parity_scope_ok_{scope}"
+            phase = scenario / "phase"
+            env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
             run = launch_fixture([str(executable), str(home), scope], journey=f"native.stage5_pack_parity.{scope}",
-                                 provisional=True, budgets={"native.stage5_pack_parity.all": 180.0},
-                                 native_completion=completion, environ=env, cwd=scenario,
+                                 provisional=True, budgets={"native.stage5_pack_parity.all": 300.0},
+                                 native_completion=completion, phase_file=phase, environ=env, cwd=scenario,
                                  env=env, text=True, capture_output=True)
             print(run.stdout, end="")
             lines = run.stdout.splitlines()

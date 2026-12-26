@@ -52,6 +52,10 @@ final class MountedPackParity {
     }
 
     func wait(_ message: String, timeout: TimeInterval = 10, _ ready: () -> Bool) {
+        // The watchdog names this step when the time runs out.
+        if let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"] {
+            try? "\(activeGame): \(message)".write(toFile: path, atomically: true, encoding: .utf8)
+        }
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             host.layoutSubtreeIfNeeded()
