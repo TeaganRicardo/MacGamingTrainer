@@ -217,19 +217,23 @@ def check_connect(root, run, directory):
 
     # The Pack sends one Quit command. The existing same-lifetime Worker
     # performs the durable reset, native cleanup and release, never an attach.
-    # Avoid an unrelated preference replay at Connect; this scene cannot apply toggles.
+    # Connect first replays the saved setting in the same lease.
     prefs = directory / "desired-state.json"
     old_prefs = prefs.read_bytes()
     try:
         prefs.write_text('{"invincibility":true}')
         quit_request = dict(id="quit", command="finish_session")
-        join = ["status:0", json.dumps(dict(row, capabilities=dict(setFeature=False, setResource=False)))]
-        cleared_2 = dict(cleared, __trainerObservation=dict(generation="first", revision=3, retained=[]))
+        def completed(command, revision):
+            return json.dumps(dict(row, __trainerObservation=dict(generation="first", revision=revision, retained=[]),
+                                   actionOutcome="completed", applied=True, lastAction=dict(command=command, outcome="completed")))
+
+        join = [first, ack, ["replay:first:1:invincibility", completed("replay_preferences", 2)], ack]
+        joining = [*acknowledged, "replay:first:1:invincibility", "ack"]
         joined, finished = journey("ready", [connect, quit_request],
-            [join, ack, owner, owner, owner, ["mutate:disable_all:first:1", json.dumps(cleared)], ack,
-             owner, ["mutate:disable_all:first:2", json.dumps(cleared_2)], ack],
-            [*acknowledged, "observe", "observe", "observe", "mutate:disable_all:first:1", "ack",
-             "observe", "mutate:disable_all:first:2", "ack", "close"], reset=True, profiles=True)
+            [*join, owner, owner, owner, ["mutate:disable_all:first:2", completed("disable_all", 3)], ack,
+             owner, ["mutate:disable_all:first:3", completed("disable_all", 4)], ack],
+            [*joining, "observe", "observe", "observe", "mutate:disable_all:first:2", "ack",
+             "observe", "mutate:disable_all:first:3", "ack", "close"], reset=True, profiles=True)
         assert joined["ok"] and finished["ok"] and finished["result"]["connected"] is False, finished
         assert json.loads(prefs.read_bytes())["invincibility"] is False
         assert not journal.exists()
@@ -238,8 +242,8 @@ def check_connect(root, run, directory):
         # touched. The reset is durable and the captured lease still closes.
         prefs.write_text('{"invincibility":true}')
         replacement = ["observe", json.dumps({4242: "birth-B"})]
-        joined, finished = journey("ready", [connect, quit_request], [join, ack, replacement],
-            [*acknowledged, "observe", "close"], reset=True, profiles=True)
+        joined, finished = journey("ready", [connect, quit_request], [*join, replacement],
+            [*joining, "observe", "close"], reset=True, profiles=True)
         assert joined["ok"] and finished["ok"] and finished["result"]["connected"] is False, finished
         assert json.loads(prefs.read_bytes())["invincibility"] is False
         assert not journal.exists()
