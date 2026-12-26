@@ -7,7 +7,7 @@
 
 static DaveFrame frame = {
     .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .saveObject = 1, .base_rounds = 6,
-    .buffs = 22, .supported = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE,
+    .buffs = 22, .supported = DAVE_TOOLS | DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE,
     .metrics = ((1u << METRIC_COUNT) - 1) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
         (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS)),
     .value = {[AIR] = 40, [CAPACITY] = 90, [SPEED] = 1, [ROUNDS] = 4, [MAGAZINE] = 6,
@@ -21,7 +21,7 @@ static const DaveFlags sharable = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CON
 static DaveFlags shared;
 static float moneyNow = 1, itemsNow = 1;
 static int32_t ore = 4;
-static int jobs, refusals;
+static int jobs, refusals, menuPortions = 2;
 static DaveFrame readFrame(DaveFlags locks) {
     (void)locks;
     DaveFrame f = frame;
@@ -188,7 +188,7 @@ int fixtureStep(int step) {
             frame.actor = 7; frame.region = RESTAURANT; frame.report = 44;
             frame.metrics |= (1u << WASABI) | (1u << STAMINA) | (1u << LIKES) | (1u << SERVING);
             frame.metrics |= (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES);
-            frame.supported = DAVE_PATIENCE | DAVE_WASABI;
+            frame.supported = DAVE_PATIENCE | DAVE_WASABI | DAVE_MENU;
             frame.value[WASABI] = 5; frame.max_wasabi = 12;
             frame.value[STAMINA] = 1; frame.value[SERVING] = 100;
             break;
@@ -201,8 +201,13 @@ int fixtureStep(int step) {
         case 19: frame.profile++; frame.value[GOLD] = 200; break;
         case 20: return (int)frame.value[GOLD];
         case 21: frame.report++; frame.value[TIPS] = 14; break;
-        case 22: frame.value[BATTERY] -= 10; break;
-        case 23: frame.accessory++; frame.value[BATTERY] = 25; break;
+        case 22: if (!(running & DAVE_TOOLS)) frame.value[BATTERY] -= 10; break;
+        case 23:
+            frame.accessory++;
+            frame.metrics &= ~(1u << ITEMS);
+            frame.value[ITEMS] = 0;
+            daveRecord(&frame, BATTERY, 25);
+            break;
         case 24: return (int)frame.value[BATTERY];
         case 25: frame.value[GOLD] -= 12; break;
         case 26: return (int)(moneyNow * 10000 + itemsNow * 100);
@@ -219,6 +224,20 @@ int fixtureStep(int step) {
         // Unloading a save can precede reusing its object with other data.
         case 35: unloadedFrame = frame; frame = (DaveFrame){.saveUnloaded = true}; break;
         case 36: frame = unloadedFrame; frame.value[GOLD] = 200; break;
+        case 37:
+            frame.accessory++;
+            frame.metrics &= ~(1u << BATTERY);
+            frame.value[BATTERY] = 0;
+            daveRecord(&frame, ITEMS, 1);
+            break;
+        case 38:
+            if (!(running & DAVE_TOOLS) && --frame.value[ITEMS] == 0) {
+                frame.metrics &= ~(1u << ITEMS);
+                frame.accessory = 0;
+            }
+            break;
+        case 39: return (int)frame.value[ITEMS];
+        case 40: return (running & DAVE_MENU) ? menuPortions : --menuPortions;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }
     if (!loading) MGTDaveUpdate();

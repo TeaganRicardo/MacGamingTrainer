@@ -6,7 +6,7 @@ extension DaveLive {
     static let features: [String: UInt32] = [
         "oxygen": 1, "ammo": 2, "gameSpeed": 4, "infiniteDrones": 8, "damage": 32, "infiniteTraps": 64,
         "weightless": 128, "stealth": 256, "perfectCatch": 512, "infiniteWasabi": 1024,
-        "infiniteStamina": 2048, "patientCustomers": 4096, "infiniteBattery": 8192,
+        "infiniteStamina": 2048, "patientCustomers": 4096, "keepMenuPortions": 8192,
         "damageMultiplier": 1 << 14, "autoHarpoon": 1 << 15, "freezeFish": 1 << 16, "infiniteItems": 1 << 17,
         "moneyMultiplier": 1 << 18, "itemMultiplier": 1 << 19,
         "noMaterialConsume": 1 << 20, "perfectServiceResult": 1 << 21, "fishFarmIgnoreDensity": 1 << 22
@@ -26,7 +26,7 @@ extension DaveLive {
     private static let edit: UInt32 = 0x8000_0000
     private static let featureMask = features.values.reduce(0, |)
     private static let actionMask = actions.values.reduce(0, |)
-    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult"]
+    private static let restaurantMask = ["infiniteWasabi", "infiniteStamina", "patientCustomers", "perfectServiceResult", "keepMenuPortions"]
         .reduce(UInt32.zero) { $0 | features[$1]! }
     // These rules belong to the process, not to a scene.
     private static let sharedMask = ["moneyMultiplier", "itemMultiplier", "noMaterialConsume", "fishFarmIgnoreDensity"]
@@ -94,7 +94,7 @@ extension DaveLive {
         var extra: [UInt32] = []
 
         static let counts = Packet(action: DaveLive.counts)
-        static let tag: UInt8 = 0xdb
+        static let tag: UInt8 = 0xdc
         var frame: [UInt8] {
             var data: [UInt8] = [Self.tag, enabled ? 1 : 0, 0, 0]
             for word in [action, value.bitPattern, first, second] + extra {
@@ -225,13 +225,15 @@ extension DaveLive {
             } else if maxWasabi != 0 || available & wasabi != 0 { throw DaveLive.unavailable }
             if let stamina = values["stamina"], !(0...1).contains(stamina) { throw DaveLive.unavailable }
             if let battery = values["battery"], !(0...100).contains(battery) { throw DaveLive.unavailable }
-            let items = DaveLive.features["infiniteItems"]!
             if let uses = values["itemCount"] {
-                guard values["battery"] == nil, (1...99).contains(uses), active & items == 0 || uses >= 2
+                guard values["battery"] == nil, (1...99).contains(uses), uses.rounded() == uses
                 else { throw DaveLive.unavailable }
             }
+            // A supported tool must have exactly one live resource. Readings
+            // can still be editable if the rule itself is unavailable.
+            if available & DaveLive.features["infiniteItems"]! != 0,
+               (values["battery"] ?? values["itemCount"] ?? 0) <= 0 { throw DaveLive.unavailable }
             for (name, toggle) in [("drones", "infiniteDrones"), ("traps", "infiniteTraps"),
-                                   ("battery", "infiniteBattery"), ("itemCount", "infiniteItems"),
                                    ("stamina", "infiniteStamina")] {
                 let bit = DaveLive.features[toggle]!
                 if let count = values[name] {

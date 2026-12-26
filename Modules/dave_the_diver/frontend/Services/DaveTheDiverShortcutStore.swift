@@ -7,16 +7,31 @@ enum DaveTheDiverShortcutStore {
     } + [.decreaseGameSpeed, .increaseGameSpeed, .disableAll]
 
     static func make(defaults: UserDefaults = .standard) -> TrainerShortcutStore<DaveShortcut> {
-        let layout = TrainerHotkeyLayout.defaultLayout(orderedActions: orderedActions, dedicated: [
-            .decreaseGameSpeed: TrainerHotkeyLayout.decreaseSpeedChord,
-            .increaseGameSpeed: TrainerHotkeyLayout.increaseSpeedChord,
-            .disableAll: TrainerHotkeyLayout.disableAllChord
+        // Reserve the former battery slot so existing default shortcuts stay put.
+        let legacy = "infiniteBattery"
+        var slots = orderedActions.map(\.rawValue)
+        slots.insert(legacy, at: orderedActions.firstIndex(of: .autoHarpoon)!)
+        let defaultsByID = TrainerHotkeyLayout.defaultLayout(orderedActions: slots, dedicated: [
+            DaveShortcut.decreaseGameSpeed.rawValue: TrainerHotkeyLayout.decreaseSpeedChord,
+            DaveShortcut.increaseGameSpeed.rawValue: TrainerHotkeyLayout.increaseSpeedChord,
+            DaveShortcut.disableAll.rawValue: TrainerHotkeyLayout.disableAllChord
         ])
-        return TrainerShortcutStore(
+        let layout = Dictionary(uniqueKeysWithValues: orderedActions.map { ($0, defaultsByID[$0.rawValue]!) })
+        var store = TrainerShortcutStore(
             orderedActions: orderedActions, defaultLayout: layout,
             lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord],
             storage: TrainerShortcutStorage(moduleID: DaveTheDiverGameModule.descriptor.id, defaults: defaults)
         )
+        // Prefer the existing tools override. Import a battery-only override
+        // without displacing any other explicit binding or locked action.
+        let oldKey = "\(DaveTheDiverGameModule.descriptor.id).shortcut.\(legacy)"
+        if store.canEdit, let value = defaults.object(forKey: oldKey), let chord = HotkeyChord(payload: value) {
+            if store.overrides[.infiniteItems] != nil ||
+                store.set(.infiniteItems, chord: chord, conflictCandidates: Array(store.overrides.keys)) == .applied {
+                defaults.removeObject(forKey: oldKey)
+            }
+        }
+        return store
     }
 }
 

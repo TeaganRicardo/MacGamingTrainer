@@ -24,7 +24,7 @@ final class DaveLive {
         direct = try DaveDirect(manifest: WorkerConfiguration.manifestURL, directory: directory)
         journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("runtime-recovery.json"),
                                          codec: DaveRecoveryJournal.format)
-        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...5)
+        store = VersionedDocumentStore(path: directory.appendingPathComponent("dave-settings.json"), versions: 1...6)
         do {
             let settings = try DavePreferences.load(store, trainer: trainer)
             session = RuntimeTargetSession(journal: journal, desired: settings)
