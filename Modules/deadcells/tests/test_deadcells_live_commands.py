@@ -1043,6 +1043,11 @@ def check_pack_preference_refusal(binary, work):
         assert [call["call"] for call in failed["calls"]] == ["observe", "perform"]
         assert failed["calls"][1]["operation"] == 142
         assert "state" not in failed and h.overlay.fields["lifeLock"] is False
+        # A same-target read after contradictory native evidence is not a
+        # surviving attach receipt and cannot retry the journaled mutation.
+        check = h.fail("pack_status", "outcome_unknown")
+        assert not check["calls"] and "state" not in check
+        assert h.overlay.fields["lifeLock"] is False
     finally:
         h.close()
     print("deadcells_pack_preference_refusal_receipts_ok")
