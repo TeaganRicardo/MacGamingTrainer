@@ -319,9 +319,16 @@ done
                         },
                         game_id,
                     )
-                native = set(native_resource_paths(json.loads((module_dir / "module.json").read_bytes())))
+                module = json.loads((module_dir / "module.json").read_bytes())
+                native = set(native_resource_paths(module))
                 self.assertTrue(native.issubset(set(pack["resources"])), (game_id, native))
                 self.assertTrue(native.issubset({entry["path"] for entry in pack["files"]}), game_id)
+                resident = set(module.get("hostCapabilities", {}).get("residentResources", []))
+                resident.update(path for path in native if path.endswith(".dylib"))
+                self.assertEqual(set(pack["capabilities"].get("residentResources", [])), resident, game_id)
+                hashes = {entry["path"]: entry["sha256"] for entry in pack["files"]}
+                for path in resident:
+                    self.assertEqual(hashes[path], hashlib.sha256((pack_dir / path).read_bytes()).hexdigest(), path)
                 raw_commands = json.loads((module_dir / "commands.json").read_text(encoding="utf-8"))
                 self.assertEqual(len(pack["commands"]), len(raw_commands), game_id)
 
