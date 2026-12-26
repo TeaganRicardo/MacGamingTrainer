@@ -35,7 +35,7 @@ private final class Journey {
     nonisolated static let trialSeconds: TimeInterval = 3
     nonisolated static let game = "reference_pack", other = "other_pack"
     let packs: URL
-    private let defaults = InMemoryDefaults()
+    let defaults = InMemoryDefaults()
     var log: [String] = []
     var logged: ((String) -> Void)?
     var readManifest: @Sendable (URL) throws -> Data
@@ -421,18 +421,58 @@ private func recovery(_ app: Journey) throws {
     if let copy = try? TrainerPackStore(directory: swapped).prepare(candidate) { fail("\(copy.name) was copied from another pack") }
     try files.removeItem(at: swapped)
 
+    // The existing released layout has real custom bindings. A trial may
+    // display those in memory but cannot rewrite their storage or retire keys.
+    let prefix = Journey.game + ".shortcut.", versionKey = prefix + "layoutVersion"
+    let original = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
+    let otherBinding = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
+    let attempted = HotkeyChord(keyCode: 6, modifiers: 0, keyLabel: "Z")
+    app.defaults.set(1, forKey: versionKey)
+    app.defaults.set(original.payload, forKey: prefix + "enabled")
+    app.defaults.set(otherBinding.payload, forKey: prefix + "addGold")
+    app.defaults.set(attempted.payload, forKey: prefix + "retiredBinding")
+    let keys = [versionKey, prefix + "enabled", prefix + "addGold", prefix + "retiredBinding"]
+    func prefs() -> NSDictionary {
+        NSDictionary(dictionary: Dictionary(uniqueKeysWithValues: keys.compactMap { key in
+            app.defaults.object(forKey: key).map { (key, $0) }
+        }))
+    }
+    let releasedPreferences = prefs()
+    func unchanged(_ milestone: String) {
+        guard prefs() == releasedPreferences else { fail("A refused shortcut trial rewrote v1 preferences: " + milestone) }
+    }
+    func verifyWorkingShortcuts() {
+        guard let model = app.context()?.model,
+              model.shortcuts.store.canEdit,
+              model.shortcuts.store.chord(.init(rawValue: "enabled")) == original,
+              model.shortcuts.store.chord(.init(rawValue: "addGold")) == otherBinding else {
+            fail("The working pack lost its v1 custom bindings")
+        }
+    }
+
     // A first version that never starts is not installed, also after a restart, and gives way to one that does.
-    app.install("broken")
+    app.install("broken_shortcuts")
+    app.wait("readonly trial with layout two") { app.status() == .starting && app.recorded("3.0.0", onTrial: true) }
+    guard let trial = app.context()?.model, !trial.shortcuts.store.canEdit,
+          trial.shortcuts.store.chord(.init(rawValue: "enabled")) == original,
+          trial.setShortcut("enabled", chord: attempted) == .rejected(messageKey: "host.hotkeys.layoutUnavailable") else {
+        fail("The unproved pack was allowed to edit shortcut storage")
+    }
+    unchanged("initial construction")
     app.wait("the broken first version") { app.status() == app.notStarted("3.0.0") }
+    unchanged("failed first trial")
     guard app.recorded("3.0.0", onTrial: true) else { fail("A version that never started was recorded as working") }
     // An item that changes only while Core copies it is tried again once it is back.
     let passing = PassingChange(Journey.other, app.pack("taking"))
     app.readManifest = { try passing.read($0) }
     _ = app.restart()
     app.wait("the broken first version again") { app.status() == app.notStarted("3.0.0") }
+    unchanged("reopened failed trial")
     guard app.recorded("3.0.0", onTrial: true) else { fail("A version that never started was recorded as working") }
     app.install("v1", "other")
     app.wait("version 1") { app.version() == "1.0.0" && app.recorded("1.0.0") }
+    unchanged("accepted v1")
+    verifyWorkingShortcuts()
     app.wait("the failed copy") { passing.happened && app.log.contains { $0.contains("other_pack.mgtpack refused") } }
     app.settle(0.7)
     guard app.context(Journey.other) == nil, app.row(Journey.other) == nil else { fail("A pack opened without its item") }
@@ -450,6 +490,8 @@ private func recovery(_ app: Journey) throws {
     app.wait("the refused record again") { app.status() == app.refused("notSaved") }
     try app.lockRecord(false)
     app.wait("version 2") { app.version() == "2.0.0" && app.status() == .installed && app.recorded("2.0.0") && app.copies.count == 1 }
+    unchanged("accepted v2 with layout one")
+    verifyWorkingShortcuts()
 
     // The previous version keeps its text prefix during a trial, and a refused return is tried again.
     let other = app.context(Journey.other)!
@@ -479,10 +521,38 @@ private func recovery(_ app: Journey) throws {
     try files.removeItem(at: app.settings)
 
     // The broken item is still in the folder after a restart. The version that worked opens first.
-    app.install("broken")
+    app.install("broken_shortcuts")
     app.wait("the rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
+    unchanged("rollback to layout one")
+    verifyWorkingShortcuts()
     guard app.restart() == "2.0.0." else { fail("A version that never started replaced the working one") }
     app.wait("the second rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
+    unchanged("second rollback")
+    verifyWorkingShortcuts()
+
+    // Even a real successful greeting is not authority until Core records
+    // the acceptance. Hold the actual record immutable through the greeting.
+    var keptTrial = false
+    app.logged = { line in
+        guard !keptTrial, line.contains("Game pack " + Journey.game + " updated from") else { return }
+        keptTrial = true
+        try! app.lockRecord(true)
+    }
+    app.install("good_shortcuts")
+    app.wait("greeted layout two but not recorded") {
+        keptTrial && app.recorded("5.0.0", onTrial: true) &&
+        app.context()?.backendStatus.backendProtocolVersion != nil
+    }
+    unchanged("greeted, record still on trial")
+    guard app.context()?.model.shortcuts.store.canEdit == false else { fail("Greeting bypassed durable acceptance") }
+    app.logged = nil
+    try app.lockRecord(false)
+    app.wait("accepted shortcut layout two") { app.status() == .installed && app.recorded("5.0.0") }
+    guard app.defaults.integer(forKey: versionKey) == 2,
+          app.defaults.object(forKey: prefix + "retiredBinding") == nil else {
+        fail("Accepted pack did not persist its layout migration")
+    }
+    verifyWorkingShortcuts()
 }
 
 /// A pack whose Worker starts its game. Nothing here depends on the game of the other journeys.

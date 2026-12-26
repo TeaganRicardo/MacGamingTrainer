@@ -95,11 +95,12 @@ final class TrainerPackModel: TrainerHostModel {
     }) { [weak self] in self?.performShortcut($0) }
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
-         defaults: UserDefaults) {
+         defaults: UserDefaults, allowShortcutPersistence: Bool = true) {
         self.workbench = workbench
         self.commands = commands
         self.services = services
-        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults)
+        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults,
+                                         allowPersistence: allowShortcutPersistence)
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in

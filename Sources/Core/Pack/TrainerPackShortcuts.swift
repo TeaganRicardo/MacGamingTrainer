@@ -29,7 +29,7 @@ struct TrainerPackShortcuts {
     private let profileDefaults: [[String: HotkeyChord]]
     private let completeProfiles: [[String]]
 
-    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults) {
+    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults, allowPersistence: Bool = true) {
         var entries: [Entry] = []
         var dedicated: [TrainerPackShortcut: HotkeyChord] = [:], locked: [TrainerPackShortcut: HotkeyChord] = [:]
         for row in workbench.rows {
@@ -79,7 +79,7 @@ struct TrainerPackShortcuts {
             store = TrainerShortcutStore(orderedActions: actions,
                 defaultLayout: TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated), lockedActions: locked,
                 moduleID: gameID, defaults: defaults, storageVersion: layout.storageVersion, actionPrefix: layout.actionPrefix,
-                aliases: aliasMap, retired: layout.retired)
+                aliases: aliasMap, retired: layout.retired, allowPersistence: allowPersistence)
         } else {
             let actions = entries.map(\.action)
             aliases = [:]
@@ -87,7 +87,7 @@ struct TrainerPackShortcuts {
             completeProfiles = []
             store = TrainerShortcutStore(
                 orderedActions: actions, defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: actions, dedicated: dedicated),
-                lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults)
+                lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults, allowPersistence: allowPersistence)
             )
         }
         self.entries = entries
@@ -104,6 +104,13 @@ struct TrainerPackShortcuts {
 extension TrainerPackModel {
     /// Nil for a row without a shortcut.
     func shortcutText(_ id: String) -> String? { shortcuts.store.chords[.init(rawValue: id)]?.displayText }
+
+    /// Re-read the durable preferences only after this pack's successful
+    /// greeting has been recorded. A rejected trial never owns their layout.
+    func activateShortcutPersistence(defaults: UserDefaults) {
+        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults)
+        installShortcuts()
+    }
 
     func installShortcuts() {
         hotkeys.register(shortcuts.entries.map {
