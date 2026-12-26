@@ -13,6 +13,15 @@ extension TrainerPackModel {
         var found: Set<String>?
     }
 
+    /// A rendered button must still mean the same thing when its callback arrives.
+    /// Numeric drafts remain live until submission.
+    struct ActionIntent: Equatable {
+        let picks: [String: String]
+        let button: TrainerTextToken
+        let destructive: Bool
+        let latched: Bool
+    }
+
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
     /// The options shown. One with a `group` follows the choice input before it, and a panel's search hides some.
@@ -48,6 +57,23 @@ extension TrainerPackModel {
         }
     }
 
+    func actionIntent(_ row: Row) -> ActionIntent {
+        guard case .action(let fallback, let inputs) = row.kind else { preconditionFailure("Expected an action row") }
+        let control = state?.controls[row.id]
+        var picks: [String: String] = [:]
+        var owner: Choice?, last: Choice?
+        for input in inputs where input.kind == .choice {
+            let value = value(of: input, in: row)
+            last = choices(input, in: row).first { .string($0.id) == value }
+            picks[input.id] = last?.id
+            // Only one picker can change the button. The last picker owns the plan.
+            if last?.decides == true { owner = last }
+        }
+        return ActionIntent(picks: picks, button: control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
+                            destructive: row.destructive || owner?.destructive == true,
+                            latched: control?.latched ?? last?.latched ?? false)
+    }
+
     /// The number an input starts with, as text.
     func startText(_ input: Input) -> String { state?.controls[input.id]?.start?.numberText ?? "" }
 
@@ -69,20 +95,6 @@ extension TrainerPackModel {
         return count.holds(start)
     }
 
-    func selectedActionChoice(_ row: Row) -> Choice? {
-        guard let input = row.inputs.last(where: { $0.kind == .choice }),
-              case .string(let id)? = value(of: input, in: row) else { return nil }
-        return choices(input, in: row).first { $0.id == id }
-    }
-
-    func actionLatched(_ row: Row) -> Bool {
-        state?.controls[row.id]?.latched ?? selectedActionChoice(row)?.latched ?? false
-    }
-
-    func actionButton(_ row: Row, fallback: String) -> TrainerTextToken {
-        state?.controls[row.id]?.button?.token ?? .init(key: fallback)
-    }
-
     func missingReason(_ input: Input, in row: Row) -> TrainerTextToken? {
         guard value(of: input, in: row) == nil else { return nil }
         switch input.kind {
@@ -93,7 +105,7 @@ extension TrainerPackModel {
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !actionLatched(row) && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
+        !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
             guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
@@ -150,16 +162,46 @@ extension TrainerPackModel {
     }
 }
 
+private extension WorkbenchState.Choice {
+    /// Says what the action does, instead of its row.
+    var decides: Bool { button != nil || destructive != nil }
+}
+
 extension WorkbenchState {
-    /// A list the Worker forgot would look like nothing to choose, and two choices with one ID like one.
-    func checkChoices() throws {
+    /// Refuse what the page could only show or send wrongly.
+    func check(for workbench: GamePackWorkbench) throws {
         func fail(_ message: String) -> DecodingError { .dataCorrupted(.init(codingPath: [], debugDescription: message)) }
         for (id, control) in controls {
+            // It would look like nothing to choose.
             if let list = control.list, lists?[list] == nil { throw fail("\(id) names the missing list \(list)") }
+            // The Worker could not tell which subject a button was pressed for.
+            if control.subject != nil, control.issue == nil, control.binding?.isEmpty != false {
+                throw fail("the subject of \(id) has no binding")
+            }
         }
         for choices in controls.values.compactMap(\.choices) + (lists ?? [:]).values {
             let ids = choices.map(\.id)
             if Set(ids).count != ids.count { throw fail("two choices with the same ID in \(ids)") }
+        }
+        for row in workbench.rows {
+            // Only the row's binding is sent, so an input's own would be lost without a word.
+            for input in row.inputs where controls[input.id]?.binding != nil { throw fail("the input \(input.id) has a binding") }
+        }
+        // An action in `rows` shows its subject if it has no inputs. Otherwise one of its pickers can say what its button does.
+        let actions = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Row] in
+            if case .rows(let rows) = group { rows } else { [] }
+        }.filter { if case .action = $0.kind { true } else { false } }
+        let pickers = actions.map { Set($0.inputs.filter { $0.kind == .choice }.map(\.id)) }
+        for id in controls.keys.sorted() {
+            if controls[id]!.subject != nil, !actions.contains(where: { $0.id == id && $0.inputs.isEmpty }) {
+                throw fail("\(id) has no place for a subject")
+            }
+            if choices(id).contains(where: \.decides), !pickers.contains(where: { $0.contains(id) }) {
+                throw fail("the choices of \(id) cannot change a button")
+            }
+        }
+        for inputs in pickers where inputs.filter({ choices($0).contains(where: \.decides) }).count > 1 {
+            throw fail("both of \(inputs.sorted()) change one button")
         }
     }
 }

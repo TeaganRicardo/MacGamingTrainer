@@ -2,7 +2,8 @@
   "workbenchVersion": 1,
   "session": {
     "refresh": {"command": "status"},
-    "disableAll": {"command": "disable_all"}
+    "disableAll": {"command": "disable_all"},
+    "restore": {"command": "restore_settings"}
   },
   "management": {
     "profiles": {"help": "referencePack.profiles.help"},
@@ -177,6 +178,17 @@
                 {"kind": "choice", "id": "skill", "title": "referencePack.skill", "param": "skill"}
               ],
               "action": {"command": "learn_skill"}
+            },
+            {
+              "kind": "action",
+              "id": "changeCharm",
+              "title": "referencePack.changeCharm",
+              "icon": "spark",
+              "button": "referencePack.changeCharm.button",
+              "inputs": [
+                {"kind": "choice", "id": "charm", "title": "referencePack.charm", "param": "charm", "sorted": true}
+              ],
+              "action": {"command": "change_charm"}
             }
           ]
         },
@@ -192,7 +204,7 @@
             "inputs": [
               {"kind": "number", "id": "takeLevel", "title": "referencePack.level", "param": "level", "count": {"minimum": 1, "maximum": 50}},
               {"kind": "choice", "id": "takeQuality", "title": "referencePack.quality", "param": "quality"},
-              {"kind": "choice", "id": "item", "title": "referencePack.item", "param": "item"}
+              {"kind": "choice", "id": "item", "title": "referencePack.item", "param": "item", "sorted": true}
             ],
             "action": {"command": "take_item"}
           }
