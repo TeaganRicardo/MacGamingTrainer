@@ -62,7 +62,7 @@ enum HadesPackParity: MountedPackParityOwner {
         let health = model.shortcuts.store.chord(.init(rawValue: "infiniteHealth"))
         let money = model.shortcuts.store.chord(.init(rawValue: "infiniteMoney"))
         journey.require(TrainerHotkeyLayout.sameKeys(health, legacy) &&
-                        TrainerHotkeyLayout.sameKeys(money, HotkeyChord.defaultShortcut(index: 2)!),
+                        TrainerHotkeyLayout.sameKeys(money, HotkeyChord.controlOptionDigit(3)!),
                         "a legacy conflict consumed a retired slot or replaced the first action")
 
         // The actual detached Worker persists preference choices. It must not
