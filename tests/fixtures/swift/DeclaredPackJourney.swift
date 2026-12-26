@@ -109,6 +109,7 @@ struct DeclaredPackJourney {
         let choiceEditor = model.workbench.editors.first { $0.id == "editorFixture" }!
         let acquire = choiceEditor.rows.first { $0.id == "editorAcquire" }!
         let remove = choiceEditor.rows.first { $0.id == "editorRemove" }!
+        let subjectInput = choiceEditor.inputs.first { $0.id == "editSubject" }!
         let gradeInput = choiceEditor.inputs.first { $0.id == "editGrade" }!
         let levelInput = choiceEditor.inputs.first { $0.id == "editLevel" }!
         let editorTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
@@ -126,8 +127,12 @@ struct DeclaredPackJourney {
             model.value(of: levelInput, in: acquire) == .integer(4)
         }
         let staleRemove = model.actionIntent(remove), staleRemoveGeneration = model.controlGeneration(remove.id)
-        pick("beta", "trainer.input.editSource")
+        model.search("第二对象", for: subjectInput, names: localization)
+        wait("search reaches a different source without choosing it") {
+            picked("trainer.input.editSource") == "Alpha" && options("trainer.input.editSubject").contains { $0.representedObject as? String == "b" }
+        }
         pick("b", "trainer.input.editSubject")
+        model.search("", for: subjectInput, names: localization)
         wait("dependent grade adjusted and unsupported level omitted") {
             picked("trainer.input.editGrade") == "Common" && popup("trainer.input.editGrade", in: host)?.isEnabled == false
                 && field("trainer.input.editLevel", in: host) == nil && control("trainer.action.editorRemove") == nil
@@ -157,18 +162,29 @@ struct DeclaredPackJourney {
         press("trainer.action.editorAcquire")
         wait("actual A acquisition carries its new level") { value("editorAcquire") == .integer(2) && editorCalls("editor_acquire") == 2 }
 
+        pick("rare", "trainer.input.editGrade")
+        model.send("editor_narrow", params: [:], operation: "fixture catalog changed")
+        wait("same subject loses a selected option") {
+            model.value(of: gradeInput, in: acquire) == .string("common") && !context.session.currentStatus.busy
+        }
+        press("trainer.action.editorAcquire")
+        wait("same-subject fallback requires review") { model.actionIntent(acquire).button.key == "referencePack.health" }
+        guard editorCalls("editor_acquire") == 2 else { fail("A removed option wrote its automatic fallback") }
+        press("trainer.action.editorAcquire")
+        wait("the reviewed fallback arrives in the real Worker") { value("editorAcquire") == .integer(3) && editorCalls("editor_acquire") == 3 }
+
         let expiredIntent = model.actionIntent(acquire), expiredGeneration = model.controlGeneration(acquire.id)
         model.send("editor_advance", params: [:], operation: "editor owner")
         wait("the Worker rotated the owner") { model.controlGeneration(acquire.id) != expiredGeneration }
         model.perform(acquire, intent: expiredIntent, generation: expiredGeneration)
-        guard editorCalls("editor_acquire") == 2 else { fail("Expired binding sent a new action") }
+        guard editorCalls("editor_acquire") == 3 else { fail("Expired binding sent a new action") }
         var oldOwnerFailure: BackendFailure?
         context.session.send(commandName: "editor_acquire", connected: false,
             params: ["source": "alpha", "subject": "a", "grade": "common", "level": 3,
                      "mode": "normal", "editorEpoch": 1],
             operation: "retired editor owner", reply: { oldOwnerFailure = $0.failure })
         wait("Worker independently refuses the captured owner") { oldOwnerFailure?.code == "stale_action" }
-        guard value("editorAcquire") == .integer(2) else { fail("Stale owner mutated the editor") }
+        guard value("editorAcquire") == .integer(3) else { fail("Stale owner mutated the editor") }
 
         // Ambiguous or undeclared variant fields cannot authorize UI writes.
         let actualEditorState = model.state!
@@ -178,6 +194,10 @@ struct DeclaredPackJourney {
         brokenEditor = actualEditorState
         brokenEditor.controls["editGrade"]?.variants?["a"] = .init(omitted: true)
         guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Required dependent field omitted") }
+        brokenEditor = actualEditorState
+        brokenEditor.controls["editGrade"]?.variants = nil
+        brokenEditor.controls["editGrade"]?.value = .string("rare")
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unscoped dependent field authorized a value") }
         brokenEditor = actualEditorState
         brokenEditor.controls["editorAcquire"]?.allowedSubjects = ["unknown"]
         guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unknown action subject accepted") }

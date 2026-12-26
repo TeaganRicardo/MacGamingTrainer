@@ -647,7 +647,7 @@ class PackRootResolutionTests(unittest.TestCase):
             rows = json.loads(commands.read_bytes())
             template = next(row for row in rows if row["name"] == "set_gold")
             rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck"])
-            rows.extend({**template, "name": name} for name in ["editor_acquire", "editor_remove", "editor_advance"])
+            rows.extend({**template, "name": name} for name in ["editor_acquire", "editor_remove", "editor_advance", "editor_narrow"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:

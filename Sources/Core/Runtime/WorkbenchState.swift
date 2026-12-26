@@ -59,6 +59,8 @@ struct WorkbenchState: Codable, Equatable {
 
     /// One option of a picker, in the order the Worker lists it.
     struct Choice: Codable, Equatable {
+        struct Identity: Hashable { let group: String?; let id: String }
+        var identity: Identity { .init(group: group, id: id) }
         var id: String
         /// The game's own name by language, such as "en" and "zh-CN".
         var names: [String: String]?
@@ -174,13 +176,14 @@ struct WorkbenchState: Codable, Equatable {
         /// Which physical subjects this action can currently operate on.
         var allowedSubjects: [String]?
         var subjectActions: [String: SubjectAction]?
+        var choiceOrder: [String]?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
-             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil) {
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
@@ -202,6 +205,7 @@ struct WorkbenchState: Codable, Equatable {
             self.variants = variants
             self.allowedSubjects = allowedSubjects
             self.subjectActions = subjectActions
+            self.choiceOrder = choiceOrder
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -232,7 +236,7 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
-                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions
+                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions && lhs.choiceOrder == rhs.choiceOrder
         }
     }
 

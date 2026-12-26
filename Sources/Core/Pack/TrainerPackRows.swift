@@ -112,20 +112,33 @@ struct TrainerPackPicker: View {
     var empty = "—"
     /// Shown on the closed control when no option brings its own description.
     var reason: String?
+    var ownerGroup: String?
+    var onIdentity: ((WorkbenchState.Choice.Identity) -> Void)?
     let onSelect: (String) -> Void
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        let current = choices.first { .string($0.id) == selected }
+        let current = choices.first { .string($0.id) == selected && (ownerGroup == nil || $0.group == ownerGroup) }
+        let groupedKeys = Set(choices.map(\.id)).count != choices.count
         TrainerNestedPopupButton(
             title: current.map(localization.label) ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: entries(current?.id),
-            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil, onSelect: onSelect
+            entries: entries(current.map { menuID($0, grouped: groupedKeys) }, grouped: groupedKeys),
+            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil,
+            onSelect: { id in
+                if let onIdentity, let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }) { onIdentity(choice.identity) }
+                else { onSelect(id) }
+            }
         )
     }
 
+    /// This is a menu-local key, never a native command parameter.
+    private func menuID(_ choice: WorkbenchState.Choice, grouped: Bool) -> String {
+        guard grouped else { return choice.id }
+        return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
+    }
+
     /// Headings in the order in which the Worker first uses them.
-    private func entries(_ selected: String?) -> [TrainerPopupMenuEntry] {
+    private func entries(_ selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
         var sections: [(heading: WorkbenchState.Text?, names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         for choice in choices {
             if let index = sections.firstIndex(where: { $0.heading == choice.section && $0.names == choice.sectionNames }) {
@@ -135,7 +148,7 @@ struct TrainerPackPicker: View {
         return sections.flatMap { heading, names, choices in
             ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
                 + (sorted ? localization.sortedByName(choices) : choices).map {
-                    .item(id: $0.id, label: localization.label(of: $0), enabled: $0.isEnabled, selected: $0.id == selected,
+                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
         }
@@ -175,11 +188,12 @@ private struct TrainerPackInput: View {
         let generation = model.inputGeneration(input, in: row)
         switch input.kind {
         case .choice:
-            let choices = model.choices(input, in: row)
+            let choices = model.displayedChoices(input, in: row)
             TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier,
-                              reason: model.unavailableReason(row).map { localization.string($0) }) {
-                model.choose($0, for: input, in: row, generation: generation)
-            }
+                              reason: model.unavailableReason(row).map { localization.string($0) },
+                              ownerGroup: model.inputOwner(input, in: row), onIdentity: {
+                                  model.chooseDisplayed($0, for: input, in: row, generation: generation)
+                              }) { _ in }
             .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
             let start = model.startText(input, in: row)

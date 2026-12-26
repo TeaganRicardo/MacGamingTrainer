@@ -5,7 +5,7 @@ def declaration():
         {"kind": "choice", "id": "editSubject", "title": "referencePack.slot", "param": "subject",
          "dependsOn": "editSource"},
         {"kind": "choice", "id": "editGrade", "title": "referencePack.quality", "param": "grade",
-         "dependsOn": "editSubject", "retainChoice": True},
+         "dependsOn": "editSubject", "retainChoice": True, "preference": "fixtureRarity"},
         {"kind": "number", "id": "editLevel", "title": "referencePack.level", "param": "level",
          "dependsOn": "editSubject", "optional": True,
          "count": {"minimum": 1, "maximum": 10}},
@@ -28,7 +28,7 @@ def declaration():
 def worker_instrument(source):
     source = source.replace(
         "    private var learned: Set<String> = []",
-        "    private var learned: Set<String> = []\n    private var editorEpoch: Int64 = 1\n    private var editorCalls: Int64 = 0",
+        "    private var learned: Set<String> = []\n    private var editorEpoch: Int64 = 1\n    private var editorCalls: Int64 = 0\n    private var editorNarrowed = false",
         1,
     )
     anchor = '        controls["health"]?.maximum'
@@ -38,16 +38,16 @@ def worker_instrument(source):
             .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"]),
             .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"])
         ], selected: .string("alpha"))
-        controls["editSubject"] = .init(choices: [
-            .init(id: "a", names: ["en": "First owner", "zh-CN": "第一对象"], group: "alpha"),
-            .init(id: "b", names: ["en": "Second owner", "zh-CN": "第二对象"], group: "beta")
-        ], selected: .string("a"))
+        controls["editSubject"] = .init(variants: [
+            "alpha": .init(selected: .string("a"), choices: [.init(id: "a", names: ["en": "First owner", "zh-CN": "第一对象"])]),
+            "beta": .init(choices: [.init(id: "b", names: ["en": "Second owner", "zh-CN": "第二对象"])])
+        ])
         let common = WorkbenchState.Choice(id: "common", names: ["en": "Common", "zh-CN": "普通"])
         let rare = WorkbenchState.Choice(id: "rare", names: ["en": "Rare", "zh-CN": "稀有"])
         controls["editGrade"] = .init(variants: [
-            "a": .init(value: .string("common"), selected: .string("rare"), choices: [common, rare]),
+            "a": .init(value: .string("common"), selected: .string(editorNarrowed ? "common" : "rare"), choices: editorNarrowed ? [common] : [common, rare]),
             "b": .init(value: .string("common"), selected: .string("common"), choices: [common], inputEnabled: false)
-        ])
+        ], choiceOrder: ["common", "rare"])
         controls["editLevel"] = .init(variants: [
             "a": .init(value: .integer(1), selected: .integer(2), minimum: .integer(1), ceiling: .integer(5)),
             "b": .init(omitted: true)
@@ -86,5 +86,7 @@ def worker_instrument(source):
             editorCalls += 1
         case .editorAdvance:
             editorEpoch += 1
+        case .editorNarrow:
+            editorNarrowed = true
         case .status: break''', 1)
     return source

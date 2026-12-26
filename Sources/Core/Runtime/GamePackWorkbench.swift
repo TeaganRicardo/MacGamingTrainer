@@ -405,8 +405,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let optional: Bool
         /// Keep a compatible previous selection when its owner's catalog changes.
         public let retainChoice: Bool
+        /// Several editors may deliberately share one local choice preference.
+        public let preference: String?
+        var preferenceKey: String { preference ?? id }
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count, sorted, dependsOn, optional, retainChoice }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count, sorted, dependsOn, optional, retainChoice, preference }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -417,6 +420,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             dependsOn = try fields.decodeStrictOptional(String.self, forKey: .dependsOn)
             optional = try fields.decodeStrictOptional(Bool.self, forKey: .optional) ?? false
             retainChoice = try fields.decodeStrictOptional(Bool.self, forKey: .retainChoice) ?? false
+            preference = try fields.decodeStrictOptional(String.self, forKey: .preference)
             switch try fields.decode(String.self, forKey: .kind) {
             case "choice":
                 guard !fields.contains(.count) else { throw unknown("count for choice", in: decoder) }
@@ -1032,7 +1036,7 @@ extension GamePackWorkbench {
             }
             if !sharedInputs {
                 for input in row.inputs {
-                    try require(input.dependsOn == nil && !input.optional && !input.retainChoice,
+                    try require(input.dependsOn == nil && !input.optional && !input.retainChoice && input.preference == nil,
                                 "Dependent inputs belong to a shared editor.")
                     try control(input.id)
                     try text(input.title)
@@ -1150,6 +1154,10 @@ extension GamePackWorkbench {
                         }
                         try require(!input.retainChoice || input.kind == .choice && input.dependsOn != nil,
                                     "\(input.id) can retain only a dependent choice.")
+                        if let key = input.preference {
+                            try require(input.retainChoice && MGTModuleManifestContract.matches(key, identifier),
+                                        "Only a retained choice can share a preference.")
+                        }
                         if case .number(let count) = input.kind {
                             try bounds(count.minimum, count.maximum, for: input.id)
                         }
