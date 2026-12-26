@@ -45,7 +45,7 @@ def check_production_pack(root):
     core = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
     compile_offline_host("deadcells_pack_core_only", modules=[core], support_flags=("-parse-as-library", "-swift-version", "5"),
                          harness_sources=[Path(__file__).with_name("fixtures") / "DeadCellsPackJourney.swift",
-                                          owner / "DeadCellsPackAssertions.swift",
+                                          *sorted(p for p in owner.glob("*.swift") if p.name != "DeadCellsPackParity.swift"),
                                           ROOT / "tests/fixtures/swift/NativeAccessibility.swift", ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
                          output=harness, cwd=ROOT)
     env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}

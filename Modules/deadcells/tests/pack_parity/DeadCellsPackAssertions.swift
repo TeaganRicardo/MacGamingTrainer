@@ -168,5 +168,6 @@ enum DeadCellsPackAssertions {
               try Data(contentsOf: source) == originalArchive else { fail("Workshop export was not the expected independent transaction") }
         context.toolWindows.closeAll()
         wait("the offline Workshop window closes") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        DeadCellsPackNativeLayout.run(model: model, context: context, localization: localization)
     }
 }
