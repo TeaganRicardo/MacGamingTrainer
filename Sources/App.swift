@@ -112,12 +112,13 @@ private struct WindowTitleBridge: View {
     }
 
     init() {
-        let protectedShortcuts = TrainerProductMigrations.prepareShortcutStorage(defaults: .standard)
         let localization = TrainerLocalizationStore(
             defaultLanguage: .preferred(from: Locale.preferredLanguages))
         _localization = StateObject(wrappedValue: localization)
-        let application = TrainerApplicationCoordinator(
-            contexts: TrainerGameCatalog.makeContexts(), localization: localization)
+        let contexts = TrainerGameCatalog.makeContexts()
+        let protectedShortcuts = contexts.isEmpty
+            ? TrainerProductMigrations.prepareShortcutStorage(defaults: .standard) : []
+        let application = TrainerApplicationCoordinator(contexts: contexts, localization: localization)
         let packs = TrainerPackLibrary(application: application, protectedShortcutNamespaces: protectedShortcuts)
         packs.start()
         _owner = StateObject(wrappedValue: ApplicationOwner(application, packs: packs))
