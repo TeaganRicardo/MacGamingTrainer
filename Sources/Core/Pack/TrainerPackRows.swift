@@ -19,6 +19,8 @@ struct TrainerPackRow: View {
             if let multiplier = row.multiplier {
                 TrainerPackMultiplierRow(model: model, row: row, multiplier: multiplier)
                     .id(model.controlGeneration(multiplier.id))
+            } else if let options = row.options {
+                TrainerPackOptionToggleRow(model: model, row: row, options: options)
             } else {
                 TrainerFeatureToggleRow(
                     title: title, icon: .declared(row.icon),
@@ -275,6 +277,56 @@ private struct TrainerPackPercentRow: View {
     private var reading: String {
         if let reset = percent.reset, model.number(row.id) == reset { return "" }
         return model.percentage(row)?.text ?? ""
+    }
+}
+
+/// The same compact option row that the incumbent boon-rarity panels use.
+private struct TrainerPackOptionToggleRow: View {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    let options: [GamePackWorkbench.Row]
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+
+    private func checkbox(_ option: GamePackWorkbench.Row) -> some View {
+        let generation = model.controlGeneration(option.id)
+        let state = model.togglePresentation(option).trainerControlState(using: theme, localization: localization)
+        return TrainerCheckboxControl(title: localization.string(option.title), isOn: state.isOn,
+                                      enabled: state.isInteractive) { _ in
+            model.toggle(option, generation: generation)
+        }
+        .help(state.helpText.isEmpty ? option.help.map { localization.string($0) } ?? "" : state.helpText)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("trainer.option.\(option.id)")
+    }
+
+    var body: some View {
+        let title = localization.string(row.title)
+        let state = model.togglePresentation(row).trainerControlState(using: theme, localization: localization)
+        let toggles = Array(options.dropLast())
+        let picker = options.last!
+        let pickerTitle = localization.string(picker.title)
+        let pickerIssue = model.unavailableReason(picker).map { localization.string($0) }
+        let generation = model.controlGeneration(row.id), pickerGeneration = model.controlGeneration(picker.id)
+        TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: state.indicatorColor,
+                                 emphasized: state.isOn, opacity: state.opacity,
+                                 helpText: row.help.map { localization.string($0) } ?? "") {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ForEach(toggles, content: checkbox) }
+                VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
+            }
+            TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
+                              selected: model.state?.controls[picker.id]?.value,
+                              identifier: "trainer.select.\(picker.id)", reason: pickerIssue) { choice in
+                model.select(choice, in: picker, generation: pickerGeneration)
+            }
+            .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
+            TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+            TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
+                                 helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
+                model.toggle(row, generation: generation)
+            }
+        }
     }
 }
 
