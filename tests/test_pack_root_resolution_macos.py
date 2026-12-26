@@ -64,6 +64,7 @@ def configure_resource_fixture(source: Path) -> None:
     private var dynamicReady = false
     private var emitDynamicCatalog = false
     private var resourceVersion: Int64 = 1
+    private var resourceOffset: Int64 = 0
     private var dynamicCount: Int64 = 3
     private var failDynamicRead = false
     private var resourceCollision = false
@@ -82,7 +83,7 @@ def configure_resource_fixture(source: Path) -> None:
         let group: BackendValue = .object(["id": .string("runtime"), "names": .object(["en": .string("Runtime"), "zh-CN": .string("运行时")])])
         let item: BackendValue = .object(["id": .string("runtime"), "group": .string("runtime"),
             "names": .object(["en": .string("Runtime Item"), "zh-CN": .string("运行时物品")]),
-            "params": .object(["store": .string("runtime"), "item": .integer(300 + resourceVersion)])])
+            "params": .object(["store": .string("runtime"), "item": .integer(300 + resourceVersion + resourceOffset)])])
         let dynamicCatalog: BackendValue = .object(["groups": .array([group]), "items": .array([item])])
         return [
             "resources": .init(binding: resourceOwner, resource: .init(items: items, refreshNeeded: !staticReady)),
@@ -93,6 +94,14 @@ def configure_resource_fixture(source: Path) -> None:
     }
 
     private var enabled = false"""),
+        ("    init(dataDirectory: URL) throws {", """    init(dataDirectory: URL) throws {
+        if let text = try? String(contentsOf: dataDirectory.appendingPathComponent("resource-replacement"), encoding: .utf8),
+           let version = Int64(text) {
+            resourceVersion = version
+            resourceOffset = 1000
+            dynamicReady = true
+            failDynamicRead = true
+        }"""),
         ("        for (id, value) in values {", "        controls.merge(resourceControls) { $1 }\n        for (id, value) in values {"),
         ("        switch command {\n", "        emitDynamicCatalog = false\n        switch command {\n"),
         ("        case .setEnabled:\n", """        case .readStatic: staticReady = true
@@ -115,7 +124,7 @@ def configure_resource_fixture(source: Path) -> None:
                 throw WorkerFailure.invalid("resource owner or address changed")
             }
             if store == "runtime" {
-                guard dynamicReady, item == 300 + resourceVersion, command == .setResource else {
+                guard dynamicReady, item == 300 + resourceVersion + resourceOffset, command == .setResource else {
                     throw WorkerFailure.invalid("wrong dynamic item")
                 }
                 dynamicCount = try integer(params["value"], in: 0...9999)

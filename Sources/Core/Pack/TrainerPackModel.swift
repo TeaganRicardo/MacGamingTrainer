@@ -30,6 +30,7 @@ final class TrainerPackModel: TrainerHostModel {
     private struct LiveResourceCatalog: Equatable {
         let version: String
         let catalog: GamePackWorkbench.ResourceCatalog?
+        var verified = false
     }
     private var liveResourceCatalogs: [String: LiveResourceCatalog] = [:]
     private var resourceRevisions: [String: [String: UInt64]] = [:]
@@ -153,7 +154,7 @@ final class TrainerPackModel: TrainerHostModel {
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         // Settings a Worker reports without the game outlive the process.
         let wasConnected = connected
-        if wasConnected { retire() }
+        if wasConnected { retire() } else { retireResourceCatalogAuthority() }
         // The Host asks again by itself, except while an unknown outcome locks the game.
         // The settings can still be read then, once the session knows about the change.
         // The locked process can also end while the page has no connection or no report.
@@ -162,6 +163,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func retire() {
+        retireResourceCatalogAuthority()
         state = nil
         unreadableState = false
         management.checks = []
@@ -225,6 +227,9 @@ final class TrainerPackModel: TrainerHostModel {
             }
             try next.checkChoices()
             var catalogs = liveResourceCatalogs
+            if next.connected != connected {
+                for id in Array(catalogs.keys) { catalogs[id]!.verified = false }
+            }
             for editor in workbench.resourceEditors {
                 guard var report = next.controls[editor.id]?.resource else { continue }
                 let raw = controls[editor.id]!["resource"] as! [String: Any]
@@ -323,6 +328,17 @@ final class TrainerPackModel: TrainerHostModel {
 
     // MARK: Resource editors
 
+    private func retireResourceCatalogAuthority() {
+        for id in Array(liveResourceCatalogs.keys) where liveResourceCatalogs[id]!.verified {
+            // Names stay visible while detached; addresses are not evidence for
+            // a replacement Worker or target, even if it repeats the token.
+            liveResourceCatalogs[id]!.verified = false
+            state?.controls[id]?.resource?.items = [:]
+            bindingRevisions[id, default: 0] &+= 1
+        }
+        resourceRefreshes = [:]
+    }
+
     private func resourceError(_ editor: GamePackWorkbench.ResourceEditor, _ detail: String) -> DecodingError {
         .dataCorrupted(.init(codingPath: [], debugDescription: "Resource \(editor.id): \(detail)"))
     }
@@ -352,18 +368,19 @@ final class TrainerPackModel: TrainerHostModel {
                           }) else { throw resourceError(editor, "invalid catalog parameter") }
                 }
                 let data = try JSONSerialization.data(withJSONObject: raw["catalog"]!)
-                catalogs[editor.id] = .init(version: version, catalog: try GamePackWorkbench.ResourceCatalog.validated(data, editor: editor))
+                catalogs[editor.id] = .init(version: version, catalog: try GamePackWorkbench.ResourceCatalog.validated(data, editor: editor), verified: true)
                 report.catalog = nil // Subsequent readings do not need to retain the directory.
             } else if catalogs[editor.id]?.version != version {
                 catalogs[editor.id] = .init(version: version, catalog: nil)
             }
-            if catalogs[editor.id]?.catalog == nil {
+            if catalogs[editor.id]?.verified != true {
                 report.items = [:]
                 report.refreshNeeded = true
             }
             return catalogs[editor.id]?.catalog
         }
         guard report.catalog == nil else { throw resourceError(editor, "unversioned catalog") }
+        catalogs[editor.id]?.verified = false
         if !report.items.isEmpty {
             report.items = [:]
             report.refreshNeeded = true
@@ -419,6 +436,10 @@ final class TrainerPackModel: TrainerHostModel {
         guard let panel = state?.controls[editor.id], let observation = panel.resource else { return .notReported }
         if let issue = panel.issue { return issue.token }
         if observation.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
+        if editor.catalog == nil {
+            guard let catalog = liveResourceCatalogs[editor.id], catalog.verified,
+                  observation.catalogVersion == catalog.version else { return .notReported }
+        }
         guard let reading = observation.items[item] else { return observation.missingIssue?.token ?? .notReported }
         if let issue = reading.issue { return issue.token }
         guard let value = reading.value, !lock || reading.locked != nil else { return .notReported }
