@@ -181,6 +181,17 @@ private func edit(in window: NSWindow) {
     }
 }
 
+/// Every file below `folder`, by its path there.
+private func contents(_ folder: URL) throws -> [String: Data] {
+    var found: [String: Data] = [:]
+    for path in try FileManager.default.subpathsOfDirectory(atPath: folder.path) {
+        let file = folder.appendingPathComponent(path)
+        let kind = try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType
+        if kind == .typeRegular { found[path] = try Data(contentsOf: file) }
+    }
+    return found
+}
+
 /// The first trial schedules a check on the main queue. Give it a turn
 /// during the next install, as a target probe can do while opening a page.
 @MainActor
@@ -224,8 +235,10 @@ private func coldStart(_ packs: URL) throws {
 /// Everything that depends on whether the game runs is here: both halves see its process.
 @MainActor
 private func changes(_ app: Journey, game: String) throws {
-    app.install("v1", "other")
+    // One drop with a damaged pack: the good ones are installed, and the player still learns about the other.
+    app.install("damaged", "v1", "other")
     app.wait("two installed games") { app.status() == .installed && app.status(Journey.other) == .installed }
+    guard app.library.notice?.key == "host.modules.refused.damaged" else { fail("The drop hid its refusal") }
     app.application.selectedGameID = Journey.other
     app.wait("the other game's Worker") { app.context(Journey.other)?.model.state != nil }
     let other = app.context(Journey.other)!, otherLifecycle = other.session.lifecycleID
@@ -237,9 +250,33 @@ private func changes(_ app: Journey, game: String) throws {
         TrainerToolWindowContent { Text("note") }
     })
     let first = app.context()!
-    let window = first.toolWindows.open(id: "draft", title: "Draft", localization: app.localization, theme: .standard) {
-        TrainerToolWindowContent { Text("draft") }
+
+    // An update for a newer App is refused. The version in use and its files stay as they are.
+    let installed = app.library.store.directory.appendingPathComponent("reference_pack.mgtpack"), files = try contents(installed)
+    app.install("incompatible")
+    app.wait("the incompatible update") { app.library.notice?.key == "host.modules.refused.incompatible" }
+    guard app.context() === first, app.status() == .installed, app.version() == "1.0.0", try contents(installed) == files else {
+        fail("An incompatible pack changed the installed one")
     }
+
+    // The player edits a save. Version 1's Worker holds the draft.
+    let save = BackendDataLayout.home.appendingPathComponent("ReferencePack/Saves/Slot1.sav")
+    func saved(_ gold: Int) throws -> Bool { try String(contentsOf: save, encoding: .utf8) == "name=Hero\ngold=\(gold)\n" }
+    func openSave(in context: TrainerGameContext<TrainerPackGame>) -> (TrainerSaveEditorModel, NSWindow) {
+        let editor = context.model.makeSaveEditorModel()
+        let window = context.toolWindows.open(id: "save-editor", title: "Save Editor", localization: app.localization, theme: .standard) {
+            editor.windowContent()
+        }
+        app.wait("the save in its editor") { !editor.busy && !editor.queryLoading && editor.rows.map(\.id) == ["gold"] }
+        return (editor, window)
+    }
+    try FileManager.default.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("name=Hero\ngold=100\n".utf8).write(to: save)
+    let (editor, editorWindow) = openSave(in: first)
+    _ = editor.commitText(editor.rows[0], text: "250", workspace: editor.workspaceID)
+    app.wait("the draft") { editor.review.count == 1 && editor.canApply && !editor.queryLoading }
+    let workspace = editor.workspaceID, preview = editor.review
+
     let page = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: false)
     page.isReleasedWhenClosed = false
     page.contentView = NSView()
@@ -250,11 +287,29 @@ private func changes(_ app: Journey, game: String) throws {
     func held(by hold: TrainerGameHold) -> Bool { app.status() == .updating(version: "2.0.0", hold: hold) }
     app.install("v2")
     app.wait("the connected game") { held(by: .connected) }
+    guard app.library.notice == nil else { fail("A new drop kept the refusal of the last one") }
     app.toggleEnabled()
     app.wait("the open tool window") { held(by: .toolWindow) }
     app.addGold()
     app.wait("version 1 still acts") { app.value("gifts") == .integer(1) }
     guard app.context() === first, app.localization.string("referencePack.addGold") == "Add Gold" else { fail("The held version changed") }
+    // The draft and its preview outlive a look at the other game. Version 1 writes them, and only then the update goes on.
+    app.application.selectedGameID = Journey.other
+    app.settle(0.5)
+    guard held(by: .toolWindow) else { fail("The update did not wait for a game that is not selected") }
+    app.application.selectedGameID = Journey.game
+    guard app.context() === first, editor.workspaceID == workspace, editor.review == preview, editor.canApply, try saved(100) else {
+        fail("The draft changed while the update waited")
+    }
+    let window = first.toolWindows.open(id: "draft", title: "Draft", localization: app.localization, theme: .standard) {
+        TrainerToolWindowContent { Text("draft") }
+    }
+    editor.apply(baseline: editor.baselineGeneration)
+    app.wait("version 1's receipt") { editor.receipt != nil && !editor.busy && !editor.queryLoading }
+    let backup = editor.receipt!.previousSnapshotId
+    guard backup != nil, app.context() === first, held(by: .toolWindow), try saved(250) else { fail("Version 1 did not write its draft") }
+    editorWindow.close()
+    app.wait("the closed editor") { !first.backendStatus.busy }
     // Nothing else is published when the player closes a quiet window.
     app.settle()
     window.close()
@@ -270,6 +325,12 @@ private func changes(_ app: Journey, game: String) throws {
     guard second !== first, app.localization.string("referencePack.addGold") == "Add More Gold" else { fail("Version 2 kept old texts") }
     app.addGold()
     app.wait("version 2's Worker") { app.value("gifts") == .integer(2) }
+    let (reopened, reopenedWindow) = openSave(in: second)
+    guard reopened.rows[0].value == .int(250), reopened.review.count == 0 else { fail("Version 2 opened another save: \(reopened.rows)") }
+    reopenedWindow.close()
+    var preset: Bool?
+    second.model.saveProfile("Kept") { preset = $0 }
+    app.wait("the saved preset") { preset == true && !second.backendStatus.busy }
 
     // Neither a damaged item in the folder nor a dropped one replaces the version in use.
     app.install("damaged")
@@ -352,11 +413,23 @@ private func changes(_ app: Journey, game: String) throws {
 
     // Removing a pack keeps the player's data and the other game.
     try app.writeSettings("{}")
+    app.wait("the idle Worker before the removal") { !app.context()!.backendStatus.busy }
+    func kept() throws -> [[String: Data]] {
+        try ["profiles", "saves"].map { try contents(app.settings.deletingLastPathComponent().appendingPathComponent($0)) }
+    }
+    let before = try kept()
     app.remove()
     app.wait("the removal") { app.application.contexts.map(\.id) == [Journey.other] }
     guard FileManager.default.fileExists(atPath: app.settings.path), app.copies.isEmpty else { fail("The removal took the wrong files") }
+    guard try kept() == before else { fail("The removal changed presets or backups") }
     app.install("v1")
     app.wait("the reinstalled pack") { app.version() == "1.0.0" && app.status() == .installed && app.recorded("1.0.0") }
+    let reinstalled = app.context()!
+    reinstalled.model.listProfiles()
+    reinstalled.saveManager.refresh()
+    app.wait("the kept preset and backup") {
+        reinstalled.model.management.profiles.map(\.name) == ["Kept"] && reinstalled.saveManager.snapshots.contains { $0.id == backup }
+    }
 
     // After a restart during a trial, a version that does not start still keeps
     // the game: Core no longer knows whether its code was loaded before.
@@ -382,6 +455,20 @@ private func changes(_ app: Journey, game: String) throws {
     }
     exit(process)
     app.wait("the previous version") { app.version() == "1.0.0" && app.recorded("1.0.0") && app.copies.count == 1 }
+
+    // Reinstalled, an older version has nothing to give way to. It refuses the settings of version 2, which reads them again later.
+    app.install("v2")
+    app.wait("version 2 again") { app.version() == "2.0.0" && app.status() == .installed && app.value("gifts") == .integer(0) }
+    app.addGold()
+    app.wait("version 2's own settings") { app.value("gifts") == .integer(2) }
+    let newer = try Data(contentsOf: app.settings)
+    app.remove()
+    app.wait("the removal of version 2") { app.application.contexts.map(\.id) == [Journey.other] }
+    app.install("v1")
+    app.wait("the older version that does not start") { app.version() == "1.0.0" && app.status() == app.notStarted("1.0.0") }
+    guard try Data(contentsOf: app.settings) == newer else { fail("An older version changed newer settings") }
+    app.install("v2")
+    app.wait("version 2 with its settings") { app.version() == "2.0.0" && app.recorded("2.0.0") && app.value("gifts") == .integer(2) && app.copies.count == 1 }
 
     // A newer App's record and copies stay, whatever happens to the item. That App may have left its code in the game.
     let future = Data("{\"schemaVersion\":2,\"version\":\"9.0.0-0000000000000000\"}".utf8), copies = app.copies
@@ -471,12 +558,14 @@ private func recovery(_ app: Journey) throws {
     }
 
     // An older version that refuses newer settings gives way, and the settings stay as they are.
-    let newer = "{\"schemaVersion\":2}"
-    try app.writeSettings(newer)
+    app.addGold()
+    app.wait("version 2's own settings") { app.value("gifts") == .integer(2) }
+    let newer = try String(contentsOf: app.settings, encoding: .utf8)
+    guard newer.contains("\"schemaVersion\":2") else { fail("Version 2 wrote other settings: \(newer)") }
     app.install("v1")
     app.wait("the version that knows the settings") { app.version() == "2.0.0" && app.status() == app.notStarted("1.0.0") }
     guard try String(contentsOf: app.settings, encoding: .utf8) == newer else { fail("Newer settings were changed") }
-    try files.removeItem(at: app.settings)
+    app.wait("the settings read again") { app.value("gifts") == .integer(2) }
 
     // The broken item is still in the folder after a restart. The version that worked opens first.
     app.install("broken")
@@ -571,6 +660,23 @@ private func launch(_ app: Journey, game: String) throws {
     click()
     app.settle(0.5)
     guard starts() == .integer(1) else { fail("A running game was started again") }
+
+    // The player copies an update of another game into the folder themselves. It does not wait for the
+    // connected game, and takes neither its connection nor its Worker. No other file changes.
+    let modules = app.library.store.directory
+    func otherFiles() throws -> [[String: Data]] {
+        try [contents(modules.appendingPathComponent("other_pack.mgtpack")), contents(modules.appendingPathComponent(".active/" + Journey.other)),
+             ["App": Data(contentsOf: Bundle.main.executableURL!)]]
+    }
+    func actions() -> [String] { commands().filter { $0 != "status" } }
+    app.install("v1")
+    app.wait("the pack beside a connected game") { app.status() == .installed && app.version() == "1.0.0" }
+    let untouched = try otherFiles(), sent = actions(), lifecycle = context.session.lifecycleID
+    try FileManager.default.copyItem(at: app.pack("v2"), to: modules.appendingPathComponent("copied.mgtpack"))
+    app.wait("the update beside a connected game") { app.version() == "2.0.0" && app.status() == .installed && app.value("gifts") == .integer(0) }
+    guard app.context(Journey.other) === context, context.session.lifecycleID == lifecycle, model.connected, running(),
+          actions() == sent, try otherFiles() == untouched else { fail("The update touched the connected game: \(actions())") }
+    // It stays: its removal would wait for the game that another journey starts.
 
     // After an unknown outcome the button says why it cannot work. A new game process works again.
     context.session.requireTargetRestart()
