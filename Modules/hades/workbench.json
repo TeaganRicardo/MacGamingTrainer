@@ -25,7 +25,10 @@
     "reacquire": {
       "command": "reload_preferences"
     },
-    "deferAutomaticConnectUntilReady": true
+    "deferAutomaticConnectUntilReady": {
+      "ready": ["bootReady", "mainMenu", "roomLoaded"],
+      "reset": ["runtimeReset", "roomTransitionStarted"]
+    }
   },
   "management": {
     "profiles": {
