@@ -149,7 +149,7 @@ enum Hades2PackWorkbench {
         "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
-        "worldActions", "occurrenceTargets", "rewards", "boons", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
+        "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
     static func inputFields(_ raw: [String: Any]) throws -> BackendFields {
         if raw["connected"] == nil { return try raw.mapValues(BackendValue.init) }
         return try raw.filter { reportKeys.contains($0.key) }.mapValues(BackendValue.init)
