@@ -166,11 +166,11 @@ enum Hades2PackWorkbench {
                      scene: scene(state, generation: generation))
     }
     /// What Core compares when the log missed the end of a load. Every reload of the game's scripts starts a new generation.
+    /// The game's own "loading" can still have the last run's hero, so it is no evidence that the run has ended.
     private static func scene(_ state: BackendFields, generation: String?) -> WorkbenchState.Scene? {
         guard state["connected"] == .bool(true) else { return nil }
         switch string(state["scene"]) {
         case "main_menu": return .init(phase: .menu)
-        case "loading": return .init(phase: .loading)
         case "crossroads", "run":
             guard state["status"] == .string("ready"), let generation else { return nil }
             return .init(phase: .ready, owners: ["generation": generation])
