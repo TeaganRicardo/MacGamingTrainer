@@ -221,8 +221,8 @@ int fixtureStep(int step) {
         case 31: loading = true; break;
         case 32: loading = false; break;
         case 33: ore = 9; break;
-        // Another save opens, with its own items.
-        case 34: frame.saveObject++; ore = 9; break;
+        // Another save opens, with its own items and a character that has its own buffs.
+        case 34: frame.saveObject++; frame.buffs++; frame.value[POWER] = 1; ore = 9; break;
         // Unloading a save can precede reusing its object with other data.
         case 35: unloadedFrame = frame; frame = (DaveFrame){.saveUnloaded = true}; break;
         case 36: frame = unloadedFrame; frame.value[GOLD] = 200; break;
