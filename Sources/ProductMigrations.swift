@@ -140,10 +140,8 @@ private enum LegacyHades2Shortcuts {
         if versions.stored < currentLayoutVersion {
             defaults.set(currentLayoutVersion, forKey: layoutVersionKey)
         }
+        // Only the installed pack knows whether it can use a binding stored under a current name, so it retires the aliases.
         remove(retiredSuffixes.map(namespacedKey), from: defaults)
-        // The installed pack still imports these names, some only once their chord is free.
-        remove(legacyActionAliases.filter { defaults.object(forKey: namespacedKey(suffix: $0.value.rawValue)) != nil }
-            .keys.map(namespacedKey), from: defaults)
         if versions.legacy != nil { removeLegacyKeys(defaults) }
     }
 
@@ -173,36 +171,32 @@ private enum LegacyHades2Shortcuts {
         return nil
     }
 
-    private struct Stored {
-        let value: Any
-        var isAlias = false
-    }
-
-    /// An action's own name comes first, so an alias cannot take the chord of a later action.
-    private static func overrides(_ stored: (Action) -> Stored?) -> [Action: HotkeyChord] {
-        var result: [Action: HotkeyChord] = [:]
-        var used = Set<String>()
-        let found = Action.allCases.compactMap { action in stored(action).map { (action, $0) } }
-        for (action, stored) in found.filter({ !$0.1.isAlias }) + found.filter({ $0.1.isAlias }) {
-            guard let parsed = HotkeyChord(payload: stored.value),
-                  !TrainerHotkeyLayout.sameKeys(parsed, TrainerHotkeyLayout.disableAllChord),
-                  used.insert(TrainerHotkeyLayout.identity(parsed)).inserted else { continue }
-            result[action] = parsed
-        }
-        return result
-    }
-
     private static func migrateV7Namespaced(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
-        overrides { namespacedObject(for: $0, in: defaults) }
+        overrides(defaults, keys: [namespacedKey])
     }
 
     private static func migrateV6Unprefixed(
         _ defaults: UserDefaults, preserveNamespaced: Bool
     ) -> [Action: HotkeyChord] {
-        overrides { action in
-            (preserveNamespaced ? namespacedObject(for: action, in: defaults) : nil)
-                ?? unprefixedObject(for: action, in: defaults)
+        overrides(defaults, keys: (preserveNamespaced ? [namespacedKey] : []) + [{ "shortcut.action.\($0)" }])
+    }
+
+    /// The newest layout first, and in each the pack store's rule: every current name comes before
+    /// the aliases, so an alias cannot take the chord of a later action.
+    private static func overrides(_ defaults: UserDefaults, keys: [(String) -> String]) -> [Action: HotkeyChord] {
+        var result: [Action: HotkeyChord] = [:]
+        var used: Set = [TrainerHotkeyLayout.identity(TrainerHotkeyLayout.disableAllChord)]
+        func take(_ key: String, for action: Action) {
+            guard result[action] == nil, let value = defaults.object(forKey: key), let chord = HotkeyChord(payload: value),
+                  used.insert(TrainerHotkeyLayout.identity(chord)).inserted else { return }
+            result[action] = chord
         }
+        let editable = Action.allCases.filter { $0 != .disableAll }
+        for key in keys {
+            for action in editable { take(key(action.rawValue), for: action) }
+            for action in editable { for alias in aliases(for: action) { take(key(alias), for: action) } }
+        }
+        return result
     }
 
     private static func migrateV5Identity(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
@@ -281,18 +275,14 @@ private enum LegacyHades2Shortcuts {
         "\(moduleNamespace).shortcut.action.\(suffix)"
     }
 
-    private static func namespacedObject(for action: Action, in defaults: UserDefaults) -> Stored? {
-        stored(for: action, in: defaults, key: namespacedKey)
-    }
-
-    private static func unprefixedObject(for action: Action, in defaults: UserDefaults) -> Stored? {
-        stored(for: action, in: defaults) { "shortcut.action.\($0)" }
-    }
-
-    private static func stored(for action: Action, in defaults: UserDefaults, key: (String) -> String) -> Stored? {
-        if let value = defaults.object(forKey: key(action.rawValue)) { return Stored(value: value) }
+    private static func unprefixedObject(for action: Action, in defaults: UserDefaults) -> Any? {
+        if let value = defaults.object(forKey: unprefixedKey(action)) {
+            return value
+        }
         for alias in aliases(for: action) {
-            if let value = defaults.object(forKey: key(alias)) { return Stored(value: value, isAlias: true) }
+            if let value = defaults.object(forKey: "shortcut.action.\(alias)") {
+                return value
+            }
         }
         return nil
     }
@@ -301,7 +291,7 @@ private enum LegacyHades2Shortcuts {
         if let value = defaults.object(forKey: legacyKey(action)) {
             return value
         }
-        return unprefixedObject(for: action, in: defaults)?.value
+        return unprefixedObject(for: action, in: defaults)
     }
 
     private static func hasNamespacedAliasKeys(_ defaults: UserDefaults) -> Bool {
