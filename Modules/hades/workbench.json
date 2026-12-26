@@ -834,6 +834,52 @@
           "rows": [
             {
               "kind": "action",
+              "id": "applyWorldExit",
+              "title": "hades.worldActions.modifyExit",
+              "icon": "exit",
+              "button": "hades.apply",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "exitDoorChoice",
+                  "title": "hades.worldActions.exit",
+                  "param": "doorToken"
+                },
+                {
+                  "kind": "choice",
+                  "id": "exitTargetChoice",
+                  "title": "hades.worldActions.modifyExit",
+                  "param": "choice"
+                }
+              ],
+              "action": {
+                "command": "toggle_world_exit"
+              }
+            },
+            {
+              "kind": "action",
+              "id": "applyWorldOccurrence",
+              "title": "hades.occurrence.title",
+              "icon": "walk",
+              "button": "hades.apply",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "occurrenceChoice",
+                  "title": "hades.occurrence.title",
+                  "param": "targetID"
+                }
+              ],
+              "action": {
+                "command": "toggle_world_occurrence"
+              }
+            },
+            {
+              "kind": "action",
               "id": "generateChamberObject",
               "title": "hades.chamberObject",
               "help": "hades.chamberObject.help",
@@ -938,5 +984,47 @@
         }
       ]
     }
-  ]
+  ],
+  "shortcuts": {
+    "slots": [
+      "invincibility",
+      "infiniteHealth",
+      "infiniteMoney",
+      "infiniteRerolls",
+      "fullGodGauge",
+      "infiniteAmmo",
+      "forceEnableRerolls",
+      "autoFishing",
+      "freezeTightDeadline",
+      null,
+      null,
+      "decreaseGameSpeed",
+      "increaseGameSpeed",
+      "boonRarityEnabled",
+      "openSellTraits",
+      "moneyMultiplierEnabled",
+      "resourceMultiplierEnabled",
+      "generateFishing",
+      "applyWorldExit",
+      "applyWorldOccurrence",
+      "generateChamberObject",
+      "generateChaosGate",
+      "spawnOlympian",
+      "spawnPickup",
+      "spawnSpecial",
+      "disableAll"
+    ],
+    "storageVersion": 6,
+    "aliases": {
+      "fullHealth": "infiniteHealth",
+      "moneyNoDecrease": "infiniteMoney",
+      "rerollsNoDecrease": "infiniteRerolls",
+      "forceRerolls": "forceEnableRerolls"
+    },
+    "retired": [
+      "heal",
+      "acquireChaosPair",
+      "acquireExactBoon"
+    ]
+  }
 }

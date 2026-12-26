@@ -4,6 +4,8 @@
 
 from pathlib import Path
 import re
+import os
+import json
 import subprocess
 import sys
 import tempfile
@@ -27,4 +29,5 @@ if __name__ == "__main__":
         subprocess.run([
             "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", scratch,
             "--filter", "HadesPreferenceTests",
-        ], check=True)
+        ], env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(
+            [str(p) for p in (frontend / "Presentation/Localization").glob("*.json")])), check=True)
