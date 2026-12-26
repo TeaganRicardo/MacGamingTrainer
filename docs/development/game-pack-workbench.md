@@ -42,7 +42,7 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 | `speed` | Sets the game speed from 25% to 300%, as a factor. It is alone in its group and appears once. |
 
 - `percent` declares `minimum`, `maximum` and `step` (default 1) as the player reads them. With `"factor": true` the command and the state carry 1.5 for 150%. `reset` is what an emptied field sends, in the unit of the command. The bounds and the step are checked with the editor itself: it has to hold them exactly and accept both bounds.
-- An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is.
+- An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is. On an action row, `"retainsSelection": true` keeps its valid inputs for another invocation with the same owner. An option that disappears and a changed owner still retire the affected drafts.
 - `"sorted": true` on a `select` row or a `choice` input lists the choices by their names in the player's language. Without it they keep the Worker's order.
 - An `acquisition` group holds one `action` as its `row` and shows a panel with a search field. The last input is the searched item; up to two before it are settings, which stay set after the action.
 - `"shortcut": true` gives a toggle or an action a global shortcut. Core assigns the defaults in page order, stores changes under the game ID and the control ID, and shows them in Shortcut Settings. Game speed and `session.disableAll` always have their dedicated keys. Keep control IDs stable, or the player loses changed shortcuts.
@@ -173,6 +173,13 @@ may set `inputEnabled: false` to freeze its acknowledged `value` without
 making the action itself unavailable. A suggested `selected` default is not
 an acknowledged value: without a reported value the action cannot be sent.
 This permits cancellation using the same value and opaque row binding.
+On a dependent choice input, a group can mark exactly one choice with
+`selected: true` as the Worker's suggestion when neither a valid draft nor a
+reported control selection exists. A group can instead mark its actual
+installed choice with `inputEnabled: false` on that choice, freezing only
+that group's picker and sending the acknowledged ID for cancellation,
+not a suggested default. Missing, ambiguous, refused or hidden markers
+never authorize a new selection. Other groups remain editable.
 A frozen input does not accept drafts or
 revive an old native callback; a changed binding or freeze state retires the
 row's editing generation. The Worker still owns all lease and command

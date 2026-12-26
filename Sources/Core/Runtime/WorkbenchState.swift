@@ -42,10 +42,16 @@ struct WorkbenchState: Codable, Equatable {
         var destructive: Bool?
         /// This choice's action reverses a currently installed plan.
         var latched: Bool?
+        /// The Worker's suggested default for this choice's group.
+        var selected: Bool?
+        /// False identifies the acknowledged choice of a frozen group.
+        /// The other groups remain editable.
+        var inputEnabled: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
-             section: Text? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil) {
+             section: Text? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
+             selected: Bool? = nil, inputEnabled: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -58,6 +64,8 @@ struct WorkbenchState: Codable, Equatable {
             self.button = button
             self.destructive = destructive
             self.latched = latched
+            self.selected = selected
+            self.inputEnabled = inputEnabled
         }
     }
 
@@ -173,6 +181,14 @@ struct WorkbenchState: Codable, Equatable {
     func choices(_ id: String) -> [Choice] {
         guard let control = controls[id] else { return [] }
         return control.choices ?? control.list.flatMap { lists?[$0] } ?? []
+    }
+
+    /// A group freeze changes which choice may be sent, even without a changed row binding.
+    func frozenChoices(_ id: String) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: choices(id).compactMap {
+            guard $0.inputEnabled == false, let group = $0.group else { return nil }
+            return ($0.id, group)
+        })
     }
 }
 
