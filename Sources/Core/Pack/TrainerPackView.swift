@@ -265,11 +265,12 @@ extension TrainerTextField.Completion {
     /// the Worker changes it. What cannot be sent stays in the field with the reason.
     @MainActor
     func finished(showing reading: String, localization: TrainerLocalizationStore,
+                  restoringOnRejection: Bool = false,
                   parse: (String) throws -> Double, send: (Double) -> Void) -> String {
         guard changed else { return text }
         do { send(try parse(text)) } catch {
             let reason = (error as? TrainerPackRejection)?.reason ?? TrainerTextToken(key: "host.percent.invalid")
-            return rejected(message: localization.string(reason))
+            return rejected(message: localization.string(reason), restoring: restoringOnRejection ? reading : nil)
         }
         return reading
     }

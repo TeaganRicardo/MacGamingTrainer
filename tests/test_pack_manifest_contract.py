@@ -1255,6 +1255,21 @@ done
                     reseal(workbench, json.dumps(plan))
                     verify_refused(reason)
 
+            # Opt-in percent receipt labels are validated at the same seal boundary,
+            # without allowing a count card or an unlocalized module key.
+            sample = json.loads(original)
+            labels = {"waiting": "referencePack.gold", "saved": "referencePack.gold", "applied": "referencePack.gold"}
+            metric(sample, 4)["edit"]["receiptFeedback"] = labels
+            reseal(workbench, json.dumps(sample))
+            self.run_tool("verify-pack", pack)
+            labels["saved"] = "referencePack.missing"
+            reseal(workbench, json.dumps(sample))
+            verify_refused("referencePack.missing is not in both string tables")
+            labels["saved"] = "referencePack.gold"
+            metric(sample)["edit"]["receiptFeedback"] = labels
+            reseal(workbench, json.dumps(sample))
+            verify_refused("metric receipt feedback needs percentage bounds")
+
             # The complete offline tool in a pack with a different ID and two string tables.
             sample = json.loads(original)
             tool = {"labels": "referencePack.file.", "icon": "workshop", "catalog": "status", "export": "set_value",

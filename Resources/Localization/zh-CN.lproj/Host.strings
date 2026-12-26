@@ -37,6 +37,9 @@
 "host.percent.legacyFactor" = "请将倍率输入为 {0}%。";
 "host.percent.invalid" = "请输入有效的百分比。";
 "host.percent.range" = "请输入 {0}% 至 {1}% 之间的百分比。";
+"host.percent.wholeRange" = "请输入 {0}% 到 {1}% 的整数百分比。";
+"host.percent.steppedRange" = "请输入 {0}% 至 {1}%，步进为 {2} 个百分点，例如 {3}% 或 {4}%。";
+"host.percent.rangeStep" = "请输入 {0}% 至 {1}%，步进为 {2} 个百分点。";
 "host.percent.points" = "个百分点";
 "host.percent.native" = "默认";
 "host.percent.restoreNative" = "恢复默认";

@@ -1255,7 +1255,34 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
         if case .count(let count) = edit.bounds,
            !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) { return }
-        if case .percent(let percent) = edit.bounds, !percent.accepts(value, floor: state?.controls[metric.id]?.minimum) { return }
+        if case .percent(let percent) = edit.bounds {
+            guard percent.accepts(value, floor: state?.controls[metric.id]?.minimum) else { return }
+            if let feedback = edit.receiptFeedback {
+                guard number(metric.id)?.bitPattern != value.bitPattern else { return }
+                let owner = binding(metric.id), live = connected
+                let target = services.targetObservation
+                let current: () -> Bool = { [weak self] in
+                    guard let self else { return false }
+                    return self.controlGeneration(metric.id) == generation && self.binding(metric.id) == owner
+                        && self.connected == live && self.services.targetObservation == target
+                }
+                let arguments = [metric.title, percent.field.display(value)]
+                var waitingNotice: UUID?
+                set(metric.id, edit.action, to: value, operation: metric.title, announceSuccess: false,
+                    canDispatch: current, started: { [weak self] in
+                        guard let self, current() else { return }
+                        self.services.feedback.present(feedback.waiting, arguments: arguments, tone: .information)
+                        waitingNotice = self.services.feedback.notice?.id
+                    }, reply: { [weak self] reply in
+                        guard let self, current(), self.acceptsWorkbenchReceipt(reply),
+                              self.number(metric.id) == value else { return }
+                        self.services.feedback.present(live ? feedback.applied : feedback.saved, arguments: arguments, tone: .success)
+                    }, completion: { [weak self] _ in
+                        if let waitingNotice { self?.services.feedback.dismiss(waitingNotice) }
+                    })
+                return
+            }
+        }
         set(metric.id, edit.action, to: value, operation: metric.title)
     }
 
@@ -1283,10 +1310,12 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
-                     announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+                     announceSuccess: Bool = true, canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
+                     reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
         send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: completion)
+             interaction: .queuedEdit, announceSuccess: announceSuccess, canDispatch: canDispatch, started: started,
+             reply: reply, failed: failed, completion: completion)
     }
 
     func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
@@ -1295,6 +1324,7 @@ final class TrainerPackModel: TrainerHostModel {
     func send(
         _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
+        canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let request = action.request(connected: connected)
@@ -1304,7 +1334,8 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
-        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: { [weak self] in
+        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess,
+             canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
@@ -1315,13 +1346,13 @@ final class TrainerPackModel: TrainerHostModel {
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
         announceSuccess: Bool = true, coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
-        reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
+        started: (() -> Void)? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let replyCallback = reply
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
             interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
-            canDispatch: canDispatch, reply: { [weak self] reply in
+            canDispatch: canDispatch, started: started, reply: { [weak self] reply in
                 // This callback runs even when a successful reply has no result.
                 // Other session replies (hello, management, failures) are not
                 // workbench commands and need not include the report.

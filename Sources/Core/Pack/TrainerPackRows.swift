@@ -465,10 +465,10 @@ struct TrainerPackSpeedRow: View {
             decrease: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
             increase: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
             commit: { edit in
-                edit.finished(showing: text(), localization: localization, parse: {
+                edit.finished(showing: text(), localization: localization, restoringOnRejection: true, parse: {
                     if let percent = row.speedPercent { return try percent.parse($0) }
                     do { return try field.parse($0) } catch let error as TrainerPercentField.InputError {
-                        throw TrainerPackRejection(reason: field.rejection(error))
+                        throw TrainerPackRejection(reason: field.declaredRejection(error))
                     }
                 }) { model.set(row, to: $0, generation: generation) }
             }
