@@ -14,7 +14,7 @@ enum Hades2PackScenes {
     private static func text(_ v: BackendValue?) -> String? { Hades2PackWorkbench.string(v).flatMap { $0.isEmpty ? nil : $0 } }
     private static func localized(_ key: String, _ language: String, _ args: [String] = []) -> String { BackendFiles.localizedText(key, language, args) }
     private static func names(_ title: (String) -> String) -> [String: String] { Dictionary(uniqueKeysWithValues: ["en", "zh-CN"].map { ($0, title($0)) }) }
-    private static func description(_ row: BackendFields) -> [String: String]? {
+    static func description(_ row: BackendFields) -> [String: String]? {
         let source = fields(row["officialDescription"])
         var result: [String: String] = [:]
         for language in ["en", "zh-CN"] {

@@ -4,6 +4,38 @@ import XCTest
 import TrainerBackendCore
 
 final class ReferenceTests: XCTestCase {
+    func testActionLatchAndFrozenInputWireCompatibility() throws {
+        let encoded = Data(#"{"connected":false,"controls":{"row":{"binding":{"epoch":1},"button":{"key":"sample.cancel"},"latched":true},"target":{"selected":"a","inputEnabled":false,"choices":[{"id":"a","latched":true},{"id":"b","enabled":false}]},"amount":{"selected":7,"inputEnabled":false},"legacy":{"value":1}}}"#.utf8)
+        let report = try JSONDecoder().decode(WorkbenchState.self, from: encoded)
+        XCTAssertEqual(report.controls["row"]?.binding?["epoch"], .integer(1))
+        XCTAssertEqual(report.controls["row"]?.button, .init("sample.cancel"))
+        XCTAssertEqual(report.controls["row"]?.latched, true)
+        XCTAssertEqual(report.controls["target"]?.inputEnabled, false)
+        XCTAssertEqual(report.controls["target"]?.selected, .string("a"))
+        XCTAssertEqual(report.controls["amount"]?.selected, .integer(7))
+        XCTAssertEqual(report.choices("target").first?.latched, true)
+        XCTAssertNil(report.choices("target").last?.latched)
+        XCTAssertNil(report.controls["legacy"]?.inputEnabled)
+        XCTAssertNil(report.controls["legacy"]?.button)
+        XCTAssertEqual(try JSONDecoder().decode(WorkbenchState.self, from: JSONEncoder().encode(report)), report)
+        var changed = report
+        changed.controls["row"]?.button = .init("sample.apply")
+        XCTAssertNotEqual(changed, report)
+        changed = report
+        changed.controls["row"]?.latched = false
+        XCTAssertNotEqual(changed, report)
+        changed = report
+        changed.controls["target"]?.inputEnabled = true
+        XCTAssertNotEqual(changed, report)
+        changed = report
+        changed.controls["target"]?.choices?[0].latched = false
+        XCTAssertNotEqual(changed, report)
+        XCTAssertThrowsError(try JSONDecoder().decode(WorkbenchState.self, from: Data(
+            #"{"connected":false,"controls":{"target":{"inputEnabled":"false"}}}"#.utf8)))
+        XCTAssertThrowsError(try JSONDecoder().decode(WorkbenchState.self, from: Data(
+            #"{"connected":false,"controls":{"row":{"button":"not-localized-text"}}}"#.utf8)))
+    }
+
     func testPortableWireAndStorageNumbers() throws {
         let data = Data(#"{"wide":9007199254740993,"limit":9223372036854775807,"real":1.0,"flag":true}"#.utf8)
         let host = try XCTUnwrap(TrainerCore.TrainerJSON.object(with: data) as? [String: Any])

@@ -13,6 +13,15 @@ extension TrainerPackModel {
         var found: Set<String>?
     }
 
+    /// A rendered button must still mean the same thing when its callback arrives.
+    /// Numeric drafts remain live until submission.
+    struct ActionIntent: Equatable {
+        let picks: [String: String]
+        let button: TrainerTextToken
+        let destructive: Bool
+        let latched: Bool
+    }
+
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
     /// The options shown. One with a `group` follows the choice input before it, and a panel's search hides some.
@@ -29,26 +38,60 @@ extension TrainerPackModel {
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
         let control = state?.controls[input.id]
+        let draft = control?.inputEnabled == false ? nil : drafts[input.id]
         switch input.kind {
         case .choice:
             let options = choices(input, in: row).filter(\.isEnabled).map { BackendValue.string($0.id) }
-            return [drafts[input.id].map(BackendValue.string), control?.selected, control?.value]
+            if control?.inputEnabled == false {
+                guard let reported = control?.value else { return nil }
+                return options.contains(reported) ? reported : nil
+            }
+            return [draft.map(BackendValue.string), control?.selected, control?.value]
                 .compactMap { $0 }.first(where: options.contains)
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
-            guard let draft = drafts[input.id] else {
+            guard let draft else {
                 return (try? count.parse(text, locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
             }
             return (try? count.parse(draft)).map(BackendValue.init(number:))
         }
     }
 
+    func actionIntent(_ row: Row) -> ActionIntent {
+        guard case .action(let fallback, let inputs) = row.kind else { preconditionFailure("Expected an action row") }
+        let control = state?.controls[row.id]
+        var picks: [String: String] = [:]
+        var owner: Choice?, last: Choice?
+        for input in inputs where input.kind == .choice {
+            let value = value(of: input, in: row)
+            last = choices(input, in: row).first { .string($0.id) == value }
+            picks[input.id] = last?.id
+            // Only one picker can change the button. The last picker owns the plan.
+            if last?.decides == true { owner = last }
+        }
+        return ActionIntent(picks: picks, button: control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
+                            destructive: row.destructive || owner?.destructive == true,
+                            latched: control?.latched ?? last?.latched ?? false)
+    }
+
     /// The number an input starts with, as text.
     func startText(_ input: Input) -> String { state?.controls[input.id]?.start?.numberText ?? "" }
 
+    /// An installed plan can freeze an input without preventing its action
+    /// from receiving the reported value, for example to undo that very plan.
+    private func inputEnabled(_ input: Input) -> Bool {
+        guard let control = state?.controls[input.id] else { return false }
+        return control.issue == nil && control.inputEnabled != false
+    }
+
+    func canChoose(_ input: Input, in row: Row) -> Bool {
+        inputEnabled(input) && !choices(input, in: row).isEmpty
+    }
+
     /// Whether the player can change a number. One that the editor would round is only shown.
     func canEdit(_ input: Input) -> Bool {
-        guard case .number(let count) = input.kind, let start = state?.controls[input.id]?.start else { return false }
+        guard inputEnabled(input), case .number(let count) = input.kind,
+              let start = state?.controls[input.id]?.start else { return false }
         return count.holds(start)
     }
 
@@ -62,7 +105,7 @@ extension TrainerPackModel {
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !row.inputs.isEmpty && row.inputs.allSatisfy { input in
+        !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
             guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
@@ -70,7 +113,7 @@ extension TrainerPackModel {
     }
 
     func choose(_ choice: String, for input: Input, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id),
+        guard generation == controlGeneration(row.id), canChoose(input, in: row),
               choices(input, in: row).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
         drafts[input.id] = choice
         dropMissingChoices()
@@ -119,23 +162,53 @@ extension TrainerPackModel {
     }
 }
 
+private extension WorkbenchState.Choice {
+    /// Says what the action does, instead of its row.
+    var decides: Bool { button != nil || destructive != nil }
+}
+
 extension WorkbenchState {
-    /// A list the Worker forgot would look like nothing to choose, and two choices with one ID like one.
-    func checkChoices() throws {
+    /// Refuse what the page could only show or send wrongly.
+    func check(for workbench: GamePackWorkbench) throws {
         func fail(_ message: String) -> DecodingError { .dataCorrupted(.init(codingPath: [], debugDescription: message)) }
         for (id, control) in controls {
+            // It would look like nothing to choose.
             if let list = control.list, lists?[list] == nil { throw fail("\(id) names the missing list \(list)") }
+            // The Worker could not tell which subject a button was pressed for.
+            if control.subject != nil, control.issue == nil, control.binding?.isEmpty != false {
+                throw fail("the subject of \(id) has no binding")
+            }
         }
         for choices in controls.values.compactMap(\.choices) + (lists ?? [:]).values {
             let ids = choices.map(\.id)
             if Set(ids).count != ids.count { throw fail("two choices with the same ID in \(ids)") }
+        }
+        for row in workbench.rows {
+            // Only the row's binding is sent, so an input's own would be lost without a word.
+            for input in row.inputs where controls[input.id]?.binding != nil { throw fail("the input \(input.id) has a binding") }
+        }
+        // An action in `rows` shows its subject if it has no inputs. Otherwise one of its pickers can say what its button does.
+        let actions = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Row] in
+            if case .rows(let rows) = group { rows } else { [] }
+        }.filter { if case .action = $0.kind { true } else { false } }
+        let pickers = actions.map { Set($0.inputs.filter { $0.kind == .choice }.map(\.id)) }
+        for id in controls.keys.sorted() {
+            if controls[id]!.subject != nil, !actions.contains(where: { $0.id == id && $0.inputs.isEmpty }) {
+                throw fail("\(id) has no place for a subject")
+            }
+            if choices(id).contains(where: \.decides), !pickers.contains(where: { $0.contains(id) }) {
+                throw fail("the choices of \(id) cannot change a button")
+            }
+        }
+        for inputs in pickers where inputs.filter({ choices($0).contains(where: \.decides) }).count > 1 {
+            throw fail("both of \(inputs.sorted()) change one button")
         }
     }
 }
 
 extension WorkbenchState.Control {
     /// What an input shows before the player changes it.
-    var start: BackendValue? { selected ?? value }
+    var start: BackendValue? { inputEnabled == false ? value : selected ?? value }
 }
 
 extension WorkbenchState.Choice {
@@ -159,9 +232,17 @@ extension BackendValue {
 
 extension GamePackWorkbench.Count {
     /// Nil if the capacity leaves no number to set.
-    func bounds(capacity: Int?) -> ClosedRange<Double>? {
+    func bounds(capacity: Int?, floor: BackendValue? = nil) -> ClosedRange<Double>? {
         let highest = min(maximum, capacity.map(Self.number(notAbove:)) ?? maximum)
-        return highest < minimum ? nil : minimum ... highest
+        guard floor == nil || floor?.number != nil else { return nil }
+        let lowest = max(minimum, floor?.number ?? minimum)
+        let first = whole ? lowest.rounded(.up) : lowest
+        let last = whole ? highest.rounded(.down) : highest
+        return last < first ? nil : first ... last
+    }
+
+    func accepts(_ value: Double, capacity: Int?, floor: BackendValue?) -> Bool {
+        (!whole || value.rounded() == value) && bounds(capacity: capacity, floor: floor)?.contains(value) == true
     }
 
     /// A `Double` has no room for every large integer, and rounding up would allow more than the capacity.
@@ -170,14 +251,14 @@ extension GamePackWorkbench.Count {
         return Int(exactly: number).map { $0 <= capacity } == true ? number : number.nextDown
     }
 
-    func rejection(capacity: Int? = nil) -> TrainerTextToken {
-        bounds(capacity: capacity).map { TrainerCountField.rejection($0, whole: whole) } ?? .capacityTooLow
+    func rejection(capacity: Int? = nil, floor: BackendValue? = nil) -> TrainerTextToken {
+        bounds(capacity: capacity, floor: floor).map { TrainerCountField.rejection($0, whole: whole) } ?? .capacityTooLow
     }
 
-    func parse(_ text: String, capacity: Int? = nil, locale: Locale = .current) throws -> Double {
-        guard let bounds = bounds(capacity: capacity),
+    func parse(_ text: String, capacity: Int? = nil, floor: BackendValue? = nil, locale: Locale = .current) throws -> Double {
+        guard let bounds = bounds(capacity: capacity, floor: floor),
               let value = TrainerCountField.number(text, bounds: bounds, whole: whole, locale: locale) else {
-            throw TrainerPackRejection(reason: rejection(capacity: capacity))
+            throw TrainerPackRejection(reason: rejection(capacity: capacity, floor: floor))
         }
         return value
     }
@@ -217,10 +298,34 @@ extension GamePackWorkbench.Percent {
     /// A pack whose percentages the editor cannot hold does not open.
     var field: TrainerPercentField { editor! }
 
-    func parse(_ text: String) throws -> Double {
-        if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return reset }
-        do { return try field.parse(text) } catch let error as TrainerPercentField.InputError {
-            throw TrainerPackRejection(reason: field.rejection(error))
+    func floorIssue(_ floor: BackendValue?) -> TrainerTextToken? {
+        guard let floor else { return nil }
+        guard let number = floor.number else { return .precision }
+        guard let display = field.reading(floor)?.text, let lower = Decimal(string: display, locale: Locale(identifier: "en_US_POSIX")),
+              number.isFinite, lower <= field.bounds.upperBound else { return .capacityTooLow }
+        return nil
+    }
+
+    func accepts(_ value: Double, floor: BackendValue?) -> Bool {
+        guard let floor else { return true }
+        return floor.number.map { value >= $0 } == true
+    }
+
+    func parse(_ text: String) throws -> Double { try parse(text, floor: nil) }
+
+    func parse(_ text: String, floor: BackendValue?) throws -> Double {
+        let value: Double
+        if let reset, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { value = reset }
+        else {
+            do { value = try field.parse(text) } catch let error as TrainerPercentField.InputError {
+                throw TrainerPackRejection(reason: field.rejection(error))
+            }
         }
+        if let issue = floorIssue(floor) { throw TrainerPackRejection(reason: issue) }
+        if let floor, !accepts(value, floor: floor) {
+            throw TrainerPackRejection(reason: .init(key: "host.percent.range",
+                arguments: [field.reading(floor)!.text, field.bounds.upperBound.description]))
+        }
+        return value
     }
 }

@@ -7,7 +7,11 @@ struct Hades2SaveContractNavigation: Codable {
     let baseline: String
     let entryID: String
 
-    var token: String { try! JSONEncoder().encode(self).base64EncodedString() }
+    var token: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try! encoder.encode(self).base64EncodedString()
+    }
 
     static func resolve(_ raw: Any?, workspace: String, baseline: String, in file: Hades2SaveDocument,
                         browser: Hades2SaveAdvanced) throws -> (path: [Any], crumbs: [SaveObject]) {
