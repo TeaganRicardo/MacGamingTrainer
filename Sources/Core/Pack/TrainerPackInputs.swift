@@ -10,7 +10,7 @@ extension TrainerPackModel {
         let text: String
         let names: TrainerLocalizationStore
         /// Nil while everything matches.
-        var found: Set<String>?
+        var found: Set<Choice.Identity>?
     }
 
     /// A rendered button must still mean the same thing when its callback arrives.
@@ -24,14 +24,24 @@ extension TrainerPackModel {
 
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
-    /// The options shown. One with a `group` follows the choice input before it, and a panel's search hides some.
-    func choices(_ input: Input, in row: Row) -> [Choice] {
-        var shown = choices(input.id)
-        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.id) } }
-        guard shown.contains(where: { $0.group != nil }),
-              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return shown }
+    /// Resolve the group before search so hiding one marker cannot make another unique.
+    private func groupedChoices(_ input: Input, in row: Row) -> [Choice] {
+        let available = choices(input.id)
+        guard available.contains(where: { $0.group != nil }),
+              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return available }
         let group = value(of: leader, in: row)
-        return shown.filter { $0.group == nil || group == .string($0.group!) }
+        return available.filter { $0.group == nil || group == .string($0.group!) }
+    }
+
+    func choices(_ input: Input, in row: Row) -> [Choice] {
+        var shown = groupedChoices(input, in: row)
+        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.identity) } }
+        return shown
+    }
+
+    private func groupMarkers(_ input: Input, in row: Row, matching marker: (Choice) -> Bool) -> [Choice] {
+        guard row.inputs.prefix(while: { $0 != input }).contains(where: { $0.kind == .choice }) else { return [] }
+        return groupedChoices(input, in: row).filter { $0.group != nil && marker($0) }
     }
 
     /// What the action would send for an input: the player's pick, else what the Worker reports.
@@ -46,8 +56,16 @@ extension TrainerPackModel {
                 guard let reported = control?.value else { return nil }
                 return options.contains(reported) ? reported : nil
             }
-            return [draft.map(BackendValue.string), control?.selected, control?.value]
-                .compactMap { $0 }.first(where: options.contains)
+            let frozen = groupMarkers(input, in: row) { $0.inputEnabled == false }
+            if !frozen.isEmpty {
+                guard frozen.count == 1, options.contains(.string(frozen[0].id)) else { return nil }
+                return .string(frozen[0].id)
+            }
+            if let explicit = [draft.map(BackendValue.string), control?.selected, control?.value]
+                .compactMap({ $0 }).first(where: options.contains) { return explicit }
+            let defaults = groupMarkers(input, in: row) { $0.selected == true }
+            guard defaults.count == 1, options.contains(.string(defaults[0].id)) else { return nil }
+            return .string(defaults[0].id)
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
             guard let draft else {
@@ -85,7 +103,8 @@ extension TrainerPackModel {
     }
 
     func canChoose(_ input: Input, in row: Row) -> Bool {
-        inputEnabled(input) && !choices(input, in: row).isEmpty
+        inputEnabled(input) && groupMarkers(input, in: row) { $0.inputEnabled == false }.isEmpty
+            && !choices(input, in: row).isEmpty
     }
 
     /// Whether the player can change a number. One that the editor would round is only shown.
@@ -105,7 +124,7 @@ extension TrainerPackModel {
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
+        !row.retainsSelection && !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
             guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
@@ -113,9 +132,16 @@ extension TrainerPackModel {
     }
 
     func choose(_ choice: String, for input: Input, in row: Row, generation: UInt64) {
+        guard let current = choices(input, in: row).first(where: { $0.id == choice }) else { return }
+        choose(current.identity, for: input, in: row, generation: generation)
+    }
+
+    /// A native menu's item belongs to the group that displayed it, even if
+    /// another group uses the same command ID.
+    func choose(_ choice: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
         guard generation == controlGeneration(row.id), canChoose(input, in: row),
-              choices(input, in: row).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
-        drafts[input.id] = choice
+              choices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
+        drafts[input.id] = choice.id
         dropMissingChoices()
     }
 
@@ -138,7 +164,7 @@ extension TrainerPackModel {
                 (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
                     choice.title.map { search.names.string($0.key, arguments: $0.arguments ?? [], language: language) }
                 }
-            }.map(\.id))
+            }.map(\.identity))
         }
         dropMissingChoices()
     }
@@ -156,7 +182,10 @@ extension TrainerPackModel {
         for row in workbench.rows {
             for input in row.inputs where input.kind == .choice {
                 guard let draft = drafts[input.id] else { continue }
-                if !choices(input, in: row).contains(where: { $0.id == draft && $0.isEnabled }) { drafts[input.id] = nil }
+                if !groupMarkers(input, in: row, matching: { $0.inputEnabled == false }).isEmpty
+                    || !choices(input, in: row).contains(where: { $0.id == draft && $0.isEnabled }) {
+                    drafts[input.id] = nil
+                }
             }
         }
     }
@@ -179,9 +208,24 @@ extension WorkbenchState {
                 throw fail("the subject of \(id) has no binding")
             }
         }
-        for choices in controls.values.compactMap(\.choices) + (lists ?? [:]).values {
-            let ids = choices.map(\.id)
-            if Set(ids).count != ids.count { throw fail("two choices with the same ID in \(ids)") }
+        let dependent = Set(workbench.rows.flatMap { row in
+            row.inputs.filter { input in
+                input.kind == .choice && row.inputs.prefix(while: { $0 != input }).contains { $0.kind == .choice }
+            }.map(\.id)
+        })
+        func checkIDs(_ choices: [Choice], grouped: Bool) throws {
+            for options in Dictionary(grouping: choices, by: \.id).values where options.count > 1 {
+                if !grouped || options.contains(where: { $0.group == nil }) || Set(options.map(\.identity)).count != options.count {
+                    throw fail("two choices with the same ID in \(choices.map(\.id))")
+                }
+            }
+        }
+        for (id, control) in controls {
+            if let choices = control.choices { try checkIDs(choices, grouped: dependent.contains(id)) }
+        }
+        for (list, choices) in lists ?? [:] {
+            let users = controls.filter { $0.value.list == list }.keys
+            try checkIDs(choices, grouped: !users.isEmpty && users.allSatisfy(dependent.contains))
         }
         for row in workbench.rows {
             // Only the row's binding is sent, so an input's own would be lost without a word.

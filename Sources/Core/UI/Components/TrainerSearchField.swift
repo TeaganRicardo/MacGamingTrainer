@@ -12,6 +12,7 @@ package struct TrainerSearchField: View {
     @Binding var text: String
     let placeholder: String
     let clearLabel: String?
+    let identifier: String?
     let focus: FocusState<Bool>.Binding?
     let onSubmit: () -> Void
     let onMoveSelection: ((Int) -> Bool)?
@@ -20,6 +21,7 @@ package struct TrainerSearchField: View {
         text: Binding<String>,
         placeholder: String,
         clearLabel: String? = nil,
+        identifier: String? = nil,
         focus: FocusState<Bool>.Binding? = nil,
         onSubmit: @escaping () -> Void = {},
         onMoveSelection: ((Int) -> Bool)? = nil
@@ -27,6 +29,7 @@ package struct TrainerSearchField: View {
         self._text = text
         self.placeholder = placeholder
         self.clearLabel = clearLabel
+        self.identifier = identifier
         self.focus = focus
         self.onSubmit = onSubmit
         self.onMoveSelection = onMoveSelection
@@ -39,8 +42,8 @@ package struct TrainerSearchField: View {
         onSubmit()
     }
 
-    private var textField: some View {
-        TextField(placeholder, text: $text)
+    @ViewBuilder private var textField: some View {
+        let field = TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
             .onSubmit {
                 guard !nativeInput.consumeComposition(.submit) else { return }
@@ -54,6 +57,8 @@ package struct TrainerSearchField: View {
                         .allowsHitTesting(false)
                 }
             }
+        if let identifier { field.accessibilityIdentifier(identifier) }
+        else { field }
     }
 
     private var focused: Bool { focus?.wrappedValue ?? localFocus }

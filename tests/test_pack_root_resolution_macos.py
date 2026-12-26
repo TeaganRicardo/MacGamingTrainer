@@ -19,6 +19,132 @@ from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
 
+def configure_resource_fixture(source: Path) -> None:
+    """An actual Worker with typed item addresses and independently versioned live catalog."""
+    plan_file = source / "workbench.json"
+    plan = json.loads(plan_file.read_bytes())
+    editors = [
+        {"id": "resources", "title": "referencePack.gold", "icon": "chest", "catalog": "resources.json",
+         "count": {"minimum": 0, "maximum": 9999}, "action": {"command": "set_resource", "valueParam": "value"},
+         "lock": {"command": "lock_resource", "valueParam": "locked"}, "refresh": {"command": "read_static"}},
+        {"id": "dynamicResources", "title": "referencePack.gifts", "icon": "crystal",
+         "initialItem": "runtime", "count": {"minimum": 0, "maximum": 9999},
+         "action": {"command": "set_resource", "valueParam": "value"}, "refresh": {"command": "read_dynamic"}},
+    ]
+    plan["sections"][0]["groups"] += [{"kind": "resourceEditor", "editor": editor} for editor in editors]
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    module_path = source / "module.json"
+    module = json.loads(module_path.read_bytes())
+    module["appResources"].append({"source": "resources.json", "destination": "resources.json"})
+    module_path.write_text(json.dumps(module), encoding="utf-8")
+    catalog = {"groups": [{"id": "currency", "names": {"en": "Currency", "zh-CN": "货币"}},
+                          {"id": "other", "names": {"en": "Other", "zh-CN": "其他"}}],
+               "items": [
+                   {"id": "currency/101", "group": "currency", "names": {"en": "Coins", "zh-CN": "金币"},
+                    "params": {"store": "currency", "item": 101}},
+                   {"id": "other/201", "group": "other", "names": {"en": "Shell", "zh-CN": "贝壳"},
+                    "params": {"store": "other", "item": 201},
+                    "descriptions": {"en": "A shell", "zh-CN": "一个贝壳"}},
+                   {"id": "other/202", "group": "other", "names": {"en": "Unknown", "zh-CN": "未知"},
+                    "params": {"store": "other", "item": 202}},
+               ]}
+    (source / "resources.json").write_text(json.dumps(catalog), encoding="utf-8")
+    commands_path = source / "commands.json"
+    commands = json.loads(commands_path.read_bytes())
+    for name, template in [("read_static", "status"), ("read_dynamic", "status"), ("advance_resource", "status"),
+                           ("set_resource", "set_gold"), ("lock_resource", "set_gold")]:
+        commands.append({**next(row for row in commands if row["name"] == template), "name": name})
+    commands_path.write_text(json.dumps(commands), encoding="utf-8")
+    worker_path = source / "worker/ReferencePackWorker.swift"
+    code = worker_path.read_text(encoding="utf-8")
+    for old, new in [
+        ("    private var enabled = false", """    private var resourceCounts: [String: Int64] = ["currency/101": 7, "other/201": 0]
+    private var resourceLocks: Set<String> = []
+    private var staticReady = false
+    private var dynamicReady = false
+    private var emitDynamicCatalog = false
+    private var resourceVersion: Int64 = 1
+    private var resourceOffset: Int64 = 0
+    private var dynamicCount: Int64 = 3
+    private var failDynamicRead = false
+    private var resourceCollision = false
+
+    private var resourceOwner: BackendFields { ["save": .string("fixture"), "revision": .integer(resourceVersion)] }
+
+    private var resourceControls: [String: WorkbenchState.Control] {
+        let observed = staticReady ? resourceCounts.mapValues {
+            WorkbenchState.ResourceItem(value: .integer($0))
+        } : [:]
+        var items = observed
+        for key in items.keys {
+            items[key]!.locked = resourceLocks.contains(key)
+            if resourceCollision && key == "other/201" { items[key]!.binding = ["item": .integer(201)] }
+        }
+        let group: BackendValue = .object(["id": .string("runtime"), "names": .object(["en": .string("Runtime"), "zh-CN": .string("运行时")])])
+        let item: BackendValue = .object(["id": .string("runtime"), "group": .string("runtime"),
+            "names": .object(["en": .string("Runtime Item"), "zh-CN": .string("运行时物品")]),
+            "params": .object(["store": .string("runtime"), "item": .integer(300 + resourceVersion + resourceOffset)])])
+        let dynamicCatalog: BackendValue = .object(["groups": .array([group]), "items": .array([item])])
+        return [
+            "resources": .init(binding: resourceOwner, resource: .init(items: items, refreshNeeded: !staticReady)),
+            "dynamicResources": .init(binding: resourceOwner, resource: .init(catalogVersion: "v\\(resourceVersion)",
+                catalog: emitDynamicCatalog ? dynamicCatalog : nil,
+                items: dynamicReady ? ["runtime": .init(value: .integer(dynamicCount))] : [:], refreshNeeded: !dynamicReady)),
+        ]
+    }
+
+    private var enabled = false"""),
+        ("    init(dataDirectory: URL) throws {", """    init(dataDirectory: URL) throws {
+        if let text = try? String(contentsOf: dataDirectory.appendingPathComponent("resource-replacement"), encoding: .utf8),
+           let version = Int64(text) {
+            resourceVersion = version
+            resourceOffset = 1000
+            dynamicReady = true
+            failDynamicRead = true
+        }"""),
+        ("        for (id, value) in values {", "        controls.merge(resourceControls) { $1 }\n        for (id, value) in values {"),
+        ("        switch command {\n", "        emitDynamicCatalog = false\n        switch command {\n"),
+        ("        case .setEnabled:\n", """        case .readStatic: staticReady = true
+        case .readDynamic:
+            if failDynamicRead {
+                failDynamicRead = false
+                throw WorkerFailure.invalid("resource read failed")
+            }
+            dynamicReady = true
+            emitDynamicCatalog = true
+        case .advanceResource:
+            resourceVersion += 1
+            dynamicReady = false
+            failDynamicRead = params["mode"] == .string("fail")
+            resourceCollision = params["mode"] == .string("collision")
+            dynamicCount = 3
+        case .setResource, .lockResource:
+            guard params["save"] == resourceOwner["save"], params["revision"] == resourceOwner["revision"],
+                  case .string(let store)? = params["store"], case .integer(let item)? = params["item"] else {
+                throw WorkerFailure.invalid("resource owner or address changed")
+            }
+            if store == "runtime" {
+                guard dynamicReady, item == 300 + resourceVersion + resourceOffset, command == .setResource else {
+                    throw WorkerFailure.invalid("wrong dynamic item")
+                }
+                dynamicCount = try integer(params["value"], in: 0...9999)
+            } else {
+                let address = "\\(store)/\\(item)"
+                guard staticReady, resourceCounts[address] != nil else { throw WorkerFailure.invalid("wrong static item") }
+                if command == .lockResource {
+                    guard case .bool(let locked)? = params["locked"] else { throw WorkerFailure.invalid("lock must be boolean") }
+                    if locked { resourceLocks.insert(address) } else { resourceLocks.remove(address) }
+                } else { resourceCounts[address] = try integer(params["value"], in: 0...9999) }
+            }
+        case .setEnabled:
+"""),
+    ]:
+        if code.count(old) != 1:
+            raise AssertionError(f"resource fixture anchor not unique: {old}")
+        code = code.replace(old, new)
+    worker_path.write_text(code, encoding="utf-8")
+
+
 HARNESS_SWIFT = r'''
 import AppKit
 import Foundation
@@ -428,8 +554,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
                                             capture_output=True, timeout=120)
 
+            # Check cold discovery before "changes" starts the target of the same pack.
+            startup = journey("startup")
             with ThreadPoolExecutor(3) as pool:
-                for name, done in pool.map(journey, ("changes", "recovery", "launch")):
+                for name, done in (startup, *pool.map(journey, ("changes", "recovery", "launch"))):
                     with self.subTest(journey=name):
                         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                         self.assertIn(f"pack_{name}_journey_ok", done.stdout)
@@ -543,7 +671,11 @@ class PackRootResolutionTests(unittest.TestCase):
             for original, lease in [
                 ("    private var learned: Set<String> = []", """    private var learned: Set<String> = []
     private var leaseEpoch: Int64 = 0
-    private var lease: (choice: String, amount: Int64)?"""),
+    private var lease: (choice: String, amount: Int64)?
+    private var targetCount: Int64 = 0
+    private var lastTarget: String?
+    private var lastGroup: String?
+    private var groupLocked = true"""),
                 ("        controls[\"health\"]?.maximum", """        controls["leaseAction"] = .init(binding: ["epoch": .integer(leaseEpoch)],
             button: lease == nil ? nil : .init("referencePack.lease.cancel"),
             latched: lease?.choice == "alpha" ? true : nil)
@@ -555,6 +687,24 @@ class PackRootResolutionTests(unittest.TestCase):
             ], selected: .string(lease?.choice ?? "alpha"), inputEnabled: lease == nil)
         controls["leaseAmount"] = .init(value: lease.map { .integer($0.amount) },
             selected: .integer(lease?.amount ?? 1), inputEnabled: lease == nil)
+        controls["repeatTarget"] = .init(value: .integer(targetCount), binding: ["owner": .integer(42)])
+        controls["repeatGroup"] = .init(value: lastGroup.map { .string($0) }, choices: [
+            .init(id: "alpha", names: ["en": "Alpha", "zh-CN": "甲"]),
+            .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"]),
+            .init(id: "locked", names: ["en": "Locked", "zh-CN": "锁定"])
+        ], selected: .string("alpha"))
+        controls["repeatChoice"] = .init(value: lastTarget.map { .string($0) }, choices: [
+            .init(id: "a1", names: ["en": "Alpha 1", "zh-CN": "甲一"], group: "alpha", selected: true),
+            .init(id: "a2", names: ["en": "Alpha 2", "zh-CN": "甲二"], group: "alpha"),
+            .init(id: "b1", names: ["en": "Alpha Shared", "zh-CN": "甲共享"], group: "alpha"),
+            .init(id: "b1", names: ["en": "Beta 1", "zh-CN": "乙一"], group: "beta"),
+            .init(id: "b2", names: ["en": "Beta 2", "zh-CN": "乙二"], group: "beta", selected: true),
+            .init(id: "b3", names: ["en": "Blocked", "zh-CN": "不可用"], group: "beta", enabled: false),
+            .init(id: "c1", names: ["en": "Locked 1", "zh-CN": "锁一"], group: "locked", selected: true),
+            .init(id: "c2", names: ["en": "Locked 2", "zh-CN": "锁二"], group: "locked",
+                  button: groupLocked ? .init("referencePack.lease.cancel") : nil, latched: groupLocked,
+                  inputEnabled: groupLocked ? false : nil)
+        ], selected: .string("a1"))
         controls["health"]?.maximum"""),
                 ("        case .disableAll:\n", """        case .changeLease:
             guard params["epoch"] == .integer(leaseEpoch) else {
@@ -571,6 +721,16 @@ class PackRootResolutionTests(unittest.TestCase):
                 lease = (choice, amount)
             }
             leaseEpoch += 1
+        case .repeatTarget:
+            guard params["owner"] == .integer(42) else {
+                throw WorkerFailure("stale_action", "referencePack.error.changed")
+            }
+            let group = try option(params["group"], of: ["alpha", "beta", "locked"])
+            let options = group == "alpha" ? ["a1", "a2", "b1"] : group == "beta" ? ["b1", "b2"] : groupLocked ? ["c2"] : ["c1", "c2"]
+            lastTarget = try option(params["target"], of: options)
+            lastGroup = group
+            if group == "locked" { groupLocked = false }
+            targetCount += 1
         case .disableAll:\n"""),
             ]:
                 self.assertEqual(instrumented.count(original), 1)
@@ -593,6 +753,14 @@ class PackRootResolutionTests(unittest.TestCase):
                     {"id": "leaseChoice", "kind": "choice", "title": "referencePack.lease.choice", "param": "choice"},
                     {"id": "leaseAmount", "kind": "number", "title": "referencePack.lease.amount", "param": "amount",
                      "count": {"minimum": 1, "maximum": 10}},
+                ],
+            })
+            equipment["groups"][0]["rows"].append({
+                "kind": "action", "id": "repeatTarget", "title": "referencePack.repeat.title", "icon": "gift",
+                "button": "referencePack.repeat.button", "action": {"command": "repeat_target"}, "retainsSelection": True,
+                "inputs": [
+                    {"id": "repeatGroup", "kind": "choice", "title": "referencePack.repeat.group", "param": "group"},
+                    {"id": "repeatChoice", "kind": "choice", "title": "referencePack.repeat.target", "param": "target"},
                 ],
             })
 
@@ -640,18 +808,19 @@ class PackRootResolutionTests(unittest.TestCase):
             })
             declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
             for language, texts in {
-                "en": ["Plan", "Apply plan", "Cancel plan", "Target", "Amount"],
-                "zh-CN": ["方案", "应用方案", "取消方案", "目标", "数量"],
+                "en": ["Plan", "Apply plan", "Cancel plan", "Target", "Amount", "Repeat", "Generate", "Group", "Reward"],
+                "zh-CN": ["方案", "应用方案", "取消方案", "目标", "数量", "重复", "生成", "类别", "奖励"],
             }.items():
                 strings = source / f"reference_pack.{language}.json"
                 table = json.loads(strings.read_bytes())
-                table["entries"].update(dict(zip(("referencePack.lease." + part for part in
-                    ("title", "apply", "cancel", "choice", "amount")), texts)))
+                table["entries"].update(dict(zip(
+                    ["referencePack.lease." + part for part in ("title", "apply", "cancel", "choice", "amount")]
+                    + ["referencePack.repeat." + part for part in ("title", "button", "group", "target")], texts)))
                 strings.write_text(json.dumps(table), encoding="utf-8")
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             template = next(row for row in rows if row["name"] == "set_gold")
-            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck"])
+            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck", "repeat_target"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
@@ -688,6 +857,7 @@ class PackRootResolutionTests(unittest.TestCase):
             return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
                                "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
         case .status: break"""), encoding="utf-8")
+            configure_resource_fixture(source)
             # Exercise the actual independently built and extracted candidate
             # rather than a second compilation just to verify delivery.
             candidates = tmp / "candidates"
@@ -750,7 +920,6 @@ class PackRootResolutionTests(unittest.TestCase):
             self.assertNotEqual(refused.returncode, 0, refused.stdout)
             self.assertIn("codesign", refused.stderr)
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), receipt["sha256"])
-
             other = tmp / "second_pack"
             shutil.copytree(source, other)
             for file in [path for path in other.rglob("*") if path.is_file()]:

@@ -42,7 +42,7 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 | `speed` | Sets the game speed from 25% to 300%, as a factor. It is alone in its group and appears once. |
 
 - `percent` declares `minimum`, `maximum` and `step` (default 1) as the player reads them. With `"factor": true` the command and the state carry 1.5 for 150%. `reset` is what an emptied field sends, in the unit of the command. The bounds and the step are checked with the editor itself: it has to hold them exactly and accept both bounds.
-- An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is.
+- An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is. On an action row, `"retainsSelection": true` keeps its valid inputs for another invocation with the same owner. An option that disappears and a changed owner still retire the affected drafts. A repeatable action can send the same selection again; the Worker's admission still applies.
 - `"sorted": true` on a `select` row or a `choice` input lists the choices by their names in the player's language. Without it they keep the Worker's order.
 - An `acquisition` group holds one `action` as its `row` and shows a panel with a search field. The last input is the searched item; up to two before it are settings, which stay set after the action.
 - `"shortcut": true` gives a toggle or an action a global shortcut. Core assigns the defaults in page order, stores changes under the game ID and the control ID, and shows them in Shortcut Settings. Game speed and `session.disableAll` always have their dedicated keys. Keep control IDs stable, or the player loses changed shortcuts.
@@ -173,6 +173,16 @@ may set `inputEnabled: false` to freeze its acknowledged `value` without
 making the action itself unavailable. A suggested `selected` default is not
 an acknowledged value: without a reported value the action cannot be sent.
 This permits cancellation using the same value and opaque row binding.
+On a dependent choice input, a group can mark exactly one choice with
+`selected: true` as the Worker's suggestion when neither a valid draft nor a
+reported control selection exists. A group can instead mark its actual
+installed choice with `inputEnabled: false` on that choice, freezing only
+that group's picker and sending the acknowledged ID for cancellation,
+not a suggested default. Missing, ambiguous, refused or hidden markers
+never authorize a new selection. Other groups remain editable. A dependent picker may use the same ID in
+different explicit groups (not twice in one group or across a grouped and
+an ungrouped choice); the current group determines its presentation and
+action. Search and native callbacks retain that group identity.
 A frozen input does not accept drafts or
 revive an old native callback; a changed binding or freeze state retires the
 row's editing generation. The Worker still owns all lease and command
@@ -194,3 +204,12 @@ An ordinary action without inputs or a shortcut may declare `confirmation:{title
 A workbench may declare `shortcuts: {slots, storageVersion, actionPrefix?, aliases?, retired?}`. Slots list every shortcut action in its released physical order, plus `decreaseGameSpeed`, `increaseGameSpeed` and `disableAll` when offered. A null slot is vacant; the dedicated shortcuts do not consume a general slot. Omitting the declaration retains v1 page-order allocation. The stored layout version and optional `shortcut.action.` prefix preserve existing module-scoped preferences; canonical keys take precedence over aliases, and retired keys are cleaned only from a readable layout. Alias imports use the same action IDs in Profiles. An optional `legacyProfileDefaults` array of frozen action-to-chord tables identifies a released unversioned full Profile and avoids importing its derived defaults as custom overrides. Chords use keyCode/modifiers/keyLabel. No pack may read or write another namespace or an old global UserDefaults domain.
 
 For a command triggered by a shortcut, the Worker may put `shortcutFeedback` in that reply's workbench: `completed`, `enabled`, `disabled`, `deferred`, or `unconfirmed`. Core never treats a connected process as proof that an effect happened. Without an explicit outcome it can confirm a toggle only from the same receipt's matching desired and active Booleans; detached intent is deferred, and unknown outcomes have distinct feedback. Retired target replies stay silent. A held speed shortcut advances only when the current receipt confirms the requested numeric reading; declare optional `shortcuts.speedPrecision: "float32"` when that game reports a native single-precision coefficient. Other speed readings compare exactly. Unknown or missing effect confirmation cannot advance the held shortcut.
+
+
+### Resource editors
+
+A group `{"kind":"resourceEditor","editor":{…}}` declares an `id`, localized `title`, semantic `icon`, a numeric `count` contract, and an `action` with a value parameter. It may declare a separate Boolean `lock` action, `lockedText`, `initialItem`, and `preferReported`. Core renders the common native grouped selector, localized descriptions, count field and optional lock. Choosing an item or filtering the list writes nothing.
+
+A static `catalog` names a sealed pack resource. It contains ordered `groups` with id/names and ordered `items` with id/group/names, optional descriptions/icon, and distinct typed `params` identifying the native item. Both languages, `en` and `zh-CN`, are required. The catalog is retained from the verified declaration; no command reads it from disk again. A dynamic editor omits the path and declares a distinct `refresh` command; its Worker supplies the same catalog object and `catalogVersion` with the first available observation and whenever the definitions change. Later reports from the same verified owner may carry only the version. After Worker or target replacement, even a repeated version must renew the directory; last-known names alone never authorize an edit. The explicit refresh must be able to return the complete catalog even if the Worker already sent it to an earlier Host.
+
+The editor's control reports `resource:{items:{<id>:{value?,locked?,issue?,binding?}},catalogVersion?,catalog?,refreshNeeded?,missingIssue?}`. A missing reading is not zero; unknown locks are disabled. Reported values are authoritative, including an explicit zero. Core combines the verified item's typed parameters with declared constants, the panel binding, the item's binding and the submitted value, rejecting overlapping keys. New target, catalog or item-owner bindings retire old drafts. For an observation that needs a cache or inventory read, the editor's declared refresh runs once, coalesced, after the current admitted receipt; a failed read waits for the next eligible observation. There is no recurring timer or idle read. The Worker remains responsible for checking the returned native binding before any write.
