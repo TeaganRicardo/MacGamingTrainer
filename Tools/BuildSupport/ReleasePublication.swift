@@ -142,7 +142,8 @@ enum BuildIndependentRelease {
     // legacy Release workflow or a CI build. Keep it unwired until cutover.
     private static func publish(_ target: Target, destination: String) throws {
         let env = ProcessInfo.processInfo.environment
-        guard env["GITHUB_ACTIONS"] == "true", env["GITHUB_REF"] == "refs/heads/main",
+        guard env["GITHUB_ACTIONS"] == "true", env["GITHUB_EVENT_NAME"] == "workflow_dispatch",
+              env["GITHUB_REF"] == "refs/heads/main",
               let revision = env["GITHUB_SHA"], let repository = env["GITHUB_REPOSITORY"] else {
             throw BuildToolError("Independent publication requires a main GitHub Actions release dispatch.")
         }
@@ -161,11 +162,34 @@ enum BuildIndependentRelease {
         try requireSource(revision)
         _ = try git("fetch", "--tags", "origin")
         try MGTBuildManifest.check(try plan(target) == selected, "Release plan changed while preparing the artifact.")
-        let (archive, checksum) = try candidate(output, plan: selected, directory: canonical)
-        let title = selected.latest ? selected.tag : "\(selected.displayName) Pack v\(selected.version)"
-        try BuildIO.run(["gh", "release", "create", selected.tag, archive.path, checksum.path,
-                         "--repo", repository, "--target", revision, "--title", title, "--notes", selected.notes,
-                         selected.latest ? "--latest=true" : "--latest=false"])
+        _ = try candidate(output, plan: selected, directory: canonical)
+
+        // Git refuses to overwrite an existing tag on a non-force push.
+        // It can return success for an existing identical ref, so only a
+        // porcelain new-tag receipt establishes ownership of this publication.
+        let ref = "refs/tags/\(selected.tag)"
+        let claim: String
+        do {
+            claim = try git("push", "--porcelain", "origin", "\(revision):\(ref)")
+        } catch {
+            throw BuildToolError("Tag claim for \(selected.tag) at \(revision) failed or is unknown. No upload was started; inspect the remote tag and release before manual recovery.\n\(error)")
+        }
+        let created = claim.split(separator: "\n").contains { line in
+            let fields = line.split(separator: "\t")
+            return fields.count >= 2 && fields[0] == "*" && fields[1].hasSuffix(":" + ref)
+        }
+        try MGTBuildManifest.check(created, "Release tag \(selected.tag) already existed; inspect its release before any same-revision manual recovery.")
+        do {
+            let remote = try git("ls-remote", "--refs", "--exit-code", "origin", ref)
+            try MGTBuildManifest.check(remote == "\(revision)\t\(ref)", "The claimed release tag does not point to the dispatched source.")
+            let (archive, checksum) = try candidate(output, plan: selected, directory: canonical)
+            let title = selected.latest ? selected.tag : "\(selected.displayName) Pack v\(selected.version)"
+            try BuildIO.run(["gh", "release", "create", selected.tag, archive.path, checksum.path,
+                             "--repo", repository, "--verify-tag", "--title", title, "--notes", selected.notes,
+                             selected.latest ? "--latest=true" : "--latest=false"])
+        } catch {
+            throw BuildToolError("Release tag \(selected.tag) was claimed at \(revision). Inspect the release and any draft; recover manually with the same verified artifact and tag, never reassign the tag.\n\(error)")
+        }
     }
 
     static func run(_ command: String, _ args: [String]) throws -> Bool {

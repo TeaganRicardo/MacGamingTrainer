@@ -80,7 +80,7 @@ class PackManifestContractTests(unittest.TestCase):
             info.update(CFBundleShortVersionString="1.2.3", CFBundleVersion="1")
             (repo / "Info.plist").write_bytes(plistlib.dumps(info))
             reference = json.loads((MODULE_DIRS["reference_pack"] / "module.json").read_bytes())
-            for game, version in [("alpha", "1.9.0"), ("beta", "99.0.0")]:
+            for game, version in [("alpha", "1.9.0"), ("beta", "99.0.0"), ("gamma", "1.0.0")]:
                 module = repo / "Modules" / game
                 module.mkdir(parents=True)
                 raw = {**reference, "id": game, "displayName": game.title(), "packVersion": version}
@@ -92,6 +92,7 @@ class PackManifestContractTests(unittest.TestCase):
                 '#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_PREPARE" "$@"\n')
             git("add", ".")
             git("commit", "-qm", "published", "--no-gpg-sign")
+            previous_revision = git("rev-parse", "HEAD")
             for tag in ["v1.2.3", "pack-alpha-v1.9.0", "pack-beta-v99.0.0"]:
                 git("tag", tag)
             info["CFBundleVersion"] = "2"
@@ -109,6 +110,23 @@ class PackManifestContractTests(unittest.TestCase):
             gh = binary_dir / "gh"
             gh.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_GH" "$@"\n')
             gh.chmod(0o755)
+            intercept = binary_dir / "git"
+            intercept.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_INTERCEPT" "$@"\n')
+            intercept.chmod(0o755)
+            git_intercept = base / "git.py"
+            git_intercept.write_text(r"""import os, subprocess, sys
+args = sys.argv[1:]
+git = os.environ["FIXTURE_REAL_GIT"]
+mode = os.environ.get("FIXTURE_MODE")
+if mode in ("claim-other", "claim-same") and "push" in args and ":refs/tags/" in args[-1]:
+    revision, ref = args[-1].split(":", 1)
+    if mode == "claim-other":
+        revision = os.environ["FIXTURE_PREVIOUS"]
+    # Another publisher arrives after the real second fetch and before this
+    # push. Git, not a mocked decision, must preserve that already claimed tag.
+    subprocess.run([git, "--git-dir", os.environ["FIXTURE_ORIGIN"], "update-ref", ref, revision], check=True)
+os.execv(git, [git, *args])
+""")
             journal = base / "journal.jsonl"
             prepare = base / "prepare.py"
             prepare.write_text(r"""import hashlib, json, os, pathlib, plistlib, subprocess, sys, zipfile
@@ -148,16 +166,21 @@ print("MGT_ARTIFACT_RESULT " + json.dumps(receipt))
             pretend_gh.write_text(r"""import json, os, sys
 with open(os.environ["FIXTURE_JOURNAL"], "a") as log:
     log.write(json.dumps(["gh", *sys.argv[1:]]) + "\n")
+if os.environ.get("FIXTURE_MODE") == "upload-failed":
+    sys.exit(7)
 """)
             env = {**os.environ, "MGT_BUILD_ROOT": str(repo),
-                   "GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
                    "GITHUB_SHA": revision, "GITHUB_REPOSITORY": "fixture/repository",
                    "PATH": str(binary_dir) + os.pathsep + os.environ["PATH"],
                    "FIXTURE_PYTHON": sys.executable, "FIXTURE_PREPARE": str(prepare),
-                   "FIXTURE_GH": str(pretend_gh), "FIXTURE_JOURNAL": str(journal)}
+                   "FIXTURE_GH": str(pretend_gh), "FIXTURE_JOURNAL": str(journal),
+                   "FIXTURE_REAL_GIT": shutil.which("git"), "FIXTURE_INTERCEPT": str(git_intercept),
+                   "FIXTURE_ORIGIN": str(origin), "FIXTURE_PREVIOUS": previous_revision, "LC_ALL": "C"}
             def run(*args: str, mode: str = "", error: str | None = None) -> subprocess.CompletedProcess[str]:
                 result = subprocess.run([str(self.build_tool), *args], cwd=repo,
-                    env={**env, "FIXTURE_MODE": mode}, text=True, capture_output=True)
+                    env={**env, "FIXTURE_MODE": mode, "GITHUB_EVENT_NAME": "push" if mode == "wrong-event" else "workflow_dispatch"},
+                    text=True, capture_output=True)
                 if error is not None:
                     self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                     self.assertIn(error, result.stderr)
@@ -175,6 +198,25 @@ with open(os.environ["FIXTURE_JOURNAL"], "a") as log:
             run("plan-independent-release", "pack", "alpha", error="unbundled production")
             app["modules"] = []
             (repo / "app.json").write_text(json.dumps(app))
+            journal.write_text("")
+            run("publish-independent-release", "pack", "alpha", str(output), mode="wrong-event", error="main GitHub Actions release dispatch")
+            self.assertEqual(journal.read_text(), "")
+            alpha_ref = "refs/tags/" + pack["tag"]
+            for mode, error in [("checksum", "SHA-256 sidecar changed"), ("sibling", "release plan"),
+                                ("changed", "SHA-256 sidecar changed"), ("newtag", "not higher")]:
+                journal.write_text("")
+                run("publish-independent-release", "pack", "alpha", str(output), mode=mode, error=error)
+                self.assertEqual([json.loads(line)[0] for line in journal.read_text().splitlines()], ["prepare"])
+                self.assertEqual(git("ls-remote", "--refs", "origin", alpha_ref), "")
+            git("tag", "-d", pack["tag"])
+            for mode, owner, error in [("claim-other", previous_revision, "Tag claim"),
+                                       ("claim-same", revision, "already existed")]:
+                journal.write_text("")
+                run("publish-independent-release", "pack", "alpha", str(output), mode=mode, error=error)
+                self.assertEqual([json.loads(line)[0] for line in journal.read_text().splitlines()], ["prepare"])
+                self.assertEqual(git("ls-remote", "--refs", "origin", alpha_ref), owner + "\t" + alpha_ref)
+                # Only the isolated bare fixture is cleaned for the next case.
+                subprocess.run(["git", "--git-dir", origin, "update-ref", "-d", alpha_ref], check=True)
             for target, tag, latest, name in [
                 (["core"], core["tag"], "--latest=true", "core"),
                 (["pack", "alpha"], pack["tag"], "--latest=false", "alpha"),
@@ -187,14 +229,21 @@ with open(os.environ["FIXTURE_JOURNAL"], "a") as log:
                 self.assertEqual(invocation, expected)
                 archive = output / ("candidate-" + name + ".zip")
                 self.assertEqual(upload[:6], ["gh", "release", "create", tag, str(archive), str(archive) + ".sha256"])
-                self.assertEqual(upload[upload.index("--target") + 1], revision)
+                self.assertIn("--verify-tag", upload)
+                self.assertNotIn("--target", upload)
+                ref = "refs/tags/" + tag
+                self.assertEqual(git("ls-remote", "--refs", "origin", ref), revision + "\t" + ref)
                 self.assertEqual(upload[-1], latest)
-            for mode, error in [("checksum", "SHA-256 sidecar changed"), ("sibling", "release plan"),
-                                ("changed", "SHA-256 sidecar changed"), ("newtag", "not higher")]:
-                journal.write_text("")
-                run("publish-independent-release", "pack", "alpha", str(output), mode=mode, error=error)
-                self.assertEqual([json.loads(line)[0] for line in journal.read_text().splitlines()], ["prepare"])
-            git("tag", "v1.2.3+b2")
+            journal.write_text("")
+            run("publish-independent-release", "pack", "gamma", str(output), mode="upload-failed",
+                error="Inspect the release and any draft; recover manually")
+            gamma_ref = "refs/tags/pack-gamma-v1.0.0"
+            self.assertEqual(git("ls-remote", "--refs", "origin", gamma_ref), revision + "\t" + gamma_ref)
+            self.assertEqual([json.loads(line)[0] for line in journal.read_text().splitlines()], ["prepare", "gh"])
+            journal.write_text("")
+            run("publish-independent-release", "pack", "gamma", str(output), error="not higher")
+            self.assertEqual(journal.read_text(), "")
+            git("fetch", "--tags", "origin")
             run("plan-independent-release", "core", error="CFBundleVersion")
             journal.write_text("")
             (repo / "not-committed").write_text("dirty")
