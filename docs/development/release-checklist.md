@@ -6,7 +6,7 @@ Use this checklist for release work, not for every fix.
 
 - Update the product version and build number in [Info.plist](../../Info.plist). New games are a MINOR bump; fixes are PATCH. The build number must be greater than all existing release builds.
 - State the App architecture and minimum macOS version in the release notes, and that the App contains no games. Read them from the packaged App and [app.json](../../app.json), not from the previous tag.
-- The Release workflow publishes the Core App only. How packs are published is [not decided yet](#independent-publication-ready-for-the-final-release-switch), so agree on that before the first release without built-in games.
+- The Release workflow publishes the Core App only. How packs are published is [not decided yet](#independent-publication-ready-for-the-final-release-switch), so the workflow refuses to release an App without games. Remove that step together with the decision.
 - The manual Release workflow builds `main`, publishes the ZIP and its SHA-256, and tags it as `vX.Y.Z` or `vX.Y.Z+bN` for a later build of the same version. Never move or reuse a tag.
 
 The Host session manifest and diagnostics export record `appIdentity`: version/build, the

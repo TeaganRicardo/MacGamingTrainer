@@ -56,8 +56,6 @@ def _launch_save_journey(
     prefix: str,
     kind: str,
     journey: str,
-    dump_commands_on_failure: bool = False,
-    fixture: str | None = None,
 ):
     temp = tempfile.TemporaryDirectory(prefix=prefix)
     contents = Path(temp.name) / "Contents"
@@ -76,7 +74,7 @@ def _launch_save_journey(
         MGT_SAVE_JOURNEY_CONTENTS=str(contents),
         MGT_SAVE_JOURNEY_KIND=kind,
     )
-    stage(base, fixture or kind, FIXTURES.parents[1])
+    stage(base, kind, FIXTURES.parents[1])
     result = launch_fixture(
         [str(binary), FixtureWorker(str(binary.with_name("hades2-save-worker"))), str(base / "module.json")],
         cwd=ROOT,
@@ -91,8 +89,6 @@ def _launch_save_journey(
             print(result.stdout)
         if result.stderr:
             print(result.stderr)
-        if dump_commands_on_failure and (base / "commands.jsonl").exists():
-            print((base / "commands.jsonl").read_text())
         temp.cleanup()
         raise RuntimeError(f"{journey} exited with status {result.returncode}")
     return temp, base, result
@@ -103,7 +99,6 @@ def _run_core_journey(binary: Path) -> None:
         binary,
         prefix="mgt-core-save-journey-",
         kind="core",
-        fixture="record",
         journey="native.hades2_core_save_editor",
     )
     try:
@@ -114,6 +109,22 @@ def _run_core_journey(binary: Path) -> None:
         assert struct.pack("<d", applied["AdvancedFixture"]["Number"]) == struct.pack("<d", -0.0)
         assert applied["Resources"]["MetaCurrency"] == original["Resources"]["MetaCurrency"]
         assert applied["UnknownFutureField"]["Marker"] == "fixed-source"
+        exact = read_save(base / "after-exact.sav")
+        assert exact.timestamp == 18446744073709551614 and exact.completed_runs == 4294967295
+        assert exact.roots[1] == -5.25 and exact.roots[2]["Child"] == "original" and exact.roots[3] == -float("inf")
+        assert exact.roots[4][float("inf")]["Nested"] == "infinite edited" and exact.roots[4]["UniqueSibling"] == "original"
+        values = exact.roots[0]["GameState"]["AdvancedFixture"]
+        assert values["LargeScalar"] == 2**101
+        assert values["Binary"].encode("utf-8", errors="surrogateescape") == b"\x00\xfe"
+        assert values["Members"]["\udcff"] == "binary changed" and values["Members"]["1"] == "string key"
+        # One text of the table changed. Every number next to it keeps its exact bits.
+        precision = values["Precision"]
+        assert precision["Sibling"] == "changed" and precision[float(2**100)] == "large numeric key"
+        assert precision["Large"] == 2**100 and precision["Huge"] == 2**1023
+        bits = {"QuietNaN": "010000000000f8ff", "SignalingNaN": "020000000000f07f",
+                "PositiveInfinity": "000000000000f07f", "NegativeInfinity": "000000000000f0ff"}
+        assert struct.pack("<d", precision["Zero"]) == struct.pack("<d", -0.0)
+        assert {key: struct.pack("<d", value).hex() for key, value in precision["FloatBits"].pairs} == bits
         restored = read_save(base / "after-backup.sav").roots[0]["GameState"]
         assert struct.pack("<d", restored["AdvancedFixture"]["LargeScalar"]).hex() == "020000000000f07f"
         assert restored["UnknownFutureField"]["Marker"] == "initial-target"  # From the backup, not the newer target.
@@ -122,8 +133,13 @@ def _run_core_journey(binary: Path) -> None:
         requests = log("commands-before-loss.jsonl")
         opens = [request["params"] for request in requests if request["command"] == "save_editor_open"]
         assert opens and all(params["contract"] == 1 for params in opens)
-        # Two applies that installed and one refused for its missing target.
-        assert sum(request["command"] == "save_editor_apply" for request in requests) == 3
+        # Three applies that installed and one refused for its missing target.
+        assert sum(request["command"] == "save_editor_apply" for request in requests) == 4
+        # Core sent the table as the text it was shown, with only the edited word changed.
+        (table,) = [request["params"]["value"] for request in requests
+                    if request["command"] == "save_editor_stage" and "FloatBits" in str(request["params"].get("value"))]
+        for literal in (str(2**100), str(2**1023), '"encoding":"ieee754","value":"0000000000000080"', bits["QuietNaN"], bits["SignalingNaN"]):
+            assert literal in table, literal
         assert sum(request["command"] == "save_editor_confirm_recovery" for request in requests) == 1
         unknown = [request["command"] for request in log("commands-unknown-apply.jsonl")]
         assert unknown.count("save_editor_apply") == 1 and unknown[-1] == "save_editor_apply"
