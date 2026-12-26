@@ -23,13 +23,7 @@
       }
     },
     "quit": {
-      "command": "disable_all",
-      "offline": {
-        "command": "reset_desired"
-      }
-    },
-    "restore": {
-      "command": "restore"
+      "command": "finish_session"
     }
   },
   "management": {
@@ -56,7 +50,25 @@
         "dialogue": "book",
         "discover": "question"
       }
-    }
+    },
+    "maintenance": [
+      {
+        "id": "prepareSigning",
+        "title": "hades2.manage.prepareSigning",
+        "icon": "signature",
+        "action": {
+          "command": "prepare"
+        }
+      },
+      {
+        "id": "restoreSigning",
+        "title": "hades2.manage.restoreSigning",
+        "icon": "undo",
+        "action": {
+          "command": "restore"
+        }
+      }
+    ]
   },
   "sections": [
     {
@@ -1157,7 +1169,12 @@
                 "valueParam": "value"
               },
               "shortcut": true
-            },
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
             {
               "kind": "speed",
               "id": "gameSpeed",
@@ -1205,46 +1222,48 @@
                 },
                 "valueParam": "value"
               },
-              "shortcut": true
-            },
-            {
-              "kind": "select",
-              "id": "boonMinimumRarity",
-              "title": "hades2.rarity.minimum",
-              "icon": "starBase",
-              "action": {
-                "command": "set_boon_rarity_desired",
-                "params": {
-                  "workbenchField": "target"
+              "shortcut": true,
+              "options": [
+                {
+                  "kind": "toggle",
+                  "id": "boonForceLegendary",
+                  "title": "hades2.feature.forceLegendary",
+                  "icon": "crown",
+                  "action": {
+                    "command": "set_boon_rarity_desired",
+                    "params": {
+                      "workbenchField": "forceLegendary"
+                    },
+                    "valueParam": "value"
+                  }
                 },
-                "valueParam": "value"
-              }
-            },
-            {
-              "kind": "toggle",
-              "id": "boonForceLegendary",
-              "title": "hades2.feature.forceLegendary",
-              "icon": "crown",
-              "action": {
-                "command": "set_boon_rarity_desired",
-                "params": {
-                  "workbenchField": "forceLegendary"
+                {
+                  "kind": "toggle",
+                  "id": "boonForceDuo",
+                  "title": "hades2.feature.forceDuo",
+                  "icon": "twinStars",
+                  "action": {
+                    "command": "set_boon_rarity_desired",
+                    "params": {
+                      "workbenchField": "forceDuo"
+                    },
+                    "valueParam": "value"
+                  }
                 },
-                "valueParam": "value"
-              }
-            },
-            {
-              "kind": "toggle",
-              "id": "boonForceDuo",
-              "title": "hades2.feature.forceDuo",
-              "icon": "twinStars",
-              "action": {
-                "command": "set_boon_rarity_desired",
-                "params": {
-                  "workbenchField": "forceDuo"
-                },
-                "valueParam": "value"
-              }
+                {
+                  "kind": "select",
+                  "id": "boonMinimumRarity",
+                  "title": "hades2.rarity.minimum",
+                  "icon": "starBase",
+                  "action": {
+                    "command": "set_boon_rarity_desired",
+                    "params": {
+                      "workbenchField": "target"
+                    },
+                    "valueParam": "value"
+                  }
+                }
+              ]
             },
             {
               "kind": "action",
@@ -1559,7 +1578,8 @@
                     "family": "flora"
                   }
                 },
-                "shortcut": true
+                "shortcut": true,
+                "shortcutTitle": "hades2.shortcut.generateFlora"
               }
             },
             {
@@ -1593,7 +1613,8 @@
                     "family": "mining"
                   }
                 },
-                "shortcut": true
+                "shortcut": true,
+                "shortcutTitle": "hades2.shortcut.generateMining"
               }
             },
             {
@@ -1627,7 +1648,8 @@
                     "family": "digging"
                   }
                 },
-                "shortcut": true
+                "shortcut": true,
+                "shortcutTitle": "hades2.shortcut.generateDigging"
               }
             },
             {
@@ -1661,7 +1683,8 @@
                     "family": "shades"
                   }
                 },
-                "shortcut": true
+                "shortcut": true,
+                "shortcutTitle": "hades2.shortcut.generateShades"
               }
             },
             {
@@ -1695,7 +1718,8 @@
                     "family": "fishing"
                   }
                 },
-                "shortcut": true
+                "shortcut": true,
+                "shortcutTitle": "hades2.shortcut.generateFishing"
               }
             },
             {
@@ -1811,7 +1835,8 @@
                 "action": {
                   "command": "generate_chaos_gate"
                 },
-                "shortcut": true
+                "shortcut": true,
+                "shortcutTitle": "hades2.shortcut.generateChaosGate"
               }
             },
             {
