@@ -15,6 +15,7 @@ final class MountedPackParity {
     let host: NSView
     let window: NSWindow
     private var activeGame = "startup"
+    private let started = Date()
     private final class LogBook { var lines: [String] = [] }
     private let logs: LogBook
 
@@ -51,11 +52,15 @@ final class MountedPackParity {
         if !condition() { fail(message) }
     }
 
+    /// The watchdog prints the last step, and when it began, if the time runs out.
+    func mark(_ step: String) {
+        guard let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"] else { return }
+        let seconds = Int(Date().timeIntervalSince(started))
+        try? "\(seconds)s \(activeGame): \(step)".write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
     func wait(_ message: String, timeout: TimeInterval = 10, _ ready: () -> Bool) {
-        // The watchdog names this step when the time runs out.
-        if let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"] {
-            try? "\(activeGame): \(message)".write(toFile: path, atomically: true, encoding: .utf8)
-        }
+        mark(message)
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             host.layoutSubtreeIfNeeded()
@@ -73,8 +78,8 @@ final class MountedPackParity {
     }
 
     @discardableResult
-    func select(_ id: String) -> TrainerGameContext<TrainerPackGame> {
-        activeGame = id
+    func select(_ id: String, revisiting: Bool = false) -> TrainerGameContext<TrainerPackGame> {
+        activeGame = revisiting ? "\(id) again" : id
         let value = context(id)
         application.selectedGameID = id
         wait("mounted page and actual Worker observation") {
@@ -186,7 +191,7 @@ final class MountedPackParity {
         let contexts = Dictionary(uniqueKeysWithValues: expected.map { ($0, context($0)) })
         let lifecycles = contexts.mapValues { $0.session.lifecycleID }
         for id in expected.sorted() {
-            let value = select(id)
+            let value = select(id, revisiting: true)
             require(contexts[id] === value && lifecycles[id] == value.session.lifecycleID,
                     "returning to mounted \(id) recreated its context or Worker")
         }
@@ -242,7 +247,9 @@ struct FourPackParityJourney {
         for entry in cases {
             journey.changeLanguage(.en)
             journey.select(entry.id)
+            journey.mark("journey begins")
             try entry.run(journey)
+            journey.mark("journey ended")
             print("stage5_pack_parity_ok \(entry.id)")
         }
         journey.finish(expected: expected)
