@@ -1015,6 +1015,8 @@ private func launch(_ app: Journey, game: String) throws {
     card.performPrimaryAction()
     let gate = context.services.launch
     app.wait("the accepted launch") { gate.isPending && !gate.isSending && starts() == .integer(3) }
+    func connects() -> Int { commands().filter { $0 == "connect" }.count }
+    let connected = connects()
     app.install("relaunching")
     app.wait("the update behind the launch") { app.status(Journey.other) == .updating(version: "2.0.0", hold: .busy) }
     var refusal: TrainerGameChangeRefusal?
@@ -1038,15 +1040,15 @@ private func launch(_ app: Journey, game: String) throws {
     guard next !== context, next.connectionStatusCard(onLaunch: next.model.launchActionFromHost).primaryActionTitleKey == "host.connectGame",
           commands().filter({ $0 == "launch_game" }).count == 3 else { fail("The game was started twice: \(commands())") }
 
-    // The same game still runs without a connection. Once the App is in front, the new version connects to it, once.
-    let connects = commands().filter { $0 == "connect" }.count
+    // The same game still runs without a connection. Once the App is in front, and not before, the new version connects to it, once.
+    guard connects() == connected else { fail("The new version connected before the App was in front: \(commands())") }
     JourneyApplication.inFront = true
     app.becomeActive()
-    app.wait("the new version's own connection") { commands().filter { $0 == "connect" }.count == connects + 1 && !next.backendStatus.busy }
+    app.wait("the new version's own connection") { connects() == connected + 1 && !next.backendStatus.busy }
     app.becomeActive()
     app.settle(0.5)
     JourneyApplication.inFront = false
-    guard running(), commands().filter({ $0 == "connect" }).count == connects + 1 else { fail("Wrong connects after the update: \(commands())") }
+    guard running(), connects() == connected + 1 else { fail("Wrong connects after the update: \(commands())") }
 
     // A game that never appears holds the change only until it can be launched again.
     process.terminate()
