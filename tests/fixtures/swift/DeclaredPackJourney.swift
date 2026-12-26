@@ -919,7 +919,7 @@ struct DeclaredPackJourney {
         apply(freeze)
         guard model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta"),
               model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7),
-              model.startText(leaseRow.inputs[1]) == "7" else { fail("A suggested default replaced a frozen receipt") }
+              model.startText(leaseRow.inputs[1], in: leaseRow) == "7" else { fail("A suggested default replaced a frozen receipt") }
         // A mere suggestion is not a value acknowledged by the installed
         // plan; the Host must not send it as a replacement cancellation.
         freeze.controls["leaseChoice"]?.value = nil
@@ -928,7 +928,7 @@ struct DeclaredPackJourney {
         apply(freeze)
         guard model.value(of: leaseRow.inputs[0], in: leaseRow) == nil,
               model.value(of: leaseRow.inputs[1], in: leaseRow) == nil,
-              model.startText(leaseRow.inputs[1]).isEmpty, model.unavailableReason(leaseRow) != nil else {
+              model.startText(leaseRow.inputs[1], in: leaseRow).isEmpty, model.unavailableReason(leaseRow) != nil else {
             fail("An unacknowledged frozen value became an actionable suggestion")
         }
         model.perform(leaseRow, intent: model.actionIntent(leaseRow), generation: model.controlGeneration(leaseRow.id))
