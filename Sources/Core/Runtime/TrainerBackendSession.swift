@@ -363,8 +363,8 @@ package final class TrainerBackendSession {
 
     /// Resource observations may queue behind an admitted operation but may
     /// not outlive the target or be initiated during termination.
-    func canFollowUpObservation(after reply: BackendReply) -> Bool {
-        !terminationRequested && reply.success && acceptsCurrentReply(reply)
+    func canFollowUpObservation(admittedObservation: UUID?) -> Bool {
+        !terminationRequested && admittedObservation == targetObservationID
     }
 
     /// During a reply callback, busy is already false. Do not queue a live
