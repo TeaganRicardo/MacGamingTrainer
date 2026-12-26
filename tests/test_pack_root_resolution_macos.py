@@ -258,7 +258,7 @@ def configure_readiness_fixture(source: Path) -> None:
         ("    private var enabled = false", """    private var fixtureMode = WorkbenchState.ConnectionMode.offlineOnly
     private var fixtureHideLock = false
     private var fixtureConnected = false
-    private var fixtureOwners: [String: String]?
+    private var fixtureScene: WorkbenchState.Scene?
     private var fixtureBlocker = true
     private var fixtureNotice: WorkbenchState.ReceiptNotice?
     private var fixtureLifecycle: FixtureReadyLifecycle?
@@ -281,7 +281,7 @@ def configure_readiness_fixture(source: Path) -> None:
          '''settings: ["opaque": .object(Self.opaque), "enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
             connectionMode: fixtureMode, sessionIssues: fixtureSessionIssues,
             currentIssues: fixtureBlocker ? [.init(id: "reference.ready", text: .init("referencePack.error.notRunning"), title: .init("referencePack.health"))] : [],
-            notice: fixtureNotice, owners: fixtureOwners
+            notice: fixtureNotice, scene: fixtureScene
 '''),
         ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
         ("        case .diagnostics:\n", """        case .fixtureObserve:
@@ -295,9 +295,7 @@ def configure_readiness_fixture(source: Path) -> None:
             fixtureMode = state
             fixtureHideLock = hide
             if case .bool(let connected)? = params["connected"] { fixtureConnected = connected }
-            if case .object(let owners)? = params["owners"] {
-                fixtureOwners = owners.compactMapValues { if case .string(let id) = $0 { id } else { nil } }
-            } else { fixtureOwners = nil }
+            fixtureScene = try params["scene"].map { try JSONDecoder().decode(WorkbenchState.Scene.self, from: JSONEncoder().encode($0)) }
             fixtureBlocker = false
             if state == .attachable {
                 fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)

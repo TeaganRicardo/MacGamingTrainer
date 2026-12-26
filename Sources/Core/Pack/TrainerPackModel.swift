@@ -463,7 +463,7 @@ final class TrainerPackModel: TrainerHostModel {
            reply.command == refreshAction.live.command, services.session.acceptsCurrentReply(reply),
            let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any],
            following.runtimeReadiness == .reading || report["connected"] as? Bool == true
-               && following.retiredScene?.ended(report["owners"] as? [String: String]) == true {
+               && following.retiredScene?.ended(report["scene"] as? [String: Any]) == true {
             following.runtimeReadiness = nil
         }
         if !services.session.acceptsCurrentReply(reply),
@@ -623,7 +623,7 @@ final class TrainerPackModel: TrainerHostModel {
                 // not establish a new native scene. Keep their durable settings
                 // and session outcome, not the retired runtime controls.
                 keepDurableControls(in: &next)
-                next.owners = nil
+                next.scene = nil
                 next.waiting = true
                 next.status = state?.status
             }

@@ -3252,12 +3252,13 @@ struct DeclaredPackJourney {
         }
         // The log can miss the line that ends a load. Then only the player's own refresh helps,
         // and only if the report shows that the scene really changed.
-        func owned(by owners: [String: String]?) {
+        func report(_ scene: [String: Any]?) {
             var params: [String: Any] = ["mode": "attachable", "hide": false, "connected": true]
-            if let owners { params["owners"] = owners }
-            model.send("fixture_readiness", params: params, operation: "fixture owner")
-            wait("the owner of the scene is reported") { !context.session.currentStatus.busy }
+            if let scene { params["scene"] = scene }
+            model.send("fixture_readiness", params: params, operation: "fixture scene")
+            wait("the scene is reported") { !context.session.currentStatus.busy }
         }
+        func owned(by owners: [String: String]) { report(["phase": "ready", "owners": owners]) }
         func refresh(_ message: String, admits: Bool) {
             let asked = commands("status")
             model.refreshFromHost()
@@ -3279,24 +3280,26 @@ struct DeclaredPackJourney {
         guard commands("status") == unasked else { fail("A missed completion line made the page poll") }
         refresh("a room that changed ends the wait", admits: true)
         leaveScene()
-        owned(by: nil)
-        refresh("a report without evidence changes nothing", admits: false)
+        report(nil)
+        refresh("a report without a certain scene changes nothing", admits: false)
         owned(by: ["hero": "h1"])
         refresh("a report that omits the room is no other room", admits: false)
-        owned(by: [:])
+        report(["phase": "loading"])
         refresh("a loading scene without an owner is not playable yet", admits: false)
+        report(nil)
+        refresh("an incomplete report after it is not playable either", admits: false)
         owned(by: ["hero": "h1", "room": "r2"])
         refresh("the same owner may return after the game was seen loading", admits: true)
         leaveScene()
-        owned(by: [:])
+        report(["phase": "loading"])
         refresh("a loading scene is seen", admits: false)
-        owned(by: nil)
+        report(["phase": "menu"])
         refresh("a menu after it forgets the load", admits: false)
         owned(by: ["hero": "h1", "room": "r2"])
         refresh("the owner from before that menu does not come back", admits: false)
         owned(by: ["hero": "h2", "room": "r2"])
         refresh("another hero ends the wait", admits: true)
-        owned(by: nil)
+        report(nil)
 
         if runtimeOnly {
             let start = commandHistory().count

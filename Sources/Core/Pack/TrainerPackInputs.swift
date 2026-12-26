@@ -484,6 +484,9 @@ extension WorkbenchState {
                 }
             }
         }
+        if let scene, scene.phase == .ready ? scene.owners?.isEmpty != false : scene.owners != nil {
+            throw fail("a \(scene.phase.rawValue) scene with the wrong owners")
+        }
         for (id, control) in controls {
             if let choices = control.choices { try checkIDs(choices, grouped: dependent.contains(id)) }
             // A single global reading cannot identify which group's choice

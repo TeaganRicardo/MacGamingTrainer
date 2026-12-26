@@ -142,7 +142,7 @@ enum DeadCellsPackLiveJourney {
             ["code": "restart_required", "presentation": "host.backend.error.sessionRestartRequired"]])
         model.refreshFromHost()
         wait("a definite refusal replaces the waiting status") {
-            !session.currentStatus.busy && model.state?.waiting != true && issues() == ["deadcells.runtime"]
+            !session.currentStatus.busy && model.state?.waiting != true && issues() == ["runtime"]
         }
         precondition(!model.connected && !session.currentStatus.requiresTargetRestart
                      && model.hostCurrentIssues[0].text.key == "host.backend.error.sessionRestartRequired")
@@ -153,11 +153,11 @@ enum DeadCellsPackLiveJourney {
             wait("an offline setting is saved beside the refusal") {
                 !session.currentStatus.busy && model.state?.settings?["infiniteAmmo"] == .bool(wanted)
             }
-            precondition(issues() == ["deadcells.runtime"], "an offline edit hid why the game must restart")
+            precondition(issues() == ["runtime"], "an offline edit hid why the game must restart")
         }
         model.refreshFromHost()
         wait("a manual refresh") { !session.currentStatus.busy }
-        precondition(issues() == ["deadcells.runtime"] && model.state?.waiting != true)
+        precondition(issues() == ["runtime"] && model.state?.waiting != true)
         try install(["running": false])
         monitor.refresh()
         wait("the refusal ends with its process") { !session.currentStatus.busy && issues().isEmpty }

@@ -32,11 +32,18 @@ struct TrainerPackFollowing {
         var left = false
 
         /// Whether a new report must be about another scene. The first owners seen are only a baseline.
-        mutating func ended(_ now: [String: String]?) -> Bool {
-            guard let now, !now.isEmpty else { left = now != nil; return false }
-            if left || owners.contains(where: { kind, id in now[kind].map { $0 != id } == true }) { return true }
-            owners.merge(now) { _, new in new }
-            return false
+        /// A menu forgets the load before it; a report without a certain scene changes nothing.
+        mutating func ended(_ scene: [String: Any]?) -> Bool {
+            switch (scene?["phase"] as? String).flatMap(WorkbenchState.Scene.Phase.init(rawValue:)) {
+            case nil: return false
+            case .loading: left = true; return false
+            case .menu: left = false; return false
+            case .ready:
+                let now = scene?["owners"] as? [String: String] ?? [:]
+                if left || owners.contains(where: { kind, id in now[kind].map { $0 != id } == true }) { return true }
+                owners.merge(now) { _, new in new }
+                return false
+            }
         }
     }
 }
@@ -58,7 +65,7 @@ extension TrainerPackModel {
             if signal.endsReadings {
                 if followingConnectedLog {
                     following.runtimeReadiness = .awaiting
-                    following.retiredScene = .init(owners: following.retiredScene?.owners ?? state?.owners ?? [:])
+                    following.retiredScene = .init(owners: following.retiredScene?.owners ?? state?.scene?.owners ?? [:])
                     following.signalled = false
                     following.connects = false
                 }

@@ -73,7 +73,7 @@ final class DeadCellsPackSession {
             }
         }
         if let refusal {
-            state["currentIssues"] = [["id": "deadcells.runtime", "text": ["key": refusal.failure.presentation]] as Fields]
+            state["currentIssues"] = [["id": "runtime", "text": ["key": refusal.failure.presentation]] as Fields]
         }
         if let endedWait {
             // Core shows the page of a failed request only with a warning.

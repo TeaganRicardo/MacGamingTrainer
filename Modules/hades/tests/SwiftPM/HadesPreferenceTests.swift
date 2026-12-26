@@ -227,25 +227,25 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNotNil(loading["rewardOlympian"]?["choices"])
         XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
 
-        // Core compares these identities when the log missed the end of a load.
-        func owners(_ changes: [String: Any?]) -> [String: String]? {
-            var scene: [String: Any] = ["connected": true, "status": "ready", "scene": "run", "heroReady": true,
-                                        "target": ["heroId": "hero-7"], "world": ["roomId": "room-3"]]
-            for (key, value) in changes { scene[key] = value }
-            return HadesPackReadings.owners(scene)
+        // Core compares these scenes when the log missed the end of a load.
+        func scene(_ changes: [String: Any?]) throws -> WorkbenchState.Scene? {
+            var receipt: [String: Any] = ["connected": true, "status": "ready", "scene": "run", "heroReady": true,
+                                          "target": ["heroId": "hero-7"], "world": ["roomId": "room-3"]]
+            for (key, value) in changes { receipt[key] = value }
+            return try HadesPackReadings.report(receipt, rewards: [:])?["scene"].map {
+                try JSONDecoder().decode(WorkbenchState.Scene.self, from: JSONSerialization.data(withJSONObject: $0))
+            }
         }
-        XCTAssertEqual(owners([:]), ["hero": "hero-7", "room": "room-3"])
-        XCTAssertEqual(owners(["scene": "house", "world": nil]), ["hero": "hero-7"])
-        XCTAssertEqual(owners(["scene": "loading", "status": "waiting", "heroReady": false, "target": nil, "world": nil]), [:])
-        XCTAssertNil(owners(["scene": "loading", "status": "waiting", "heroReady": false, "world": nil]), "an old Hero is still there")
-        XCTAssertNil(owners(["scene": "loading"]))
-        XCTAssertNil(owners(["scene": "main_menu", "heroReady": false, "target": nil, "world": nil]))
-        XCTAssertNil(owners(["status": "waiting"]))
-        XCTAssertNil(owners(["heroReady": false]))
-        XCTAssertNil(owners(["connected": false]))
-        XCTAssertEqual(try XCTUnwrap(HadesPackReadings.report(["connected": true, "status": "ready", "scene": "run", "heroReady": true,
-            "target": ["heroId": "hero-7"], "world": ["roomId": "room-3"]], rewards: [:]))["owners"] as? [String: String],
-            ["hero": "hero-7", "room": "room-3"])
+        XCTAssertEqual(try scene([:]), .init(phase: .ready, owners: ["hero": "hero-7", "room": "room-3"]))
+        XCTAssertEqual(try scene(["scene": "house", "world": nil]), .init(phase: .ready, owners: ["hero": "hero-7"]))
+        XCTAssertEqual(try scene(["scene": "loading", "status": "waiting", "heroReady": false, "target": nil, "world": nil]), .init(phase: .loading))
+        XCTAssertEqual(try scene(["scene": "main_menu", "status": "waiting", "heroReady": false, "target": nil, "world": nil]), .init(phase: .menu))
+        XCTAssertNil(try scene(["scene": "loading", "status": "waiting", "heroReady": false, "world": nil]), "an old Hero is still there")
+        XCTAssertNil(try scene(["scene": "loading"]))
+        XCTAssertNil(try scene(["scene": nil, "heroReady": false]), "an incomplete report")
+        XCTAssertNil(try scene(["status": "waiting"]))
+        XCTAssertNil(try scene(["heroReady": false]))
+        XCTAssertNil(try scene(["connected": false]))
     }
 
     func testPackExitChoicesKeepPerDoorDefaultsAndOpaqueLease() throws {

@@ -47,7 +47,7 @@ def scripted_worker(module: Path, output: Path) -> None:
     sys.path.insert(0, str(module.parents[1] / "Tools"))
     try:
         from build_swift_worker import build_worker
-        entry = (module / "tests/fixtures/ScriptedHades2Game.swift").read_text(encoding="utf-8")
+        entry = (module / "tests/pack_parity/worker/ScriptedHades2Game.swift").read_text(encoding="utf-8")
         build_worker("hades2", output, optimize=False, source_overrides={"Hades2WorkerEntry.swift": entry})
     finally:
         sys.path.pop(0)

@@ -480,17 +480,19 @@ enum HadesPackReadings {
         return result
     }
 
-    /// The Hero and room of a playable scene, nobody while the game loads, or nil when neither is certain.
-    static func owners(_ receipt: Fields) -> [String: String]? {
+    /// The main menu, a load with nobody there, or a playable scene with its Hero and room. Nil when none is certain.
+    static func scene(_ receipt: Fields) -> Fields? {
         guard receipt["connected"] as? Bool == true, let scene = receipt["scene"] as? String else { return nil }
         let hero = (receipt["target"] as? [String: String])?["heroId"], world = receipt["world"] as? Fields
+        if scene == "main_menu" { return ["phase": "menu"] }
         if scene == "loading" {
-            return receipt["heroReady"] as? Bool != true && hero == nil && world == nil ? [:] : nil
+            return receipt["heroReady"] as? Bool != true && hero == nil && world == nil ? ["phase": "loading"] : nil
         }
         guard ["run", "house", "courtyard"].contains(scene), receipt["status"] as? String ?? "ready" == "ready",
               receipt["heroReady"] as? Bool == true, let hero, !hero.isEmpty else { return nil }
-        guard let room = world?["roomId"] as? String, !room.isEmpty else { return ["hero": hero] }
-        return ["hero": hero, "room": room]
+        var owners = ["hero": hero]
+        if let room = world?["roomId"] as? String, !room.isEmpty { owners["room"] = room }
+        return ["phase": "ready", "owners": owners]
     }
 
     static func report(_ receipt: Fields, rewards: [String: [Fields]], gainChoices: [Fields] = [], chamberObjects: [Fields] = []) -> Fields? {
@@ -531,7 +533,7 @@ enum HadesPackReadings {
         }
         var report: Fields = ["connected": connected, "waiting": !connected && receipt["status"] as? String == "waiting", "status": ["key": status],
                               "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
-        report["owners"] = owners(receipt)
+        report["scene"] = Self.scene(receipt)
         report["gameVersion"] = receipt["version"] as? String
         report["runtimeRevision"] = receipt["runtimeRevision"] as? String
         var issues: [Fields] = []

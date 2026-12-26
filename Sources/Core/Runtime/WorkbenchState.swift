@@ -338,6 +338,14 @@ struct WorkbenchState: Codable, Equatable {
         }
     }
 
+    struct Scene: Codable, Equatable {
+        /// The game loads and nobody is there yet, a menu without a scene is open, or `owners` are in the scene.
+        enum Phase: String, Codable { case loading, menu, ready }
+        var phase: Phase
+        /// Identities of who owns a ready scene, such as its hero and room.
+        var owners: [String: String]?
+    }
+
     var connected: Bool
     /// Module-reported identity for the existing current game-session record.
     var gameVersion: String?
@@ -349,9 +357,8 @@ struct WorkbenchState: Codable, Equatable {
     /// The Worker is not done connecting: the game is not ready, or settings wait
     /// to be applied to it. Core sends `session.connect` again when that may have changed.
     var waiting: Bool?
-    /// Who owns the scene that a connected report describes, such as its hero and room. An empty
-    /// object says that the game loads and nobody owns it yet; without one the report tells nothing.
-    var owners: [String: String]?
+    /// The scene that a connected report shows for certain. Without one the report tells nothing about it.
+    var scene: Scene?
     var status: Text?
     var detail: Text?
     var controls: [String: Control]
@@ -365,9 +372,9 @@ struct WorkbenchState: Codable, Equatable {
          lists: [String: [Choice]]? = nil, settings: BackendFields? = nil,
          connectionMode: ConnectionMode? = nil, sessionIssues: [String: Text]? = nil,
          currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil,
-         gameVersion: String? = nil, runtimeRevision: String? = nil, owners: [String: String]? = nil) {
+         gameVersion: String? = nil, runtimeRevision: String? = nil, scene: Scene? = nil) {
         self.connected = connected
-        self.owners = owners
+        self.scene = scene
         self.gameVersion = gameVersion
         self.runtimeRevision = runtimeRevision
         self.connectionMode = connectionMode
