@@ -70,10 +70,19 @@ static Object *decimal(float value) {
     return box;
 }
 
-static Class toolType, toolSlot, singleType;
+static Class toolType, toolSlot, singleType, kindType;
+static Field usesLeft = {&integer}, mine = {&kindType};
+static int32_t uses, toolKind;
+static bool battery = true;
+static Object inventory;
+static void enumMember(Field *field, void *out) {
+    assert(field == &mine);
+    *(int32_t *)out = 8;
+}
 static Field currentTool = {&toolType}, seconds = {&singleType};
 static Object tool = {.type = &toolType, .number = 23}, selected = {.type = &toolSlot, .decimal = 36};
 static Field *lookupField(Class *c, const char *key) {
+    if (c == &kindType) return !strcmp(key, "InstallDevice") ? &mine : NULL;
     assert(c == &toolSlot && !strcmp(key, "subHelper"));
     return &currentTool;
 }
@@ -81,12 +90,14 @@ static const Type *fieldType(Field *field) { return typeOf(field->type); }
 static Object *readField(Field *field, Object *target) {
     assert(target == &selected);
     if (field == &currentTool) return &tool;
+    if (field == &usesLeft) return number(&integer, uses);
     assert(field == &seconds);
     Object *box = decimal(selected.decimal);
     box->type = &singleType;
     return box;
 }
 static void writeField(Object *target, Field *field, void *input) {
+    if (target == &selected && field == &usesLeft) { uses = *(int32_t *)input; return; }
     assert(target == &selected && field == &seconds);
     selected.decimal = *(float *)input;
 }
@@ -97,6 +108,7 @@ static int tips = 700, sales = 210, portions = 9, refreshes;
 static bool hidden, rejectSignal, skipRefresh, stillOverweight;
 static unsigned limitWrites;
 static unsigned ruleIndex(uint32_t offset);
+static int failGroup = -1, writes;
 static Method getLimit, setMaximum, getGold, setGold, setEnergy, identify;
 static Method getLoaded, getSave;
 static uint8_t loadedState;
@@ -118,7 +130,11 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
     if (m == &getSave) { ++saveReads; return &selected; }
     if (m == a->focusedTool) return &selected;
     if (m == a->duration) return decimal(48);
-    if (m == a->usesBattery) return number(&boolean, 1);
+    if (m == a->usesBattery) return number(&boolean, battery);
+    if (m == a->toolType) return number(&kindType, toolKind);
+    if (m == a->inventory) return &inventory;
+    if (m == a->currentTool) return &selected;
+    if (m == a->refreshTools) return NULL;
     if (m == a->hash) { assert(args[0] == &selected); return number(&integer, 92); }
     if (m == a->toInt) return number(&integer, *(int32_t *)args[0]);
     if (m == a->fromInt) return number(&balance, *(int32_t *)args[0]);
@@ -166,10 +182,11 @@ static void prepare(void) {
         .type_get_object = boxedType, .class_get_methods = methods, .class_get_parent = parent,
         .method_get_param = parameter, .method_get_return_type = result, .method_get_param_count = arity,
         .method_is_generic = generic, .method_get_name = name, .method_get_flags = flags,
-        .class_is_assignable_from = compatible, .field_set_value = writeField, .field_get_value_object = readField,
+        .class_is_assignable_from = compatible, .field_static_get_value = enumMember,
+        .field_set_value = writeField, .field_get_value_object = readField,
         .class_get_field_from_name = lookupField, .field_get_type = fieldType};
     gameAPI = (Activity){.balance = &balance, .integer = &integer, .boolean = &boolean, .empty = &empty,
-        .tool = &toolType, .toolSlot = &toolSlot, .single = &singleType, .remaining = &seconds,
+        .tool = &toolType, .toolSlot = &toolSlot, .single = &singleType, .remaining = &seconds, .uses = &usesLeft,
         .customer = &manager, .main = 5,
         .object = &sender, .signal = &signalType, .camouflage = 8};
     gameAPI.get[LOAD_LIMIT] = &getLimit;
@@ -183,6 +200,11 @@ static void prepare(void) {
     dive.identity = &identify;
     signalManager.type = &signalType;
 #define STUB(field) static Method field; gameAPI.field = &field
+    static Method kind, bag, equipped;
+    gameAPI.toolType = &kind;
+    gameAPI.inventory = &bag;
+    gameAPI.currentTool = &equipped;
+    STUB(refreshTools);
     STUB(focusedTool); STUB(duration); STUB(usesBattery); STUB(hash);
     STUB(toInt); STUB(fromInt); STUB(limitOffset); STUB(setOffset); STUB(refresh); STUB(threshold); STUB(overweight);
     STUB(update); STUB(findAll); STUB(length); STUB(at); STUB(customerPlace); STUB(waitFood);
@@ -235,6 +257,47 @@ static void cargo(Scene *scene) {
     int lastRefresh = refreshes;
     assert(applyEffects(scene, (DaveFrame){0}, 0) && refreshes == lastRefresh && limitWrites == edits);
     assert(!ruleOwned[pickup] && !ruleOwned[debuff]);
+}
+
+static void tools(Scene *scene) {
+    const unsigned mineCost = ruleIndex(0x1be834c), drain = ruleIndex(0x1d9c010);
+    // A failure at the battery site must undo all earlier handler changes.
+    failGroup = (int)drain;
+    assert(!setRule(DAVE_TOOLS, true));
+    for (unsigned i = 0; i < RULE_COUNT; ++i)
+        if (rules[i].feature == DAVE_TOOLS) assert(!ruleOwned[i] && *ruleWords[i] == rules[i].original);
+    assert(!ruleReady(DAVE_TOOLS) && ruleReady(DAVE_CATCH));
+    failGroup = -1;
+    blockedRules = 0;
+    bindConsumables(&kindType);
+    battery = false;
+    toolKind = 8;
+    uses = 1;
+    DaveFrame f = {.actor = 2, .profile = 1, .region = DIVING};
+    readAccessory(scene, &f);
+    assert(f.accessory && f.value[ITEMS] == 1 && !(f.metrics & (1u << BATTERY)));
+    assert((f.supported & DAVE_TOOLS) && applyEffects(scene, f, DAVE_TOOLS));
+    // Only the cost changes. Never pre-fill the stack, including its last use.
+    assert(*ruleWords[mineCost] == 0x52800001 && uses == 1);
+    assert(editActivity(scene, f, ITEMS, 3) && uses == 3);
+    assert(editActivity(scene, f, ITEMS, 1) && uses == 1);
+    DaveFrame emptySlot = {0};
+    uses = 0;
+    readAccessory(scene, &emptySlot);
+    assert(!emptySlot.accessory && !(emptySlot.supported & DAVE_TOOLS));
+    uses = 1;
+    toolKind = 99;
+    readAccessory(scene, &emptySlot);
+    assert(!emptySlot.accessory && !(emptySlot.supported & DAVE_TOOLS));
+    battery = true;
+    DaveFrame replacement = {.actor = 2, .profile = 1, .region = DIVING};
+    ++tool.number;
+    readAccessory(scene, &replacement);
+    assert(replacement.value[BATTERY] == 50 && !(replacement.metrics & (1u << ITEMS)));
+    assert(!sameSource(ITEMS, f, replacement) && (replacement.supported & DAVE_TOOLS));
+    assert(applyEffects(scene, replacement, DAVE_TOOLS) && *ruleWords[drain] == 0x1e204100);
+    assert(applyEffects(scene, replacement, 0) && uses == 1 && selected.decimal == 24);
+    assert(*ruleWords[mineCost] == 0x52800021 && *ruleWords[drain] == 0x1e203900);
 }
 
 static void restaurant(Scene *scene) {
@@ -305,7 +368,6 @@ static void ruleSections(void) {
 #endif
 
 static uint32_t simulated[RULE_COUNT];
-static int failGroup = -1, writes;
 
 static bool commitRuleGroup(unsigned first, unsigned end, bool enable) {
     if ((int)first == failGroup) return false;
@@ -411,6 +473,7 @@ int main(void) {
         ruleWords[i] = &simulated[i];
     }
     cargo(&scene);
+    tools(&scene);
     restaurant(&scene);
     catches(&scene);
     fishingBindings();

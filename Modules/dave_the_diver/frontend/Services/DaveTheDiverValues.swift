@@ -33,7 +33,7 @@ extension DaveTheDiverModel {
         case .drones: (active.contains("infiniteDrones") ? 1 : 0)...99
         case .swimSpeed, .gameSpeed, .damageMultiplier, .breathTime, .lootPrice, .cargoPrice, .battery, .stamina:
             DaveWorkbenchPercent.encodedBounds(key, active: active)
-        case .itemCount: (active.contains("infiniteItems") ? 2 : 1)...99
+        case .itemCount: 1...99
         case .depthBonus: 0...1000
         case .hitGrace: 0...60
         case .carryCapacity: 1...9999

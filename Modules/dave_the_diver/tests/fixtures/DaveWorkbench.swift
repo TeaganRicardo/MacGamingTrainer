@@ -63,9 +63,10 @@ struct DaveWorkbenchFixture {
         let stale = TrainerTextField.Completion(text: "175", changed: true)
         let restored = model.finishEdit(.swimSpeed, generation: initial, input: stale, localization: strings)
         precondition(restored == "112.5" && stale.validationMessage == nil)
+        verifyToolShortcuts()
         let command = DaveTheDiverShortcutStore.orderedActions
         let quick = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps",
-                     "weightless", "perfectCatch", "infiniteBattery", "autoHarpoon", "infiniteItems"]
+                     "weightless", "perfectCatch", "autoHarpoon", "infiniteItems"]
         let fishing = ["stealth", "freezeFish"]
         // Later controls follow the original ones, so existing shortcut chords stay put.
         let service = ["infiniteWasabi", "infiniteStamina", "patientCustomers"]
@@ -87,6 +88,10 @@ struct DaveWorkbenchFixture {
             precondition(results.count == 1 && results[0].title == diagnostic)
             results[0].onNavigate()
             precondition(!model.showDiagnostics && !model.numericControlsExpanded)
+            let battery = language == .en ? "Unlimited Battery" : "无限电量"
+            let tools = search.search(battery, strings)
+            precondition(tools.contains { $0.id == "daveTheDiver.search.infiniteItems" &&
+                $0.title == (language == .en ? "Unlimited Tools" : "无限工具") })
             let fields = search.search("", strings)
             let speedIndex = fields.firstIndex { $0.id == "daveTheDiver.search.gameSpeed" }!
             let prefix = "daveTheDiver.search."
@@ -166,6 +171,30 @@ struct DaveWorkbenchFixture {
         itemJourney(model, session, strings)
         try sceneJourney(home, model, session, strings)
         print("dave_workbench_ok")
+    }
+
+    static func verifyToolShortcuts() {
+        let defaults = InMemoryDefaults()
+        let prefix = DaveTheDiverGameModule.descriptor.id + ".shortcut."
+        let old = prefix + "infiniteBattery"
+        let custom = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
+        let preferred = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
+        let original = DaveTheDiverShortcutStore.make(defaults: defaults)
+        precondition(original.chord(.autoHarpoon).keyLabel == "0")
+        precondition(original.chord(.infiniteItems).keyLabel == "W")
+        defaults.set(custom.payload, forKey: old)
+        var migrated = DaveTheDiverShortcutStore.make(defaults: defaults)
+        precondition(migrated.chord(.infiniteItems) == custom && defaults.object(forKey: old) == nil)
+        precondition(DaveTheDiverShortcutStore.make(defaults: defaults).chord(.infiniteItems) == custom)
+        precondition(migrated.set(.infiniteItems, chord: preferred) == .applied)
+        defaults.set(custom.payload, forKey: old)
+        migrated = DaveTheDiverShortcutStore.make(defaults: defaults)
+        precondition(migrated.chord(.infiniteItems) == preferred && migrated.reset())
+        precondition(DaveTheDiverShortcutStore.make(defaults: defaults).chord(.infiniteItems) == original.chord(.infiniteItems))
+        defaults.set(2, forKey: prefix + "layoutVersion")
+        defaults.set(custom.payload, forKey: old)
+        precondition(!DaveTheDiverShortcutStore.make(defaults: defaults).canEdit)
+        precondition(defaults.object(forKey: old) != nil && defaults.object(forKey: prefix + "infiniteItems") == nil)
     }
 
     static func inputs(_ view: NSView) -> [NSTextField] {
@@ -612,7 +641,7 @@ struct DaveWorkbenchFixture {
             section.layoutSubtreeIfNeeded()
             return nativeAccessibilityControls(section).first { $0.role == "AXButton" && $0.identifier == "daveTheDiver.lock." + id }
         }
-        let features = ["oxygen", "ammo", "infiniteBattery", "infiniteDrones", "infiniteTraps",
+        let features = ["oxygen", "ammo", "infiniteDrones", "infiniteTraps",
                         "infiniteWasabi", "infiniteStamina", "infiniteItems"]
         let amounts: [DaveValue] = [.carryCapacity, .gold, .bei, .chefFlame, .followers, .research, .trust,
                                    .likes, .tips, .otherSales, .serving, .charm, .damageMultiplier, .swimSpeed,

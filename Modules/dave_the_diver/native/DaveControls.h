@@ -12,9 +12,9 @@ enum {
     INVALID_PACKET = -1000, READBACK_FAILED = -1001,
     PROTECTION = DAVE_OXYGEN | DAVE_DAMAGE,
     PERIODIC = DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
-    EFFECTS = DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | DAVE_PERFECT_SERVICE | PERIODIC,
+    EFFECTS = DAVE_WEIGHT | DAVE_TOOLS | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI | DAVE_PERFECT_SERVICE | PERIODIC,
     // Owned by one scene, and released with it.
-    SCENE_TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA | DAVE_BATTERY | DAVE_ITEMS,
+    SCENE_TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA,
     // Owned by the process. Never part of `active`.
     SHARED = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY,
     ACTIONS = DAVE_CROPS | DAVE_BREEDING | DAVE_STORAGE,
@@ -32,11 +32,10 @@ enum {
     LOST_SPEED = 32, LOST_BUFFS = 64, LOST_CONTROL = 128, LOST_REPORT = 256
 };
 static bool hasSettings(void) { return active || requested || locked || requestedLocks || requestedRate != 1 || deferredSpeedRelease; }
-static uint64_t actor, weapon, accessory;
+static uint64_t actor, weapon;
 static DaveRegion region;
 static uint32_t ownerProfile, buffs;
 static uintptr_t ownerSaveObject;
-static bool extraUse;
 // Only the first activation in a service may refill an empty grater. If a
 // script subsequently clears it, wait for a refill or an explicit off/on.
 static uint64_t wasabiService;
@@ -44,7 +43,7 @@ static uint32_t wasabiProfile;
 static float minimum[METRIC_COUNT], ownedRate, ownedPower;
 static const struct { DaveFlags bit; DaveMetric field; } supplies[] = {
     {DAVE_AMMO, ROUNDS}, {DAVE_DRONES, DRONES}, {DAVE_TRAPS, TRAPS},
-    {DAVE_STAMINA, STAMINA}, {DAVE_BATTERY, BATTERY}, {DAVE_ITEMS, ITEMS}
+    {DAVE_STAMINA, STAMINA}
 };
 #define SUPPLY_COUNT (sizeof(supplies) / sizeof(supplies[0]))
 static DaveFrame observed;
@@ -110,10 +109,16 @@ static DaveFlags sceneControls(DaveFrame f) {
     if (metrics(f) & (1u << SPEED)) mask |= DAVE_SPEED;
     if (f.buffs && (metrics(f) & (1u << POWER))) mask |= DAVE_POWER;
     if (f.region != RESTAURANT) mask &= ~DAVE_PERFECT_SERVICE;
+    // The two tool metrics are mutually exclusive. An empty battery can
+    // still be edited, but cannot activate the rule until it has charge.
+    uint32_t tool = f.metrics & ((1u << ITEMS) | (1u << BATTERY));
+    bool stocked = tool == (1u << ITEMS) && f.value[ITEMS] > 0;
+    bool charged = tool == (1u << BATTERY) && f.value[BATTERY] > 0;
+    if (f.region != DIVING || !f.accessory || !(stocked || charged)) mask &= ~DAVE_TOOLS;
     for (size_t i = 0; i < SUPPLY_COUNT; i++) {
         DaveMetric key = supplies[i].field;
         DaveFlags bit = supplies[i].bit;
-        if ((key == ROUNDS && !f.weapon) || ((key == BATTERY || key == ITEMS) && !f.accessory)) continue;
+        if (key == ROUNDS && !f.weapon) continue;
         if ((f.metrics & (1u << key)) && (f.value[key] > 0 || (active & bit))) mask |= bit;
     }
     return mask;
@@ -135,17 +140,6 @@ static void own(DaveFrame f) {
     ownerSaveObject = f.saveObject;
 }
 
-// The last consumable would otherwise be removed from its slot immediately.
-// Only take back a temporary second use from the original, unchanged stack.
-static bool releaseExtraUse(DaveFrame frame) {
-    if (!extraUse || frame.accessory != accessory || !(frame.metrics & (1u << ITEMS)) || frame.value[ITEMS] != 2)
-        return true;
-    if (!runtime.edit(frame, ITEMS, 1)) return false;
-    DaveFrame after = runtime.read(DAVE_ITEMS);
-    return sameScene(after, frame) && after.accessory == accessory &&
-           (after.metrics & (1u << ITEMS)) && after.value[ITEMS] == 1;
-}
-
 static bool releaseCurrent(void) {
     bool ok = true;
     if (active) {
@@ -159,13 +153,11 @@ static bool releaseCurrent(void) {
         if (active & DAVE_DAMAGE) ok &= runtime.protect(actor, DAVE_DAMAGE, false);
         if (frame.actor == actor && frame.region == region && frame.profile == ownerProfile && frame.saveObject == ownerSaveObject) {
             if ((active & DAVE_POWER) && frame.buffs == buffs) ok &= runtime.edit(frame, POWER, 1);
-            if (active & DAVE_ITEMS) ok &= releaseExtraUse(frame);
         }
     }
     active = 0;
     locked = 0;
     pausedLocks = 0;
-    extraUse = false;
     observed = (DaveFrame){0};
     return ok;
 }
@@ -221,20 +213,8 @@ static bool toggle(DaveFlags bit, bool enable, DaveFrame f) {
             f = after;
         }
         if (!runtime.effects(f, next & EFFECTS)) return false;
-    } else if (!enable && bit == DAVE_ITEMS) {
-        if (!releaseExtraUse(f)) return false;
-        extraUse = false;
     } else if (enable) {
         if (bit == DAVE_AMMO) weapon = f.weapon;
-        if (bit == DAVE_BATTERY || bit == DAVE_ITEMS) accessory = f.accessory;
-        if (bit == DAVE_ITEMS && f.value[ITEMS] == 1) {
-            if (!runtime.edit(f, ITEMS, 2)) return false;
-            DaveFrame after = runtime.read(DAVE_ITEMS);
-            if (!sameScene(after, f) || !sameSource(ITEMS, after, f) ||
-                !(after.metrics & (1u << ITEMS)) || after.value[ITEMS] != 2) return false;
-            f.value[ITEMS] = 2;
-            extraUse = true;
-        }
         for (size_t i = 0; i < SUPPLY_COUNT; i++) {
             DaveMetric key = supplies[i].field;
             if (bit == supplies[i].bit) minimum[key] = f.value[key];
@@ -258,7 +238,7 @@ static bool canEdit(DaveFrame f, DaveMetric key, float value) {
             return whole && value <= 99 && value >= ((active & (key == DRONES ? DAVE_DRONES : DAVE_TRAPS)) ? 1 : 0);
         case SWIM: case SPEED: return value >= 0.1f && value <= 5;
         case POWER: return value >= 0.1f && value <= 100;
-        case ITEMS: return whole && value >= ((active & DAVE_ITEMS) ? 2 : 1) && value <= 99;
+        case ITEMS: return whole && value >= 1 && value <= 99;
         case DEPTH: return value >= 0 && value <= 1000;
         case HIT_GRACE: return value >= 0 && value <= 60;
         case BREATH_TIME: case LOOT_PRICE: case CARGO_PRICE: return value >= 0.1f && value <= 10;
@@ -268,7 +248,7 @@ static bool canEdit(DaveFrame f, DaveMetric key, float value) {
         case FLAME: case RESEARCH: case TRUST: case LIKES: return whole && value >= 0 && value <= 999999;
         case WASABI: return whole && value >= ((active & DAVE_WASABI) ? 1 : 0) && value <= f.max_wasabi;
         case STAMINA: return value >= ((active & DAVE_STAMINA) ? 0.01f : 0) && value <= 1;
-        case BATTERY: return value >= ((active & DAVE_BATTERY) ? 0.01f : 0) && value <= 100;
+        case BATTERY: return value >= ((active & DAVE_TOOLS) ? 0.01f : 0) && value <= 100;
         case SERVING: return value >= 1 && value <= 9999;
         default: return false;
     }
@@ -296,7 +276,6 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
         return true;
     }
     if (!matches(key, f.value[key], value) && !runtime.edit(f, key, value)) return false;
-    if (key == ITEMS) extraUse = false;
     for (size_t i = 0; i < SUPPLY_COUNT; i++)
         if (key == supplies[i].field && (active & supplies[i].bit)) minimum[key] = value;
     return true;
@@ -305,6 +284,7 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
 // Supply and vital cards share their gameplay toggle. Other numeric locks
 // restore only for the same confirmed save instance.
 static bool canLock(DaveMetric key) {
+    if (key == BATTERY || key == ITEMS) return false;
     if (key == WASABI || key == SPEED || key == AIR || key == CAPACITY || key == MAGAZINE) return false;
     for (size_t i = 0; i < SUPPLY_COUNT; ++i)
         if (key == supplies[i].field) return false;
@@ -486,15 +466,10 @@ static bool maintain(void) {
         active &= ~DAVE_AMMO;
         releases |= LOST_WEAPON;
     }
-    if ((active & (DAVE_BATTERY | DAVE_ITEMS)) && f.accessory != accessory) {
-        active &= ~(DAVE_BATTERY | DAVE_ITEMS);
-        releases |= LOST_TOOL;
-    }
-    if (!(f.metrics & (1u << ITEMS)) || f.value[ITEMS] <= 0) active &= ~DAVE_ITEMS;
-    if (!(active & DAVE_ITEMS)) extraUse = false;
     DaveFlags effects = active & EFFECTS;
     DaveFlags mask = sceneControls(f);
-    if (active & ~mask) releases |= LOST_CONTROL;
+    if (active & ~mask & DAVE_TOOLS) releases |= LOST_TOOL;
+    if (active & ~mask & ~DAVE_TOOLS) releases |= LOST_CONTROL;
     active &= mask;
     DaveFlags remaining = active & EFFECTS;
     if ((effects != remaining || (remaining & PERIODIC)) &&
@@ -547,7 +522,7 @@ static DaveFlags runAvailability(DaveRun action) { return action == BREED_FISH ?
 //   stock: action holds the store, first = item, second = count
 // Each unsigned 32-bit reply field needs at most ten digits and a separator.
 enum {
-    DAVE_PACKET_TAG = 0xdb, DAVE_PACKET_BYTES = 20, DAVE_REPLY_HEADER = 27,
+    DAVE_PACKET_TAG = 0xdc, DAVE_PACKET_BYTES = 20, DAVE_REPLY_HEADER = 27,
     DAVE_REPLY_BYTES = 12 * (DAVE_REPLY_HEADER + 1 + METRIC_COUNT)
 };
 
@@ -673,13 +648,14 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     }
     DaveFrame next = action ? runtime.read(0) : frame;
     // A refill from zero can make an armed supply eligible. Start it only
-    // after the new amount has been verified on the original stack. This
-    // changes the floor, not the amount, and never replays the edit.
+    // after the new amount has been verified on the original slot.
     if (ok && numeric && accepted && value > 0 && frame.value[key] == 0 &&
         sameScene(next, frame) && sameSource(key, next, frame) && matches(key, next.value[key], value)) {
+        if (key == BATTERY && (requested & ~active & DAVE_TOOLS & sceneControls(next)))
+            ok = toggle(DAVE_TOOLS, true, next);
         for (size_t i = 0; i < SUPPLY_COUNT; ++i) {
             DaveFlags bit = supplies[i].bit;
-            if (key == supplies[i].field && key != ITEMS && (requested & ~active & bit & sceneControls(next))) {
+            if (key == supplies[i].field && (requested & ~active & bit & sceneControls(next))) {
                 ok = toggle(bit, true, next);
                 break;
             }
@@ -700,7 +676,6 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         ((shared & DAVE_ITEM_MULT) && observed.itemRate != itemRate) ||
         ((active & DAVE_SPEED) && observed.value[SPEED] != ownedRate) ||
         ((active & DAVE_POWER) && (observed.buffs != buffs || observed.value[POWER] != ownedPower)) ||
-        ((active & DAVE_ITEMS) && (observed.accessory != accessory || observed.value[ITEMS] < 2)) ||
         (accepted && numeric && (!sameScene(observed, frame) || !sameSource(key, observed, frame) ||
                                  !(fields & (1u << key)) || !matches(key, observed.value[key], value))) ||
         (accepted && locking && ((locked & (1u << key)) != 0) != enable) ||

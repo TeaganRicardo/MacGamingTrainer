@@ -89,7 +89,9 @@ extension DaveTheDiverGameModule {
             return ["daveTheDiver.search.harpoon"]
         case "freezeFish":
             return ["daveTheDiver.search.freeze"]
-        case "infiniteItems", "itemCount":
+        case "infiniteItems":
+            return ["daveTheDiver.search.tools", "daveTheDiver.search.items"]
+        case "itemCount":
             return ["daveTheDiver.search.items"]
         case "perfectCatch":
             return ["daveTheDiver.search.threeStars"]

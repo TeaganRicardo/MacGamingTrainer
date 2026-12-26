@@ -97,6 +97,8 @@ static void readAccessory(Scene *s, DaveFrame *f) {
     if (!spec || !readValue(a->usesBattery, spec, &battery, sizeof(battery))) return;
     uint32_t tool = identity(spec), index;
     if (!tool || !unpack(call(a->hash, NULL, (void *[]){slot}), a->integer, &index, sizeof(index)) || !index) return;
+    s->tools = call(a->inventory, s->player, NULL);
+    if (!s->tools || call(a->currentTool, s->tools, NULL) != slot) return;
     if (battery) {
         float remaining;
         if (!a->remaining || !readFloat(spec, a->duration, &s->batteryDuration) || s->batteryDuration <= 0 ||
@@ -110,14 +112,13 @@ static void readAccessory(Scene *s, DaveFrame *f) {
         unsigned i = 0;
         while (i < a->consumableCount && a->consumables[i] != kind) ++i;
         if (i == a->consumableCount) return;
-        s->tools = call(a->inventory, s->player, NULL);
-        if (!s->tools || call(a->currentTool, s->tools, NULL) != slot ||
-            !unpack(engine.field_get_value_object(a->uses, slot), a->integer, &uses, sizeof(uses)) ||
+        if (!unpack(engine.field_get_value_object(a->uses, slot), a->integer, &uses, sizeof(uses)) ||
             uses < 1 || uses > 99) return;
         s->owner[ITEMS] = slot;
         daveRecord(f, ITEMS, uses);
     }
     f->accessory = ((uint64_t)tool << 32) | index;
+    if (ruleReady(DAVE_TOOLS)) f->supported |= DAVE_TOOLS;
 }
 
 static bool changeUses(Scene *s, int32_t count) {
@@ -185,6 +186,7 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     bool changedOwner = effects.actor != f.actor || effects.profile != f.profile;
     // Release every scene rule before any cleanup that might fail.
     bool released = true;
+    if (changedOwner || !(mask & DAVE_TOOLS)) released &= setRule(DAVE_TOOLS, false);
     if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
     if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
     if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) released &= setPerfectService(false);
@@ -236,6 +238,7 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
             return false;
         }
     }
+    if ((changed & mask & DAVE_TOOLS) && !setRule(DAVE_TOOLS, true)) return false;
     // Completing a fight can award the first catch synchronously.
     if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;
     if ((changed & mask & DAVE_WASABI) && !setRule(DAVE_WASABI, true)) return false;

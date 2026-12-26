@@ -53,8 +53,7 @@ enum DaveTheDiverCheats {
     private static let initialToggles = [
         feature(.oxygen, .bottle), feature(.damage, .shield), feature(.ammo, .charges),
         feature(.infiniteDrones, .wingedShoe), feature(.infiniteTraps, .box),
-        feature(.weightless, .chest), feature(.stealth, .eyeOff), feature(.perfectCatch, .fish),
-        feature(.infiniteBattery, .bolt)
+        feature(.weightless, .chest), feature(.stealth, .eyeOff), feature(.perfectCatch, .fish)
     ]
     private static let serviceToggles = [
         feature(.infiniteWasabi, .sprout), feature(.infiniteStamina, .bolt), feature(.patientCustomers, .timerOff)

@@ -22,7 +22,6 @@ func verifyCheatCatalog(searchIDs: [String]) {
         ["weightless", "toggle", "set_feature", "", "weightless"],
         ["stealth", "toggle", "set_feature", "", "stealth"],
         ["perfectCatch", "toggle", "set_feature", "", "perfectCatch"],
-        ["infiniteBattery", "toggle", "set_feature", "", "infiniteBattery"],
         ["autoHarpoon", "toggle", "set_feature", "", "autoHarpoon"],
         ["freezeFish", "toggle", "set_feature", "", "freezeFish"],
         ["infiniteItems", "toggle", "set_feature", "", "infiniteItems"],
@@ -150,16 +149,34 @@ func verifyCheatCatalog(searchIDs: [String]) {
             waitFor("release supplies") { model.active.isEmpty && model.hostActionsEnabled }
             _ = step(11)
             precondition(step(12) == 301)
-            model.performShortcut("infiniteBattery")
-            waitFor("battery") { model.active == ["infiniteBattery"] && model.hostActionsEnabled }
+            model.performShortcut("infiniteItems")
+            waitFor("battery") { model.active == ["infiniteItems"] && model.hostActionsEnabled }
             _ = step(22)
             precondition(step(24) == 90)
             _ = step(23)
             model.setValue(.battery, 100)
-            waitFor("replacement tool") { model.values[.battery] == 25 && model.active == ["infiniteBattery"] && model.hostActionsEnabled }
+            waitFor("replacement tool") { model.values[.battery] == 25 && model.active == ["infiniteItems"] && model.hostActionsEnabled }
             precondition(step(24) == 25)
+            let tools = DaveTheDiverCheats.catalog.definition(id: "infiniteItems")!
+            _ = step(37)
+            model.refreshFromHost()
+            waitFor("switch from battery to last mine") {
+                model.values[.battery] == nil && model.values[.itemCount] == 1 && model.hostActionsEnabled
+            }
+            precondition(model.featurePresentation(tools).tint(using: .standard) == TrainerTheme.standard.accent)
+            _ = step(38)
+            precondition(step(39) == 1)
+            model.setValue(.itemCount, 2)
+            waitFor("adjust mine count") { model.values[.itemCount] == 2 && model.hostActionsEnabled }
+            model.setValue(.itemCount, 1)
+            waitFor("last mine while active") { model.values[.itemCount] == 1 && model.hostActionsEnabled }
             model.disableAll()
-            waitFor("release new battery") { model.active.isEmpty }
+            waitFor("release tools") { model.active.isEmpty && model.hostActionsEnabled }
+            _ = step(38)
+            precondition(step(39) == 0)
+            _ = step(23)
+            model.refreshFromHost()
+            waitFor("battery again") { model.values[.battery] == 25 && model.hostActionsEnabled }
             for key in ["weightless", "stealth", "perfectCatch", "autoHarpoon", "freezeFish"] {
                 model.performShortcut(key)
                 waitFor("dive action " + key) { model.active.contains(key) && model.hostActionsEnabled }

@@ -33,6 +33,18 @@ static const DaveRule rules[] = {
     // any existing slow and overload icon. Leave both cargo readings alone.
     {DAVE_WEIGHT, 0x1f64330, 0xbd402e60, 0xbd404260}, // LootBox.CheckOverloadedState
     {DAVE_WEIGHT, 0x1f66c1c, 0x5400026c, 0xd503201f}, // LootBox.RefreshOverweight
+    // Pass zero cost to these instant-use callbacks. This keeps the final
+    // use in its slot while preserving the action, notification and cleanup.
+    // Remote triggers have a separate installed count and keep their costs.
+    {DAVE_TOOLS, 0x1be59fc, 0x52800021, 0x52800001}, // Ammo
+    {DAVE_TOOLS, 0x1be6ee4, 0x52800021, 0x52800001}, // CamouflagePowder
+    {DAVE_TOOLS, 0x1be7de8, 0x52800021, 0x52800001}, // GunUpgradeKit
+    {DAVE_TOOLS, 0x1be834c, 0x52800021, 0x52800001}, // InstallDevice (SensorBomb)
+    {DAVE_TOOLS, 0x1be9434, 0x52800021, 0x52800001}, // OxygenCapsule
+    {DAVE_TOOLS, 0x1bea880, 0x52800021, 0x52800001}, // SubO2Tank
+    // SubHelperItemInventory.ConsumeBatterySubHelper keeps the current
+    // charge through its usual write and UI update (fmov s0, s8).
+    {DAVE_TOOLS, 0x1d9c010, 0x1e203900, 0x1e204100},
     // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
     // Store the finished five-star rating there, exactly as the game would.
     {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // fmov s0, #5

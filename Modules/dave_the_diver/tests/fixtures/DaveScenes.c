@@ -280,6 +280,43 @@ static void sendPlanWithLocks(DaveFlags action, float speed, float money, float 
     puts(reply);
 }
 
+static void unlimitedTools(void) {
+    world = diving(50, 3);
+    command(DAVE_PLAN | DAVE_TOOLS, false, 1, true);
+    CHECK(requested == DAVE_TOOLS && !active && !running);
+    CHECK(!canLock(ITEMS) && !canLock(BATTERY));
+    unsigned previous = writes;
+    world.supported |= DAVE_TOOLS;
+    world.accessory = 1;
+    daveRecord(&world, ITEMS, 1);
+    CHECK(maintain() && active == DAVE_TOOLS && running == DAVE_TOOLS && writes == previous);
+    observe();
+    CHECK(observed.value[ITEMS] == 1);
+    command(DAVE_EDIT | ITEMS, false, 3, true);
+    command(DAVE_EDIT | ITEMS, false, 1, true);
+    CHECK(world.value[ITEMS] == 1 && active == DAVE_TOOLS);
+    world.accessory++;
+    world.metrics &= ~(1u << ITEMS);
+    world.value[ITEMS] = 0;
+    daveRecord(&world, BATTERY, 23);
+    CHECK(maintain() && active == DAVE_TOOLS && running == DAVE_TOOLS);
+    observe();
+    CHECK(observed.value[BATTERY] == 23 && writes == previous + 2);
+    world.value[BATTERY] = 0;
+    CHECK(maintain() && !active && !running && requested == DAVE_TOOLS);
+    observe();
+    command(DAVE_EDIT | BATTERY, false, 45, true);
+    CHECK(active == DAVE_TOOLS && running == DAVE_TOOLS);
+    world.accessory = 0;
+    world.supported &= ~DAVE_TOOLS;
+    world.metrics &= ~(1u << BATTERY);
+    world.value[BATTERY] = 0;
+    CHECK(maintain() && !active && !running && requested == DAVE_TOOLS);
+    observe();
+    command(DAVE_RESET, true, 0, true);
+    CHECK(!running && !requested && writes == previous + 3);
+}
+
 static void weightAndCapacity(void) {
     world = diving(49, 3);
     world.supported |= DAVE_WEIGHT;
@@ -604,6 +641,7 @@ int main(void) {
     savedLocks();
     disconnectedSave();
     weightAndCapacity();
+    unlimitedTools();
     world = diving(36, 2);
     // A failed release is a hard stop, never permission to try a new owner.
     command(DAVE_PLAN | DAVE_OXYGEN, false, 1, true);
