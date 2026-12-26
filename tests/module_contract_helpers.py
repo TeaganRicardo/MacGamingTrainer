@@ -43,16 +43,27 @@ def load_strings_table(path: Path) -> dict[str, str]:
 
 
 def load_json_localization_table(english_path: Path) -> tuple[str, dict[str, dict[str, str]]]:
+    return _load_localization_pair({language: english_path.with_name(english_path.name.replace(".en.", f".{language}."))
+                                    for language in LANGUAGES})
+
+
+def load_declared_module_localization(manifest) -> tuple[str, dict[str, dict[str, str]]]:
+    # The resource declaration, not a legacy frontend folder or a guessed
+    # sibling source filename, owns the two tables packaged for this game.
+    return _load_localization_pair({language: manifest.module_resource_path(f"{manifest.id}.{language}.json")
+                                    for language in LANGUAGES})
+
+
+def _load_localization_pair(paths: dict[str, Path]) -> tuple[str, dict[str, dict[str, str]]]:
     tables = {}
-    for language in LANGUAGES:
-        path = english_path.with_name(english_path.name.replace(".en.", f".{language}."))
+    for language, path in paths.items():
         payload = json.loads(path.read_text(encoding="utf-8"))
         assert set(payload) == {"schemaVersion", "entries"} and type(payload["schemaVersion"]) is int and payload["schemaVersion"] == 1, (
             f"{path}: unsupported localization table schema"
         )
         tables[language] = payload["entries"]
     namespaces = {key.split(".", 1)[0] for key in tables["en"]}
-    assert len(namespaces) == 1, (english_path, namespaces)
+    assert len(namespaces) == 1, (paths["en"], namespaces)
     return namespaces.pop(), tables
 
 
@@ -149,9 +160,7 @@ def check_module_localization(
     from module_support import load_manifest
 
     manifest = load_manifest(game_id)
-    english_files = sorted((root / manifest.frontend.source_directory / "Presentation/Localization").glob("*.en.json"))
-    assert len(english_files) == 1, english_files
-    namespace, module_tables = load_json_localization_table(english_files[0])
+    namespace, module_tables = load_declared_module_localization(manifest.runtime)
     if expected_namespace is not None:
         assert namespace == expected_namespace, (namespace, expected_namespace)
     host_tables = {
@@ -166,9 +175,9 @@ def check_module_localization(
                 assert not re.findall(r"\{term:([^}]+)\}", value), (
                     f"{language} {key}: unresolved {{term:...}} placeholder in {game_id!r}"
                 )
-    frontend = root / manifest.frontend.source_directory
+    frontend = root / manifest.frontend.source_directory if manifest.frontend is not None else None
     module = root / manifest.module_directory
-    paths = set(frontend.rglob("*.swift"))
+    paths = set(frontend.rglob("*.swift")) if frontend is not None else set()
     if manifest.requirements.swift_worker:
         paths.update((module / "worker").rglob("*.swift"))
     # Runtime Lua can live outside the old layout. Scan only its declared
@@ -176,8 +185,8 @@ def check_module_localization(
     paths.update(root / resource.source for resource in manifest.app_resources
                  if Path(resource.source).suffix == ".lua")
     verify_source_keys(sorted(path for path in paths if path.is_file()), tables, root=root)
-    if check_swift_cjk:
-        check_swift_no_cjk(root / manifest.frontend.source_directory, root=root)
+    if check_swift_cjk and frontend is not None:
+        check_swift_no_cjk(frontend, root=root)
     if manifest.requirements.swift_worker:
         check_swift_no_cjk(module / "worker", root=root, worker=True, native_identities=worker_native_identities)
     return namespace, tables
@@ -186,7 +195,7 @@ def check_module_localization(
 def check_module_layout(
     game_id: str, *, expected_swift_module: str, expected_lua: tuple[str, ...], root: Path = ROOT
 ) -> None:
-    from module_support import GameModuleManifest, load_manifest
+    from module_support import GameModuleManifest, ManifestError, load_manifest
     from product_support import load_selection
     from supported_build import supported_reference_directory
 
@@ -204,8 +213,11 @@ def check_module_layout(
 
     build = load_manifest(game_id)
     assert "backend" not in build.raw
-    assert root / build.frontend.source_directory == module / "frontend"
-    assert build.frontend.swift_module == expected_swift_module
+    if build.frontend is None:
+        assert not (module / "frontend").exists(), "A standalone pack still carries its retired frontend"
+    else:
+        assert root / build.frontend.source_directory == module / "frontend"
+        assert build.frontend.swift_module == expected_swift_module
     assert root / build.requirements.entitlements == module / "signing/trainer-entitlements.plist"
     assert build.requirements.lua_scripts == expected_lua
     for lua_rel in expected_lua:
@@ -220,7 +232,15 @@ def check_module_layout(
         resolved = runtime.module_resource_path(resource.destination)
         assert resolved.is_file(), (manifest_path, resource.destination, resolved)
         assert resolved.is_relative_to(module.resolve()), resolved
-    assert load_selection(game_id).ids == (game_id,)
+    if build.frontend is None:
+        try:
+            load_selection(game_id)
+        except ManifestError as error:
+            assert "standalone pack has no bundled App frontend" in str(error)
+        else:
+            raise AssertionError(f"{game_id} unexpectedly selected as a bundled App")
+    else:
+        assert load_selection(game_id).ids == (game_id,)
 
 
 def check_command_contract_codegen(game_id: str, *, root: Path = ROOT) -> None:
@@ -230,12 +250,35 @@ def check_command_contract_codegen(game_id: str, *, root: Path = ROOT) -> None:
     manifest = load_manifest(game_id)
     contract = manifest.command_contract
     assert contract is not None, f"{game_id}/module.json missing commandContract"
-    checked_in = root / manifest.frontend.source_directory / "Generated" / f"{contract.enum_name}.generated.swift"
-    assert checked_in.is_file(), f"missing checked-in generated file {checked_in}"
     with tempfile.TemporaryDirectory(prefix=f"mgt-cmd-{game_id}-") as tmp:
         out = Path(tmp) / f"{contract.enum_name}.generated.swift"
         subprocess.run([sys.executable, str(generator), game_id, str(out)], cwd=root, check=True)
-        assert out.read_bytes() == checked_in.read_bytes(), f"{game_id} generated command contract drifted"
+        if manifest.frontend is not None:
+            checked_in = root / manifest.frontend.source_directory / "Generated" / out.name
+            assert checked_in.is_file(), f"missing checked-in generated file {checked_in}"
+            assert out.read_bytes() == checked_in.read_bytes(), f"{game_id} generated command contract drifted"
+        else:
+            # Production now emits the Worker enum directly from the source
+            # contract; there is no frontend-generated file to compare.
+            # Observe the real native build inputs with a compiler spy and
+            # compare their exact command declarations to the Python oracle.
+            from build_support_fixture import compile_build_tool
+            native = compile_build_tool(Path(tmp) / "native")
+            compiler = Path(tmp) / "compiler"
+            actual = Path(tmp) / "WorkerBinding.swift"
+            compiler.write_text("""#!/bin/bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in */WorkerBinding.swift) cp "$arg" "$MGT_CAPTURE_BINDING";; esac
+done
+""")
+            compiler.chmod(0o755)
+            import os
+            subprocess.run([native, "build-swift-worker", root, game_id, Path(tmp) / "unused", "--typecheck",
+                            "--compiler", compiler], cwd=root,
+                           env={**os.environ, "MGT_BUILD_ROOT": str(root), "MGT_CAPTURE_BINDING": str(actual)}, check=True)
+            expected = out.read_text() + "\ntypealias SelectedWorkerCommand = " + contract.enum_name + "\n"
+            assert actual.read_text().startswith(expected), f"{game_id} native Worker command contract drifted"
 
 
 def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] = (), root: Path = ROOT) -> dict:

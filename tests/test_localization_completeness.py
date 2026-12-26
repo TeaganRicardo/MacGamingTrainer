@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import re
+import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -17,10 +18,13 @@ from module_contract_helpers import (  # noqa: E402
     check_module_localization,
     check_swift_no_cjk,
     load_json_localization_table,
+    load_declared_module_localization,
     load_strings_table,
     verify_language_pair_parity,
     verify_source_keys,
 )
+from manifest_contract import GameModuleManifest
+from module_inventory import discover_module_manifests
 from operator_diagnostic_checks import chinese_diagnostics  # noqa: E402
 from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
 
@@ -36,7 +40,9 @@ for english in [
 ]:
     namespace, pair = load_json_localization_table(english)
     TABLES[namespace] = pair
-assert {"host", "referenceFixture"} <= set(TABLES), sorted(TABLES)
+namespace, pair = load_declared_module_localization(GameModuleManifest.load(ROOT / "ContractFixtures/reference_pack/module.json"))
+TABLES[namespace] = pair
+assert {"host", "referenceFixture", "referencePack"} <= set(TABLES), sorted(TABLES)
 
 # 1. Both languages have the same keys, no blank value and the same {0} arguments.
 verify_language_pair_parity(TABLES)
@@ -66,8 +72,8 @@ shared_glossary = {
 }
 for key, (english, chinese) in shared_glossary.items():
     assert TABLES["host"]["en"][key] == english and TABLES["host"]["zh-CN"][key] == chinese, key
-for english_path in sorted(ROOT.glob("Modules/*/frontend/Presentation/Localization/*.en.json")):
-    namespace, pair = load_json_localization_table(english_path)
+for declaration in discover_module_manifests(ROOT).values():
+    namespace, pair = load_declared_module_localization(GameModuleManifest.load(declaration))
     verify_language_pair_parity({namespace: pair})
     # These are standard Core labels, not game concepts or arbitrary repeated verbs.
     for suffix in ("section.values", "section.runData", "section.common", "section.management", "section.expand",
@@ -114,12 +120,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
     def scan():
         check_module_localization(MODULE_ID, expected_namespace="referenceFixture", root=project)
 
-    def require_missing(path, key, source):
+    def require_missing(path, key, source, check=scan):
         original = path.read_bytes() if path.exists() else None
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source.format(key=key), encoding="utf-8")
         try:
-            scan()
+            check()
         except AssertionError as error:
             assert key in str(error), str(error)
         else:
@@ -146,6 +152,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
             finally:
                 probe.unlink()
         require_missing(declared, "referenceFixture.luaMissing", 'return "{key}"')
+
+        # The actual pure Pack has no frontend. Give the two source tables
+        # unrelated filenames and directories; the sealed destination names
+        # must still drive all Worker localization checks.
+        pure = project / "Modules/reference_pack"
+        shutil.copytree(ROOT / "ContractFixtures/reference_pack", pure)
+        declaration = pure / "module.json"
+        pure_raw = json.loads(declaration.read_bytes())
+        for resource in pure_raw["appResources"]:
+            if resource["destination"] in ("reference_pack.en.json", "reference_pack.zh-CN.json"):
+                moved = pure / "tables" / resource["destination"].split(".")[-2] / "strings.json"
+                moved.parent.mkdir(parents=True)
+                (pure / resource["source"]).rename(moved)
+                resource["source"] = moved.relative_to(pure).as_posix()
+        declaration.write_text(json.dumps(pure_raw), encoding="utf-8")
+        def scan_pure():
+            check_module_localization("reference_pack", expected_namespace="referencePack", check_swift_cjk=True, root=project)
+        scan_pure()
+        require_missing(pure / "worker/Probe.swift", "referencePack.workerMissing", 'let label = "{key}"', scan_pure)
 
 
 # 3. Every localization key used by the Swift Host, workers and Reference resolves.
