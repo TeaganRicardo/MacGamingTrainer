@@ -32,8 +32,17 @@ static DaveFrame readFrame(DaveFlags locks) {
     f.actions = DAVE_STORAGE | DAVE_CROPS;
     return f;
 }
+// Once this file exists, another save is loaded for the next count only. Any text
+// in the file means that the game cannot say yet which save that is.
+static bool visiting;
 static DaveFrame readSave(void) {
-    return (DaveFrame){.profile = frame.profile, .saveObject = frame.saveObject, .saveUnloaded = frame.saveUnloaded};
+    const char *path = getenv("MGT_DAVE_FIXTURE_VISITED");
+    FILE *file = path ? fopen(path, "r") : NULL;
+    bool unnamed = file && fgetc(file) != EOF;
+    visiting = file != NULL;
+    if (file) { fclose(file); unlink(path); }
+    return (DaveFrame){.profile = unnamed ? 0 : frame.profile, .saveObject = unnamed ? 0 : frame.saveObject + visiting,
+                       .saveUnloaded = frame.saveUnloaded};
 }
 static int switches, valueEdits;
 static bool refuseProtection;
@@ -108,12 +117,21 @@ static void loseReader(void) {
     for (int attempt = 0; attempt < 500 && kill(reader, 0) == 0; ++attempt) usleep(10000);
 }
 
+int fixtureStep(int step);
+// Once this file exists, another save opens right before the items are counted.
+static void replaceSave(void) {
+    const char *path = getenv("MGT_DAVE_FIXTURE_REPLACED");
+    if (path && unlink(path) == 0) fixtureStep(34);
+}
+
 // A late save with thousands of entries crosses the mailbox in one reply.
 static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
     unsigned n = 0;
     loseReader();
+    replaceSave();
+    int32_t loaded = visiting ? 55 : ore;
     out[n++] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
-    if (ore) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, ore};
+    if (loaded) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, loaded};
     while (n < capacity) {
         out[n] = (DaveStock){STORE_JUNGLE_ITEMS, 410000000 + (int32_t)n, 9999};
         ++n;

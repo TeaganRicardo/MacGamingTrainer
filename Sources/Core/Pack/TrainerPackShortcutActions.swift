@@ -101,10 +101,16 @@ extension TrainerPackModel {
         case .speed(let row, let decreasing):
             guard let target = speedTarget(row, decreasing: decreasing) else { feedback(false); receipt?(false); return }
             let generation = controlGeneration(row.id)
-            var reportedSpeed: Double?
+            var reportedSpeed: Double?, unreadable = false
             let receiveSpeed: (BackendReply) -> Void = { [weak self] reply in
                 received(reply)
-                guard let self, !retired, self.controlGeneration(row.id) == generation else { retired = true; return }
+                guard let self, !retired else { return }
+                guard self.controlGeneration(row.id) == generation else {
+                    // A report that cannot be read takes the controls with it. The game may have changed its speed.
+                    unreadable = self.state == nil
+                    retired = !unreadable
+                    return
+                }
                 guard self.acceptsWorkbenchReceipt(reply) else { return }
                 reportedSpeed = WorkbenchState.confirmedSpeed(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
                     controlID: row.id, requested: target, singlePrecision: self.workbench.shortcuts?.speedPrecision == .float32)
@@ -119,7 +125,7 @@ extension TrainerPackModel {
             set(row, to: target, generation: generation, reply: receiveSpeed, failed: failed) { [weak self] success in
                 guard let self, !retired, owner == self.services.targetObservation,
                       self.controlGeneration(row.id) == generation else {
-                    if unknownOutcome { feedback(false) }
+                    if unknownOutcome { feedback(false) } else if unreadable { feedback(success) }
                     receipt?(false)
                     return
                 }
