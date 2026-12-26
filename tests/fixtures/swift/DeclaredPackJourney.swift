@@ -354,6 +354,25 @@ struct DeclaredPackJourney {
         wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
         context.services.feedback.clearNotice()
 
+        // A known native action refusal can be reported by a successful
+        // observation or by the structured error state. Neither may turn
+        // into a generic completed toast or discard the underlying failure.
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "warning": true], operation: "native warning")
+        wait("actual semantic warning survives the success envelope") {
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+                context.services.feedback.notice?.tone == .warning && !context.session.currentStatus.busy
+        }
+        context.services.feedback.clearNotice()
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "warning": true, "refuse": true], operation: "native refusal")
+        wait("actual failed receipt retains warning and structured error") {
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+                context.services.feedback.notice?.tone == .warning && context.session.currentStatus.errorCode == "fixture_native_refused" &&
+                !context.session.currentStatus.busy
+        }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "native warning clears")
+        wait("a subsequent real receipt clears the error") { context.session.currentStatus.errorCode == nil && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
+
         // The same mounted editor shares five typed inputs and two commands.
         // These cases use the installed Worker's exact owner and parameter checks.
         let choiceEditor = model.workbench.editors.first { $0.id == "editorFixture" }!
@@ -976,6 +995,70 @@ struct DeclaredPackJourney {
         guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group marker was sent") }
         model.drafts = [:]
         apply(repeated)
+
+        // The actual Worker runs delayed one-shots on the existing serial
+        // queue. Select two different rewards before the first receipt; the
+        // captured requests must execute in order, while a modal/ordinary
+        // action cannot join this lane.
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false, "connected": true], operation: "repeat fixture live")
+        wait("repeatable fixture has a live owner") { model.connected && !context.session.currentStatus.busy }
+        func repeatedChoices() -> [String] {
+            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n")
+                .filter { $0.hasPrefix("repeat:") }.map(String.init)
+        }
+        func chooseRepeat(_ group: String, _ target: String) {
+            model.choose(group, for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+            model.choose(target, for: repeatRow.inputs[1], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        }
+        func repeatAction() {
+            model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+        }
+        let liveRepeatBefore = repeatCalls()
+        let liveTraceBefore = repeatedChoices().count
+        chooseRepeat("alpha", "a1")
+        repeatAction()
+        guard context.session.currentStatus.busy, context.session.currentStatus.interaction == .repeatableAction else {
+            fail("The first actual repeatable request did not reserve its lane")
+        }
+        chooseRepeat("alpha", "a2")
+        guard model.unavailableReason(repeatRow) == nil else { fail("The next confirmed reward cannot join FIFO") }
+        repeatAction()
+        chooseRepeat("locked", "c1")
+        guard model.unavailableReason(repeatRow) == .busy, model.unavailableReason(leaseRow) == .busy else {
+            fail("A modal or ordinary action could join the repeatable queue")
+        }
+        repeatAction()
+        model.perform(leaseRow, intent: model.actionIntent(leaseRow), generation: model.controlGeneration(leaseRow.id))
+        wait("two captured repeatable requests reached the Worker in order") {
+            repeatedChoices().count == liveTraceBefore + 2 && !context.session.currentStatus.busy && repeatCalls() == liveRepeatBefore + 2
+        }
+        guard Array(repeatedChoices().suffix(2)) == ["repeat:alpha:a1", "repeat:alpha:a2"] else {
+            fail("A queued action replaced its captured selection")
+        }
+
+        chooseRepeat("locked", "c1")
+        repeatAction()
+        guard context.session.currentStatus.interaction == .barrier else { fail("A modal was classified repeatable") }
+        chooseRepeat("alpha", "a1")
+        guard model.unavailableReason(repeatRow) == .busy else { fail("A reward queued behind a modal") }
+        repeatAction()
+        wait("the one ordinary modal receipt") {
+            !context.session.currentStatus.busy && repeatCalls() == liveRepeatBefore + 3
+        }
+
+        chooseRepeat("alpha", "a1")
+        repeatAction()
+        chooseRepeat("alpha", "a2")
+        repeatAction()
+        wait("the first request reached its original native owner") { repeatCalls() == liveRepeatBefore + 4 && context.session.currentStatus.busy }
+        model.retireReadings()
+        wait("one in-flight receipt settles and queued stale intent is cancelled") { !context.session.currentStatus.busy && !context.session.currentStatus.hasRepeatableActions }
+        guard repeatCalls() == liveRepeatBefore + 4,
+              repeatedChoices().last == "repeat:alpha:a1" else {
+            fail("An unsent repeatable request crossed its retired native owner")
+        }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "connected": false], operation: "repeat fixture detach")
+        wait("repeat fixture detaches again") { !model.connected && !context.session.currentStatus.busy }
 
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }

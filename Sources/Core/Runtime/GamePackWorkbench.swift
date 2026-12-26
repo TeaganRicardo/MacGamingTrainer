@@ -573,6 +573,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let destructive: Bool
         /// Keep valid action inputs for another invocation against the same owner.
         public let retainsSelection: Bool
+        /// Repeated runtime one-shots may join their existing serial action queue.
+        public let repeatable: Bool
+        /// The Worker explicitly marks which selected option is repeatable.
+        public let repeatableChoice: String?
         /// For a select: list the choices by name, as for an input.
         public let sorted: Bool
         /// Other words the player may search for.
@@ -591,7 +595,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let options: [Row]?
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, multiplier, confirmation, pairedAction, retainsSelection, options
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, multiplier, confirmation, pairedAction, retainsSelection, options, repeatable, repeatableChoice
         }
 
         public init(from decoder: Decoder) throws {
@@ -604,6 +608,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
             destructive = try fields.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
             retainsSelection = try fields.decodeStrictOptional(Bool.self, forKey: .retainsSelection) ?? false
+            repeatable = try fields.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
+            repeatableChoice = try fields.decodeStrictOptional(String.self, forKey: .repeatableChoice)
             sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
             searchTerms = try fields.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             subjectInput = nil
@@ -621,7 +627,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 own = [.shortcut, .multiplier, .options]
                 kind = .toggle
             case "action":
-                own = [.button, .inputs, .shortcut, .destructive, .confirmation, .retainsSelection]
+                own = [.button, .inputs, .shortcut, .destructive, .confirmation, .retainsSelection, .repeatable, .repeatableChoice]
                 kind = .action(button: try fields.decode(String.self, forKey: .button),
                                inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
             case "select":
@@ -653,6 +659,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             shortcut = false
             destructive = action.destructive
             retainsSelection = false
+            repeatable = action.repeatable
+            repeatableChoice = nil
             sorted = false
             searchTerms = []
             speedPercent = nil
@@ -680,8 +688,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let destructive: Bool
             public let confirmAdjustment: String?
             public let changes: [String]
+            public let repeatable: Bool
             private enum CodingKeys: String, CodingKey, CaseIterable {
-                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes
+                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable
             }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -694,6 +703,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 destructive = try f.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
                 confirmAdjustment = try f.decodeStrictOptional(String.self, forKey: .confirmAdjustment)
                 changes = try f.decodeStrictOptional([String].self, forKey: .changes) ?? []
+                repeatable = try f.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
             }
         }
 
@@ -1230,6 +1240,15 @@ extension GamePackWorkbench {
             try icon(row.icon)
             try action(row.action, for: row.id, hasValue: row.kind.sendsValue, inputs: row.inputs)
             if case .action(let button, _) = row.kind { try text(button) }
+            if row.repeatable || row.repeatableChoice != nil {
+                try require(!row.destructive && row.confirmation == nil && row.action.offline == nil
+                            && !(row.repeatable && row.repeatableChoice != nil),
+                            "\(row.id) repeatable actions cannot be destructive, confirmed, offline or use both policies.")
+                if let input = row.repeatableChoice {
+                    try require(row.inputs.contains { $0.id == input && $0.kind == .choice && !$0.optional },
+                                "\(row.id) repeatableChoice requires a declared required choice input.")
+                }
+            }
             if let confirmation = row.confirmation {
                 try text(confirmation.title); try text(confirmation.message)
                 try require(row.inputs.isEmpty && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
