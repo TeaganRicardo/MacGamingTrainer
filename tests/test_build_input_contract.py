@@ -11,11 +11,13 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from build_support_fixture import compile_build_tool
+from dev.app_batch_products import check_app_batch
 import mounted_core_save_build as mounted_save
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
+from module_inventory import discover_module_ids
 from package_app import app_build_identity
 from verify_module_build import _verify_linked_host_modules
 
@@ -129,16 +131,22 @@ def test_static_development_package():
     config = json.loads((ROOT / "app.json").read_text())
     manifests = [json.loads((ROOT / "Modules" / game / "module.json").read_text()) for game in config["modules"]]
     targets = {target["name"]: target for target in plan["targets"]}
-    products = {product["name"] for product in plan["products"]}
+    products = {product["name"]: product for product in plan["products"]}
+    worker_ids = discover_module_ids(ROOT)
     assert {name for name in products if name.endswith("-worker")} == {
-        "reference_fixture-worker", *(module["id"] + "-worker" for module in manifests),
+        "reference_fixture-worker", *(game + "-worker" for game in worker_ids),
     }
+    worker_targets = []
+    for game in worker_ids:
+        target, = products[game + "-worker"]["targets"]
+        assert targets[target]["path"] == f"Modules/{game}/worker"
+        worker_targets.append(target)
     assert plan["platforms"][0]["version"] == config["minimumMacOS"]
     expected = [module["frontend"]["swiftModule"] for module in manifests]
     assert [dependency["target"][0] for dependency in targets["TrainerApp"]["dependencies"] if "target" in dependency] == expected
     assert all(targets[name]["path"] == f"Modules/{module['id']}/frontend" for name, module in zip(expected, manifests))
     for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *expected,
-                 *(game + "Worker" for game in expected)]:
+                 *worker_targets]:
         flags = {flag for setting in targets[name]["settings"] if setting["tool"] == "swift"
                  for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
         assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= flags, name
@@ -181,7 +189,7 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
 
 def test_packaged_worker_build_slots(native):
     """Check the real native product worker route with a deterministic compiler peer."""
-    workers = json.loads((ROOT / "app.json").read_text())["modules"][:2]
+    workers = list(discover_module_ids(ROOT)[:2])
     assert len(workers) == 2
     selection = {
         "swiftWorkerIDs": workers,
@@ -560,16 +568,21 @@ def test_command_codegen_without_legacy_backend() -> None:
             shutil.copyfile(ROOT / "Tools" / name, tools / name)
         modules = bare / "Modules"
         sources = [*sorted((ROOT / "Modules").glob("*/module.json")),
-                   ROOT / "ContractFixtures/reference_module/module.json"]
+                   ROOT / "ContractFixtures/reference_module/module.json", ROOT / "ContractFixtures/reference_pack/module.json"]
         checked_in = {}
+        pure = {}
         for manifest in sources:
             raw = json.loads(manifest.read_text())
             module = modules / raw["id"]
-            frontend = Path(raw["frontend"]["sourceDirectory"])
-            filename = raw["commandContract"]["enumName"] + ".generated.swift"
-            target = module / frontend / "Generated" / filename
-            target.parent.mkdir(parents=True)
-            checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
+            module.mkdir(parents=True)
+            if "frontend" in raw:
+                frontend = Path(raw["frontend"]["sourceDirectory"])
+                filename = raw["commandContract"]["enumName"] + ".generated.swift"
+                target = module / frontend / "Generated" / filename
+                target.parent.mkdir(parents=True)
+                checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
+            else:
+                pure[raw["id"]] = raw["commandContract"].get("enumName", "PackCommand")
             shutil.copyfile(manifest, module / "module.json")
             shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
             locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
@@ -588,6 +601,16 @@ def test_command_codegen_without_legacy_backend() -> None:
         assert result.returncode == 0, result.stderr
         assert {path: path.read_bytes() for path in checked_in} == checked_in
         assert generate("--check").returncode == 0
+        for game, command in pure.items():
+            # The Worker contract is generated by the native tool in the real
+            # compile. A pure source checkout does not have an idle frontend
+            # enum to recreate merely because the portable oracle runs.
+            assert not list((modules / game).rglob("*.swift"))
+            target = bare / (game + "-binding.swift")
+            generated = generate(game, str(target))
+            assert generated.returncode == 0, generated.stderr
+            body = target.read_text()
+            assert f"enum {command}" in body and "import TrainerCore" not in body
 
         # Reject obsolete executable metadata in every module, including shipping ones.
         other = next(path for path in modules.glob("*/module.json") if path.parent.name != MODULE_ID)
@@ -666,7 +689,7 @@ def test_native_direct_inputs_and_worker_routes():
             assert (result.returncode == 0) == success, result.stderr + result.stdout
             return result.stdout
 
-        subprocess.run([sys.executable, ROOT / "tests/dev/app_batch_products.py", native], check=True)
+        check_app_batch(native, ROOT)
         test_packaged_worker_build_slots(native)
 
         def oracle(root, tool_name, *args):
@@ -707,6 +730,8 @@ def test_native_direct_inputs_and_worker_routes():
             assert json.loads(call(exported, "product-selection", "--all")) == json.loads(
                 oracle(exported, "product_support.py", "--", "--all")) == empty
             test_product_typecheck_entry(native, work, exported)
+            if config["modules"]:
+                check_app_batch(native, exported)
 
             bad_dist = work / "invalid-app"
             bad_dist.mkdir()
@@ -732,8 +757,13 @@ def test_native_direct_inputs_and_worker_routes():
         finally:
             exported_config.unlink()
         games = config["modules"]
-        cases = [(ROOT, selection, ()) for selection in ("all", *games, ":core", ",".join(reversed(games)))]
-        cases += [(ROOT, "all", ("--swift-worker", games[0])), (exported, MODULE_ID, ())]
+        selections = ["all", *games, ":core"]
+        if len(games) > 1:
+            selections.append(",".join(reversed(games)))
+        cases = [(ROOT, selection, ()) for selection in selections]
+        if games:
+            cases.append((ROOT, "all", ("--swift-worker", games[0])))
+        cases.append((exported, MODULE_ID, ()))
         for index, (root, selection, options) in enumerate(cases):
             case = work / str(index)
             case.mkdir()
@@ -753,8 +783,12 @@ def test_native_direct_inputs_and_worker_routes():
             if options:
                 assert selected["swiftWorkerIDs"] == games
 
-        for selection in (":core", games[0]):
-            call(ROOT, "product-selection", selection, "--swift-worker", games[1], success=False)
+        first, second, *_ = discover_module_ids(ROOT)
+        call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
+        if len(games) > 1:
+            call(ROOT, "product-selection", games[0], "--swift-worker", games[1], success=False)
+        if not games:
+            call(ROOT, "product-selection", "all", "--swift-worker", second, success=False)
         # Index discovery is real, even on an exported module later put under Git.
         frontend = reference / "frontend"
         indexed = frontend / "IndexedFixture.swift"

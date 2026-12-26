@@ -53,7 +53,7 @@ def wait_for(predicate):
         time.sleep(0.01)
 
 record("start")
-if os.environ["SELECTION"] == "all" and os.environ["FIXTURE_CPU"] == "6":
+if os.environ["SELECTION"] == "all" and os.environ["FIXTURE_CPU"] == "6" and json.loads(os.environ["GAME_NAMES"]):
     # The first Core and Worker compilers must really overlap (neither may
     # finish before the other starts). On six cores the Host's independent
     # games run in pairs, each with two jobs and two reserved Worker slots.
@@ -132,22 +132,40 @@ with_app_build_batch build_many "$@"
             assert failures == ([failure] if failure else []), failures
             return events
 
-        events = run_batch(scratch, ["all", *ids, ":core", ids[0]])
-        rows = [(name, target) for stage, name, target, _ in events if stage == "start"]
-        # Same minimum => compile each Core/game/Worker once; Host gets its own
-        # catalog/link for each selection. Different minimum => recompile all three.
-        for target, selections in [("98.0", [[ids[0]]]), (json.loads((root / "app.json").read_text())["minimumMacOS"],
-                                                      [ids, *([i] for i in ids), []])]:
-            calls = Counter(name for name, triple in rows if triple == f"arm64-apple-macosx{target}")
-            games = {i for selection in selections for i in selection}
-            expected = Counter(["TrainerCore", *(names[i] for i in games), *(i + "-worker" for i in games)])
-            expected.update("TrainerApp:" + ",".join(["TrainerCore", *(names[i] for i in selection)])
-                            for selection in selections)
-            assert calls == expected, (calls, expected)
-        for index, selected in enumerate([ids, *([i] for i in ids), [], [ids[0]]], 1):
-            contents = scratch / str(index) / "Contents"
-            assert (contents / "MacOS/Selected").read_text() == "TrainerApp:" + ",".join(["TrainerCore", *(names[i] for i in selected)])
-            assert sorted(p.read_text() for p in (contents / "Helpers").glob("*")) == sorted(i + "-worker" for i in selected)
+        if ids:
+            events = run_batch(scratch, ["all", *ids, ":core", ids[0]])
+            rows = [(name, target) for stage, name, target, _ in events if stage == "start"]
+            # Same minimum => compile each Core/game/Worker once; Host gets its own
+            # catalog/link for each selection. Different minimum => recompile all three.
+            for target, selections in [("98.0", [[ids[0]]]), (json.loads((root / "app.json").read_text())["minimumMacOS"],
+                                                          [ids, *([i] for i in ids), []])]:
+                calls = Counter(name for name, triple in rows if triple == f"arm64-apple-macosx{target}")
+                games = {i for selection in selections for i in selection}
+                expected = Counter(["TrainerCore", *(names[i] for i in games), *(i + "-worker" for i in games)])
+                expected.update("TrainerApp:" + ",".join(["TrainerCore", *(names[i] for i in selection)])
+                                for selection in selections)
+                assert calls == expected, (calls, expected)
+            for index, selected in enumerate([ids, *([i] for i in ids), [], [ids[0]]], 1):
+                contents = scratch / str(index) / "Contents"
+                assert (contents / "MacOS/Selected").read_text() == "TrainerApp:" + ",".join(["TrainerCore", *(names[i] for i in selected)])
+                assert sorted(p.read_text() for p in (contents / "Helpers").glob("*")) == sorted(i + "-worker" for i in selected)
+        else:
+            # The actual default product is now Core-only. Retain the
+            # shared-Core batch reuse and deployment invalidation proof,
+            # including both selectors, without inventing bundled games.
+            events = run_batch(scratch, ["all", ":core", "all"])
+            rows = [(name, target) for stage, name, target, _ in events if stage == "start"]
+            minimum = json.loads((root / "app.json").read_text())["minimumMacOS"]
+            assert Counter(rows) == Counter([
+                ("TrainerCore", f"arm64-apple-macosx{minimum}"),
+                *[("TrainerApp:TrainerCore", f"arm64-apple-macosx{minimum}")]*2,
+                ("TrainerCore", "arm64-apple-macosx98.0"),
+                ("TrainerApp:TrainerCore", "arm64-apple-macosx98.0"),
+            ])
+            for index in range(1, 4):
+                contents = scratch / str(index) / "Contents"
+                assert (contents / "MacOS/Selected").read_text() == "TrainerApp:TrainerCore"
+                assert not list((contents / "Helpers").glob("*"))
         # The same entrypoint works when there is no spare CPU to overlap.
         serial = scratch / "serial"
         run_batch(serial, ["all"], budget=1)
@@ -156,7 +174,8 @@ with_app_build_batch build_many "$@"
 
         # Failures must be observed after all already-started compilers have
         # ended: neither a Host failure nor a Worker failure may return success.
-        for failure in ("TrainerCore", names[ids[0]], ids[0] + "-worker"):
+        failures = ("TrainerCore", names[ids[0]], ids[0] + "-worker") if ids else ("TrainerCore", "TrainerApp:TrainerCore")
+        for failure in failures:
             output = scratch / ("failed-" + failure)
             events = run_batch(output, ["all"], failure)
             workers = {name for stage, name, _, _ in events if stage == "start" and name.endswith("-worker")}
