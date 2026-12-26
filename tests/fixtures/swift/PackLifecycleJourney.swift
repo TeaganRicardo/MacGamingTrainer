@@ -542,6 +542,68 @@ private func launch(_ app: Journey, game: String) throws {
     app.wait("the change after the lost launch", seconds: 20) { app.version(Journey.other) == "1.0.0" }
 }
 
+/// A game that takes a while to load. The page follows it without a click and without a clock.
+@MainActor
+private func loading(_ app: Journey) throws {
+    let context = app.context(Journey.other)!, model = context.model
+    var card: TrainerConnectionStatusCard { context.connectionStatusCard(onLaunch: model.launchActionFromHost) }
+    var observed: TrainerTargetObservation { context.services.targetObservation }
+    let data = BackendDataLayout.directory(gameID: Journey.other), marker = data.appendingPathComponent("loading")
+    func count(_ command: String) -> Int {
+        ((try? String(contentsOf: data.appendingPathComponent("commands.log"), encoding: .utf8)) ?? "")
+            .split(separator: "\n").filter { $0 == command }.count
+    }
+    func idle(_ message: String, _ title: String) {
+        app.wait(message) { !context.backendStatus.busy && card.primaryActionTitleKey == title && card.primaryActionEnabled }
+    }
+    try? FileManager.default.removeItem(at: data.appendingPathComponent("late"))
+    try Data().write(to: marker)
+    idle("the launch button", "host.launchGame")
+
+    // Core finds the bare process by itself and connects once. The game is still loading.
+    var connects = count("connect")
+    card.performPrimaryAction()
+    app.wait("the loading game") { observed.isRunning && count("connect") == connects + 1 && model.waiting && !context.backendStatus.busy }
+    guard !model.connected, !context.services.launch.isPending, !card.primaryActionEnabled,
+          case .unavailable? = model.primaryConnectionAction else { fail("A loading game offers its button") }
+    app.settle(1)
+    guard count("connect") == connects + 1 else { fail("A loading game was asked again without a reason") }
+    // The Worker says that the game moved on.
+    try FileManager.default.removeItem(at: marker)
+    app.wait("the loaded game") { model.connected && !model.waiting && !context.backendStatus.busy }
+    guard count("connect") == connects + 2 else { fail("Wrong connects: \(count("connect") - connects)") }
+
+    // Settings that changed at once, as from a profile, still have to be applied to the connected game.
+    try Data().write(to: data.appendingPathComponent("unapplied"))
+    model.disableAll()
+    app.wait("the applied settings") { count("connect") == connects + 3 && !model.waiting && !context.backendStatus.busy }
+    guard model.connected else { fail("Applying settings lost the connection") }
+    app.settle(0.3)
+    guard count("connect") == connects + 3 else { fail("Settings were applied more than once") }
+
+    // The player's own disconnect holds for this process, also against a late launch report.
+    idle("the disconnect button", "host.disconnectGame")
+    card.performPrimaryAction()
+    idle("the connect button", "host.connectGame")
+    connects = count("connect")
+    model.connectFromHost(reason: .automatic(targetJustLaunched: true))
+    app.becomeActive()
+    app.settle(0.7)
+    guard count("connect") == connects, !model.connected else { fail("Core undid a disconnect") }
+
+    // A game that ends while it loads leaves nothing to wait for.
+    try Data().write(to: marker)
+    card.performPrimaryAction()
+    app.wait("the game that loads again") { count("connect") == connects + 1 && model.waiting && !context.backendStatus.busy }
+    kill(pid_t(observed.processIdentifier!), SIGKILL)
+    app.wait("the end of the loading game") {
+        context.services.refreshTargetPresence()
+        return !observed.isRunning && model.state != nil && !model.waiting
+    }
+    idle("the launch button after the loading game", "host.launchGame")
+    guard count("connect") == connects + 1 else { fail("Core connected to a game that has ended") }
+}
+
 @main
 struct PackLifecycleJourney {
     @MainActor
@@ -551,7 +613,9 @@ struct PackLifecycleJourney {
         switch CommandLine.arguments[1] {
         case "changes": try changes(app, game: CommandLine.arguments[3])
         case "recovery": try recovery(app)
-        case "launch": try launch(app, game: CommandLine.arguments[3])
+        case "launch":
+            try launch(app, game: CommandLine.arguments[3])
+            try loading(app)
         case let name: fail("unknown journey \(name)")
         }
         app.quit()

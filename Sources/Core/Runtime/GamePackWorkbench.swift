@@ -75,8 +75,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let disableAll: Action?
         /// Sent before the App quits, so the Worker can release what must not outlive it.
         public let quit: Action?
+        /// Gives a replacement Worker the `settings` that the last one reported.
+        public let restore: Action?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, connect, disconnect, launch, disableAll, quit, restore }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -86,6 +88,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             launch = try fields.decodeStrictOptional(Action.self, forKey: .launch)
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
+            restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
         }
     }
 
@@ -298,19 +301,24 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let id: String
         public let title: String
         public let param: String
+        /// List the choices by their names in the player's language, not as the Worker does.
+        public let sorted: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count, sorted }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try fields.decode(String.self, forKey: .id)
             title = try fields.decode(String.self, forKey: .title)
             param = try fields.decode(String.self, forKey: .param)
+            sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
             switch try fields.decode(String.self, forKey: .kind) {
             case "choice":
                 guard !fields.contains(.count) else { throw unknown("count for choice", in: decoder) }
                 kind = .choice
-            case "number": kind = .number(try fields.decode(Count.self, forKey: .count))
+            case "number":
+                guard !fields.contains(.sorted) else { throw unknown("sorted for number", in: decoder) }
+                kind = .number(try fields.decode(Count.self, forKey: .count))
             case let other: throw unknown("input kind \(other)", in: decoder)
             }
         }
@@ -337,9 +345,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let action: Action
         /// Core assigns a global shortcut, which the player can change.
         public let shortcut: Bool
+        /// An action that takes something away.
+        public let destructive: Bool
+        /// For a select: list the choices by name, as for an input.
+        public let sorted: Bool
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted
         }
 
         public init(from decoder: Decoder) throws {
@@ -350,6 +362,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             icon = try fields.decode(String.self, forKey: .icon)
             action = try fields.decode(Action.self, forKey: .action)
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
+            destructive = try fields.decodeStrictOptional(Bool.self, forKey: .destructive) ?? false
+            sorted = try fields.decodeStrictOptional(Bool.self, forKey: .sorted) ?? false
             let name = try fields.decode(String.self, forKey: .kind)
             let own: Set<CodingKeys>
             switch name {
@@ -357,11 +371,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 own = [.shortcut]
                 kind = .toggle
             case "action":
-                own = [.button, .inputs, .shortcut]
+                own = [.button, .inputs, .shortcut, .destructive]
                 kind = .action(button: try fields.decode(String.self, forKey: .button),
                                inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
             case "select":
-                own = []
+                own = [.sorted]
                 kind = .select
             case "percent":
                 own = [.percent]
@@ -604,7 +618,8 @@ extension GamePackWorkbench {
         }
         for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("launch", session.launch),
-                              ("disableAll", session.disableAll), ("quit", session.quit)] {
+                              ("disableAll", session.disableAll), ("quit", session.quit),
+                              ("restore", session.restore)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
@@ -722,7 +737,7 @@ extension GamePackWorkbench {
                     try row(entry)
                     try require((1...3).contains(entry.inputs.count) && entry.inputs.last?.kind == .choice,
                                 "\(entry.id) needs up to two settings and then the item as a choice.")
-                    try require(!entry.shortcut, "\(entry.id) cannot have a shortcut.")
+                    try require(!entry.shortcut && !entry.destructive, "\(entry.id) cannot have a shortcut or be destructive.")
                 }
             }
         }

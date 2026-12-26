@@ -283,11 +283,15 @@ class PackRootResolutionTests(unittest.TestCase):
             opening = "init(dataDirectory: URL) throws {"
             live_set = 'case .liveSet: throw WorkerFailure("not_running", "referencePack.error.notRunning")'
             worker = (ROOT / "ContractFixtures/reference_pack/worker/ReferencePackWorker.swift").read_text(encoding="utf-8")
-            for text in (set_gold, opening, live_set, "connected: false", "gifts += 1"):
+            set_enabled = "            enabled = value\n"
+            for text in (set_gold, opening, live_set, set_enabled, "private var gifts", "connected: false", "gifts += 1"):
                 self.assertEqual(worker.count(text), 1, text)
             observed = {
-                "connected: false": "connected: enabled",
-                live_set: 'case .liveSet: enabled = params["value"] == .bool(true)',
+                # A new Worker gets the setting back, but not the connection.
+                "private var gifts": "private var live = false\n    private var gifts",
+                "connected: false": "connected: live",
+                set_enabled: set_enabled + "            live = value\n",
+                live_set: 'case .liveSet:\n            enabled = params["value"] == .bool(true)\n            live = enabled',
                 set_gold: set_gold + "\n            if gold == 13 { exit(3) }\n            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }",
             }
             older = {opening: opening + """
@@ -299,7 +303,23 @@ class PackRootResolutionTests(unittest.TestCase):
                 return json.dumps({"name": name, "timeoutSeconds": 6.0, "requiresTrustedTarget": trusted,
                                    "supportsOfflineIntent": False, "requiresTargetOwnership": True})
             launching = {
-                "private var gifts": "private let directory: URL\n    private var process: Process?\n    private var live = false\n    private var gifts",
+                "private var gifts": """private let directory: URL
+    private var process: Process?
+    private var live = false, wanted = false
+    private func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) }
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        WorkerLogLifecycle<Void>(emit: emit, signal: { .runtimeReady }) { [weak self] enqueue, event in
+            .init(available: { true }, update: { request, _ in
+                guard request.running, self?.exists("loading") == true else { return [] }
+                Thread.detachNewThread {
+                    while self?.exists("loading") == true { Thread.sleep(forTimeInterval: 0.05) }
+                    enqueue { event(()) }
+                }
+                return []
+            }, stop: {})
+        }
+    }
+    private var gifts""",
                 opening: opening + "\n        directory = dataDirectory",
                 "        let params = request.params\n": """        let params = request.params
         let journal = directory.appendingPathComponent("commands.log")
@@ -307,16 +327,23 @@ class PackRootResolutionTests(unittest.TestCase):
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try (earlier + request.command + "\\n").write(to: journal, atomically: true, encoding: .utf8)
 """,
-                "connected: false": "connected: live && process?.isRunning == true",
+                "connected: false": 'connected: live && process?.isRunning == true, '
+                                    'waiting: (wanted || exists("unapplied")) && process?.isRunning == true',
                 "        case .disableAll:\n": f"""        case .launchGame:
             let started = Process()
             started.executableURL = URL(fileURLWithPath: {json.dumps(str(launched))})
-            if !FileManager.default.fileExists(atPath: directory.appendingPathComponent("late").path) {{ try started.run() }}
+            if !exists("late") {{ try started.run() }}
             process = started
             live = false
+            wanted = exists("loading")
             gifts += 1
-        case .connect: live = true
-        case .disconnect: live = false
+        case .connect:
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent("unapplied"))
+            wanted = exists("loading")
+            live = !wanted
+        case .disconnect:
+            wanted = false
+            live = false
         case .disableAll:\n""",
                 '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "launch": {"command": "launch_game"}, '
                                                             '"connect": {"command": "connect"}, "disconnect": {"command": "disconnect"}',

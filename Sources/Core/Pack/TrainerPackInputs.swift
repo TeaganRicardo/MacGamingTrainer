@@ -43,6 +43,14 @@ extension TrainerPackModel {
         }
     }
 
+    /// The choice that says what the action does, if any does.
+    func picked(in row: Row) -> Choice? {
+        row.inputs.lazy.filter { $0.kind == .choice }.compactMap { input in
+            let value = self.value(of: input, in: row)
+            return self.choices(input, in: row).first { .string($0.id) == value }
+        }.last { $0.button != nil || $0.destructive != nil }
+    }
+
     /// The number an input starts with, as text.
     func startText(_ input: Input) -> String { state?.controls[input.id]?.start?.numberText ?? "" }
 

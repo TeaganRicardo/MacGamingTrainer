@@ -511,8 +511,28 @@ struct DeclaredPackJourney {
             options("trainer.input.skill").map(\.title) == ["Block · Learned"] && options("trainer.input.skill")[0].isEnabled == false
         }
 
+        // One picker with headings, counts and names in order. The pick decides what its button says and does.
+        func menu(_ id: String) -> [String] { popup(id, in: host)?.itemArray.map(\.title).filter { !$0.isEmpty } ?? [] }
+        func button(_ id: String) -> String? { control("trainer.action.\(id)")?.label }
+        let changeCharm = row("changeCharm")
+        guard menu("trainer.input.charm").suffix(5) == ["On This Item", "Ember ×2", "Available", "Echo", "Frost"],
+              button("changeCharm") == "Change", model.picked(in: changeCharm) == nil else {
+            fail("Wrong charms: \(menu("trainer.input.charm")), \(String(describing: button("changeCharm")))")
+        }
+        pick("remove:ember", "trainer.input.charm")
+        wait("the removing button") { button("changeCharm") == "Remove" && model.picked(in: changeCharm)?.destructive == true }
+        press("trainer.action.changeCharm")
+        wait("one charm less") { menu("trainer.input.charm").contains("Ember") && button("changeCharm") == "Change" }
+        pick("add:frost", "trainer.input.charm")
+        wait("the adding button") { button("changeCharm") == "Add" && model.picked(in: changeCharm)?.destructive == false }
+        press("trainer.action.changeCharm")
+        wait("one charm more") { menu("trainer.input.charm").suffix(5) == ["On This Item", "Ember", "Frost", "Available", "Echo"] }
+
         // A panel filters by either language, sends its settings and stays ready for the next item.
-        guard options("trainer.input.item").map(\.title) == ["Sword", "Bow", "Bomb"] else { fail("Core reordered the items") }
+        guard options("trainer.input.item").map(\.title) == ["Bomb", "Bow", "Sword"],
+              options("trainer.input.takeQuality").map(\.title) == ["Plain", "Fine", "Rare"] else {
+            fail("Only the items are declared to be sorted by name")
+        }
         type("9", "trainer.input.takeLevel")
         pick("fine", "trainer.input.takeQuality")
         type("炸", "host.workbench.searchChoices")
@@ -700,6 +720,20 @@ struct DeclaredPackJourney {
         model.disableAll()
         wait("the settings before the profiles") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
 
+        // What an action is about shows before its button, and a switch without anything to act on waits.
+        var shown = model.state!
+        shown.connected = true
+        shown.controls["enabled"] = .init(value: .bool(true), active: false, dormant: true)
+        shown.controls["addGold"]?.subject = .init(id: "vault", names: ["en": "Vault", "zh-CN": "金库"], count: 3)
+        model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown))])
+        wait("the subject of an action") { text("Vault ×3") }
+        guard model.togglePresentation(enabled).helpToken?.key == "host.feature.phase.waiting" else { fail("A dormant switch does not wait") }
+        shown.controls["enabled"]?.dormant = nil
+        model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown))])
+        guard model.togglePresentation(enabled).helpToken?.key == "host.feature.phase.mismatch" else { fail("A switch without effect looks well") }
+        model.refreshFromHost()
+        wait("the real report after the shown one") { !model.connected && value("enabled") == .bool(false) }
+
         // While the game is connected the switch sends its live request, and no earlier pick is sent.
         model.drafts["quality"] = "plain"
         var live = model.state!
@@ -869,13 +903,16 @@ struct DeclaredPackJourney {
         localization.language = .zhCN
         wait("the Chinese page") { text("示例开关") && picked("trainer.select.slot") == "炸弹 · 等级 9 · 优良" }
 
-        // A lost Worker takes its readings with it; the next one reports its own.
+        // A lost Worker takes its readings with it; the next one reports its own. Only the settings are handed on.
+        model.toggle(enabled, generation: model.controlGeneration(enabled.id))
+        type("50", "trainer.speed.speed.field")
+        wait("the settings of this Worker") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
         let before = model.generation
         context.restartBackend()
         guard model.state == nil, model.generation != before else { fail("Readings outlived their Worker") }
         wait("the empty page") { control("trainer.action.addGold")?.enabled == false }
         wait("the new Worker's report") { model.state?.controls["gold"]?.value == .integer(100) }
-        guard model.state?.controls["enabled"]?.value == .bool(false) else { fail("A new Worker inherited old readings") }
+        guard value("enabled") == .bool(true), value("speed") == .real(0.5) else { fail("The new Worker lost the settings") }
 
         var approved: Bool?
         application.prepareForTermination { approved = $0 }

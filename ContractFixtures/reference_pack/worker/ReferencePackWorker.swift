@@ -10,6 +10,7 @@ final class ReferencePackWorker: WorkerAdapter {
         var id: String
         var level: Int64 = 1
         var quality = "plain"
+        var charms = ["ember", "ember"]
     }
 
     private static let goldLimit: Int64 = 9999
@@ -17,6 +18,7 @@ final class ReferencePackWorker: WorkerAdapter {
     private static let qualities = ["plain", "fine", "rare"]
     /// In reading order, with the group each skill belongs to.
     private static let skills = [("strike", "attack"), ("volley", "attack"), ("block", "defense")]
+    private static let charms = ["ember", "frost", "echo"]
     private static let ranges: [String: ClosedRange<Double>] = [
         "health": 1...100, "arrows": 0...20, "power": 0.25...3, "speed": 0.25...3, "luck": 0...100,
     ]
@@ -73,6 +75,8 @@ final class ReferencePackWorker: WorkerAdapter {
                 return .init(id: id, title: .init("referencePack.skill." + id),
                              detail: known ? [.init("referencePack.skill.learned")] : nil, group: group, enabled: !known)
             }),
+            "changeCharm": .init(binding: equipped),
+            "charm": .init(choices: charmChoices(for: item)),
             "takeItem": .init(binding: equipped),
             "takeLevel": .init(selected: .integer(1)),
             "takeQuality": .init(list: "qualities", selected: .string("plain")),
@@ -83,8 +87,19 @@ final class ReferencePackWorker: WorkerAdapter {
         controls["arrows"]?.capacity = Int(Self.ranges["arrows"]!.upperBound)
         return WorkbenchState(
             connected: false, status: .init("referencePack.status.offline"), controls: controls,
-            lists: ["qualities": Self.qualities.map { .init(id: $0, title: .init("referencePack.quality." + $0)) }]
+            lists: ["qualities": Self.qualities.map { .init(id: $0, title: .init("referencePack.quality." + $0)) }],
+            settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]
         )
+    }
+
+    /// One picker removes what the item has and adds what it does not have.
+    private func charmChoices(for item: Item) -> [WorkbenchState.Choice] {
+        Self.charms.sorted { item.charms.contains($0) && !item.charms.contains($1) }.map { charm in
+            let count = item.charms.count { $0 == charm }, change = count > 0 ? "remove" : "add"
+            return .init(id: change + ":" + charm, title: .init("referencePack.charm." + charm),
+                         section: .init("referencePack.charm." + (count > 0 ? "current" : "available")), count: count,
+                         button: .init("referencePack.charm." + change), destructive: count > 0)
+        }
     }
 
     private func choice(for item: Item, slot: String) -> WorkbenchState.Choice {
@@ -121,6 +136,9 @@ final class ReferencePackWorker: WorkerAdapter {
                 ["id": id, "name": "referencePack.diagnostics." + id, "ok": true,
                  "detail": "referencePack.diagnostics.\(id).detail", "detailArguments": [detail]]
             }, state: ["enabled": enabled])]).wireResponse
+        case .restoreSettings:
+            guard let settings = profiles.settings(request.moduleParameters()) else { throw WorkerFailure.invalid("unknown settings") }
+            (enabled, values) = settings
         case .liveSet: throw WorkerFailure("not_running", "referencePack.error.notRunning")
         case .setEnabled:
             guard case .bool(let value)? = params["value"] else { throw WorkerFailure.invalid("value must be a boolean") }
@@ -146,6 +164,11 @@ final class ReferencePackWorker: WorkerAdapter {
         case .setQuality: slots[try equippedSlot(params)]!.quality = try option(params["quality"], of: Self.qualities)
         case .learnSkill:
             learned.insert(try option(params["skill"], of: Self.skills.map(\.0).filter { !learned.contains($0) }))
+        case .changeCharm:
+            let slot = try equippedSlot(params)
+            let change = try option(params["charm"], of: charmChoices(for: slots[slot]!).map(\.id)).split(separator: ":").map(String.init)
+            if change[0] == "add" { slots[slot]!.charms.append(change[1]) }
+            else { slots[slot]!.charms.remove(at: slots[slot]!.charms.firstIndex(of: change[1])!) }
         case .takeItem:
             slots[try equippedSlot(params)] = Item(
                 id: try option(params["item"], of: items.map(\.id)), level: try integer(params["level"], in: Self.levels),

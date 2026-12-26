@@ -21,7 +21,8 @@ struct TrainerPackRow: View {
             ) { model.toggle(row, generation: generation) }
         case .select:
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
-                TrainerPackPicker(title: title, choices: model.choices(row.id), selected: model.state?.controls[row.id]?.value,
+                TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
+                                  selected: model.state?.controls[row.id]?.value,
                                   identifier: "trainer.select.\(row.id)", reason: reason) {
                     model.select($0, in: row, generation: generation)
                 }
@@ -46,6 +47,11 @@ struct TrainerPackRow: View {
             } else {
                 TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: hint,
                                          layout: inputs.isEmpty ? .natural : .pickerAction) {
+                    if inputs.isEmpty, let subject = model.state?.controls[row.id]?.subject {
+                        Text(localization.label(of: subject).plainText)
+                            .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                            .accessibilityIdentifier("trainer.subject.\(row.id)")
+                    }
                     ForEach(inputs) { TrainerPackInput(model: model, row: row, input: $0, role: .rowAction) }
                     TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
                     action(button, enabled: reason == nil, hint: hint)
@@ -56,8 +62,9 @@ struct TrainerPackRow: View {
     }
 
     private func action(_ button: String, enabled: Bool, hint: String) -> some View {
-        let generation = model.controlGeneration(row.id)
-        return TrainerSecondaryActionButton(title: localization.string(button), enabled: enabled, helpText: hint) {
+        let generation = model.controlGeneration(row.id), picked = model.picked(in: row)
+        return TrainerSecondaryActionButton(title: localization.string(picked?.button?.token ?? .init(key: button)), enabled: enabled,
+                                            helpText: hint, role: row.destructive || picked?.destructive == true ? .destructive : nil) {
             model.perform(row, generation: generation)
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
@@ -68,6 +75,7 @@ struct TrainerPackRow: View {
 struct TrainerPackPicker: View {
     let title: String
     let choices: [WorkbenchState.Choice]
+    let sorted: Bool
     let selected: BackendValue?
     let identifier: String
     var empty = "—"
@@ -79,21 +87,42 @@ struct TrainerPackPicker: View {
     var body: some View {
         let current = choices.first { .string($0.id) == selected }
         TrainerNestedPopupButton(
-            title: current.map(label) ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: choices.map {
-                .item(id: $0.id, label: label($0), enabled: $0.isEnabled, selected: $0.id == current?.id,
-                      toolTip: $0.help?[localization.language.rawValue])
-            },
+            title: current.map(localization.label) ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
+            entries: entries(current?.id),
             menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil, onSelect: onSelect
         )
     }
 
-    private func label(_ choice: WorkbenchState.Choice) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: localization.name(of: choice), metadata: (choice.detail ?? []).map { localization.string($0.token) })
+    /// Headings in the order in which the Worker first uses them.
+    private func entries(_ selected: String?) -> [TrainerPopupMenuEntry] {
+        var sections: [(heading: WorkbenchState.Text?, choices: [WorkbenchState.Choice])] = []
+        for choice in choices {
+            if let index = sections.firstIndex(where: { $0.heading == choice.section }) { sections[index].choices.append(choice) }
+            else { sections.append((choice.section, [choice])) }
+        }
+        return sections.flatMap { heading, choices in
+            (heading.map { [.sectionHeader(localization.string($0.token))] } ?? [])
+                + (sorted ? localization.sortedByName(choices) : choices).map {
+                    .item(id: $0.id, label: localization.label(of: $0), enabled: $0.isEnabled, selected: $0.id == selected,
+                          toolTip: $0.help?[localization.language.rawValue])
+                }
+        }
     }
 }
 
 extension TrainerLocalizationStore {
+    func label(of choice: WorkbenchState.Choice) -> TrainerPopupLabel {
+        TrainerPopupLabel(primary: name(of: choice), metadata: (choice.detail ?? []).map { string($0.token) }, multiplicity: choice.count)
+    }
+
+    func sortedByName(_ choices: [WorkbenchState.Choice]) -> [WorkbenchState.Choice] {
+        let locale = Locale(identifier: language.rawValue)
+        return choices.map { ($0, name(of: $0)) }.sorted { first, second in
+            let order = first.1.compare(second.1, options: [.caseInsensitive, .numeric], locale: locale)
+            return order == .orderedSame ? first.0.id < second.0.id : order == .orderedAscending
+        }.map(\.0)
+    }
+
     /// Never a name in another language.
     func name(of choice: WorkbenchState.Choice) -> String {
         choice.names?[language.rawValue] ?? choice.title.map { string($0.token) } ?? choice.id
@@ -115,7 +144,7 @@ private struct TrainerPackInput: View {
         switch input.kind {
         case .choice:
             let choices = model.choices(input, in: row)
-            TrainerPackPicker(title: title, choices: choices, selected: model.value(of: input, in: row), identifier: identifier,
+            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier,
                               reason: model.unavailableReason(row).map { localization.string($0) }) {
                 model.choose($0, for: input, in: row, generation: generation)
             }
@@ -243,7 +272,7 @@ struct TrainerPackAcquisition: View {
             } rows: {
                 HStack(spacing: theme.rowContentSpacing) {
                     TrainerPackPicker(
-                        title: localization.string(item.title), choices: choices, selected: model.value(of: item, in: row),
+                        title: localization.string(item.title), choices: choices, sorted: item.sorted, selected: model.value(of: item, in: row),
                         identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
                     ) { model.choose($0, for: item, in: row, generation: generation) }

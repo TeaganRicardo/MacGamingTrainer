@@ -5,14 +5,21 @@ struct ReferencePackProfiles {
     typealias Settings = (enabled: Bool, values: [String: Double])
 
     private let store: ProfileStore
+    /// Nil for settings this Worker does not know.
+    let settings: ([String: Any]) -> Settings?
 
     init(dataDirectory: URL, ranges: [String: ClosedRange<Double>], isNative: @escaping (String, Double) -> Bool) {
+        let read = { (payload: [String: Any]) -> Settings? in
+            guard payload.count == 2, let enabled = payload["enabled"] as? Bool, let raw = payload["values"] as? [String: Any],
+                  Set(raw.keys) == Set(ranges.keys) else { return nil }
+            let values = raw.compactMapValues { BackendFiles.number($0) }
+            let known = ranges.allSatisfy { field, range in values[field].map { range.contains($0) || isNative(field, $0) } == true }
+            return known ? (enabled, values) : nil
+        }
+        settings = read
         store = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
                              payloadKey: "settings", gameID: WorkerConfiguration.identity.gameID) { payload, _ in
-            guard payload.count == 2, payload["enabled"] is Bool, let values = payload["values"] as? [String: Any],
-                  Set(values.keys) == Set(ranges.keys), ranges.allSatisfy({ field, range in
-                      BackendFiles.number(values[field]).map { range.contains($0) || isNative(field, $0) } == true
-                  }) else { throw BackendStorageError.malformed }
+            guard read(payload) != nil else { throw BackendStorageError.malformed }
             return payload
         }
     }
@@ -33,8 +40,7 @@ struct ReferencePackProfiles {
             action: action, params: params, store: store, errors: Self.errors, repairingCorruptJSON: true,
             savePayload: { ["enabled": current.enabled, "values": current.values] },
             loadResult: { record in
-                let settings = record["settings"] as! [String: Any]
-                apply((settings["enabled"] as! Bool, (settings["values"] as! [String: Any]).compactMapValues { BackendFiles.number($0) }))
+                apply(settings(record["settings"] as! [String: Any])!)
                 return ["profiles": try store.list(), "shortcuts": record["shortcuts"] ?? [:]]
             }
         )

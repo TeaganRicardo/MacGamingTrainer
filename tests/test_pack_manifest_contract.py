@@ -541,6 +541,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
+                "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
                 # What the management group offers.
                 "Unknown field in pack: workshop": lambda plan: plan["management"].update(workshop={}),
@@ -576,6 +577,8 @@ class PackManifestContractTests(unittest.TestCase):
                 "luck has invalid bounds": lambda plan: own(plan, "luck")["percent"].update(minimum=101),
                 "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
                 "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
+                "Unknown workbench sorted for action": lambda plan: own(plan, "setLevel").update(sorted=True),
+                "Unknown workbench destructive for select": lambda plan: own(plan, "slot").update(destructive=True),
                 "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
                 "speed needs a group of its own": lambda plan: plan["sections"][1]["groups"][0]["rows"].append(
                     plan["sections"][1]["groups"].pop(1)["rows"][0]),
@@ -588,6 +591,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "Unknown workbench input kind text": lambda plan: own(plan, "setLevel")["inputs"][0].update(kind="text"),
                 "Unknown workbench count for choice":
                     lambda plan: own(plan, "setQuality")["inputs"][0].update(count={"minimum": 0, "maximum": 1}),
+                "Unknown workbench sorted for number": lambda plan: own(plan, "setLevel")["inputs"][0].update(sorted=True),
                 "level has invalid bounds": lambda plan: own(plan, "setLevel")["inputs"][0]["count"].update(maximum=0),
                 "duplicate control ID quality": lambda plan: own(plan, "setLevel")["inputs"][0].update(id="quality"),
                 "learnSkill sends skill twice": lambda plan: own(plan, "learnSkill")["inputs"][0].update(param="skill"),
@@ -596,6 +600,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "takeItem needs up to two settings and then the item as a choice":
                     lambda plan: own(plan, "takeItem")["inputs"].reverse(),
                 "takeItem cannot have a shortcut": lambda plan: own(plan, "takeItem").update(shortcut=True),
+                "takeItem cannot have a shortcut or be destructive": lambda plan: own(plan, "takeItem").update(destructive=True),
             }
             def reseal(path: Path, text: str) -> None:
                 path.write_text(text, encoding="utf-8")
