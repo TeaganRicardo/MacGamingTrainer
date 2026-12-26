@@ -63,13 +63,14 @@ enum Hades2PackScenes {
         c.merge(world(state, ready: ready)) { _, value in value }
         c.merge(catalog(state, ready: ready)) { _, value in value }
         c.merge(traits(state, ready: ready)) { _, value in value }
+        c.merge(Hades2PackAcquisition.project(state, ready: ready)) { _, value in value }
         return c
     }
     static func project(_ state: BackendFields) -> [String: Control] {
         project(state, ready: state["connected"] == .bool(true) && state["status"] == .string("ready")
             && state["hasCurrentRuntimeObservations"] != .bool(false) && text(state["catalogGeneration"]) != nil)
     }
-    private static func equal(_ a: BackendValue, _ b: BackendValue) -> Bool {
+    static func equal(_ a: BackendValue, _ b: BackendValue) -> Bool {
         switch (a,b) {
         case (.string(let l), .string(let r)): return l.utf8.elementsEqual(r.utf8)
         case (.array(let l), .array(let r)): return l.count == r.count && zip(l,r).allSatisfy { equal($0.0,$0.1) }
@@ -214,15 +215,105 @@ enum Hades2PackScenes {
         c["openSellTraits"] = .init(issue:ready && cap["sellTraits"] == .bool(true) ? nil : .init("hades2.error.sellNeedsTraitOwner"),binding:ready && cap["sellTraits"] == .bool(true) ? generation.map{["expectedGeneration":.string($0)]}:nil)
         return c
     }
+    /// All current-run edits share one selected *physical* instance. Each
+    /// operation retains its own current native evidence and typed input.
     private static func traits(_ state: BackendFields, ready: Bool) -> [String:Control] {
-        let enabled=ready && fields(state["capabilities"])["traitMutation"] == .bool(true), generation=text(state["catalogGeneration"])
-        let source=ready ? rows(state["currentRunTraits"]) : [];var c:[String:Control]=[:], subjects:[Choice]=[], all:[(String,BackendFields,BackendFields)]=[]
-        for row in source { guard let g=text(row["generationId"]),let r=text(row["runId"]),let i=text(row["instanceId"]),let n=text(row["name"]),let family=text(row["family"]),let level=row["level"]?.number.flatMap(Int64.init(exactly:)),let count=row["sameNameCount"]?.number.flatMap(Int64.init(exactly:)),let rarity=row["rarity"] else{continue}
-            let id="\(g.utf8.count):"+g+"\(r.utf8.count):"+r+i;var args:BackendFields=["generationId":.string(g),"runId":.string(r),"instanceId":.string(i),"trait":.string(n),"family":.string(family),"expectedLevel":.integer(level),"expectedSameNameCount":.integer(count),"expectedRarity":rarity];if let uses=row["remainingUses"]?.number{args["expectedRemainingUses"]=BackendValue(number:uses)}
-            var detail:[Text]=[.init("hades2.traits.level",arguments:[String(level)])];if let rarity=text(rarity),BackendFiles.localizedTextIfPresent("hades2.rarity."+rarity,"en") != nil {detail.append(.init("hades2.rarity."+rarity))};if count>1{detail.append(.init("hades2.traits.instances",arguments:[String(count)]))}
-            subjects.append(.init(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"displayName"]) ?? text(row[lang == "en" ? "displayName":"englishName"]) ?? localized("hades2.worker.catalogLocalization.unnamed.effect",lang)},detail:detail,help:description(row)));all.append((id,row,args))
-        };c["currentRunTrait"] = .init(choices:subjects,selected:subjects.first.map{.string($0.id)})
-        for cmd in traitCommands { var evidence:BackendFields=[:];for (id,row,args) in all {let admitted:Bool;switch cmd{case "set_trait_level":admitted=row["levelCapability"] == .string("increaseOne") && (row["level"]?.number ?? 999999)<999999;case "set_trait_rarity":admitted=row["rarityCapability"] == .string("setExact");case "set_trait_remaining_uses":admitted=row["canSetRemainingUses"] == .bool(true);case "expire_trait":admitted=row["canExpire"] == .bool(true);case "remove_trait":admitted=row["removalCapability"] == .string("singleInstanceForce");default:admitted=row["canAdvanceLifecycle"] == .bool(true)};if enabled && admitted { let prior=Dictionary(uniqueKeysWithValues:["lifecycleState","linkedTrait","removalScopeAllMatching","availableRarities"].map{($0,row[$0] ?? .null)}); evidence[id]=native(cmd,params:args,generation:generation,prior:.object(prior)) } }; c[cmd]=action(evidence,reason:"hades2.error.traitMutationNeedsOwner") }
-        return c
+        typealias Variant = WorkbenchState.InputVariant
+        typealias Presentation = WorkbenchState.SubjectAction
+        let enabled = ready && fields(state["capabilities"])["traitMutation"] == .bool(true)
+        let generation = text(state["catalogGeneration"])
+        let source = ready ? rows(state["currentRunTraits"]) : []
+        var controls: [String:Control] = [:], subjects: [Choice] = []
+        var levels: [String:Variant] = [:], rarities: [String:Variant] = [:], uses: [String:Variant] = [:]
+        var evidence: [String:BackendFields] = [:], presentations: [String:[String:Presentation]] = [:]
+
+        func limitation(_ code: BackendValue?) -> Text {
+            let key = "hades2.traits.limitation." + (text(code) ?? "default")
+            return .init(BackendFiles.localizedTextIfPresent(key, "en") == nil ? "hades2.traits.limitation.default" : key)
+        }
+        for row in source {
+            guard let g = text(row["generationId"]), let r = text(row["runId"]),
+                  let instance = text(row["instanceId"]), let name = text(row["name"]),
+                  let family = text(row["family"]), let level = row["level"]?.number.flatMap(Int64.init(exactly:)),
+                  let count = row["sameNameCount"]?.number.flatMap(Int64.init(exactly:)),
+                  case .string(let rarity) = row["rarity"] else { continue }
+            let id = "\(g.utf8.count):" + g + "\(r.utf8.count):" + r + instance
+            let labels = names { language in
+                text(row[language == "en" ? "englishName":"displayName"]) ??
+                text(row[language == "en" ? "displayName":"englishName"]) ??
+                localized("hades2.worker.catalogLocalization.unnamed.effect", language)
+            }
+            var detail = [Text("hades2.traits.level", arguments:[String(level)])]
+            if BackendFiles.localizedTextIfPresent("hades2.rarity." + rarity, "en") != nil {
+                detail.append(.init("hades2.rarity." + rarity))
+            }
+            if count > 1 { detail.append(.init("hades2.traits.instances",arguments:[String(count)])) }
+            let group = fields(row["sourceGroup"])
+            let headers = names { language in
+                text(group[language == "en" ? "englishTitle":"title"])
+                    ?? BackendFiles.localizedTextIfPresent("hades2.traits.family." + family, language)
+                    ?? localized("hades2.traits.family.other", language)
+            }
+            subjects.append(.init(id:id,names:labels,detail:detail,help:description(row),sectionNames:headers))
+
+            var args:BackendFields = ["generationId":.string(g),"runId":.string(r),"instanceId":.string(instance),
+                "trait":.string(name),"family":.string(family),"expectedLevel":.integer(level),
+                "expectedSameNameCount":.integer(count),"expectedRarity":.string(rarity)]
+            let remaining = Hades2PackWorkbench.number(row["remainingUses"])
+            if let remaining { args["expectedRemainingUses"] = remaining }
+            let canLevel = row["levelCapability"] == .string("increaseOne") && level < 999_999
+            let canRarity = row["rarityCapability"] == .string("setExact")
+            let canUses = row["canSetRemainingUses"] == .bool(true) && remaining != nil
+            let canExpire = row["canExpire"] == .bool(true) && remaining != nil
+            let canRemove = row["removalCapability"] == .string("singleInstanceForce")
+            let canAdvance = row["canAdvanceLifecycle"] == .bool(true)
+            levels[id] = .init(value:.integer(level), selected:.integer(canLevel ? level + 1 : level),
+                minimum:canLevel ? .integer(level + 1) : nil, ceiling:.integer(999_999), inputEnabled:enabled && canLevel)
+            let options: [String] = if case .array(let values) = row["availableRarities"] { values.compactMap(text) } else { [] }
+            let available = options.isEmpty && !rarity.isEmpty ? [rarity] : options
+            let selected: String? = if let index = available.firstIndex(of:rarity), available.indices.contains(index + 1) {
+                available[index + 1]
+            } else { available.contains(rarity) ? rarity : available.first }
+            rarities[id] = .init(value:rarity.isEmpty ? nil:.string(rarity),selected:selected.map(BackendValue.string),
+                choices:available.map { id in
+                    let key = "hades2.rarity." + id
+                    return BackendFiles.localizedTextIfPresent(key,"en") == nil ? .init(id:id,names:["en":id,"zh-CN":id]) : .init(id:id,title:.init(key))
+                },inputEnabled:enabled && canRarity)
+            let temporary = family == "temporary" && (remaining != nil || canUses || canExpire)
+            uses[id] = temporary ? .init(value:remaining,inputEnabled:enabled && canUses) : .init(omitted:true)
+            let prior = Dictionary(uniqueKeysWithValues:["lifecycleState","linkedTrait","removalScopeAllMatching","availableRarities"].map{($0,row[$0] ?? .null)})
+            let admitted = [canLevel,canRarity && !options.isEmpty,canUses,canExpire,canRemove,canAdvance]
+            for (index, command) in traitCommands.enumerated() {
+                if enabled && admitted[index] {
+                    evidence[command,default:[:]][id] = native(command,params:args,generation:generation,prior:.object(prior))
+                }
+            }
+            presentations["set_trait_level",default:[:]][id] = .init(issue:canLevel ? nil:limitation(row["levelReason"]))
+            presentations["set_trait_rarity",default:[:]][id] = .init(issue:canRarity ? nil:limitation(row["rarityReason"]))
+            presentations["set_trait_remaining_uses",default:[:]][id] = .init(hidden:!temporary)
+            presentations["expire_trait",default:[:]][id] = .init(hidden:!temporary)
+            presentations["advance_trait_lifecycle",default:[:]][id] = .init(hidden:!canAdvance)
+            var removal = Presentation(issue:canRemove ? nil:limitation(row["removalReason"]))
+            if row["lifecycleState"] == .string("curse") { removal.button = .init("hades2.traits.chaos.cancelPair") }
+            else if family == "temporary" { removal.button = .init("hades2.traits.temporary.cancel") }
+            else if row["removalScopeAllMatching"] == .bool(true) {
+                removal.buttonNames = names { language in
+                    BackendFiles.localizedText("hades2.traits.removeAllMatching",language,[labels[language]!])
+                }
+            }
+            presentations["remove_trait",default:[:]][id] = removal
+        }
+        controls["currentRunTrait"] = .init(choices:subjects,selected:subjects.first.map{.string($0.id)})
+        controls["traitLevel"] = .init(variants:levels)
+        controls["traitRarity"] = .init(variants:rarities)
+        controls["traitUses"] = .init(variants:uses)
+        for command in traitCommands {
+            let targets = evidence[command] ?? [:]
+            var control = action(targets,reason:"hades2.error.traitMutationNeedsOwner")
+            control.allowedSubjects = targets.keys.sorted()
+            control.subjectActions = presentations[command] ?? [:]
+            controls[command] = control
+        }
+        return controls
     }
 }

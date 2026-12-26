@@ -314,6 +314,21 @@ final class Hades2Worker: WorkerAdapter {
         }
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         if declaredWorkbench, reply.payload["connected"] != nil {
+            if ["status", "connect", "observe_status", "scan"].contains(request.command) {
+                // One resident catalog per verified generation; never poll in
+                // an idle Worker or consume an action's mutation deadline.
+                do { try observeWorkbenchCatalogIfNeeded(reply) }
+                catch let failure as WorkerFailure {
+                    // Catalog read is not a failed successful attach or status.
+                    // It has no current directory authority; expose its actual
+                    // reason and retry only on a later explicit observation.
+                    var unavailable = reply.payload
+                    unavailable["catalogIssue"] = ["key": failure.presentation, "arguments": failure.presentationArguments]
+                    let observation = completeWorkbenchObservation(WorkerReply(unavailable, target: reply.target))
+                    let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload), forceCatalog: true)
+                    return Hades2PackWorkbench.Response(reply: observation, materials: materials)
+                }
+            }
             let observation = completeWorkbenchObservation(reply)
             let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload),
                 forceCatalog: request.command == "status" || request.command == "scan")
@@ -333,6 +348,26 @@ final class Hades2Worker: WorkerAdapter {
         var complete = reply.payload
         if complete["desiredFeatures"] == nil, let profiles { complete = profiles.observation().payload.merging(complete) { _, observed in observed } }
         return WorkerReply(workbenchCatalogOverlay(complete), target: reply.target)
+    }
+
+    private func observeWorkbenchCatalogIfNeeded(_ reply: WorkerReply) throws {
+        guard let reader, reader.allowsTimeWarp, let generation = reply.payload["catalogGeneration"] as? String,
+              reply.payload["status"] as? String == "ready",
+              (reply.payload["hasCurrentRuntimeObservations"] as? NSNumber) !== kCFBooleanFalse else { return }
+        if let cached = workbenchCatalog, cached.owner == ObjectIdentifier(reader),
+           Hades2PackWorkbench.matchesGeneration(cached.generation, generation) { return }
+        // A missing or superseded catalog does not authorize any action.
+        guard let catalog = try reader.catalog(generation) else { return }
+        installWorkbenchCatalog(catalog, generation: generation, reader: reader)
+    }
+
+    private func installWorkbenchCatalog(_ catalog: WorkerReply, generation: String, reader: Hades2SnapshotReader) {
+        let fields = catalog.payload.filter { ["boons", "rewards", "nativeRarityOrder", "occurrenceTargets"].contains($0.key) }
+        workbenchCatalog = (ObjectIdentifier(reader), generation, fields)
+        if let version = reader.lastRawState?["version"] as? String, !version.isEmpty,
+           let rows = (fields["rewards"] ?? fields["boons"]) as? [Object] {
+            workbenchBrowsableCatalog = (version, Hades2PackScenes.browsableCatalog(rows))
+        }
     }
 
     private func workbenchCatalogOverlay(_ state: Object) -> Object {
@@ -785,10 +820,7 @@ final class Hades2Worker: WorkerAdapter {
                 return WorkerReply([:], target: ["kind": "observation"])
             }
             if declaredWorkbench, let state = reader.lastRawState {
-                let fields = reply.payload.filter { ["boons", "rewards", "nativeRarityOrder", "occurrenceTargets"].contains($0.key) }
-                workbenchCatalog = (ObjectIdentifier(reader), generation, fields)
-                if let version = state["version"] as? String, !version.isEmpty,
-                   let rows = (fields["rewards"] ?? fields["boons"]) as? [Object] { workbenchBrowsableCatalog = (version, Hades2PackScenes.browsableCatalog(rows)) }
+                installWorkbenchCatalog(reply, generation: generation, reader: reader)
                 return publish(projectConnected(WorkerReply(state, target: ["kind": "process", "pid": reader.latest.owner.pid]), owner: reader.latest.owner), full: true)
             }
             return reply
@@ -1053,7 +1085,12 @@ final class Hades2Worker: WorkerAdapter {
                 }
             }
             if declaredWorkbench && action == .setStat { commandParams = Hades2PackWorkbench.statLockParameters(commandParams) }
-            if declaredWorkbench && [.generateChamberFacility, .applyWorldExit, .applyWorldOccurrence, .spawnReward,
+            if declaredWorkbench && (action == .acquireChaosPair ||
+                action == .spawnReward && ["exact", "forceExact"].contains(commandParams["packGroup"] as? String ?? "")) {
+                let raw = workbenchCatalogOverlay(reader?.lastRawState ?? [:])
+                commandParams = try Hades2PackAcquisition.parameters(command: action.rawValue, params: commandParams,
+                    state: Hades2PackWorkbench.inputFields(raw))
+            } else if declaredWorkbench && [.generateChamberFacility, .applyWorldExit, .applyWorldOccurrence, .spawnReward,
                 .setTraitLevel, .setTraitRarity, .setTraitRemainingUses, .expireTrait, .removeTrait, .advanceTraitLifecycle].contains(action) {
                 let raw = workbenchCatalogOverlay(reader?.lastRawState ?? [:])
                 let (nativeCommand, native) = try Hades2PackScenes.parameters(action.rawValue, params: commandParams, current: Hades2PackWorkbench.inputFields(raw))

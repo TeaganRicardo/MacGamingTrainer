@@ -1419,6 +1419,283 @@
             }
           ],
           "columns": 5
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "exactBoons",
+            "title": "hades2.spawn.exactBoons",
+            "icon": "twinStars",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "exactSource",
+                "title": "hades2.spawn.exactSource",
+                "param": "source"
+              },
+              {
+                "kind": "choice",
+                "id": "exactReward",
+                "title": "hades2.spawn.exactTarget",
+                "param": "reward",
+                "dependsOn": "exactSource"
+              },
+              {
+                "kind": "choice",
+                "id": "exactRarity",
+                "title": "hades2.acquisition.rarity",
+                "param": "rarity",
+                "dependsOn": "exactReward",
+                "retainChoice": true,
+                "preference": "acquisitionRarity",
+                "optional": true
+              },
+              {
+                "kind": "number",
+                "id": "exactLevel",
+                "title": "hades2.acquisition.level",
+                "param": "level",
+                "dependsOn": "exactReward",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 999999,
+                  "whole": true
+                },
+                "optional": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireExactBoon",
+                "button": "hades2.spawn.acquire",
+                "action": {
+                  "command": "spawn_reward",
+                  "params": {
+                    "packGroup": "exact"
+                  }
+                },
+                "inputIDs": [
+                  "exactSource",
+                  "exactReward",
+                  "exactRarity",
+                  "exactLevel"
+                ],
+                "subject": "exactReward",
+                "confirmAdjustment": "hades2.acquisition.confirm"
+              },
+              {
+                "id": "forceExactBoon",
+                "button": "hades2.spawn.forceEquipment",
+                "action": {
+                  "command": "spawn_reward",
+                  "params": {
+                    "packGroup": "forceExact"
+                  }
+                },
+                "inputIDs": [
+                  "exactSource",
+                  "exactReward",
+                  "exactRarity",
+                  "exactLevel"
+                ],
+                "subject": "exactReward",
+                "confirmAdjustment": "hades2.acquisition.confirmForce"
+              }
+            ],
+            "searchInput": "exactReward"
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "chaosPair",
+            "title": "hades2.spawn.chaosBlessing",
+            "icon": "portal",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "chaosBlessing",
+                "title": "hades2.spawn.chaosBlessing",
+                "param": "blessing"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosCurse",
+                "title": "hades2.spawn.chaosCurse",
+                "param": "curse"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosRarity",
+                "title": "hades2.acquisition.rarity",
+                "param": "rarity",
+                "dependsOn": "chaosBlessing",
+                "retainChoice": true,
+                "preference": "acquisitionRarity",
+                "optional": true
+              },
+              {
+                "kind": "number",
+                "id": "chaosLevel",
+                "title": "hades2.acquisition.level",
+                "param": "level",
+                "dependsOn": "chaosBlessing",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 999999,
+                  "whole": true
+                },
+                "optional": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireChaosPair",
+                "button": "hades2.spawn.acquire",
+                "action": {
+                  "command": "acquire_chaos_pair"
+                },
+                "inputIDs": [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "chaosRarity",
+                  "chaosLevel"
+                ],
+                "subject": "chaosBlessing",
+                "confirmAdjustment": "hades2.acquisition.confirm"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "traitManagement",
+            "title": "hades2.traits.manager",
+            "icon": "controls",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "currentRunTrait",
+                "title": "hades2.traits.manager",
+                "param": "subject"
+              },
+              {
+                "kind": "number",
+                "id": "traitLevel",
+                "title": "hades2.traits.targetLevel",
+                "param": "targetLevel",
+                "dependsOn": "currentRunTrait",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 999999,
+                  "whole": true
+                }
+              },
+              {
+                "kind": "choice",
+                "id": "traitRarity",
+                "title": "hades2.traits.targetRarity",
+                "param": "rarity",
+                "dependsOn": "currentRunTrait"
+              },
+              {
+                "kind": "number",
+                "id": "traitUses",
+                "title": "hades2.traits.remainingUses",
+                "param": "targetRemainingUses",
+                "dependsOn": "currentRunTrait",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 999999,
+                  "whole": true
+                },
+                "optional": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "set_trait_level",
+                "button": "hades2.traits.applyLevel",
+                "action": {
+                  "command": "set_trait_level"
+                },
+                "inputIDs": [
+                  "currentRunTrait",
+                  "traitLevel"
+                ],
+                "subject": "currentRunTrait",
+                "changes": [
+                  "traitLevel"
+                ]
+              },
+              {
+                "id": "set_trait_rarity",
+                "button": "hades2.traits.applyRarity",
+                "action": {
+                  "command": "set_trait_rarity"
+                },
+                "inputIDs": [
+                  "currentRunTrait",
+                  "traitRarity"
+                ],
+                "subject": "currentRunTrait",
+                "changes": [
+                  "traitRarity"
+                ]
+              },
+              {
+                "id": "set_trait_remaining_uses",
+                "button": "hades2.traits.apply",
+                "action": {
+                  "command": "set_trait_remaining_uses"
+                },
+                "inputIDs": [
+                  "currentRunTrait",
+                  "traitUses"
+                ],
+                "subject": "currentRunTrait",
+                "changes": [
+                  "traitUses"
+                ]
+              },
+              {
+                "id": "expire_trait",
+                "button": "hades2.traits.expireNow",
+                "action": {
+                  "command": "expire_trait"
+                },
+                "inputIDs": [
+                  "currentRunTrait"
+                ],
+                "subject": "currentRunTrait"
+              },
+              {
+                "id": "advance_trait_lifecycle",
+                "button": "hades2.traits.chaos.advance",
+                "action": {
+                  "command": "advance_trait_lifecycle"
+                },
+                "inputIDs": [
+                  "currentRunTrait"
+                ],
+                "subject": "currentRunTrait"
+              },
+              {
+                "id": "remove_trait",
+                "button": "hades2.traits.remove",
+                "action": {
+                  "command": "remove_trait"
+                },
+                "inputIDs": [
+                  "currentRunTrait"
+                ],
+                "subject": "currentRunTrait",
+                "destructive": true
+              }
+            ],
+            "searchInput": "currentRunTrait"
+          }
         }
       ]
     },
