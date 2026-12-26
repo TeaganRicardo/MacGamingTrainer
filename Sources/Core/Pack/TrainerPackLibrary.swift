@@ -29,7 +29,7 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     @Published package private(set) var rows: [Row] = []
-    /// Why an item of the last drop was not installed.
+    /// Why the last drop or removal did not work.
     @Published package var notice: TrainerTextToken?
     @Published package var isPresented = false
 
@@ -39,7 +39,8 @@ package final class TrainerPackLibrary: ObservableObject {
     private var watcher: TrainerFolderWatcher?
     private var changes: Set<AnyCancellable> = []
 
-    private var lastDrop = 0
+    /// Counts drops and removals.
+    private var lastRequest = 0
     private var items: [TrainerPackStore.Item] = []
     /// The last look could not list the folder. `items` is what was found before.
     private var unlisted = false
@@ -55,7 +56,8 @@ package final class TrainerPackLibrary: ObservableObject {
         enum Phase { case starting, greeted, failed }
         /// The version to return to. A first installation has none.
         var previous: TrainerPackStore.Version?
-        let deadline: Date
+        /// In time that the Mac was awake: a Worker cannot start while it sleeps.
+        let deadline: TimeInterval
         var phase = Phase.starting
     }
     private var trials: [String: Trial] = [:]
@@ -108,8 +110,8 @@ package final class TrainerPackLibrary: ObservableObject {
     package func install(_ sources: [URL]) {
         let store = store
         notice = nil
-        lastDrop += 1
-        let drop = lastDrop
+        lastRequest += 1
+        let request = lastRequest
         Task { [weak self] in
             for source in sources {
                 let problem = await Task.detached { () -> TrainerPackStore.Problem? in
@@ -118,8 +120,8 @@ package final class TrainerPackLibrary: ObservableObject {
                 guard let self else { return }
                 if let problem {
                     self.log("Game pack \(source.lastPathComponent) not installed: \(problem)")
-                    // A slow earlier drop does not talk over the last one.
-                    if drop == self.lastDrop { self.notice = problem.token(source.lastPathComponent) }
+                    // A slow earlier request does not talk over the last one.
+                    if request == self.lastRequest { self.notice = problem.token(source.lastPathComponent) }
                 }
             }
             self?.scan()
@@ -127,25 +129,34 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
+        lastRequest += 1
+        let request = lastRequest
         // The name may stand for another pack by now.
         guard !unlisted else {
             notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
             scan()
             return
         }
-        let names = items.filter { item in
+        let listed = items.filter { item in
             guard let id = row.gameID else { return item.name == row.id }
-            // A damaged item of a running game no longer says which game it is.
-            return item.candidate?.manifest.id == id || item.name == active[id]?.item
-        }.map(\.name)
-        do {
-            for name in names { try store.removeItem(name) }
-            notice = nil
-        } catch {
-            log("Game pack \(row.id) not removed: \(error)")
-            notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
+            return belongs(item, to: id, named: active[id]?.item)
         }
-        scan()
+        let store = store
+        notice = nil
+        Task { [weak self] in
+            // This reads every file of the item once more.
+            let failure = await Task.detached { () -> String? in
+                do { for item in listed { try store.remove(item) }; return nil } catch { return String(describing: error) }
+            }.value
+            guard let self else { return }
+            if let failure {
+                self.log("Game pack \(row.id) not removed: \(failure)")
+                if request == self.lastRequest {
+                    self.notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
+                }
+            }
+            self.scan()
+        }
     }
 
     package func showFolder() { NSWorkspace.shared.open(store.directory) }
@@ -179,6 +190,11 @@ package final class TrainerPackLibrary: ObservableObject {
         }
     }
 
+    /// Whether an item is this game's. An unusable one no longer says whose it is, so its name has to do.
+    private func belongs(_ item: TrainerPackStore.Item, to id: String, named name: String?) -> Bool {
+        item.candidate.map { $0.manifest.id == id } ?? (item.name == name)
+    }
+
     /// The usable item of each game. The highest version wins; a tie keeps the one in use.
     private var candidates: [String: TrainerPackStore.Candidate] {
         Dictionary(grouping: items.compactMap(\.candidate), by: \.manifest.id).compactMapValues { offered in
@@ -200,11 +216,10 @@ package final class TrainerPackLibrary: ObservableObject {
     /// at any other time: a game left running can still hold its code, a new
     /// version has not proved itself yet, and an item can be half copied.
     private func openAtLaunch() {
-        let candidates = candidates
         for id in store.lastActiveIDs() where application.context(id: id) == nil {
             guard let last = store.lastActive(id: id) else { continue }
             let version = last.version
-            if candidates[id] != nil || items.contains(where: { $0.name == version.item })
+            if items.contains(where: { belongs($0, to: id, named: version.item) })
                 || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
                 do { guard try open(version, pack(version), allowShortcutPersistence: !last.onTrial) else { continue } }
                 catch { fail(version.fingerprint, version.item, error); continue }
@@ -243,7 +258,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 guard reason(next) == nil, !needsReservedPrefix(next),
                       hold(id, current, next) == nil else { continue }
                 replace(id, current, with: next)
-            } else if !items.contains(where: { $0.name == current.item }) {
+            } else if !items.contains(where: { belongs($0, to: id, named: current.item) }) {
                 guard hold(id, current, nil) == nil else { continue }
                 remove(id)
             }
@@ -373,7 +388,7 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?) {
-        trials[id] = Trial(previous: previous, deadline: Date().addingTimeInterval(trialSeconds))
+        trials[id] = Trial(previous: previous, deadline: ProcessInfo.processInfo.systemUptime + trialSeconds)
         application.context(id: id)?.startBackendIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + trialSeconds + 0.1) { [weak self] in self?.reconcile() }
         DispatchQueue.main.async { [weak self] in self?.reconcile() }
@@ -390,7 +405,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 continue
             }
             if trial.phase == .starting {
-                guard status.isStartFailure || !status.protocolCompatible || Date() >= trial.deadline else { continue }
+                guard status.isStartFailure || !status.protocolCompatible || ProcessInfo.processInfo.systemUptime >= trial.deadline else { continue }
                 trials[id]!.phase = .failed
                 failed[current.fingerprint] = TrainerTextToken(key: "host.modules.refused.notStarted",
                                                                arguments: [current.manifest.packVersion])
@@ -488,7 +503,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 else if offered.fingerprint != current.fingerprint {
                     status = .updating(version: offered.manifest.packVersion, hold: hold(id, current, offered))
                 }
-            } else if let item = items.first(where: { $0.name == current.item }) {
+            } else if let item = items.first(where: { belongs($0, to: id, named: current.item) }) {
                 if case .failure(let problem) = item.result {
                     status = .refused(problem.token(item.name))
                     detail = problem.description
@@ -498,7 +513,7 @@ package final class TrainerPackLibrary: ObservableObject {
             return Row(id: id, gameID: id, name: current.manifest.displayName, version: current.manifest.packVersion,
                        status: status, detail: detail)
         }
-        for item in items where !active.values.contains(where: { $0.item == item.name }) {
+        for item in items where !active.contains(where: { belongs(item, to: $0.key, named: $0.value.item) && $0.value.item == item.name }) {
             switch item.result {
             case .failure(let problem):
                 next.append(Row(id: item.name, gameID: nil, name: item.name, version: nil,
@@ -543,6 +558,7 @@ private extension TrainerPackStore.Problem {
         let reason = switch kind {
         case .incompatible: "incompatible"
         case .damaged: "damaged"
+        case .archive: "archive"
         case .notSaved: "notSaved"
         }
         return TrainerTextToken(key: "host.modules.refused." + reason, arguments: [item])

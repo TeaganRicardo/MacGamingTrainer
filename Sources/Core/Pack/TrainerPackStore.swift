@@ -8,7 +8,7 @@ import Foundation
 package struct TrainerPackStore: Sendable {
     /// Why a folder item cannot be used, in the player's terms and for the log.
     package struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
-        package enum Kind: Sendable { case incompatible, damaged, notSaved }
+        package enum Kind: Sendable { case incompatible, damaged, archive, notSaved }
         package let kind: Kind
         package let description: String
 
@@ -18,6 +18,7 @@ package struct TrainerPackStore: Sendable {
             case GamePackValidationError.unsupportedSchemaVersion, GamePackValidationError.unsupportedWorkbenchVersion,
                  GamePackValidationError.incompatibleHostProtocol, GamePackValidationError.missingCoreCapability, is NewerRecord:
                 kind = .incompatible
+            case is Archive: kind = .archive
             case is GamePackValidationError, is DecodingError: kind = .damaged
             default: kind = error is CocoaError || error is POSIXError ? .notSaved : .damaged
             }
@@ -50,7 +51,16 @@ package struct TrainerPackStore: Sendable {
 
     package struct Item: Sendable {
         let name: String
+        let trace: Trace
         let result: Result<Candidate, Problem>
+    }
+
+    /// Tells an unusable item from another one that took its place.
+    struct Trace: Equatable, Sendable {
+        let kind: String?
+        let device: UInt64?
+        let file: UInt64?
+        let changed: Date?
     }
 
     /// The version that is open. It is written before that version opens, so a
@@ -76,11 +86,19 @@ package struct TrainerPackStore: Sendable {
     /// A newer App wrote this game's record, so this one leaves it as it is.
     struct NewerRecord: Error {}
 
+    /// Released modules come as ZIPs. Finder unpacks them, so macOS still treats
+    /// their files as downloaded.
+    private struct Archive: Error {}
+    /// What the player wants to remove is no longer in its place.
+    private struct Replaced: Error {}
+
     static let itemExtension = "mgtpack"
     let directory: URL
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
     private let readManifest: @Sendable (URL) throws -> Data
+    // Copies of this store share the same transaction boundary for player items.
+    private let itemMutation = NSLock()
 
     package init(directory: URL? = nil, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.directory = directory ?? BackendDataLayout.root().appendingPathComponent("Modules", isDirectory: true)
@@ -95,20 +113,32 @@ package struct TrainerPackStore: Sendable {
         let names: [String]
         do { names = try files.contentsOfDirectory(atPath: directory.path) }
         catch CocoaError.fileReadNoSuchFile { names = [] }
-        return try names.sorted().compactMap { name in
-            guard !name.hasPrefix(".") else { return nil }
-            let source = directory.appendingPathComponent(name, isDirectory: true)
-            guard try isFolder(source) else { return nil }
-            return Item(name: name, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
-        }
+        return try names.sorted().compactMap { try item($0) }
     }
 
-    /// An item that cannot be looked at may still be a pack, so that is an error. A link is no folder.
-    private func isFolder(_ item: URL) throws -> Bool {
-        do {
-            let kind = try files.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType
-            return kind == .typeDirectory
-        } catch CocoaError.fileReadNoSuchFile { return false }
+    private func item(_ name: String) throws -> Item? {
+        guard !name.hasPrefix(".") else { return nil }
+        let source = directory.appendingPathComponent(name, isDirectory: true)
+        guard let trace = try look(at: source) else { return nil }
+        guard trace.kind == FileAttributeType.typeDirectory.rawValue else {
+            return isArchive(source) ? Item(name: name, trace: trace, result: .failure(Problem(Archive()))) : nil
+        }
+        return Item(name: name, trace: trace, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
+    }
+
+    private func isArchive(_ source: URL) -> Bool {
+        source.pathExtension.lowercased() == "zip" && GamePackValidator.nodeKind(atPath: source.path) == .regular
+    }
+
+    /// An item that cannot be looked at may still be a pack, so that is an error. A link is not followed.
+    private func look(at item: URL) throws -> Trace? {
+        let found: [FileAttributeKey: Any]
+        do { found = try files.attributesOfItem(atPath: item.path) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+        return Trace(kind: (found[.type] as? FileAttributeType)?.rawValue,
+                     device: (found[.systemNumber] as? NSNumber)?.uint64Value,
+                     file: (found[.systemFileNumber] as? NSNumber)?.uint64Value,
+                     changed: found[.modificationDate] as? Date)
     }
 
     private func candidate(at source: URL, item: String) throws -> Candidate {
@@ -123,30 +153,43 @@ package struct TrainerPackStore: Sendable {
     /// The previous item stays until the new one is complete and verified.
     func install(from source: URL) throws {
         let source = source.standardizedFileURL
+        guard !isArchive(source) else { throw Archive() }
         let offered = try candidate(at: source, item: source.lastPathComponent)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
-        // The player may have renamed items, so a name does not say which game it holds.
-        let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
-        let id = offered.manifest.id
-        let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
-            .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
-            .first { owners[$0].flatMap { $0 } == nil }!
-        let destination = directory.appendingPathComponent(name, isDirectory: true)
-        // The player dropped the installed item onto its own App.
-        guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
-        if GamePackValidator.nodeKind(atPath: destination.path) == nil {
-            try files.moveItem(at: incoming, to: destination)
-        } else {
-            _ = try files.replaceItemAt(destination, withItemAt: incoming)
+        try itemMutation.withLock {
+            // The player may have renamed items, so a name does not say which game it holds.
+            let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
+            let id = offered.manifest.id
+            let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
+                .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
+                .first { owners[$0].flatMap { $0 } == nil }!
+            let destination = directory.appendingPathComponent(name, isDirectory: true)
+            // The player dropped the installed item onto its own App.
+            guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
+            if GamePackValidator.nodeKind(atPath: destination.path) == nil {
+                try files.moveItem(at: incoming, to: destination)
+            } else {
+                _ = try files.replaceItemAt(destination, withItemAt: incoming)
+            }
         }
     }
 
-    func removeItem(_ name: String) throws {
-        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/") else { return }
-        try files.removeItem(at: directory.appendingPathComponent(name, isDirectory: true))
+    /// Remove an item unless another one has taken its place since it was listed.
+    func remove(_ listed: Item) throws {
+        try itemMutation.withLock {
+            guard let current = try item(listed.name) else { return }
+            switch (listed.result, current.result) {
+            case (.success(let old), .success(let new)):
+                guard old.isSameContent(as: new) else { throw Replaced() }
+            case (.failure, .failure):
+                guard listed.trace == current.trace else { throw Replaced() }
+            default: throw Replaced()
+            }
+            try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
+        }
     }
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {
