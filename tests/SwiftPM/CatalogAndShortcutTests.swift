@@ -64,7 +64,7 @@ final class CatalogAndShortcutTests: XCTestCase {
     }
 
     func testReleasedDaveAliasMigratesAtTheSameVersionOnlyWhenOwned() {
-        enum DaveAction: String, CaseIterable { case infiniteItems, autoHarpoon, disableAll }
+        enum DaveAction: String, CaseIterable, Hashable { case infiniteItems, autoHarpoon, disableAll }
         let defaults = ShortcutMemoryDefaults()
         let fixed = [DaveAction.disableAll: TrainerHotkeyLayout.disableAllChord]
         let layout = TrainerHotkeyLayout.explicitLayout(slots: [.infiniteItems, nil, .autoHarpoon, .disableAll], dedicated: fixed)
@@ -100,13 +100,30 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: legacy))
         XCTAssertEqual(open().chord(.infiniteItems), preferred)
 
-        // An actual newer accepted layout remains untouchable by an older pack.
-        defaults.set(2, forKey: version)
+        // An accepted newer layout commits; the older pack cannot touch it.
+        XCTAssertEqual(open(2).chord(.infiniteItems), preferred)
+        XCTAssertEqual(defaults.integer(forKey: version), 2)
         defaults.set(old.payload, forKey: legacy)
         XCTAssertFalse(open().canEdit)
         XCTAssertEqual(defaults.object(forKey: legacy).flatMap { HotkeyChord(payload: $0) }, old)
         XCTAssertEqual(defaults.object(forKey: canonical).flatMap { HotkeyChord(payload: $0) }, preferred)
         XCTAssertEqual(defaults.integer(forKey: version), 2)
+
+        // A workbench without an explicit layout also cannot initialize
+        // version one or clean up an unversioned binding while on trial.
+        let unversioned = ShortcutMemoryDefaults()
+        unversioned.set(old.payload, forKey: canonical)
+        func inferred(allowPersistence: Bool) -> TrainerShortcutStore<DaveAction> {
+            TrainerShortcutStore(orderedActions: DaveAction.allCases, defaultLayout: layout, lockedActions: fixed,
+                storage: TrainerShortcutStorage(moduleID: "dave_the_diver", defaults: unversioned,
+                                                allowPersistence: allowPersistence))
+        }
+        XCTAssertEqual(inferred(allowPersistence: false).chord(.infiniteItems), old)
+        XCTAssertFalse(inferred(allowPersistence: false).canEdit)
+        XCTAssertNil(unversioned.object(forKey: version))
+        XCTAssertEqual(unversioned.object(forKey: canonical).flatMap { HotkeyChord(payload: $0) }, old)
+        XCTAssertTrue(inferred(allowPersistence: true).canEdit)
+        XCTAssertEqual(unversioned.integer(forKey: version), 1)
     }
 
     func testValidCatalogResolvesAliasesAndKeepsOrder() throws {
