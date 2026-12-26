@@ -4,6 +4,12 @@ import Foundation
 enum BuildNative {
     static func run(_ command: String, _ arguments: [String]) throws -> Bool {
         guard command == "build-native" else { return false }
+        try build(arguments, reportDeferredPath: { print($0) })
+        return true
+    }
+
+    // The App shell consumes the deferred paths. Nested pack builds own their stdout.
+    static func build(_ arguments: [String], reportDeferredPath: ((String) -> Void)? = nil) throws {
         guard arguments.count >= 3 else { throw BuildToolError("build-native MANIFEST MODULE STAGING [OPTIONS]") }
         let manifest = try BuildIO.json(arguments[0])
         let module = URL(fileURLWithPath: arguments[1])
@@ -26,7 +32,7 @@ enum BuildNative {
         let requirements = manifest["buildRequirements"] as? [String: Any] ?? [:]
         var includes = ["-I" + BuildIO.root.appendingPathComponent("Native/CommandMailbox").path]
         if timeWarp {
-            if requirements["processTimeWarp"] as? Bool != true { return true }
+            if requirements["processTimeWarp"] as? Bool != true { return }
             guard values["--output-dir"] != nil else { throw BuildToolError("Process Time Warp needs --output-dir") }
             architectures = []
             for selected in (manifest["modules"] as? [[String: Any]]) ?? [manifest] {
@@ -46,7 +52,7 @@ enum BuildNative {
             includes.append("-I" + generated.path)
         }
         let destinationRoot = values["--output-dir"].map { URL(fileURLWithPath: $0) } ?? module.appendingPathComponent("native")
-        if libraries.isEmpty { return true }
+        if libraries.isEmpty { return }
         // A Worker refuses a running game whose library UUID differs from its own.
         // The UUID covers the install name, which defaults to the temporary output
         // path. Name the sources instead: unchanged code keeps its UUID, and a
@@ -74,13 +80,12 @@ enum BuildNative {
             if outputs.count == 1 { try BuildIO.run(["/bin/cp", "-p", outputs[0].path, destination.path]) }
             else { try BuildIO.run(["xcrun", "lipo", "-create"] + outputs.map(\.path) + ["-output", destination.path]) }
             if let license, let source = license["source"], let target = license["destination"] { try BuildIO.run(["/bin/cp", "-p", module.appendingPathComponent(source).path, destinationRoot.appendingPathComponent(target).path]) }
-            if deferred { print(destination.path) }
+            if deferred { reportDeferredPath?(destination.path) }
             else {
                 try BuildIO.run(["codesign", "--force", "--sign", "-", "--timestamp=none", destination.path])
                 try BuildIO.run(["codesign", "--verify", "--strict", destination.path])
             }
         }
-        return true
     }
     static func sourceIdentity(_ directory: URL, list: URL) throws -> String {
         let sources = try FileManager.default.subpathsOfDirectory(atPath: directory.path).sorted()
