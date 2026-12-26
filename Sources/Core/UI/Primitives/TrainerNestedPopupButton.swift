@@ -159,6 +159,8 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             cell.isEnabled = enabled
             cell.menuItem = titleItem
             cell.setAccessibilityIdentifier(identifier)
+            // AppKit otherwise reports the menu's first row, not the title shown on the closed button.
+            cell.setAccessibilityValue(title.plainText)
         }
     }
 
