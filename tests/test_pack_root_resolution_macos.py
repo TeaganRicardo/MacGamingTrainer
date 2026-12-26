@@ -248,6 +248,8 @@ class PackRootResolutionTests(unittest.TestCase):
             game.parent.mkdir()
             subprocess.run(["xcrun", "clang", "-x", "c", "-", "-o", str(game)], check=True, text=True,
                            input="#include <unistd.h>\nint main(void) { return (int)sleep(120); }\n")
+            launched = game.with_name("mgt-launched")
+            shutil.copy2(game, launched)
 
             def source(name: str, version: str, changes: dict[str, str]) -> Path:
                 module = tmp / "sources" / name
@@ -292,17 +294,55 @@ class PackRootResolutionTests(unittest.TestCase):
                 let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
                 if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }"""}
             second = {"gifts += 1": "gifts += 2", '"Add Gold"': '"Add More Gold"'}
+            # Another game, which its Worker starts and connects to. It counts the starts as gifts and has no Save Editor.
+            def rule(name: str, trusted: bool) -> str:
+                return json.dumps({"name": name, "timeoutSeconds": 6.0, "requiresTrustedTarget": trusted,
+                                   "supportsOfflineIntent": False, "requiresTargetOwnership": True})
+            launching = {
+                "private var gifts": "private let directory: URL\n    private var process: Process?\n    private var live = false\n    private var gifts",
+                opening: opening + "\n        directory = dataDirectory",
+                "        let params = request.params\n": """        let params = request.params
+        let journal = directory.appendingPathComponent("commands.log")
+        let earlier = (try? String(contentsOf: journal, encoding: .utf8)) ?? ""
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try (earlier + request.command + "\\n").write(to: journal, atomically: true, encoding: .utf8)
+""",
+                "connected: false": "connected: live && process?.isRunning == true",
+                "        case .disableAll:\n": f"""        case .launchGame:
+            let started = Process()
+            started.executableURL = URL(fileURLWithPath: {json.dumps(str(launched))})
+            if !FileManager.default.fileExists(atPath: directory.appendingPathComponent("late").path) {{ try started.run() }}
+            process = started
+            live = false
+            gifts += 1
+        case .connect: live = true
+        case .disconnect: live = false
+        case .disableAll:\n""",
+                '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "launch": {"command": "launch_game"}, '
+                                                            '"connect": {"command": "connect"}, "disconnect": {"command": "disconnect"}',
+                ',\n    "saveEditor": {"icons": {"purse": "coin"}}': "",
+                '  {"name": "diagnostics"': f'  {rule("launch_game", False)},\n  {rule("connect", True)},\n'
+                                           f'  {rule("disconnect", True)},\n  {{"name": "diagnostics"',
+            }
+            declared = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "ContractFixtures/reference_pack").glob("*.json"))
+            for text in launching:
+                self.assertEqual((worker + declared).count(text), 1, text)
             builds = {
                 "v1": source("v1", "1.0.0", observed | older),
                 "v2": source("v2", "2.0.0", observed | second),
-                "other": source("other", "1.0.0", {"reference_pack": "other_pack", "referencePack.": "otherPack.",
-                                                   game.name: "mgt-othergame"}),
+                "other": source("other", "1.0.0", launching | {"reference_pack": "other_pack", "referencePack.": "otherPack.",
+                                                               game.name: "mgt-othergame"}),
             }
             with ThreadPoolExecutor(3) as pool:
                 list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
             for name in ("damaged", "broken", "resident", "redeclared", "moved"):
                 shutil.copytree(packs / "v2", packs / name)
-            shutil.copytree(packs / "other", packs / "taking")
+            for name in ("taking", "launching", "relaunching"):
+                shutil.copytree(packs / "other", packs / name)
+            # The other journeys must not see the game that one of them starts.
+            for name, version in (("launching", "1.0.0"), ("relaunching", "2.0.0")):
+                variant(name, source(name, version, launching | {
+                    "reference_pack": "other_pack", "referencePack.": "otherPack.", game.name: launched.name}))
             (packs / "damaged/workbench.json").unlink()
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
@@ -339,8 +379,8 @@ class PackRootResolutionTests(unittest.TestCase):
                 return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
                                             capture_output=True, timeout=120)
 
-            with ThreadPoolExecutor(2) as pool:
-                for name, done in pool.map(journey, ("changes", "recovery")):
+            with ThreadPoolExecutor(3) as pool:
+                for name, done in pool.map(journey, ("changes", "recovery", "launch")):
                     with self.subTest(journey=name):
                         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                         self.assertIn(f"pack_{name}_journey_ok", done.stdout)
@@ -383,6 +423,29 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(ordinary), 1)
                 instrumented = instrumented.replace(ordinary, real)
+            # A Worker can name a damaged save that its pack has no commands to replace.
+            editor = "return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse"
+            self.assertEqual(instrumented.count(editor), 1)
+            instrumented = instrumented.replace(editor, """var reply = try saves.dispatch(request.command, params: request.moduleParameters())
+            if request.command == "save_editor_inventory" { reply["recoveryTargets"] = [["rootId": "main", "relativePath": "Slot2.sav"]] }
+            return WorkerReply(reply).wireResponse""")
+            # Track commands that actually reached this Worker, not just the
+            # Host's busy flag. The fixture lives in an isolated temporary home.
+            for original, traced in [
+                ("    private let profiles: ReferencePackProfiles",
+                 "    private let commandTrace: URL\n    private let profiles: ReferencePackProfiles"),
+                ("    init(dataDirectory: URL) throws {", """    init(dataDirectory: URL) throws {
+        commandTrace = dataDirectory.appendingPathComponent("admission-commands.txt")
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: commandTrace.path) { try Data().write(to: commandTrace) }"""),
+                ("    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {", """    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        let trace = try FileHandle(forWritingTo: commandTrace)
+        defer { try? trace.close() }
+        _ = try trace.seekToEnd()
+        try trace.write(contentsOf: Data((request.command + "\\n").utf8))"""),
+            ]:
+                self.assertEqual(instrumented.count(original), 1)
+                instrumented = instrumented.replace(original, traced)
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -394,6 +457,14 @@ class PackRootResolutionTests(unittest.TestCase):
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             rows.append({**next(row for row in rows if row["name"] == "set_gold"), "name": "set_gifts"})
+            # The shared profile and Save editor paths must use the same
+            # detached intent as the pack page. A trusted-only stage remains refused.
+            for row in rows:
+                if row["name"] in ("list_profiles", "diagnostics", "manage_newer_profile", "save_editor_inventory",
+                                   "save_editor_open", "save_editor_query", "save_editor_close"):
+                    row.update(requiresTrustedTarget=True, supportsOfflineIntent=True, requiresTargetOwnership=True)
+                if row["name"] in ("load_profile", "save_editor_stage"):
+                    row.update(requiresTrustedTarget=True, supportsOfflineIntent=False, requiresTargetOwnership=True)
             commands.write_text(json.dumps(rows), encoding="utf-8")
             build(source, pack)
             other = tmp / "second_pack"
@@ -435,6 +506,9 @@ class PackRootResolutionTests(unittest.TestCase):
                 swiftc=shutil.which("swiftc"),
                 cwd=ROOT,
             )
+            save = home / "ReferencePack/Saves/Slot1.sav"
+            save.parent.mkdir(parents=True)
+            save.write_text("name=Hero\ngold=100\n", encoding="utf-8")
             env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
             env.pop("MGT_MODULE_RESOURCES_ROOT", None)
             run = subprocess.run([str(harness)], cwd=tmp, env=env, text=True, capture_output=True, timeout=60)

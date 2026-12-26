@@ -30,6 +30,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
 
     package let session: TrainerBackendSession
     package let requests = TrainerSaveEditorReplyCoordinator()
+    private let connected: () -> Bool
     private let closeCommand: String
     private let closeTimeout: TimeInterval
     private var lifecycleObserver: UUID?
@@ -55,9 +56,11 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     package init(
         session: TrainerBackendSession,
         closeCommand: String = "save_editor_close",
-        closeTimeout: TimeInterval = 10.0
+        closeTimeout: TimeInterval = 10.0,
+        connected: @escaping () -> Bool = { true }
     ) {
         self.session = session
+        self.connected = connected
         self.closeCommand = closeCommand
         self.closeTimeout = closeTimeout
         requests.observeBackendGeneration(session.lifecycleID)
@@ -122,6 +125,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         session.send(
             closeCommand,
             params: ["workspaceId": identifier],
+            connected: connected(),
             operation: "host.done",
             announceSuccess: false,
             timeout: closeTimeout,
@@ -198,9 +202,11 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         if sendBaseline, let targetGen { payload["baselineGeneration"] = targetGen }
         if let draftEntryIDs { payload["draftEntryIds"] = draftEntryIDs }
 
+        let connected = self.connected()
         session.send(
             command,
             params: payload,
+            connected: connected,
             operation: operation,
             announceSuccess: announceSuccess,
             timeout: timeout,
@@ -228,13 +234,17 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
             },
             failed: { [weak self] failure in
                 guard let self, self.requests.accepts(ticket) else { return }
-                let key = failure.outcomeUnknown
-                    ? (isApplyCommand ? "host.save.error.applyUnconfirmed" : "host.save.error.incomplete")
-                    : "host.backend.error.notSent"
+                let token: TrainerTextToken
+                if failure.outcomeUnknown {
+                    token = TrainerTextToken(key: isApplyCommand ? "host.save.error.applyUnconfirmed" : "host.save.error.incomplete")
+                } else {
+                    token = self.session.packCommandIssue(command, connected: connected)
+                        ?? TrainerTextToken(key: "host.backend.error.notSent")
+                }
                 if isApplyCommand, failure.outcomeUnknown {
                     self.invalidateDocument()
                 }
-                onTransportFailure?(TransportFailure(token: TrainerTextToken(key: key), outcomeUnknown: failure.outcomeUnknown))
+                onTransportFailure?(TransportFailure(token: token, outcomeUnknown: failure.outcomeUnknown))
             },
             completion: { [weak self] _ in
                 guard let self else { return }

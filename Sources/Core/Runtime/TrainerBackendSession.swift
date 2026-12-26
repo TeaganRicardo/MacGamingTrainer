@@ -319,6 +319,14 @@ package final class TrainerBackendSession {
     package var negotiatedCapabilities: Set<String> { client.capabilities }
     package var currentStatus: TrainerBackendStatus { status }
 
+    /// The same manifest admission used by the pack page, for an existing
+    /// shared tool that needs to present a refused command.
+    func packCommandIssue(_ command: String, connected: Bool) -> TrainerTextToken? {
+        standaloneContract.flatMap {
+            status.admissionIssue(forCommandName: command, using: $0.admission, connected: connected)
+        }
+    }
+
     /// Observers receive the previous and current snapshot after publication.
     /// A new observer can read `currentStatus` before the first transition.
     @discardableResult

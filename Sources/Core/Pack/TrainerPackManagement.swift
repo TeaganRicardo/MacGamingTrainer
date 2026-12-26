@@ -1,0 +1,176 @@
+import SwiftUI
+
+/// What the Worker last answered for Core's own sheets.
+@MainActor
+struct TrainerPackManagement {
+    var profilesPresented = false
+    fileprivate(set) var profiles: [TrainerProfileEntry] = []
+    /// Why a loaded profile left the shortcuts alone, or where a damaged one was kept.
+    fileprivate(set) var profileWarning: TrainerTextToken?
+
+    var diagnosticsPresented = false
+    var checks: [TrainerDiagnosticCheck] = []
+
+    let saveRecovery = TrainerSaveRecoveryState()
+}
+
+extension TrainerPackModel {
+    private struct ProfileReply: Decodable {
+        let profiles: [TrainerProfileEntry]?
+        let profileRecoveryPath: String?
+    }
+
+    /// Profiles are files, so their list and shortcuts hold for any game process. Checks do not.
+    func applyManagementReply(_ reply: BackendReply) {
+        guard let command = BackendManagementCommand(rawValue: reply.command) else { return }
+        if command == .diagnostics {
+            guard reply.isForCurrentTarget,
+                  let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) else { return }
+            management.checks = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+            return
+        }
+        if let answer = reply.decodeManagementResult(ProfileReply.self) {
+            if let profiles = answer.profiles { management.profiles = profiles }
+            if let path = answer.profileRecoveryPath {
+                management.profileWarning = TrainerTextToken(key: "host.profile.damagedCopy", arguments: [path])
+            }
+        }
+        // Edits and held shortcuts started from the earlier settings, so they end before this reply's state applies.
+        if command == .loadProfile, reply.success { retireEdits() }
+        if command == .loadProfile, let result = reply.result,
+           let shortcuts = reply.decodeManagementResult(BackendProfileLoadMetadata.self)?.shortcutPayload(from: result) {
+            let outcome = self.shortcuts.store.applyProfile(shortcuts)
+            management.profileWarning = outcome.warningToken
+            if outcome == .applied { installShortcuts() }
+        }
+    }
+
+    /// Why one of Core's own sheets cannot send this command now.
+    func issue(_ command: BackendManagementCommand) -> TrainerTextToken? { issue(command.rawValue, afterBarrier: true) }
+
+    // MARK: Profiles
+
+    func openProfiles() {
+        guard issue(.listProfiles) == nil else { return }
+        management.profileWarning = nil
+        management.profilesPresented = true
+        listProfiles()
+    }
+
+    func listProfiles() { manage(.listProfiles, operation: "host.profile.title", announceSuccess: false) }
+
+    /// The Worker saves its own settings; the shortcuts are Core's.
+    func saveProfile(_ name: String, completion: @escaping (Bool) -> Void) {
+        management.profileWarning = nil
+        manage(.saveProfile, params: ["name": name, "shortcuts": shortcuts.store.payload()],
+               operation: "host.profile.save", completion: completion)
+    }
+
+    func loadProfile(_ name: String) {
+        guard issue(.loadProfile) == nil else { return }
+        management.profileWarning = nil
+        send(BackendManagementCommand.loadProfile.rawValue, params: ["name": name], operation: "host.profile.load")
+    }
+
+    func deleteProfile(_ name: String) { manage(.deleteProfile, params: ["name": name], operation: "host.delete") }
+
+    private func manageNewerProfile(_ action: TrainerNewerProfileAction, id: String, name: String?,
+                                    completion: @escaping (String?, Bool) -> Void) {
+        let command = BackendManagementCommand.manageNewerProfile.rawValue
+        guard let rule = commands.rule(for: command) else { completion(nil, false); return }
+        services.session.manageNewerProfile(action, id: id, name: name, command: command,
+                                            connected: connected, timeout: rule.timeoutSeconds, completion: completion)
+    }
+
+    var profileIssues: [BackendManagementCommand: TrainerTextToken] {
+        let used: [BackendManagementCommand] = [.listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile]
+        return Dictionary(uniqueKeysWithValues: used.compactMap { command in issue(command).map { (command, $0) } })
+    }
+
+    var profileActions: TrainerProfileManagerActions {
+        TrainerProfileManagerActions(refresh: listProfiles, save: saveProfile, load: loadProfile, delete: deleteProfile,
+                                     manageNewer: manageNewerProfile, dismiss: { self.management.profilesPresented = false })
+    }
+
+    // MARK: Diagnostics
+
+    func openDiagnostics() {
+        guard issue(.diagnostics) == nil else { return }
+        management.diagnosticsPresented = true
+        runDiagnostics()
+    }
+
+    func runDiagnostics() { manage(.diagnostics, operation: "host.diagnostics.title", announceSuccess: false) }
+
+    func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
+        manage(.diagnostics, operation: "host.diagnostics.export", announceSuccess: false) { [weak self] reply in
+            self?.services.exportDiagnosticReply(reply, saveHandler: saveHandler)
+        }
+    }
+
+    // MARK: Save Editor
+
+    /// The editor starts with the list of saves.
+    var saveEditorIssue: TrainerTextToken? { issue("save_editor_inventory", afterBarrier: true) }
+
+    func makeSaveEditorModel(snapshotID: String? = nil) -> TrainerSaveEditorModel {
+        TrainerSaveEditorModel(
+            session: services.session, snapshotID: snapshotID, repairState: management.saveRecovery,
+            offersRecovery: GamePackWorkbench.Management.saveRecoveryCommands.allSatisfy { commands.rule(for: $0) != nil },
+            connected: { [weak self] in self?.connected ?? true }
+        )
+    }
+
+    func makeSaveEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {
+        makeSaveEditorModel(snapshotID: snapshotID).windowContent(
+            domainIcons: (workbench.management?.saveEditor?.icons ?? [:]).mapValues { .declared($0) }
+        )
+    }
+
+    /// These commands change nothing on the page, so their replies need no state.
+    private func manage(
+        _ command: BackendManagementCommand, params: [String: Any] = [:], operation: String, announceSuccess: Bool = true,
+        reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
+    ) {
+        services.session.send(commandName: command.rawValue, using: commands, connected: connected, params: params,
+                              operation: operation, announceSuccess: announceSuccess, reply: reply, completion: completion)
+    }
+}
+
+struct TrainerPackProfiles: View {
+    let model: TrainerPackModel
+    let help: String
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        let status = model.status
+        TrainerProfileManagerView(
+            labels: .init(localization: localization, explanation: localization.string(help)),
+            entries: model.management.profiles, busy: status.busy, enabled: model.hostActionsEnabled,
+            issues: model.profileIssues.mapValues { localization.string($0) },
+            warning: model.management.profileWarning.map { localization.string($0) } ?? "",
+            error: status.error.isEmpty ? "" : localization.string(status.errorText),
+            actions: model.profileActions
+        )
+    }
+}
+
+struct TrainerPackDiagnostics: View {
+    let model: TrainerPackModel
+    let help: String
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        let status = model.status
+        TrainerDiagnosticsView(
+            labels: .init(localization: localization, explanation: localization.string(help)),
+            checks: model.management.checks.map {
+                TrainerDiagnosticEntry(check: $0, localization: localization, replacesNativeDetailOnChange: true)
+            },
+            busy: status.busy, canRefresh: model.issue(.diagnostics) == nil, canExport: model.issue(.diagnostics) == nil,
+            error: status.error.isEmpty ? "" : localization.string(status.errorText),
+            actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
+                           dismiss: { model.management.diagnosticsPresented = false })
+        )
+    }
+}

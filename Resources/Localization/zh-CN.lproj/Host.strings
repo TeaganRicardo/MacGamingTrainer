@@ -116,6 +116,7 @@
 "host.profile.copyHelp" = "在上方输入新的预设名称，将其保存为独立副本。";
 "host.profile.deleteNewer" = "删除此较新格式的预设？";
 "host.profile.exportFailed" = "无法导出预设原件。";
+"host.profile.damagedCopy" = "已将损坏的预设原件保留在：{0}。";
 "host.save.recoveryCopiesWarning" = "检测到上次恢复中断后保留的恢复副本。请先检查这些文件，再决定是否继续恢复。";
 "host.save.leftover.setAsideRestore" = "一次排队中的恢复无法使用，已被搁置，不会执行。如仍需要，请重新恢复备份。";
 "host.save.leftover.interruptedCapture" = "操作中断后留有不完整的存档副本。它们没有更改游戏存档。如不再需要，可将其删除。";

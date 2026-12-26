@@ -120,7 +120,11 @@ private final class Journey {
             if case .rows(let rows) = group { rows } else { [] }
         }.first { $0.id == id }!
     }
-    private func generation(_ control: String) -> UInt64 { context()!.model.controlGeneration(control) }
+    /// The page takes no action during another request, such as the look for a pending restore after a start.
+    private func generation(_ control: String) -> UInt64 {
+        wait("the idle Worker") { context()!.backendStatus.busy == false }
+        return context()!.model.controlGeneration(control)
+    }
     func addGold() { context()!.model.perform(row(control: "addGold"), generation: generation("addGold")) }
     func toggleEnabled() { context()!.model.toggle(row(control: "enabled"), generation: generation("enabled")) }
     func setGold(_ amount: Double) {
@@ -428,6 +432,116 @@ private func recovery(_ app: Journey) throws {
     app.wait("the second rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
 }
 
+/// A pack whose Worker starts its game. Nothing here depends on the game of the other journeys.
+@MainActor
+private func launch(_ app: Journey, game: String) throws {
+    app.install("launching")
+    app.wait("the installed game") { app.status(Journey.other) == .installed }
+    app.application.selectedGameID = Journey.other
+    let context = app.context(Journey.other)!, model = context.model
+    var card: TrainerConnectionStatusCard { context.connectionStatusCard(onLaunch: model.launchActionFromHost) }
+    func starts() -> BackendValue? { model.state?.controls["gifts"]?.value }
+    func idle(_ message: String, _ title: String, enabled: Bool = true) {
+        app.wait(message) { !context.backendStatus.busy && card.primaryActionTitleKey == title && card.primaryActionEnabled == enabled }
+    }
+    /// macOS announces only applications, and this game is a bare process. So Core has to look.
+    func running() -> Bool { app.application.targetIsRunning(Journey.other) }
+    func end() { kill(pid_t(context.services.targetObservation.processIdentifier!), SIGKILL) }
+    /// The Worker lists every command it runs, and starts no game while `late` exists.
+    let data = BackendDataLayout.directory(gameID: Journey.other), late = data.appendingPathComponent("late")
+    func commands() -> [String] {
+        ((try? String(contentsOf: data.appendingPathComponent("commands.log"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+    app.wait("the first report") { starts() == .integer(0) }
+    idle("the launch button", "host.launchGame")
+
+    // A second click before the game appears starts nothing.
+    let click = model.launchActionFromHost!
+    click()
+    click()
+    guard context.services.launch.isPending, !card.primaryActionEnabled else { fail("A launch under way can be repeated") }
+    app.wait("the running game") { running() && !context.services.launch.isPending }
+    if !model.connected { idle("the connect button", "host.connectGame"); card.performPrimaryAction() }
+    app.wait("the connected game") { model.connected && starts() == .integer(1) }
+    idle("the disconnect button", "host.disconnectGame")
+    click()
+    app.settle(0.5)
+    guard starts() == .integer(1) else { fail("A running game was started again") }
+
+    // After an unknown outcome the button says why it cannot work. A new game process works again.
+    context.session.requireTargetRestart()
+    guard case .unavailable(let title, let reason)? = model.primaryConnectionAction, title.key == "host.disconnectGame",
+          reason.key == "host.backend.admission.targetRestartRequired", !card.primaryActionEnabled else {
+        fail("The button does not say why: \(String(describing: model.primaryConnectionAction))")
+    }
+    end()
+    app.wait("the ended game") { !running() && !model.connected && starts() == .integer(1) }
+    idle("the launch button again", "host.launchGame")
+    card.performPrimaryAction()
+    app.wait("the second game") { running() && starts() == .integer(2) }
+
+    // This pack manages saves without a Save Editor, so its backups open in none.
+    let catalog = context.resolvedManagementCatalog(localization: app.localization)
+    guard catalog?.saveManagement != nil, catalog?.saveEditor == nil, context.backupEditor(localization: app.localization) == nil else {
+        fail("An editor was offered that the pack does not declare")
+    }
+
+    // The outcome can also be lost before the page has a connection or a report. The game's
+    // exit still brings the settings back, with one read and nothing sent again.
+    app.wait("the idle Worker") { !context.backendStatus.busy }
+    context.session.requireTargetRestart()
+    model.applyBackendPayload(["workbench": "lost"])
+    guard model.state == nil, !model.connected else { fail("An unreadable report was accepted") }
+    let before = commands().count
+    end()
+    app.wait("the settings after the locked game") { !running() && starts() == .integer(2) }
+    app.settle(0.7)
+    guard Array(commands()[before...]) == ["status"] else { fail("Wrong requests after the exit: \(commands()[before...])") }
+
+    // Steam answers before the game appears. Until then another version would not know
+    // about the launch, so none takes over, and the game is started once.
+    try Data().write(to: late)
+    idle("the launch button after the locked game", "host.launchGame")
+    card.performPrimaryAction()
+    let gate = context.services.launch
+    app.wait("the accepted launch") { gate.isPending && !gate.isSending && starts() == .integer(3) }
+    app.install("relaunching")
+    app.wait("the update behind the launch") { app.status(Journey.other) == .updating(version: "2.0.0", hold: .busy) }
+    var refusal: TrainerGameChangeRefusal?
+    app.application.removeGame(id: Journey.other) { refusal = $0 }
+    model.launchActionFromHost!()
+    app.settle(0.7)
+    guard refusal == .busy, app.context(Journey.other) === context, gate.isPending, !card.primaryActionEnabled, starts() == .integer(3) else {
+        fail("A change got around the launch: \(String(describing: refusal))")
+    }
+    guard context.canTerminate else { fail("A launch keeps the App from quitting") }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-launched")
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    defer { process.terminate() }
+    app.wait("the late game") { running() }
+    app.wait("the update after the game appeared") { app.version(Journey.other) == "2.0.0" && app.status(Journey.other) == .installed }
+    let next = app.context(Journey.other)!
+    app.wait("the next version's report") { next.model.state != nil && !next.backendStatus.busy }
+    guard next !== context, next.connectionStatusCard(onLaunch: next.model.launchActionFromHost).primaryActionTitleKey == "host.connectGame",
+          commands().filter({ $0 == "launch_game" }).count == 3 else { fail("The game was started twice: \(commands())") }
+
+    // A game that never appears holds the change only until it can be launched again.
+    process.terminate()
+    process.waitUntilExit()
+    app.wait("the last game's end") { !running() }
+    app.wait("the last launch") {
+        let button = next.connectionStatusCard(onLaunch: next.model.launchActionFromHost)
+        if button.primaryActionTitleKey == "host.launchGame", button.primaryActionEnabled { button.performPrimaryAction() }
+        return next.services.launch.isPending && !next.services.launch.isSending
+    }
+    app.install("launching")
+    app.wait("the change behind the lost launch") { app.status(Journey.other) == .updating(version: "1.0.0", hold: .busy) }
+    app.wait("the change after the lost launch", seconds: 20) { app.version(Journey.other) == "1.0.0" }
+}
+
 @main
 struct PackLifecycleJourney {
     @MainActor
@@ -437,6 +551,7 @@ struct PackLifecycleJourney {
         switch CommandLine.arguments[1] {
         case "changes": try changes(app, game: CommandLine.arguments[3])
         case "recovery": try recovery(app)
+        case "launch": try launch(app, game: CommandLine.arguments[3])
         case let name: fail("unknown journey \(name)")
         }
         app.quit()

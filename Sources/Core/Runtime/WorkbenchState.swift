@@ -130,9 +130,12 @@ struct WorkbenchState: Codable, Equatable {
     }
 }
 
-/// The body of a reply that reports nothing but the workbench.
+/// The body of a reply that reports the workbench. Only a loaded profile adds
+/// the profile list and the shortcuts it was saved with.
 struct WorkbenchReport: Codable {
     let workbench: WorkbenchState
+    var profiles: BackendValue? = nil
+    var shortcuts: BackendValue? = nil
 }
 
 extension BackendValue {

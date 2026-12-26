@@ -4,6 +4,11 @@
     "refresh": {"command": "status"},
     "disableAll": {"command": "disable_all"}
   },
+  "management": {
+    "profiles": {"help": "referencePack.profiles.help"},
+    "diagnostics": {"help": "referencePack.diagnostics.help"},
+    "saveEditor": {"icons": {"purse": "coin"}}
+  },
   "sections": [
     {
       "id": "values",
