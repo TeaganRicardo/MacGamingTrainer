@@ -1042,13 +1042,16 @@ def check_linux_event_policy(root: Path) -> None:
     run(code, [])
     before_packaged = git("rev-parse", "HEAD")
     write("Modules/alpha/evidence/build1/packaged.md", "changed packaged\n")
-    commit()
+    packaged = commit()
     run(before_packaged, all_scopes)  # Markdown shipped in a product is not docs-only.
     git("checkout", "--orphan", "unrelated")
     git("rm", "-rf", ".")
     write("README.md", "unrelated\n")
     unrelated = commit()
-    git("checkout", "-")
+    git("checkout", "--detach", packaged)
+    assert git("rev-parse", "HEAD") == packaged
+    assert subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", unrelated, "HEAD"],
+                          capture_output=True).returncode == 1
     run(unrelated, all_scopes)  # A valid but nonancestor event range is not trusted.
 
 
