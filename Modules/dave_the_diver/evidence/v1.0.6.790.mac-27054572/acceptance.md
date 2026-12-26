@@ -319,7 +319,7 @@ The other 19 locks hold exact numeric targets. Idle locks are neutral
 gray, requested locks awaiting their live effect are orange, and
 confirmed active locks use product purple.
 
-[Percentage fields](../../frontend/Services/DaveWorkbenchPercent.swift)
+[Percentage fields](../../workbench.json)
 keep their existing command units. Speed, damage, swimming, breathing and
 both price coefficients encode 150% as 1.5. Stamina encodes 50% as 0.5
 and battery encodes 50% as 50. Both admit zero with their switch off.

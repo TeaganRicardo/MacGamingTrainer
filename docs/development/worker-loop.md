@@ -149,10 +149,10 @@ prevent these offline starts and exits. They remain differences, not evidence
 of live-game, Developer ID, notarization or byte-for-byte equivalence.
 
 The separate [historical hosted App receipt](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50695905811/job/156433714030)
-verified only a four-module **direct** ZIP on SDK 27.2. The macOS CI App job
-verifies fresh extractions with a
-Worker hello/exit check for the unified App and every planned diagnostic. A
-`build.sh` pull request plans all four diagnostics with the unified App.
+verified only a four-module **direct** ZIP on SDK 27.2. Until #2077 the macOS
+CI App job verified fresh extractions with a Worker hello/exit check for the
+unified App and every planned diagnostic. The App now holds no Worker; the
+`packs` job verifies each independent pack.
 [Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)
 has closed. The remaining duplicate development-build paths are tracked in
 [#2132](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2132).
