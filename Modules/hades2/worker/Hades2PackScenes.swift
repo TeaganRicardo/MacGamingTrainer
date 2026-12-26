@@ -1,0 +1,228 @@
+import Foundation
+
+/// A declared choice is bound to what the resident actually reported, not a
+/// later lookup of a same-named door, facility, reward or run trait.
+enum Hades2PackScenes {
+    typealias Control = WorkbenchState.Control
+    typealias Choice = WorkbenchState.Choice
+    typealias Text = WorkbenchState.Text
+    static let families = ["flora", "mining", "digging", "shades", "fishing"]
+    private static let traitCommands = ["set_trait_level", "set_trait_rarity", "set_trait_remaining_uses", "expire_trait", "remove_trait", "advance_trait_lifecycle"]
+    private static let unavailable = Text("host.workbench.unavailable")
+    private static func fields(_ v: BackendValue?) -> BackendFields { Hades2PackWorkbench.object(v) }
+    private static func rows(_ v: BackendValue?) -> [BackendFields] { Hades2PackWorkbench.rows(v) }
+    private static func text(_ v: BackendValue?) -> String? { Hades2PackWorkbench.string(v).flatMap { $0.isEmpty ? nil : $0 } }
+    private static func localized(_ key: String, _ language: String, _ args: [String] = []) -> String { BackendFiles.localizedText(key, language, args) }
+    private static func names(_ title: (String) -> String) -> [String: String] { Dictionary(uniqueKeysWithValues: ["en", "zh-CN"].map { ($0, title($0)) }) }
+    private static func description(_ row: BackendFields) -> [String: String]? {
+        let source = fields(row["officialDescription"])
+        var result: [String: String] = [:]
+        for language in ["en", "zh-CN"] {
+            let own = fields(source[language]), other = language == "en" ? "zh-CN" : "en"
+            let chosen = own.isEmpty ? fields(source[other]) : own
+            guard var message = text(chosen["text"]) else { continue }
+            if own.isEmpty { message = localized(language == "en" ? "hades2.description.officialChinese" : "hades2.description.officialEnglish", language) + "\n" + message }
+            if chosen["unavailableValues"] == .bool(true) { message += "\n\n" + localized("hades2.description.contextUnavailable", language) }
+            result[language] = message
+        }
+        return result.isEmpty ? nil : result
+    }
+    private static func probability(_ value: BackendValue?) -> Control {
+        let observed = value == .null || value?.number.map({ (0...100).contains($0) }) == true ? value : nil
+        return .init(value: observed, issue: observed == nil ? unavailable : nil)
+    }
+    private static func scope(_ target: BackendFields, ready: Bool, absent: String) -> Control {
+        let token = ready && target["available"] == .bool(true) ? text(target["scopeToken"]) : nil
+        return .init(issue: token == nil ? .init(text(target["reason"]) ?? absent) : nil, binding: token.map { ["scopeToken": .string($0)] })
+    }
+    private static func action(_ evidence: BackendFields, reason: String, button: Text? = nil, latched: Bool? = nil) -> Control {
+        .init(issue: evidence.isEmpty ? .init(reason) : nil, binding: evidence.isEmpty ? nil : ["selectionEvidence": .object(evidence)], button: button, latched: latched)
+    }
+    private static func native(_ command: String, params: BackendFields, generation: String?, prior: BackendValue? = nil) -> BackendValue {
+        .object(["command": .string(command), "params": .object(params), "generation": generation.map(BackendValue.string) ?? .null, "prior": prior ?? .null])
+    }
+    static func project(_ state: BackendFields, ready: Bool) -> [String: Control] {
+        var c: [String: Control] = [:]
+        let overrides = fields(state["gatheringProbabilities"]), gathering = fields(state["gatheringTargets"])
+        for family in families {
+            let suffix = family.prefix(1).uppercased() + family.dropFirst()
+            c["gathering" + suffix] = probability(state["gatheringProbabilities"] == nil ? nil : overrides[family] ?? .null)
+            c["generate" + suffix] = scope(fields(gathering[family]), ready: ready, absent: "hades2.gathering.unavailable.scene")
+        }
+        c["chaosGateProbability"] = probability(state["chaosGateProbability"])
+        c["generateChaosGate"] = scope(fields(state["chaosGateTarget"]), ready: ready, absent: "hades2.chaosGate.unavailable.scene")
+        var facilities: [Choice] = [], targets: BackendFields = [:]
+        if ready { for row in rows(state["facilityChoices"] ?? state["facilityOptions"]) {
+            guard let id = text(row["id"]), let label = text(row["labelKey"]) else { continue }
+            let token = text(row["scopeToken"])
+            facilities.append(.init(id: id, title: .init(label), detail: text(row["reason"]).map { [.init($0)] }, enabled: token != nil, help: description(row)))
+            if let token { targets[id] = native("generate_chamber_facility", params: ["facility": .string(id), "scopeToken": .string(token)], generation: text(state["catalogGeneration"])) }
+        } }
+        c["facilityChoice"] = .init(choices: facilities, selected: facilities.first(where: { $0.enabled == true }).map { .string($0.id) })
+        c["generateChamberFacility"] = action(targets, reason: text(state["facilityReason"]) ?? "hades2.facility.empty")
+        c.merge(world(state, ready: ready)) { _, value in value }
+        c.merge(catalog(state, ready: ready)) { _, value in value }
+        c.merge(traits(state, ready: ready)) { _, value in value }
+        return c
+    }
+    static func project(_ state: BackendFields) -> [String: Control] {
+        project(state, ready: state["connected"] == .bool(true) && state["status"] == .string("ready")
+            && state["hasCurrentRuntimeObservations"] != .bool(false) && text(state["catalogGeneration"]) != nil)
+    }
+    private static func equal(_ a: BackendValue, _ b: BackendValue) -> Bool {
+        switch (a,b) {
+        case (.string(let l), .string(let r)): return l.utf8.elementsEqual(r.utf8)
+        case (.array(let l), .array(let r)): return l.count == r.count && zip(l,r).allSatisfy { equal($0.0,$0.1) }
+        case (.object(let l), .object(let r)): return l.count == r.count && l.allSatisfy { key, value in r[key].map { equal(value,$0) } == true }
+        default: return Control.sameBinding(["v": a], ["v": b])
+        }
+    }
+    static func parameters(_ command: String, params: [String: Any], current: BackendFields) throws -> (String, [String: Any]) {
+        let row: String, selector: String
+        switch command {
+        case "generate_chamber_facility": row = "generateChamberFacility"; selector = "facility"
+        case "apply_world_exit": row = "applyWorldExit"; selector = "selection"
+        case "apply_world_occurrence": row = "applyNextOccurrence"; selector = "target"
+        case "spawn_reward":
+            switch params["packGroup"] as? String { case "olympian": row = "spawnOlympian"; case "pickup": row = "spawnPickup"; case "special": row = "spawnSpecial"; default: throw WorkerFailure("invalid_request", "hades2.error.selectReward") }
+            selector = "selection"
+        default: row = command; selector = "subject"
+        }
+        let stale = WorkerFailure("stale_action", "host.workbench.unavailable")
+        guard let id = params[selector] as? String, let supplied = params["selectionEvidence"] as? [String: Any], let original = supplied[id] as? [String: Any],
+              let expected = fields(project(current)[row]?.binding?["selectionEvidence"])[id],
+              let typed = try? original.mapValues(BackendValue.init), equal(.object(typed), expected),
+              let nativeCommand = original["command"] as? String, var args = original["params"] as? [String: Any] else { throw stale }
+        if command == "apply_world_exit", params["doorToken"] as? String != args["doorToken"] as? String { throw stale }
+        switch command {
+        case "set_trait_level":
+            guard let target = BackendFiles.integer(params["targetLevel"]), let level = BackendFiles.integer(args["expectedLevel"]), target > level, target <= 999_999 else { throw stale }
+            args["targetLevel"] = target
+        case "set_trait_rarity":
+            guard let rarity = params["rarity"] as? String, let options = (original["prior"] as? [String: Any])?["availableRarities"] as? [String], options.contains(rarity), rarity != args["expectedRarity"] as? String else { throw stale }
+            args["rarity"] = rarity
+        case "set_trait_remaining_uses":
+            guard let target = BackendFiles.integer(params["targetRemainingUses"]), (1...999_999).contains(target), Double(target) != BackendFiles.number(args["expectedRemainingUses"]) else { throw stale }
+            args["targetRemainingUses"] = target
+        default: break
+        }
+        return (nativeCommand,args)
+    }
+    private static func roomName(_ id: String, _ kind: String = "", _ language: String) -> String {
+        if id == "current" { return localized("hades2.worldActions.currentRoom", language) }
+        if let name = BackendFiles.localizedTextIfPresent("hades2.worldActions.room." + id, language) { return name }
+        if let name = BackendFiles.localizedTextIfPresent("hades2.worldActions.route." + (kind.isEmpty ? id : kind), language) { return name }
+        guard let separator = id.firstIndex(of: "_") else { return localized("hades2.worldActions.unknownTarget", language) }
+        let role = String(id[id.index(after: separator)...].prefix(while: { !$0.isNumber }))
+        let title = BackendFiles.localizedTextIfPresent("hades2.worldActions.roomRole." + role, language) ?? localized("hades2.worldActions.roomRole.unknown", language)
+        guard let region = BackendFiles.localizedTextIfPresent("hades2.worldActions.region." + id[..<separator], language) else { return title }
+        return localized("hades2.worldActions.regionalRoom", language, [region,title])
+    }
+    private static func rewardName(_ id: String, _ catalog: [BackendFields], _ language: String) -> String {
+        if let name = BackendFiles.localizedTextIfPresent("hades2.worldActions.god." + id, language) { return name }
+        let builtIn = ["Story":"hades2.worldActions.route.story", "Shop":"hades2.worldActions.route.shop", "Boon":"hades2.worldActions.boonReward"]
+        if let key = builtIn[id] { return localized(key, language) }
+        if let name = BackendFiles.localizedTextIfPresent("hades2.reward." + id, language) { return name }
+        return catalog.first { $0["id"] == .string(id) }.flatMap { text($0[language == "en" ? "englishName" : "name"]) } ?? localized("hades2.worldActions.unknownReward", language)
+    }
+    private static func world(_ state: BackendFields, ready: Bool) -> [String: Control] {
+        let world = fields(state["worldActions"]), catalog = rows(state["rewards"] ?? state["boons"]), generation = text(state["catalogGeneration"])
+        let available = ready && fields(state["capabilities"])["worldActions"] == .bool(true)
+        var doors: [Choice] = [], choices: [Choice] = [], evidence: BackendFields = [:]
+        if available { for exit in rows(world["exits"]).sorted(by: { ($0["ordinal"]?.number ?? 0) < ($1["ordinal"]?.number ?? 0) }) {
+            guard let door = text(exit["doorToken"]) else { continue }
+            doors.append(.init(id: door, names: names { language in
+                let ordinal = String(Int(exit["doorOrdinal"]?.number ?? exit["ordinal"]?.number ?? 0))
+                let title: String
+                if exit["exitKind"] == .string("shipWheel") { let key = "hades2.worldActions.shipWheel"; title = BackendFiles.localizedTextIfPresent(key + "." + (text(exit["wheelSide"]) ?? ""), language) ?? localized(key, language) }
+                else if exit["exitKind"] == .string("cageReward"), let slot = exit["slotIndex"]?.number { title = localized("hades2.worldActions.exitRewardSlot",language,[ordinal,String(Int(slot))]) }
+                else { title = localized("hades2.worldActions.exitNumber",language,[ordinal]) }
+                let room = roomName(text(exit["roomName"]) ?? "", text(exit["roomKind"]) ?? "", language)
+                return [title,room,text(exit["reward"]).map { rewardName($0,catalog,language) } ?? localized("hades2.worldActions.noReward",language)].joined(separator: " · ")
+            }))
+            let targets = rows(exit["targets"]), rooms = targets.filter { $0["kind"] == .string("roomCategory") }, rewards = targets.filter { $0["kind"] == .string("reward") }
+            let lease = fields(exit["activeLease"]), leaseRoom = text(lease["room"]), leaseReward = text(lease["reward"]), leaseToken = text(lease["leaseToken"])
+            func current(_ room: String) -> Bool { room == "current" || room == text(exit["roomName"]) || room == text(exit["roomKind"]) }
+            var doorChoices: [Choice] = [], preferredUndo: String?, preferredReward: String?, preferredOther: String?
+            func add(_ room: String, _ reward: String?, allowed: Bool, any: Bool, reasons: [String]) {
+                let undo = leaseToken != nil && room == leaseRoom && reward == leaseReward
+                let id = "\(door.utf8.count):" + door + room + (reward.map { ">" + $0 } ?? "")
+                var choice = Choice(id:id,names:names{ lang in let head = roomName(room,"",lang); let tail = reward.map{rewardName($0,catalog,lang)} ?? (any ? localized("hades2.worldActions.anyReward",lang) : nil); return tail.map{head+" · "+$0} ?? head },
+                    detail: reasons.map { code in let key = "hades2.worldActions.unavailable." + code; return .init(BackendFiles.localizedTextIfPresent(key,"en") == nil ? "hades2.worldActions.unavailable.native_ineligible" : key) }, group: door, enabled: allowed || undo,
+                    help: reward.flatMap { id in catalog.first { $0["id"] == .string(id) } }.flatMap(description), latched: undo)
+                choice.button = .init(undo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+                doorChoices.append(choice)
+                guard allowed || undo else { return }
+                if undo { preferredUndo = id }
+                else if current(room), let reward, reward != text(exit["reward"]), preferredReward == nil { preferredReward = id }
+                if preferredOther == nil { preferredOther = id }
+                var args: BackendFields = ["doorToken": .string(door)]
+                if undo { args["leaseToken"] = .string(leaseToken!) } else { args["room"] = .string(room); args["reward"] = reward.map(BackendValue.string) }
+                evidence[id] = native(undo ? "cancel_world_exit" : "apply_world_exit", params: args, generation: generation, prior: leaseToken.map(BackendValue.string))
+            }
+            for row in rooms { guard let room = text(row["id"]) else { continue }
+                let enabled = row["enabled"] != .bool(false)
+                if row["acceptsReward"] == .bool(true) {
+                    for rewardRow in rewards { guard let reward = text(rewardRow["id"]) else { continue }
+                        let allowed = enabled && rewardRow["enabled"] != .bool(false)
+                        let codes = allowed ? [current(room) ? text(exit["rewardWarning"]) : text(row["warning"]), text(rewardRow["warning"])].compactMap{$0}
+                            : [text(row["reason"]) ?? text(rewardRow["reason"]) ?? "native_ineligible"]
+                        add(room,reward,allowed:allowed,any:false,reasons:codes)
+                    }
+                    if room != "current" { add(room,nil,allowed:enabled,any:true,reasons:[text(row[enabled ? "warning" : "reason"])].compactMap{$0}) }
+                } else { add(room,nil,allowed:enabled,any:false,reasons:[text(row[enabled ? "warning" : "reason"])].compactMap{$0}) }
+            }
+            if let leaseRoom, leaseToken != nil, preferredUndo == nil { add(leaseRoom,leaseReward,allowed:true,any:false,reasons:[]) }
+            let selected = preferredUndo ?? preferredReward ?? preferredOther
+            for index in doorChoices.indices { doorChoices[index].selected = doorChoices[index].id == selected }
+            choices += doorChoices
+        } }
+        let firstDoor = doors.first?.id, firstTarget = choices.first { $0.group == firstDoor && $0.selected == true }
+        var c: [String:Control] = ["worldExitDoor": .init(choices:doors,selected:firstDoor.map(BackendValue.string)), "worldExitTarget": .init(choices:choices,selected:firstTarget.map{.string($0.id)}), "applyWorldExit":action(evidence,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable")]
+        let occurrence = fields(world["occurrence"]), pending = available ? text(occurrence["target"]) : nil, lease = pending == nil ? nil : text(occurrence["leaseToken"])
+        var options:[Choice] = [], plans:BackendFields = [:]
+        if available { for row in rows(state["occurrenceTargets"]) { guard let id = text(row["id"]), let source = text(row["sourceId"]) else { continue }; options.append(.init(id:id,title:.init("hades2.occurrence.target."+source))) ; if lease == nil { plans[id] = native("apply_world_occurrence",params:["target":.string(id)],generation:generation) } } }
+        if let pending, let lease {
+            if !options.contains(where:{$0.id==pending}) { let suffix = pending.split(separator:":").last.map(String.init) ?? pending; let key = "hades2.occurrence.target."+suffix; options.append(.init(id:pending,title:.init(BackendFiles.localizedTextIfPresent(key,"en") == nil ? "hades2.worldActions.unknownTarget" : key))) }
+            let status = ["required_progression":"requiredProgression", "incompatible":"incompatible", "selected":"selected"][text(occurrence["reason"]) ?? ""] ?? "waiting"
+            options[options.firstIndex{$0.id==pending}!].detail = [.init("hades2.occurrence.status."+status)]
+            plans[pending] = native("cancel_world_occurrence",params:["leaseToken":.string(lease)],generation:generation)
+        }
+        c["worldOccurrenceTarget"] = .init(value:lease == nil ? nil : pending.map(BackendValue.string),choices:options,selected:lease == nil ? options.first.map{.string($0.id)} : nil,inputEnabled:lease == nil)
+        c["applyNextOccurrence"] = action(plans,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable",button:.init(lease == nil ? "hades2.worldActions.apply" : "hades2.worldActions.cancel"),latched:lease != nil)
+        return c
+    }
+    static func browsableCatalog(_ rows: [[String:Any]]) -> [[String:Any]] {
+        rows.filter { row in
+            let group = row["group"] as? String ?? "pickup", mode = row["acquisitionMode"] as? String ?? "", kind = row["kind"] as? String ?? "loot"
+            if mode.isEmpty { return ["pickup","olympian","special"].contains(group) && (["loot","consumable"].contains(kind) || group == "pickup" && kind == "trait") }
+            return group == "exact" && ["ordinaryNative","chaosBlessing","chaosCurse","seleneSpell","direct","costume","keepsake","storeTrait","standaloneEffect","weaponBase","weaponAspect","arcana","familiar","biomeState"].contains(mode)
+        }
+    }
+    private static func catalog(_ state: BackendFields, ready: Bool) -> [String:Control] {
+        func ordered(_ input:[BackendFields]) -> [BackendFields] { input.sorted { l,r in for key in ["sortSection","sortGroup","sortOrder"] { let a=l[key]?.number ?? .infinity,b=r[key]?.number ?? .infinity; if a != b { return a<b } }; return (text(l["id"]) ?? "") < (text(r["id"]) ?? "") } }
+        let raw = ordered(rows(state["rewards"] ?? state["boons"])), cap = fields(state["capabilities"]), generation = text(state["catalogGeneration"])
+        var special = raw.filter{$0["group"] == .string("special")}, seen=Set<String>(), c:[String:Control]=[:]
+        for item in raw where item["nativeChoice"] == .bool(true) { guard let source=text(item["sourceId"]),seen.insert(source).inserted else {continue}; var row=item;row["id"] = .string("native-choice:"+source);row["kind"] = .string("native_choice");row["name"] = item["nativeChoiceTitle"] ?? item["sectionTitle"];row["englishName"] = item["nativeChoiceEnglishTitle"] ?? item["englishSectionTitle"];row["officialDescription"] = nil;row["sortOrder"] = .integer(.min);special.append(row) }
+        for (rowID,inputID,items) in [("spawnOlympian","olympianReward",raw.filter{$0["group"] == .string("olympian")}), ("spawnPickup","pickupReward",raw.filter{$0["group"] == .string("pickup")}), ("spawnSpecial","specialReward",ordered(special))] {
+            var options:[Choice]=[], targets:BackendFields=[:]
+            for row in items {guard let id=text(row["id"]) else{continue};let modal=row["kind"] == .string("native_choice"), admitted=ready && generation != nil && cap[modal ? "specialChoice" : "spawnReward"] == .bool(true)
+                var choice=Choice(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"name"]) ?? text(row[lang == "en" ? "name":"englishName"]) ?? localized("hades2.spawn.rewardChoice",lang)},enabled:!ready || admitted,help:description(row));choice.button = .init(modal ? "hades2.spawn.open":"hades2.spawn.generate");options.append(choice)
+                if admitted { targets[id] = native(modal ? "open_special_choice":"spawn_reward",params:modal ? ["source":row["sourceId"]!] : ["reward":.string(id)],generation:generation) }
+            };c[inputID] = .init(choices:options,selected:options.first(where:{$0.enabled != false}).map{.string($0.id)}); c[rowID]=action(targets,reason:options.isEmpty ? "hades2.spawn.noItems":"host.workbench.unavailable")
+        }
+        c["openSellTraits"] = .init(issue:ready && cap["sellTraits"] == .bool(true) ? nil : .init("hades2.error.sellNeedsTraitOwner"),binding:ready && cap["sellTraits"] == .bool(true) ? generation.map{["expectedGeneration":.string($0)]}:nil)
+        return c
+    }
+    private static func traits(_ state: BackendFields, ready: Bool) -> [String:Control] {
+        let enabled=ready && fields(state["capabilities"])["traitMutation"] == .bool(true), generation=text(state["catalogGeneration"])
+        let source=ready ? rows(state["currentRunTraits"]) : [];var c:[String:Control]=[:], subjects:[Choice]=[], all:[(String,BackendFields,BackendFields)]=[]
+        for row in source { guard let g=text(row["generationId"]),let r=text(row["runId"]),let i=text(row["instanceId"]),let n=text(row["name"]),let family=text(row["family"]),let level=row["level"]?.number.flatMap(Int64.init(exactly:)),let count=row["sameNameCount"]?.number.flatMap(Int64.init(exactly:)),let rarity=row["rarity"] else{continue}
+            let id="\(g.utf8.count):"+g+"\(r.utf8.count):"+r+i;var args:BackendFields=["generationId":.string(g),"runId":.string(r),"instanceId":.string(i),"trait":.string(n),"family":.string(family),"expectedLevel":.integer(level),"expectedSameNameCount":.integer(count),"expectedRarity":rarity];if let uses=row["remainingUses"]?.number{args["expectedRemainingUses"]=BackendValue(number:uses)}
+            var detail:[Text]=[.init("hades2.traits.level",arguments:[String(level)])];if let rarity=text(rarity),BackendFiles.localizedTextIfPresent("hades2.rarity."+rarity,"en") != nil {detail.append(.init("hades2.rarity."+rarity))};if count>1{detail.append(.init("hades2.traits.instances",arguments:[String(count)]))}
+            subjects.append(.init(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"displayName"]) ?? text(row[lang == "en" ? "displayName":"englishName"]) ?? localized("hades2.worker.catalogLocalization.unnamed.effect",lang)},detail:detail,help:description(row)));all.append((id,row,args))
+        };c["currentRunTrait"] = .init(choices:subjects,selected:subjects.first.map{.string($0.id)})
+        for cmd in traitCommands { var evidence:BackendFields=[:];for (id,row,args) in all {let admitted:Bool;switch cmd{case "set_trait_level":admitted=row["levelCapability"] == .string("increaseOne") && (row["level"]?.number ?? 999999)<999999;case "set_trait_rarity":admitted=row["rarityCapability"] == .string("setExact");case "set_trait_remaining_uses":admitted=row["canSetRemainingUses"] == .bool(true);case "expire_trait":admitted=row["canExpire"] == .bool(true);case "remove_trait":admitted=row["removalCapability"] == .string("singleInstanceForce");default:admitted=row["canAdvanceLifecycle"] == .bool(true)};if enabled && admitted { let prior=Dictionary(uniqueKeysWithValues:["lifecycleState","linkedTrait","removalScopeAllMatching","availableRarities"].map{($0,row[$0] ?? .null)}); evidence[id]=native(cmd,params:args,generation:generation,prior:.object(prior)) } }; c[cmd]=action(evidence,reason:"hades2.error.traitMutationNeedsOwner") }
+        return c
+    }
+}
