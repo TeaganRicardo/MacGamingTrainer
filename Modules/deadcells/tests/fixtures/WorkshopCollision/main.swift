@@ -5,6 +5,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import TrainerCore
 
 // Fix only the staging suffix. File preparation, verification, exclusive
 // publication and cleanup all run through the unmodified Swift implementation.
@@ -30,8 +31,8 @@ if args.last == "--percent" {
     let params = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[2]))) as! [String: Any]
     let result = try workshop.catalog(params)
     let json = try JSONSerialization.data(withJSONObject: result.payload)
-    let catalog = try JSONDecoder().decode(DeadCellsWorkshopCatalog.self, from: json)
-    let draft = DeadCellsWorkshopDraft(toggles: params["toggles"] as? [String: Bool] ?? [:],
+    let catalog = try JSONDecoder().decode(TrainerFileTransformCatalog.self, from: json)
+    let draft = TrainerFileTransformDraft(toggles: params["toggles"] as? [String: Bool] ?? [:],
                                       numbers: params["draft"] as! [String: String])
     let report: [String: Any]
     if let changes = draft.changes(for: catalog) {

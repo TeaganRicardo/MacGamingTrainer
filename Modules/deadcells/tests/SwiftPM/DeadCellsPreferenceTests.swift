@@ -1,102 +1,136 @@
 import CoreFoundation
 import Foundation
-import TrainerCore
+@testable import TrainerCore
 import XCTest
-@testable import DeadCellsPercentFixture
 
 final class DeadCellsPreferenceTests: XCTestCase {
+    private var root: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    private func declaration() throws -> GamePackWorkbench {
+        try JSONDecoder().decode(GamePackWorkbench.self,
+            from: Data(contentsOf: root.appendingPathComponent("Modules/deadcells/workbench.json")))
+    }
+
+    private func metrics(_ workbench: GamePackWorkbench) -> [GamePackWorkbench.Metric] {
+        workbench.sections.flatMap(\.groups).flatMap { group in
+            if case let .metrics(metrics, _, _) = group { return metrics }
+            return []
+        }
+    }
+
+    private func report(live: [String: Any]?, desired: [String: Any]) throws -> WorkbenchState {
+        let projection = DeadCellsPackWorkbench(live: live, desired: desired, waiting: false,
+                                                selectedSlot: nil, descriptions: [:], statusKey: nil)
+        return try JSONDecoder().decode(WorkbenchState.self, from: JSONSerialization.data(withJSONObject: projection.report))
+    }
+
     func testEachMultiplierRequiresItsOwnExactReceiptAndLiveOwner() throws {
-        func result(_ json: String) throws -> [String: Any] {
-            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        }
-        let desired = try result(#"{"desired":{"movementSpeed":1.25,"damageMultiplier":2.675,"cellsMultiplier":2}}"#)
-        let fields: [(DeadCellsWorkbenchMultiplier, Double, String)] = [
-            (.movementSpeed, 1.25, "125%"), (.damageMultiplier, 2.675, "267.5%"), (.cellsMultiplier, 2, "200%"),
+        let fields: [(String, Double, String)] = [
+            ("movementSpeed", 1.25, "125%"), ("damageMultiplier", 2.675, "267.5%"), ("cellsMultiplier", 2, "200%"),
         ]
-        for (field, factor, expected) in fields {
-            XCTAssertEqual(field.receiptValue(desired, liveOwner: nil), factor)
-            XCTAssertEqual(field.field.display(factor), expected)
-            XCTAssertNil(field.receiptValue(desired, liveOwner: (1234, 12)))
-            XCTAssertNil(field.receiptValue(["desired": [field.rawValue: true]], liveOwner: nil))
-            XCTAssertNil(field.receiptValue(["desired": [field.rawValue: "1.25"]], liveOwner: nil))
-            XCTAssertNil(field.receiptValue(["desired": [:]], liveOwner: nil))
+        let desired = Dictionary(uniqueKeysWithValues: fields.map { ($0.0, $0.1 as Any) })
+        let offline = try report(live: nil, desired: desired)
+        let live: [String: Any] = ["phase": "ready", "pid": 1234, "runId": 12,
+                                   "rows": fields.map { ["id": $0.0, "value": $0.1] }]
+        let observed = try report(live: live, desired: desired)
+        let workbench = try declaration()
+        for (id, factor, expected) in fields {
+            let entry = try XCTUnwrap(metrics(workbench).first { $0.id == id })
+            guard let edit = entry.edit, case let .percent(percent) = edit.bounds else { return XCTFail(id) }
+            let field = try XCTUnwrap(percent.editor)
+            XCTAssertEqual(offline.controls[id]?.value?.number, factor)
+            XCTAssertNil(offline.controls[id]?.binding)
+            XCTAssertEqual(observed.controls[id]?.value?.number, factor)
+            XCTAssertEqual(observed.controls[id]?.binding?["pid"]?.number, 1234)
+            XCTAssertEqual(observed.controls[id]?.binding?["runId"]?.number, 12)
+            XCTAssertEqual(field.display(factor), expected)
+            XCTAssertNil(field.receiptFactor(true))
+            XCTAssertNil(field.receiptFactor("1.25"))
+            XCTAssertNil(field.receiptFactor(nil))
+            var missing = live
+            missing["rows"] = fields.filter { $0.0 != id }.map { ["id": $0.0, "value": $0.1] }
+            // An observed run's missing field must not consume the detached preference.
+            XCTAssertNil(try report(live: missing, desired: desired).controls[id]?.value)
         }
-        let applied = try result(#"{"connected":true,"live":{"phase":"ready","pid":1234,"runId":12,"rows":[{"id":"movementSpeed","value":1.25},{"id":"damageMultiplier","value":2.675},{"id":"cellsMultiplier","value":2}]}}"#)
-        for (field, factor, _) in fields {
-            XCTAssertEqual(field.receiptValue(applied, liveOwner: (1234, 12)), factor)
-            XCTAssertNil(field.receiptValue(applied, liveOwner: (1235, 12)))
-            XCTAssertNil(field.receiptValue(applied, liveOwner: (1234, 13)))
+        var replacement = live
+        replacement["pid"] = 1235; replacement["runId"] = 13
+        let next = try report(live: replacement, desired: desired)
+        for (id, _, _) in fields {
+            XCTAssertNotEqual(observed.controls[id]?.binding, next.controls[id]?.binding)
         }
-        let ambiguous = try result(#"{"connected":true,"live":{"phase":"ready","pid":1234,"runId":12,"rows":[{"id":"movementSpeed","value":1.25},{"id":"movementSpeed","value":1.25}]}}"#)
-        XCTAssertNil(DeadCellsWorkbenchMultiplier.movementSpeed.receiptValue(ambiguous, liveOwner: (1234, 12)))
         print("deadcells_workbench_multiplier_receipt_lanes_ok")
     }
 
     func testOfflineNumericSchemaAndHistoricalPreferences() throws {
-        let controls = [("movementSpeed", DeadCellsWorkbenchPercent.movement),
-                        ("damageMultiplier", DeadCellsWorkbenchPercent.damage),
-                        ("cellsMultiplier", DeadCellsWorkbenchPercent.cells)]
-        let nativeChances: [String: NumericCatalogUnit] = [
-            "equipmentDropChance": .nativeIntegerProbability, "extraFoodDropChance": .nativeIntegerProbability,
-            "extraGemDropChance": .nativeIntegerProbability, "blueprintDropChance": .nativeIntegerProbability,
-        ]
-        let actualChances = Set(DeadCellsCheats.runSettings.map(\.id))
-        XCTAssertTrue(actualChances == Set(nativeChances.keys),
-                     "deadcells: occurrence inventory; expected \(nativeChances.keys.sorted()), got \(actualChances.sorted())")
-        let percent = Dictionary(uniqueKeysWithValues: controls + [("gameSpeed", .wholeGameSpeed)])
-        let host = DeadCellsCheats.catalog
-        checkNumericCatalog("deadcells", host, percent: percent, other: nativeChances)
-        let hostSettings = Set(host.definitions(ofKind: .value).map(\.id))
-        let workerSettings = Set(DeadCellsPreferences.defaults.compactMap { key, raw -> String? in
-            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-            return key
+        let workbench = try declaration()
+        var controls: [String: GamePackWorkbench.Percent] = [:]
+        for entry in metrics(workbench) {
+            if let edit = entry.edit, case let .percent(percent) = edit.bounds { controls[entry.id] = percent }
+        }
+        XCTAssertEqual(Set(controls.keys), Set(["movementSpeed", "damageMultiplier", "cellsMultiplier"]))
+        let chanceRows = workbench.rows.compactMap { row -> (String, GamePackWorkbench.Percent)? in
+            if case let .percent(percent) = row.kind { return (row.id, percent) }; return nil
+        }
+        let chanceIDs = Set(chanceRows.map(\.0))
+        XCTAssertEqual(chanceIDs, Set(DeadCellsLiveFields.dropChances))
+        XCTAssertEqual(chanceIDs, Set(["equipmentDropChance", "extraFoodDropChance", "extraGemDropChance", "blueprintDropChance"]))
+        let settings = Set(DeadCellsPreferences.defaults.compactMap { key, raw -> String? in
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }; return key
         })
-        XCTAssertTrue(hostSettings == workerSettings,
-                     "deadcells: numeric settings; Host \(hostSettings.sorted()), Worker \(workerSettings.sorted()).")
+        XCTAssertEqual(settings, Set(controls.keys).union(chanceIDs).union(["gameSpeed"]))
         var preferences = DeadCellsPreferences()
-        for id in nativeChances.keys.sorted() {
-            XCTAssertTrue(preferences.desired[id] as? Int == -1, "\(id): missing native default")
+        for (id, percent) in chanceRows {
+            XCTAssertEqual(percent.meaning, .absoluteProbability)
+            XCTAssertEqual(percent.reset, -1)
+            let editor = try XCTUnwrap(percent.editor)
+            XCTAssertEqual(try editor.parse("0%"), 0)
+            XCTAssertEqual(try editor.parse("100%"), 100)
+            XCTAssertThrowsError(try editor.parse("101%"))
+            XCTAssertEqual(preferences.desired[id] as? Int, -1)
             _ = try preferences.set(["feature": id, "value": 0])
-            XCTAssertTrue(preferences.desired[id] as? Int == 0, "\(id): zero was conflated with native")
+            XCTAssertEqual(preferences.desired[id] as? Int, 0)
             _ = try preferences.set(["feature": id, "value": -1])
-            XCTAssertTrue(preferences.desired[id] as? Int == -1, "\(id): native was not restored")
+            XCTAssertEqual(preferences.desired[id] as? Int, -1)
         }
-        let move = try DeadCellsWorkbenchPercent.movement.parse("150%")
-        _ = try preferences.set(["feature": "movementSpeed", "value": move])
-        XCTAssertTrue(preferences.desired["movementSpeed"] as? Double == 1.5)
+        for (id, percent) in controls {
+            XCTAssertTrue(percent.factor)
+            XCTAssertEqual(percent.reset, 1)
+            let field = try XCTUnwrap(percent.editor)
+            if id == "cellsMultiplier" {
+                XCTAssertEqual(percent.meaning, .relativeScale)
+                XCTAssertEqual(field.bounds, 100...2000)
+                XCTAssertEqual(field.step, 100)
+                for (text, expected) in [("100%", 1.0), ("200%", 2), ("2000%", 20)] {
+                    XCTAssertEqual(try field.parse(text), expected); XCTAssertEqual(field.display(expected), text)
+                }
+                for text in ["99%", "150%", "2100%"] { XCTAssertThrowsError(try field.parse(text)) }
+            } else {
+                XCTAssertEqual(percent.meaning, id == "damageMultiplier" ? .cappedScale : .relativeScale)
+                XCTAssertEqual(field.bounds, 25...300)
+                XCTAssertEqual(field.step, 1)
+                for (text, expected) in [("25%", 0.25), ("125%", 1.25), ("300%", 3)] {
+                    XCTAssertEqual(try field.parse(text), expected); XCTAssertEqual(field.display(expected), text)
+                }
+                for text in ["24%", "125.5%", "301%", "2×"] { XCTAssertThrowsError(try field.parse(text)) }
+                XCTAssertEqual(field.display(1.125), "112.5%")
+                XCTAssertEqual(field.display(2.675), "267.5%")
+            }
+        }
+        let speed = try XCTUnwrap(workbench.speed).speedField
+        XCTAssertEqual(String(describing: speed.meaning), "relativeScale")
+        XCTAssertEqual(speed.bounds, 25...300)
+        XCTAssertEqual(speed.step, 1)
+        XCTAssertEqual(try speed.parse("150%"), 1.5)
+        _ = try preferences.set(["feature": "movementSpeed", "value": try XCTUnwrap(controls["movementSpeed"]?.editor).parse("150%")])
+        XCTAssertEqual(preferences.desired["movementSpeed"] as? Double, 1.5)
         for (id, wrong) in [("movementSpeed", 150.0), ("cellsMultiplier", 1.5)] {
-            do {
-                _ = try preferences.set(["feature": id, "value": wrong])
-                XCTFail("deadcells: \(id) accepted \(wrong) in its stored units")
-            } catch let error as WorkerFailure {
-                XCTAssertTrue(error.code == "invalid_value")
+            XCTAssertThrowsError(try preferences.set(["feature": id, "value": wrong])) {
+                XCTAssertEqual(($0 as? WorkerFailure)?.code, "invalid_value")
             }
         }
-        for (id, field) in controls {
-            XCTAssertTrue(field.binding?.valueID == id && field.binding?.toggleID == nil)
-        }
-        for field in [DeadCellsWorkbenchPercent.movement, DeadCellsWorkbenchPercent.damage] {
-            for (input, encoded) in [("25%", 0.25), ("", 1), ("125%", 1.25), ("300%", 3)] {
-                let actual = try field.parse(input)
-                XCTAssertTrue(actual == encoded)
-                if !input.isEmpty { XCTAssertTrue(field.display(encoded) == input) }
-            }
-            for text in ["24%", "125.5%", "301%", "2×"] { XCTAssertTrue((try? field.parse(text)) == nil) }
-            XCTAssertTrue(field.display(1.125) == "112.5%")
-            XCTAssertTrue(field.display(2.675) == "267.5%")
-        }
-        let cells = DeadCellsWorkbenchPercent.cells
-        for (input, encoded) in [("", 1), ("100%", 1), ("200%", 2), ("2000%", 20)] {
-            let actual = try cells.parse(input)
-            XCTAssertTrue(Int(exactly: actual) == encoded)
-        }
-        for text in ["99%", "150%", "2100%"] { XCTAssertTrue((try? cells.parse(text)) == nil) }
-        var migrated = Dictionary(uniqueKeysWithValues: controls)
-        migrated["gameSpeed"] = .wholeGameSpeed
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let matrix = root.appendingPathComponent("tests/fixtures/percent_migration_paths.tsv").path
-        try checkWorkbenchMatrix("deadcells", fields: migrated, matrixPath: matrix)
         try checkHistoricalPercentPreferences()
         print("deadcells_workbench_percent_ok")
     }

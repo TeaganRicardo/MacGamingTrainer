@@ -25,7 +25,7 @@ import AppKit
         try session.start(descriptor: descriptor, backendScriptURL: URL(fileURLWithPath: args[2]),
                           applyPayload: { _ in }, resetGameState: {}, log: { print($0) })
 
-        // DeadCellsModel.makeSettingsEditor uses this shared production model.
+        // The declared pack uses this shared production model.
         let model = TrainerSaveEditorModel(session: session)
         let field = "progression.deathCells"
         func shows(_ text: String) -> Bool { model.rows.map(\.id) == [field] && model.rows.first?.displayValue == text }
@@ -81,7 +81,7 @@ import AppKit
         }
         print("Dead Cells Save refresh: draft preserved, retired page ignored, replacement slot owns the shared field")
 
-        // Invoke the actual module action with the fake peer only. No target monitor
+        // Invoke the actual declared pack action with the fake peer only. No target monitor
         // or live/game worker is constructed. The shared Save Editor title belongs to Core.
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
@@ -90,19 +90,30 @@ import AppKit
         localization.language = .en
         let expectedTitle = localization.localized("host.saveEditor.title")
         precondition(expectedTitle == "Save Editor")
-        precondition(localization.registerModulePresentation(prefix: DeadCellsGameModule.presentationKeyPrefix) { key, args, language in
-            DeadCellsGameModule.presentationText(key: key, arguments: args, language: language)
+        let module = URL(fileURLWithPath: args[5], isDirectory: true)
+        struct LocaleTable: Decodable { let entries: [String: String] }
+        let tables = try Dictionary(uniqueKeysWithValues: TrainerPresentationLanguage.allCases.map { language in
+            let url = module.appendingPathComponent("data/localization/deadcells." + language.rawValue + ".json")
+            let table = try JSONDecoder().decode(LocaleTable.self, from: Data(contentsOf: url))
+            return (language, table.entries)
+        })
+        let strings = TrainerModuleStringTable(tables: tables)
+        precondition(localization.registerModulePresentation(prefix: "deadcells.") { key, args, language in
+            strings.string(key, language: language, arguments: args)
         })
         let services = TrainerModuleServices(
             descriptor: descriptor, session: session, logSink: TrainerLogSink(url: marker("module.log")),
             targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0)
         )
-        let gameModel = DeadCellsModel(services: services, defaults: InMemoryDefaults())
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: module.appendingPathComponent("workbench.json")))
+        let commands = try JSONDecoder().decode([TrainerCommandRule].self, from: Data(contentsOf: module.appendingPathComponent("commands.json")))
+        let gameModel = TrainerPackModel(workbench: workbench, commands: try TrainerCommandAdmissionTable(packCommands: commands),
+                                         services: services, defaults: InMemoryDefaults())
         let windows = TrainerToolWindowStore()
         defer { windows.closeAll() }
         let actions = windows.actions(localization: localization, theme: .standard)
         wait("the fake Save Editor peer became available") { gameModel.hostActionsEnabled }
-        let saveEditor = DeadCellsGameModule.makeManagementCatalog(model: gameModel, localization: localization,
+        let saveEditor = TrainerPackGame.makeManagementCatalog(model: gameModel, localization: localization,
                                                                    toolWindows: actions)?.saveEditor
         precondition(saveEditor?.id == "saveEditor" && saveEditor?.isEnabled == true)
         saveEditor!.perform()

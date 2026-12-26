@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -16,49 +17,62 @@ from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
     check_module_fixture_preference_isolation,
     check_module_localization,
+    check_module_layout,
     check_module_test_isolation,
     check_single_module_production_isolation,
 )
 import module_support  # noqa: E402
-import product_support  # noqa: E402
-from fixture_worker_build import stage_worker_runtime  # noqa: E402
+from build_support_fixture import compile_build_tool  # noqa: E402
+from test_pack_manifest_contract import native_resource_paths  # noqa: E402
 
-# 1. The checkout resolves the module from its manifest, with no bridge files.
+# 1. The module-owned source declaration is independent of the Core-only App.
 manifest = module_support.load_manifest("deadcells")
-assert ROOT / manifest.frontend.source_directory == ROOT / "Modules/deadcells/frontend"
-assert manifest.frontend.swift_module == "DeadCells"
+check_module_layout("deadcells", expected_swift_module="DeadCells", expected_lua=())
+assert manifest.frontend is None
 assert manifest.requirements.swift_worker is True
 assert manifest.requirements.debugger_entitlement is True
 assert manifest.requirements.entitlements == "Modules/deadcells/signing/trainer-entitlements.plist"
 assert (ROOT / manifest.requirements.entitlements).is_file()
-selection = product_support.load_selection("deadcells")
-assert selection.swift_ids == ("deadcells",) and selection.python_ids == (), selection
-unified = product_support.load_selection("all")
-assert "deadcells" in unified.swift_ids and unified.python_ids == (), unified
-assert not (ROOT / "Backend/games/deadcells").exists()
-assert not (ROOT / "Sources/DeadCells").exists()
-# Only the active overlay ships in either Swift product.
-module_dir = ROOT / "Modules/deadcells"
+module_dir = ROOT / manifest.module_directory
 overlay = Path("data/direct_overlay_patch.json")
 assert overlay.as_posix() in manifest.runtime.host_capabilities.resident_resources
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as work:
     # The retired default output is refused before any source asset can be read.
-    missing = Path(work) / "absent-source"
+    base = Path(work)
+    missing = base / "absent-source"
     result = subprocess.run([sys.executable, module_dir / "tools/build_live_boot.py", missing],
                             capture_output=True, text=True)
     assert result.returncode == 2 and "Specify --direct-hl or --direct-manifest." in result.stderr, result.stderr
     assert not missing.exists()
-    for app in (selection, unified):
-        resources = Path(work) / f"{app.selection_id}.app/Contents/Resources"
-        stage_worker_runtime(ROOT, app.selection_id, resources)
-        staged = resources / "Modules/deadcells"
-        assert not tuple(staged.rglob("live_boot_patch.json"))
-        assert (staged / overlay).read_bytes() == (module_dir / overlay).read_bytes()
+
+    # Do not build or execute a game Worker in this portable inventory test.
+    # Prove the actual native declaration seal over every exact staged resource.
+    pack = base / "deadcells.pack"
+    worker_rel = "worker/deadcells-worker"
+    worker = pack / worker_rel
+    worker.parent.mkdir(parents=True)
+    worker.write_bytes(b"#!/bin/sh\nexit 0\n")
+    worker.chmod(0o755)
+    for resource in manifest.app_resources:
+        destination = pack / resource.destination
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / resource.source, destination)
+    for relative in native_resource_paths(manifest.raw):
+        destination = pack / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("inert native library")
+    tool = compile_build_tool(base / "tool")
+    subprocess.run([tool, "emit-pack-manifest", "--manifest", module_dir / "module.json",
+                    "--pack-dir", pack, "--worker", worker_rel], cwd=ROOT, check=True)
+    subprocess.run([tool, "verify-pack", pack], cwd=ROOT, check=True)
+    assert not tuple(pack.rglob("live_boot_patch.json"))
+    assert (pack / overlay).read_bytes() == (module_dir / overlay).read_bytes()
+
 # A changed overlay must change the in-game library too, or a reconnect would keep the old one.
 overlay_sha = json.loads((module_dir / overlay).read_text(encoding="utf-8"))["overlaySHA256"]
 assert f'DC_DIRECT_OVERLAY_SHA256 "{overlay_sha}"' in (module_dir / "native/DirectOverlayABI.h").read_text(encoding="utf-8")
 
-# 2. The same module-owned command rows drive the checked-in Host enum and worker.
+# 2. The same module-owned command rows drive native Worker codegen and pack admission.
 check_command_contract_codegen("deadcells")
 commands = {row["name"]: row for row in load_command_rows(module_dir / "module.json")}
 assert {"item_description_catalog", "workshop_catalog", "export_workshop"} <= commands.keys()

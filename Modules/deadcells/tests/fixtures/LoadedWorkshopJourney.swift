@@ -4,7 +4,7 @@ import SwiftUI
 /// Loaded Workshop UI only. Archive transformations are covered by the portable
 /// Workshop fixtures; this peer checks the exact factor submitted by the view.
 @MainActor
-func verifyLoadedWorkshop(_ model: DeadCellsModel, localization: TrainerLocalizationStore, home: URL) {
+func verifyLoadedWorkshop(_ model: TrainerPackModel, localization: TrainerLocalizationStore, home: URL) {
     func eventually(_ message: String, _ check: () -> Bool) {
         let end = Date().addingTimeInterval(5)
         while !check() && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
@@ -27,11 +27,11 @@ func verifyLoadedWorkshop(_ model: DeadCellsModel, localization: TrainerLocaliza
     let source = home.appendingPathComponent("sample.pak")
     for language in [TrainerPresentationLanguage.en, .zhCN] {
         localization.language = language
-        let state = DeadCellsWorkshopWindowState(model: model)
+        let state = model.makeFileTransform(model.workbench.management!.fileTransform!)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 650),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: DeadCellsWorkshopWindow(state: state)
+        let host = NSHostingView(rootView: TrainerFileTransformWindow(state: state)
             .environmentObject(localization).trainerTheme(.standard))
         window.contentView = host
         defer { window.contentView = nil; window.close() }
