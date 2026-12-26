@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import traceback
 
 from ci_cache_fixture import check_test_cache
@@ -941,6 +943,118 @@ def check_discovery(root: Path) -> None:
     assert weights(root, "core", "alpha") == {"alpha": 5, "core": 40}
 
 
+
+def check_linux_event_policy(root: Path) -> None:
+    """Run the workflow's actual shell with the real router over whole Git ranges."""
+    workflow = (REPO / ".github/workflows/linux-contracts.yml").read_text()
+    mac = (REPO / ".github/workflows/build2-macos.yml").read_text()
+
+    def condition(source: str, job: str) -> str:
+        section = re.split(r"\n  [A-Za-z0-9_-]+:\n", source.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+        return next(line.strip().removeprefix("if: ") for line in section.splitlines()
+                    if line.strip().startswith("if: "))
+
+    # Drafts intentionally defer both the planner and aggregate, just like Mac.
+    # Ready-for-review reuses the same head but starts a fresh required check.
+    assert condition(workflow, "scope") == condition(mac, "scope")
+    assert condition(workflow, "backend-contracts") == condition(mac, "build")
+    assert "types: [opened, reopened, synchronize, ready_for_review]" in workflow
+    assert "(github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))" in workflow
+    assert "PUSH_BEFORE: ${{ github.event.before }}" in workflow
+    step = workflow.split("      - name: Decide scopes\n", 1)[1].split("\n  checks:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    git, write, commit = fixture_repository(root)
+    write("Modules/alpha/module.json", json.dumps({
+        "id": "alpha", "supportedBuild": {"referenceDirectory": "evidence/build1"},
+        "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
+    }))
+    write("Modules/alpha/evidence/build1/packaged.md", "packaged\n")
+    write("app.json", json.dumps({"modules": ["alpha"]}))
+    write("tests/test_core.py", "pass\n")
+    write("Modules/alpha/tests/test_alpha.py", "pass\n")
+    # Only bypass compilation; every policy decision still uses the actual native router.
+    wrapper = "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(WEIGHTS)) + "\n"
+    write("Tools/ci_scope.sh", wrapper)
+    initial = commit()
+
+    def run(before: str, expected: list[str], *, event: str = "push", full: bool = True,
+            sha: str | None = None, failure: str | None = None, checkout: Path | None = None) -> None:
+        checkout = checkout or root
+        output, summary = checkout / "output", checkout / "summary"
+        output.write_text("")
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+            cwd=checkout, env={**os.environ, "GITHUB_EVENT_NAME": event, "PUSH_BEFORE": before,
+                           "GITHUB_SHA": sha or subprocess.check_output(
+                               ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), "MGT_CI_FULL": str(int(full)),
+                           "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)},
+            capture_output=True, text=True, timeout=45,
+        )
+        if failure:
+            assert result.returncode != 0 and failure in result.stderr, result
+            assert not output.read_text(), result
+            output.unlink()
+            return
+        assert result.returncode == 0, (before, event, result.stdout, result.stderr)
+        plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert json.loads(plan["scopes"]) == expected, (before, event, plan)
+        assert plan["run"] == str(bool(expected)).lower(), plan
+        assert sorted(scope for lane in json.loads(plan["lanes"]) for scope in lane["scopes"]) == sorted(expected), plan
+        output.unlink()
+        summary.unlink()
+
+    all_scopes = ["core", "alpha"]
+    write("README.md", "readme\n")
+    first_docs = commit()
+    write("docs/guide.md", "guide\n")
+    second_docs = commit()
+    run(initial, [])  # Multiple docs commits, not merely a docs tip.
+    run(first_docs, [])
+    run("", all_scopes)
+    run("0" * 40, all_scopes)
+    run("f" * 40, all_scopes)
+    run(second_docs, all_scopes)  # Empty diff is not proof of docs-only.
+    run(initial, all_scopes, sha=initial)  # Event/checkout mismatch fails closed.
+    run(initial, all_scopes, event="workflow_dispatch")
+    run("", [], event="pull_request", full=False)
+    run("", all_scopes, event="pull_request", full=True)
+    # A classifier failure retains full checks rather than inventing a docs skip.
+    write("Tools/ci_scope.sh", '[ "$3" != --documentation-only ] || exit 2\n' + wrapper)
+    run(initial, all_scopes)
+    write("Tools/ci_scope.sh", wrapper)
+    # Fetch the actual event base when checkout's depth does not include it.
+    git("branch", "docs-push", second_docs)
+    with tempfile.TemporaryDirectory(prefix="mgt-ci-shallow-") as temporary:
+        shallow = Path(temporary) / "checkout"
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--branch=docs-push", root.as_uri(), shallow], check=True)
+        run(initial, [], checkout=shallow)
+        assert subprocess.check_output(["git", "-C", shallow, "rev-parse", "--is-shallow-repository"], text=True).strip() == "false"
+    # A docs-only verdict never bypasses the normal planner's path guard.
+    write("docs/reference/alpha/guide.md", "forbidden old module docs location\n")
+    commit()
+    run(second_docs, [], failure="docs/reference/alpha")
+    git("reset", "--hard", second_docs)
+    write("Modules/alpha/worker/Adapter.swift", "struct Adapter {}\n")
+    code = commit()
+    write("README.md", "docs tip after code\n")
+    commit()
+    run(second_docs, all_scopes)  # Never skip the earlier code commit in a push.
+    run(code, [])
+    before_packaged = git("rev-parse", "HEAD")
+    write("Modules/alpha/evidence/build1/packaged.md", "changed packaged\n")
+    packaged = commit()
+    run(before_packaged, all_scopes)  # Markdown shipped in a product is not docs-only.
+    git("checkout", "--orphan", "unrelated")
+    git("rm", "-rf", ".")
+    write("README.md", "unrelated\n")
+    unrelated = commit()
+    git("checkout", "--detach", packaged)
+    assert git("rev-parse", "HEAD") == packaged
+    assert subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", unrelated, "HEAD"],
+                          capture_output=True).returncode == 1
+    run(unrelated, all_scopes)  # A valid but nonancestor event range is not trusted.
+
+
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
     modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
@@ -1000,6 +1114,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-native-preview-deployment-") as tem
     check_native_preview_deployment(Path(temporary))
 
 check_required_gates()
+with tempfile.TemporaryDirectory(prefix="mgt-ci-linux-events-") as temporary:
+    check_linux_event_policy(Path(temporary))
+
 with tempfile.TemporaryDirectory(prefix="mgt-ci-check-runners-") as temporary:
     check_runners(Path(temporary))
 
