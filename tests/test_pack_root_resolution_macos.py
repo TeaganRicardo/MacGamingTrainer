@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -773,9 +774,11 @@ class PackRootResolutionTests(unittest.TestCase):
             live = false
         case .disableAll:\n""",
                 "        return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)\n":
-                    "        let report = workbench\n        if command == .status { waitIfHeld() }\n"
-                    "        return TypedWorkerReply(body: WorkbenchReport(workbench: report), "
-                    "target: report.connected ? .process(Int(targetPID!)) : .independent)\n",
+                    "        let pid = targetPID.map(Int.init)\n"
+                    "        let report = workbench\n"
+                    "        let target: BackendTargetScope = report.connected ? .process(pid) : .independent\n"
+                    "        if command == .status { waitIfHeld() }\n"
+                    "        return TypedWorkerReply(body: WorkbenchReport(workbench: report), target: target)\n",
                 '"disableAll": {"command": "disable_all"}': '"disableAll": {"command": "disable_all"}, "quit": {"command": "disable_all"}, "launch": {"command": "launch_game"}, '
                                                             '"connect": {"command": "connect"}, "disconnect": {"command": "disconnect"}',
                 ',\n    "saveEditor": {"icons": {"purse": "coin"}}': "",
@@ -880,8 +883,23 @@ class PackRootResolutionTests(unittest.TestCase):
                 home.mkdir()
                 env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
                 env.pop("MGT_MODULE_RESOURCES_ROOT", None)
-                return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
-                                            capture_output=True, timeout=120)
+                try:
+                    return name, subprocess.run([str(harness), name, str(packs), str(game)], cwd=tmp, env=env, text=True,
+                                                capture_output=True, timeout=120)
+                finally:
+                    if name == "multi-game":
+                        # An assertion trap bypasses Swift's defers. Stop only targets
+                        # in this test's unique temporary directory, not another game's
+                        # identically named processes or an unrelated worktree.
+                        owned = {str(game), str(launched), str(game.with_name("mgt-othergame"))}
+                        processes = subprocess.check_output(["ps", "-axo", "pid=,command="], text=True)
+                        for row in processes.splitlines():
+                            fields = row.split(None, 1)
+                            if len(fields) == 2 and fields[1] in owned:
+                                try:
+                                    os.kill(int(fields[0]), signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
 
             # Cold discovery and the multi-game lifecycle use the same target fixtures as the
             # other journeys. Run them before "changes" and "launch" start those processes.

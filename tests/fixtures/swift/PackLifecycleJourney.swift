@@ -1377,6 +1377,11 @@ private func multiGame(_ app: Journey, game: String) throws {
     let firstPack = try TrainerGamePack(verifying: app.pack("multi-game-v1"))
     let otherPack = try TrainerGamePack(verifying: app.pack("other"))
     let launchingPack = try TrainerGamePack(verifying: app.pack("launching"))
+    guard firstPack.identity.presentationKeyPrefix == "referencePack.",
+          otherPack.identity.presentationKeyPrefix == "otherPack.",
+          launchingPack.identity.presentationKeyPrefix == "otherPack." else {
+        fail("The verified multi-game pack manifests do not provide distinct presentation owners")
+    }
     let defaults = InMemoryDefaults()
     func make(_ pack: TrainerGamePack, monitor: TrainerTargetProcessMonitor? = nil) -> TrainerGameContext<TrainerPackGame> {
         if let monitor {
@@ -1389,8 +1394,12 @@ private func multiGame(_ app: Journey, game: String) throws {
         }
         return TrainerGameContext<TrainerPackGame>(pack: pack, defaults: defaults)
     }
-    func coordinator(_ first: TrainerGameContext<TrainerPackGame>, _ second: TrainerGameContext<TrainerPackGame>) -> TrainerApplicationCoordinator {
-        TrainerApplicationCoordinator(contexts: [AnyTrainerGameContext(first), AnyTrainerGameContext(second)], localization: app.localization)
+    func coordinator(_ first: TrainerGameContext<TrainerPackGame>, _ second: TrainerGameContext<TrainerPackGame>,
+                     localization: TrainerLocalizationStore? = nil) -> TrainerApplicationCoordinator {
+        // A subsequent application launch has a new presentation registry. Quitting
+        // does not unregister the prior process's module prefixes.
+        let store = localization ?? TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+        return TrainerApplicationCoordinator(contexts: [AnyTrainerGameContext(first), AnyTrainerGameContext(second)], localization: store)
     }
     func gold(_ c: TrainerGameContext<TrainerPackGame>) -> BackendValue? { c.model.state?.controls["gold"]?.value }
     func idle(_ c: TrainerGameContext<TrainerPackGame>) -> Bool { c.backendStatus.backendAvailable && !c.backendStatus.busy && c.model.state != nil }
@@ -1401,14 +1410,15 @@ private func multiGame(_ app: Journey, game: String) throws {
     }
 
     let first = make(firstPack), second = make(otherPack)
-    let application = coordinator(first, second)
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let application = coordinator(first, second, localization: localization)
     guard application.mountedGameIDs == [Journey.game], first.session.isStarted, !second.session.isStarted,
           !second.canOpenSaveManagementFromHost else { fail("A dormant, unselected game was opened") }
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let host = NSHostingView(rootView: TrainerGamePages(application: application)
-        .trainerTheme(.standard).environmentObject(app.localization))
+        .trainerTheme(.standard).environmentObject(localization))
     window.contentView = host
     window.orderBack(nil)
     func scrollViews() -> Set<ObjectIdentifier> {
@@ -1686,7 +1696,6 @@ private func multiGame(_ app: Journey, game: String) throws {
         stop(chosen)
         stop(dormant)
     }
-    print("pack_multi_game_lifecycle_ok")
 }
 
 /// Can be in front for Core without taking the keyboard from the person at the Mac.
