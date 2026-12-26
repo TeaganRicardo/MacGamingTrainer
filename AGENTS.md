@@ -2,8 +2,8 @@
 
 ## Start here
 
-- Follow the [README](README.md#build) for prerequisites and build commands. The shipped Apps use Swift workers and Direct; App builds and standalone Worker builds use native Swift tooling; Python remains for independent tests and maintenance, not the App runtime or development rebuilds.
-- Use `./build.sh` for the unified App, `./build.sh <game-id>` for a diagnostic App, and `./build.sh --typecheck --all` for a quick Swift typecheck. Stage new source files before building from Git: the build discovers implicit inputs through the index and reads their working-tree contents.
+- Follow the [README](README.md#build) for prerequisites and build commands. The shipped Core and packs use Swift/native tooling; Python remains for independent tests and maintenance.
+- Use `./build.sh` for the Core App, the [declared pack builder](docs/development/game-pack-workbench.md#try-a-pack) for game artifacts, and `./build.sh --typecheck` for a Core typecheck. Stage new source files before building from Git: the build discovers implicit inputs through the index and reads their working-tree contents.
 - [Repository map](README.md#repository-guide) · [Module standard](docs/development/game-module-standard.md) · [UI specification](docs/development/hard-ui-specification.md) · [Supported-build runbook](docs/development/supported-game-build-update.md)
 
 ## What agents can do

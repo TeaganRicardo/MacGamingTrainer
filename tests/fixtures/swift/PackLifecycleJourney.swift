@@ -244,7 +244,16 @@ private func changes(_ app: Journey, game: String) throws {
     let original = app.context()!
     func fingerprint() -> String? { app.library.store.lastActive(id: Journey.game)?.version.fingerprint }
     guard let originalFingerprint = fingerprint() else { fail("No working development baseline") }
+    app.toggleEnabled()
+    app.wait("the running same-version development owner") { original.model.connected }
     app.install("dev-same")
+    app.wait("the same-version update waits for the connected owner") {
+        app.status() == .updating(version: "1.0.0", hold: .connected)
+    }
+    guard app.context() === original, fingerprint() == originalFingerprint else {
+        fail("A same-version update bypassed the connected owner")
+    }
+    app.toggleEnabled()
     app.wait("verified same-version development content") {
         app.version() == "1.0.0" && app.status() == .installed && app.context() !== original &&
             app.recorded("1.0.0") && fingerprint() != originalFingerprint && app.value("gifts") == .integer(0)

@@ -148,7 +148,7 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 "$tool" build-pack --module-dir ContractFixtures/reference_pack --output /tmp/reference_pack
 ```
 
-Drop `/tmp/reference_pack` on the App. A game built into the App takes precedence over a pack with the same ID.
+Drop `/tmp/reference_pack` on the Core App. Rebuild and drop the verified directory again for a local development update; Core recognizes changed content even at the same declared pack version. Published tags and archives remain immutable.
 
 ### Offline file transforms
 
