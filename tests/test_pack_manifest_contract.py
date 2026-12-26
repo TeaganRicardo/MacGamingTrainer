@@ -685,6 +685,9 @@ done
                         for entry in group.get("rows", []) + ([group["row"]] if "row" in group else [])]
                 return next(entry for entry in rows if entry["id"] == control)
 
+            def work(plan: dict) -> dict:
+                return plan["management"]["maintenance"][0]
+
             def newer(plan: dict) -> None:
                 # A newer declaration is refused for its version, not for a field this Core cannot name.
                 plan["workbenchVersion"] = 2
@@ -736,6 +739,16 @@ done
                 "host.diagnostics.title is not a Host text that packs may use":
                     lambda plan: plan["management"]["profiles"].update(help="host.diagnostics.title"),
                 "unknown icon purse": lambda plan: plan["management"]["saveEditor"]["icons"].update(purse="purse"),
+                "duplicate control ID forgetSkills": lambda plan: row(plan, 1).update(id="forgetSkills"),
+                "forgetSkills has no value to send": lambda plan: work(plan)["action"].update(valueParam="value"),
+                "forgetSkills uses the undeclared command prepare": lambda plan: work(plan)["action"].update(command="prepare"),
+                "forgetSkills only runs without the game": lambda plan: work(plan)["action"].update(offline={"command": "disable_all"}),
+                "referencePack.nowhere is not in both string tables": lambda plan: work(plan).update(confirm="referencePack.nowhere"),
+                "Unknown field in pack: shortcut": lambda plan: work(plan).update(shortcut=True),
+                "referencePack.noMetricTerm is not in both string tables":
+                    lambda plan: metric(plan)["searchTerms"].append("referencePack.noMetricTerm"),
+                "referencePack.noRowTerm is not in both string tables":
+                    lambda plan: own(plan, "speed").update(searchTerms=["referencePack.noRowTerm"]),
                 # Offline requests are checked like the connected ones.
                 "enabled uses the undeclared command save": lambda plan: row(plan)["action"]["offline"].update(command="save"),
                 "enabled sends value twice": lambda plan: row(plan)["action"]["offline"].update(params={"value": True}),

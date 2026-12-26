@@ -110,6 +110,7 @@ extension TrainerPackModel {
                 following.disconnected = .init(process: observation.processIdentifier)
             }
         }
+        if previous != observation { retireMaintenance() }
         lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
         if connected {
             retire()
@@ -138,6 +139,7 @@ extension TrainerPackModel {
     /// Requests already sent still settle, and the Host sends `session.quit` itself.
     func beginTerminationFromHost() {
         following.ending = true
+        retireMaintenance()
         stopFollowing()
     }
 }

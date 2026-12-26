@@ -351,6 +351,7 @@
 "host.workbench.chooseFirst" = "Choose an option first.";
 "host.workbench.nothingToChoose" = "There is nothing to choose from right now.";
 "host.workbench.unchanged" = "Choose a different value first.";
+"host.workbench.quitFirst" = "Quit the game first.";
 "host.workbench.unreadable" = "This App cannot read the state that the game module reported. Update the module or the App.";
 "host.disclosure.expand" = "Expand";
 "host.disclosure.collapse" = "Collapse";
