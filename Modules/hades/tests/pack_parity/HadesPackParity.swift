@@ -182,6 +182,8 @@ enum HadesPackParity: MountedPackParityOwner {
         nativeShortcutLanes(journey, model: model)
         try inventoryAndRecovery(journey, context: context, model: model)
         try save(journey, context: context, model: model)
+        // The closed save workspace is released first; until then the page refuses Disable All.
+        journey.wait("released save workspace") { model.disableAllIssue == nil && settled() }
         model.performShortcut("disableAll", play: { _ in })
         journey.wait("detached settings reset") { value("boonRarityEnabled") == .bool(false) && value("forceLegendary") == .bool(false) && settled() }
     }
@@ -288,6 +290,8 @@ enum HadesPackParity: MountedPackParityOwner {
             return (save, tool, tool.contentView!)
         }
         func close(_ save: TrainerSaveEditorModel, _ tool: NSWindow) {
+            // A dismissed recovery reads the saves again, and a busy window does not close.
+            journey.wait("the Save workspace is idle") { !save.busy }
             tool.performClose(nil)
             journey.wait("the real Save workspace closes") { save.workspaceID == nil && !context.session.currentStatus.busy && !tool.isVisible }
         }
@@ -338,21 +342,7 @@ enum HadesPackParity: MountedPackParityOwner {
         let loaded = manual.workspaceID
         func approveRead() {
             journey.wait("source change needs explicit discard approval") { manual.confirmingRead }
-            // The native confirmation dialog, not the ordinary Read button.
-            let read = journey.localization.string("host.saveEditor.read")
-            let cancel = journey.localization.string("host.cancel")
-            func approval() -> NativeAccessibilityControl? {
-                for candidate in NSApp.windows where candidate.isVisible && candidate !== manualWindow {
-                    if let root = candidate.contentView,
-                       namedNativeControl(root, role: "AXButton", name: cancel)?.enabled == true,
-                       let button = namedNativeControl(root, role: "AXButton", name: read), button.enabled {
-                        return button
-                    }
-                }
-                return nil
-            }
-            journey.wait("native explicit source-read confirmation") { approval() != nil }
-            journey.require(approval()?.press() == true, "could not approve source read")
+            journey.answer("host.saveEditor.read", on: manualWindow)
         }
         try Data("deliberately unreadable source".utf8).write(to: secondFile)
         manual.selectedSourceID = "main/Profile2.sav"
@@ -433,14 +423,7 @@ enum HadesPackParity: MountedPackParityOwner {
         later.updateTextDraft("second unsent draft", row: b, workspace: later.workspaceID)
         func vote(_ key: String, editor: TrainerSaveEditorModel, window: NSWindow) {
             journey.wait("native close vote for " + key) { editor.confirmingClose }
-            let title = journey.localization.string("host.saveEditor.discardPrompt." + key)
-            func button() -> NativeAccessibilityControl? {
-                NSApp.windows.filter { $0 === window || $0.sheetParent === window || $0 === window.attachedSheet }.compactMap { candidate in
-                    candidate.contentView.flatMap { namedNativeControl($0, role: "AXButton", name: title) }
-                }.first { $0.enabled }
-            }
-            journey.wait("native close decision " + title) { button() != nil }
-            journey.require(button()?.press() == true, "could not answer native close vote")
+            journey.answer("host.saveEditor.discardPrompt." + key, on: window)
         }
         firstWindow.performClose(nil)
         journey.wait("first existing native close question") { first.confirmingClose }
@@ -519,16 +502,7 @@ enum HadesPackParity: MountedPackParityOwner {
         var quitApproved: Bool?
         context.toolWindows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
         journey.wait("close approval requires a typed-draft decision") { save.confirmingClose }
-        let keep = journey.localization.string("host.saveEditor.discardPrompt.keep")
-        journey.wait("actual explicit keep-draft button") {
-            NSApp.windows.contains { window in
-                window.contentView.map { namedNativeControl($0, role: "AXButton", name: keep)?.enabled == true } ?? false
-            }
-        }
-        let keepButton = NSApp.windows.compactMap { window in
-            window.contentView.flatMap { namedNativeControl($0, role: "AXButton", name: keep) }
-        }.first { $0.enabled }
-        journey.require(keepButton?.press() == true, "could not keep the real typed draft")
+        journey.answer("host.saveEditor.discardPrompt.keep", on: sheet)
         journey.wait("quit refusal keeps original native typed sheet and draft") {
             quitApproved == false && !save.confirmingClose && tool.attachedSheet === sheet &&
                 sheet.firstResponder === invalid && invalid.selectedRange() == selection && invalid.string == "invalid JSON draft"
@@ -569,7 +543,8 @@ enum HadesPackParity: MountedPackParityOwner {
             !save.queryLoading && save.rows.contains { $0.id == "resource:MetaPoints" && $0.value?.scalarText == "12" }
         }
         let row = save.rows.first { $0.id == "resource:MetaPoints" }!
-        journey.type("123", in: row.name, root: nativeRoot)
+        // The balance shares its name with the amounts gained and spent.
+        journey.type("123", in: row.name, root: nativeRoot, showing: "12")
         journey.wait("review and valid native draft") { save.review.count == 1 && save.canApply }
         press("host.saveEditor.applyChanges", in: nativeRoot)
         journey.wait("verified separate target receipt", timeout: 20) { save.receipt?.verified == true && !save.applying && !save.busy }

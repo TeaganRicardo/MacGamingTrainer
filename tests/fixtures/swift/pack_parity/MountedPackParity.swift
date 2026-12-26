@@ -99,27 +99,44 @@ final class MountedPackParity {
     }
 
     private func descendants<T: NSView>(_ type: T.Type, in root: NSView, matches: (T) -> Bool) -> [T] {
-        guard !root.isHiddenOrHasHiddenAncestor else { return [] }
+        // Core keeps an unselected game's page mounted, but transparent.
+        guard !root.isHiddenOrHasHiddenAncestor, root.alphaValue > 0, root.layer.map({ $0.opacity > 0 }) ?? true else { return [] }
         var found: [T] = []
         if let matching = root as? T, matches(matching) { found.append(matching) }
         found += root.subviews.flatMap { descendants(type, in: $0, matches: matches) }
         return found
     }
 
-    func field(_ id: String, in root: NSView? = nil) -> NSTextField? {
+    /// `showing` tells rows with the same name apart.
+    func field(_ id: String, in root: NSView? = nil, showing text: String? = nil) -> NSTextField? {
         let matches = descendants(NSTextField.self, in: root ?? host) {
-            $0.accessibilityIdentifier() == id || $0.placeholderString == id
+            ($0.accessibilityIdentifier() == id || $0.placeholderString == id) && (text == nil || $0.stringValue == text)
         }
         return matches.count == 1 ? matches[0] : nil
     }
 
-    func type(_ text: String, in id: String, root: NSView? = nil) {
-        wait("editable native field \(id)") { self.field(id, in: root)?.isEnabled == true }
-        let target = field(id, in: root)!
+    func type(_ text: String, in id: String, root: NSView? = nil, showing: String? = nil) {
+        wait("editable native field \(id)") { self.field(id, in: root, showing: showing)?.isEnabled == true }
+        let target = field(id, in: root, showing: showing)!
         guard let targetWindow = target.window, targetWindow.makeFirstResponder(target),
               let editor = target.currentEditor() as? NSTextView else { fail("could not edit \(id)") }
         editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
         require(targetWindow.makeFirstResponder(nil), "could not leave native field \(id)")
+    }
+
+    /// Clicks a button of the question that covers `window`. The accessible cell
+    /// of an alert's button can ignore a press and answers false either way.
+    func answer(_ key: String, on window: NSWindow) {
+        let title = localization.string(key)
+        func button() -> NSButton? {
+            window.attachedSheet?.contentView.flatMap { root in
+                descendants(NSButton.self, in: root) { $0.title == title && $0.isEnabled }.first
+            }
+        }
+        wait("native question's button " + title) { button() != nil }
+        let question = window.attachedSheet
+        button()?.performClick(nil)
+        wait("the answered question closes") { window.attachedSheet !== question }
     }
 
     func popup(_ id: String, in root: NSView? = nil) -> NSPopUpButton? {

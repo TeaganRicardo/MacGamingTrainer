@@ -111,6 +111,8 @@ enum Hades2PackParity: MountedPackParityOwner {
             model.generation != generation && value("invincibility") == .bool(true) && value("gameSpeed")?.number == 1.125
         }
         try save(journey, model: model)
+        // The closed save workspace is released first; until then the page refuses Disable All.
+        settled("released save workspace") { model.disableAllIssue == nil }
         model.disableAll()
         settled("final detached reset") { value("invincibility") == .bool(false) && value("gameSpeed")?.number == 1 }
         journey.press("trainer.toggle.invincibility")
@@ -170,6 +172,9 @@ enum Hades2PackParity: MountedPackParityOwner {
             journey.require(reading("damageMultiplier") == 3.75 &&
                 journey.field(metricIDs[0])?.toolTip == journey.localization.localized("host.percent.legacyFactor",arguments:["150"]),
                 "legacy damage factor ignored its localized numeric correction")
+            // Escape returns to the text that the edit began with. Correct the refused text for the next language.
+            journey.type("375",in:metricIDs[0])
+            journey.wait("corrected damage factor") { damage.stringValue == "375" && damage.toolTip == nil }
         }
         journey.changeLanguage(.en)
         journey.type("100",in:metricIDs[0])
@@ -266,6 +271,9 @@ enum Hades2PackParity: MountedPackParityOwner {
         let append: [String:Any] = ["key":["luaType":"string","value":"mounted-append"],"value":["luaType":"number","value":7] as [String:Any]]
         editor.stage(members.id,operation:"append",value:append,
                      workspace:editor.workspaceID,baseline:members.baselineGeneration)
+        // Apply waits until the detail of a row is closed, as the page closes it.
+        journey.wait("accepted append") { !editor.busy && editor.review.count == 1 }
+        editor.dismissDetail()
         journey.wait("actual mixed-key append draft") { !editor.busy && editor.review.count == 1 && editor.canApply }
         for language in [TrainerPresentationLanguage.zhCN,.en] {
             editor.setLanguage(language)

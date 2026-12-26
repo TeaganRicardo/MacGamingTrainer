@@ -11,6 +11,8 @@ def prepare(home: Path, module: Path, pack: Path) -> None:
         root.mkdir(parents=True, exist_ok=True)
         (root / "Profile1.sav").write_bytes(document(12, "mounted-source"))
         (root / "Profile2.sav").write_bytes(document(49, "mounted-target"))
+        # The game's own marker. Without it no save opens by itself.
+        (root / "activeProfile").write_bytes(b"SGB1\x08\0\0\0Profile1")
     finally:
         sys.path.pop(0)
 

@@ -183,9 +183,11 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                     raise AssertionError(f"{scope}/{game}: fixture preparation changed actual pack identity")
             # Each launch is separately observable under the existing
             # provisional watchdog; these are not separate CI entrypoints.
+            # The last one repeats every owner's journey in one process.
             completion = f"stage5_pack_parity_scope_ok_{scope}"
             run = launch_fixture([str(executable), str(home), scope], journey=f"native.stage5_pack_parity.{scope}",
-                                 provisional=True, native_completion=completion, environ=env, cwd=scenario,
+                                 provisional=True, budgets={"native.stage5_pack_parity.all": 180.0},
+                                 native_completion=completion, environ=env, cwd=scenario,
                                  env=env, text=True, capture_output=True)
             print(run.stdout, end="")
             lines = run.stdout.splitlines()
