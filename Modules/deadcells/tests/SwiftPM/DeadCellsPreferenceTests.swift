@@ -40,6 +40,9 @@ final class DeadCellsPreferenceTests: XCTestCase {
         for (id, factor, expected) in fields {
             let entry = try XCTUnwrap(metrics(workbench).first { $0.id == id })
             guard let edit = entry.edit, case let .percent(percent) = edit.bounds else { return XCTFail(id) }
+            XCTAssertEqual(edit.receiptFeedback?.waiting, "deadcells.multiplierReceipt.waiting")
+            XCTAssertEqual(edit.receiptFeedback?.saved, "deadcells.multiplierReceipt.saved")
+            XCTAssertEqual(edit.receiptFeedback?.applied, "deadcells.multiplierReceipt.applied")
             let field = try XCTUnwrap(percent.editor)
             XCTAssertEqual(offline.controls[id]?.value?.number, factor)
             XCTAssertNil(offline.controls[id]?.binding)
