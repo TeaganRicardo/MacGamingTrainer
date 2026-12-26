@@ -76,9 +76,18 @@ enum DirectWorkers {
                       sourceOverrides: [String: URL] = [:]) throws {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let inputs = try inputs(root: root, moduleDirectory: moduleDirectory)
+        // Unlike build.sh, a standalone pack may not inherit SDKROOT. The
+        // Swift driver's clang linker must use the same SDK as its -sdk flag.
+        var compilerEnvironment: [String: String]? = nil
+        if let sdk, !sdk.isEmpty {
+            var environment = ProcessInfo.processInfo.environment
+            environment["SDKROOT"] = sdk
+            compilerEnvironment = environment
+        }
         try compileWorker(
             root: root, inputs: inputs, output: output, compiler: compiler,
-            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides,
+            environment: compilerEnvironment
         )
     }
 
@@ -91,7 +100,8 @@ enum DirectWorkers {
         sdk: String?,
         typecheck: Bool,
         optimize: Bool,
-        sourceOverrides: [String: URL]
+        sourceOverrides: [String: URL],
+        environment: [String: String]? = nil
     ) throws {
         try withTemporaryDirectory { directory in
             var sources = inputs.sources
@@ -115,7 +125,7 @@ enum DirectWorkers {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
             }
-            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path])
+            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path], env: environment)
         }
     }
 

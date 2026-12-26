@@ -12,6 +12,14 @@ struct TrainerPackManagement {
     var checks: [TrainerDiagnosticCheck] = []
 
     let saveRecovery = TrainerSaveRecoveryState()
+
+    /// The work on the stopped game that waits for the player's agreement, and the reading it started from.
+    struct Question: Identifiable {
+        let id = UUID()
+        let entry: GamePackWorkbench.Management.Maintenance
+        let generation: UInt64
+    }
+    fileprivate(set) var confirming: Question?
 }
 
 extension TrainerPackModel {
@@ -47,6 +55,42 @@ extension TrainerPackModel {
 
     /// Why one of Core's own sheets cannot send this command now.
     func issue(_ command: BackendManagementCommand) -> TrainerTextToken? { issue(command.rawValue, afterBarrier: true) }
+
+    // MARK: Maintenance
+
+    /// These actions change files that a running game holds.
+    func unavailableReason(_ entry: GamePackWorkbench.Management.Maintenance) -> TrainerTextToken? {
+        if following.ending { return .busy }
+        if services.targetObservation.isRunning || services.launch.isPending { return TrainerTextToken(key: "host.workbench.quitFirst") }
+        return unavailableReason(entry.id, entry.action, hasReading: true)
+    }
+
+    func ask(_ entry: GamePackWorkbench.Management.Maintenance, generation: UInt64) {
+        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        if entry.confirm != nil {
+            management.confirming = .init(entry: entry, generation: generation)
+        } else {
+            cancelMaintenance()
+            performMaintenance(entry, generation: generation)
+        }
+    }
+
+    /// An answer belongs to one presentation, even if the same question is asked again.
+    func answerMaintenance(_ id: UUID, approved: Bool) {
+        guard let question = management.confirming, question.id == id else { return }
+        management.confirming = nil
+        if approved { performMaintenance(question.entry, generation: question.generation) }
+    }
+
+    /// The Host may not have noticed yet that the game started, so it looks once more.
+    private func performMaintenance(_ entry: GamePackWorkbench.Management.Maintenance, generation: UInt64) {
+        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        services.refreshTargetPresence()
+        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        send(entry.action, with: binding(entry.id), operation: entry.title)
+    }
+
+    func cancelMaintenance() { if management.confirming != nil { management.confirming = nil } }
 
     // MARK: Profiles
 

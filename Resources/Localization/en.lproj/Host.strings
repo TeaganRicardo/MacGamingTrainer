@@ -351,6 +351,7 @@
 "host.workbench.chooseFirst" = "Choose an option first.";
 "host.workbench.nothingToChoose" = "There is nothing to choose from right now.";
 "host.workbench.unchanged" = "Choose a different value first.";
+"host.workbench.quitFirst" = "Quit the game first.";
 "host.workbench.unreadable" = "This App cannot read the state that the game module reported. Update the module or the App.";
 "host.disclosure.expand" = "Expand";
 "host.disclosure.collapse" = "Collapse";
@@ -399,6 +400,10 @@
 "host.saveEditor.basket.remove" = "Remove change for {0}";
 "host.saveEditor.applyChanges" = "Apply Changes";
 "host.saveEditor.retiredDrafts" = "Previous document drafts (copy the text to resume editing on the current document)";
+"host.saveEditor.append" = "Append entry";
+"host.saveEditor.appendKey" = "Key";
+"host.saveEditor.appendValue" = "Value";
+"host.saveEditor.detail" = "Details";
 "host.saveEditor.browse" = "Browse";
 "host.saveEditor.allContent" = "All Content";
 "host.saveEditor.applyOutcome.disk" = "Disk write: {0} · {1}";
