@@ -22,6 +22,7 @@ def serve(fixture, stdin=sys.stdin, stdout=sys.stdout):
     harness_dir.mkdir(exist_ok=True)
     harness = Harness(config["binary"], harness_dir)
     overlay = harness.overlay
+    route_pid = 1234
     try:
         for line in stdin:
             request = json.loads(line)
@@ -30,6 +31,14 @@ def serve(fixture, stdin=sys.stdin, stdout=sys.stdout):
             overlay.no_game = not state["running"]
             overlay.waiting_for_profile = state.get("waiting", False)
             overlay.run_id = state.get("run", 12)
+            pid = state.get("pid", 1234)
+            if pid != route_pid:
+                harness.ok("fixture_pid", pid=pid)
+                route_pid = pid
+            overlay.fields.update(state.get("readings", {}))
+            overlay.no_infection = state.get("omitInfection", False)
+            if "ammo" in state:
+                overlay.loadout[0]["ammo"] = state["ammo"]
             if state.get("refusePreferences", False):
                 overlay.force_outcome[142] = "blocked"
             else:

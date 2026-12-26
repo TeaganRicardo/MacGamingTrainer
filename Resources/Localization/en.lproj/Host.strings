@@ -37,6 +37,9 @@
 "host.percent.legacyFactor" = "Enter {0}% instead of a multiplication factor.";
 "host.percent.invalid" = "Enter a valid percentage.";
 "host.percent.range" = "Enter a percentage from {0}% to {1}%.";
+"host.percent.wholeRange" = "Enter a whole percentage from {0}% to {1}%.";
+"host.percent.steppedRange" = "Enter {0}% to {1}% in steps of {2}, for example {3}% or {4}%.";
+"host.percent.rangeStep" = "Enter {0}% to {1}% in steps of {2}.";
 "host.percent.points" = "pp";
 "host.percent.native" = "Default";
 "host.percent.restoreNative" = "Restore Default";

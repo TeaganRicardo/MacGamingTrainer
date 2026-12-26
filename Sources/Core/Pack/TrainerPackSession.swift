@@ -150,7 +150,9 @@ extension TrainerPackModel {
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
     func connectAgain() -> Bool {
-        guard following.runtimeReadiness == nil, (workbench.session.deferAutomaticConnectUntilReady == nil || !connected),
+        // An attached page can still be waiting for an uncommitted or
+        // refused setting. Refreshing that report must not replay its write.
+        guard following.runtimeReadiness == nil, !connected,
               waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return false }

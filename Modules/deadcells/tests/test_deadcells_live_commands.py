@@ -1106,6 +1106,10 @@ def check_pack_host_peer(binary, work):
         (next_run, "pack_action", {"control": "gold", "value": 609, "pid": 1234, "runId": 13}),
         (next_run, "pack_connect", {}),
         (next_run, "pack_disconnect", {}),
+        ({"running": True, "pid": 4321, "run": 1, "readings": {"money": 0, "life": 60},
+          "omitInfection": True, "ammo": None}, "pack_connect", {}),
+        ({"running": True, "pid": 4321, "run": 1, "readings": {"money": 0, "life": 60},
+          "omitInfection": True, "ammo": None}, "pack_status", {}),
         (next_run, "shutdown", {}),
     ]
     def requests():
@@ -1135,12 +1139,98 @@ def check_pack_host_peer(binary, work):
     assert applied["controls"]["infiniteHealth"]["active"] and not applied.get("waiting", False)
     detached = replies[10]["result"]["workbench"]
     assert not detached["connected"] and detached["settings"]["infiniteHealth"]
-    assert sum(call.get("operation") == 142 for row in trace for call in row["calls"]) == 2
+    assert sum(call.get("operation") == 142 for row in trace[:11] for call in row["calls"]) == 2
+    replacement = replies[11]["result"]["workbench"]["controls"]
+    assert replies[11]["targetScope"] == {"kind": "process", "pid": 4321}
+    assert replacement["gold"]["value"] == 0 and replacement["gold"]["binding"] == {"pid": 4321, "runId": 1}
+    assert replacement["health"]["value"] == 60 and "value" not in replacement["malaise"]
+    assert "value" not in replacement["ammo"] and "capacity" not in replacement["ammo"]
+    assert [call["call"] for call in trace[12]["calls"]] == ["observe"]
     print("deadcells_pack_host_peer_actual_receipts_ok")
+
+
+def check_pack_launch_readiness(binary, work):
+    """The actual Worker launch receipt has no native target or connection."""
+    fixture = work / "pack-launch-readiness"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.overlay.no_game = True
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        launch = h.ok("pack_launch")
+        page = launch["result"]["workbench"]
+        assert launch["target"] == {"kind": "independent"}
+        assert not page["connected"] and not page.get("waiting", False)
+        assert page["status"] == {"key": "deadcells.status.launching"}
+        assert "value" not in page["controls"]["gold"]
+        assert [call["call"] for call in launch["calls"]] == ["launch"], launch
+        h.overlay.no_game = False
+        h.overlay.waiting_for_profile = True
+        waiting = h.ok("pack_connect")
+        page = waiting["result"]["workbench"]
+        assert waiting["target"] == {"kind": "observation"}
+        assert not page["connected"] and page["waiting"]
+        assert [call["call"] for call in waiting["calls"]] == ["observe"]
+        assert "value" not in page["controls"]["gold"]
+        h.overlay.waiting_for_profile = False
+        connected = h.ok("pack_connect")
+        page = connected["result"]["workbench"]
+        assert page["connected"] and page["controls"]["gold"]["binding"] == {"pid": 1234, "runId": 12}
+        assert page["controls"]["infiniteHealth"]["active"]
+        assert [call["call"] for call in connected["calls"]] == ["observe", "perform"]
+        assert connected["calls"][1]["operation"] == 142
+    finally:
+        h.close()
+    print("deadcells_actual_pack_launch_and_readiness_ok")
+
+
+def check_pack_preference_owner_after_passive(binary, work):
+    """A passive read cannot consume a replacement game's preference apply."""
+    fixture = work / "preference-owner-after-passive"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        first = h.ok("pack_connect")
+        assert first["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+        assert [call["call"] for call in first["calls"]] == ["observe", "perform"]
+        assert first["calls"][1]["operation"] == 142
+        same = h.ok("pack_status")
+        assert [call["call"] for call in same["calls"]] == ["observe"]
+        assert [call["call"] for call in h.ok("pack_connect")["calls"]] == ["observe"]
+
+        def peer(pid, run):
+            h.ok("fixture_pid", pid=pid)
+            h.overlay.run_id = run
+            h.overlay.fields["lifeLock"] = False
+            observation = h.ok("pack_status")
+            assert [call["call"] for call in observation["calls"]] == ["observe"]
+            assert observation["target"] == {"kind": "process", "pid": pid}
+            assert not observation["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+
+        def explicit(pid):
+            accepted = h.ok("pack_connect")
+            assert accepted["target"] == {"kind": "process", "pid": pid}
+            assert [call["call"] for call in accepted["calls"]] == ["observe", "perform"]
+            assert accepted["calls"][1]["operation"] == 142
+            assert accepted["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+
+        peer(4321, 1)
+        explicit(4321)
+        # A passive intervening process also retires the earlier attach proof
+        # if the same PID returns. Reading either target performs no mutation.
+        peer(5678, 2)
+        peer(4321, 1)
+        explicit(4321)
+    finally:
+        h.close()
+    print("deadcells_passive_replacement_does_not_consume_preference_owner_ok")
 
 
 def check_commands(binary, work):
     check_pack_host_peer(binary, work)
+    check_pack_launch_readiness(binary, work)
+    check_pack_preference_owner_after_passive(binary, work)
     lifecycle = subprocess.run([binary, "--runtime-ready-lifecycle"], check=True, capture_output=True,
                                text=True, timeout=20)
     assert "deadcells_ready_lifecycle_scoping_ok" in lifecycle.stdout, lifecycle

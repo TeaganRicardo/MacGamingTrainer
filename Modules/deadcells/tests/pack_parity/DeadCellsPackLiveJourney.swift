@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import TrainerCore
 
 /// Keep the actual Core ownership/queue/session boundary in the game-free
@@ -6,7 +8,7 @@ import TrainerCore
 /// and native actions run through the actual Dead Cells Swift controller.
 @MainActor
 enum DeadCellsPackLiveJourney {
-    static func run(home: URL, signed: TrainerGameContext<TrainerPackGame>) throws {
+    static func run(home: URL, signed: TrainerGameContext<TrainerPackGame>, localization: TrainerLocalizationStore) throws {
         let fixture = home.appendingPathComponent("DeadCellsPackFixtures/live-peer", isDirectory: true)
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.appendingPathComponent("config.json"))) as! [String: Any]
         let target = fixture.appendingPathComponent("target.json")
@@ -17,7 +19,8 @@ enum DeadCellsPackLiveJourney {
         let monitor = TrainerTargetProcessMonitor(snapshot: {
             let raw = try! JSONSerialization.jsonObject(with: Data(contentsOf: target)) as! [String: Any]
             let running = raw["running"] as! Bool
-            return .init(isRunning: running, launchGeneration: 0, processIdentifier: running ? 1234 : nil)
+            let pid = (raw["pid"] as? Int).map(Int32.init) ?? 1234
+            return .init(isRunning: running, launchGeneration: 0, processIdentifier: running ? pid : nil)
         })
         let process = BackendProcess(executableURL: URL(fileURLWithPath: config["python"] as! String),
                                      argumentsPrefix: ["-I", "-S", "-u"])
@@ -32,9 +35,33 @@ enum DeadCellsPackLiveJourney {
                                           services: $0, defaults: InMemoryDefaults()) }
         )
         let model = context.model
+        model.expandedSections.insert("values")
+        localization.language = .en
+        let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: 1050)
+            .environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+        func field(_ root: NSView, _ id: String) -> NSTextField? {
+            if let text = root as? NSTextField, text.accessibilityIdentifier() == id { return text }
+            return root.subviews.lazy.compactMap { field($0, id) }.first
+        }
+        let healthField = localization.string("deadcells.vital.health") + ".current"
+        let cellsField = localization.string("deadcells.metric.cells")
+        let goldField = localization.string("deadcells.metric.gold")
+        let malaiseField = localization.string("deadcells.metric.malaise")
+        let ammoField = "trainer.metric.ammo"
+        func shows(_ id: String, _ value: String) -> Bool {
+            field(host, id)?.stringValue == value
+        }
+        func blank(_ id: String) -> Bool {
+            field(host, id).map { $0.stringValue.isEmpty && $0.placeholderString == "—" } == true
+        }
         func wait(_ message: String, _ ready: () -> Bool) {
             let end = Date().addingTimeInterval(12)
             repeat {
+                host.layoutSubtreeIfNeeded()
                 if ready() { return }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             } while Date() < end
@@ -67,10 +94,35 @@ enum DeadCellsPackLiveJourney {
         }
         precondition(operations(142) == 0)
 
+        // The real Worker launch opens Steam and returns without observing or
+        // attaching. Exercise the Host's bounded process-discovery path, not
+        // the retired synthetic launch reply that already claimed a native PID.
+        func card() -> TrainerConnectionStatusCard {
+            context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+        }
+        precondition(card().primaryActionEnabled && card().primaryActionTitleKey == "host.launchGame")
+        card().performPrimaryAction()
+        wait("the actual independent launch receipt") {
+            !session.currentStatus.busy && context.services.launch.isPending
+                && !context.services.launch.isSending && commands("pack_launch").count == 1
+        }
+        precondition(!model.connected && !monitor.isRunning && number("gold") == nil
+                     && !card().primaryActionEnabled && commands("pack_connect").isEmpty)
+        let launchCalls = commands("pack_launch").last!["calls"] as! [[String: Any]]
+        precondition(launchCalls.map { $0["call"] as! String } == ["launch"])
+        card().performPrimaryAction()
+        model.launchActionFromHost?()
+        precondition(commands("pack_launch").count == 1 && !session.currentStatus.busy)
+
         try install(["running": true, "waiting": true, "run": 12])
-        monitor.refresh()
-        wait("new target observation settled") { !session.currentStatus.busy }
-        model.connectFromHost(reason: .manual)
+        // Deliberately do not refresh the process monitor here: the pending
+        // launch's bounded local discovery must observe the bare process.
+        wait("launch discovery retires pending Launch and enables explicit Connect") {
+            monitor.isRunning && !context.services.launch.isPending && !session.currentStatus.busy
+                && card().primaryActionEnabled && card().primaryActionTitleKey == "host.connectGame"
+        }
+        precondition(!model.connected && commands("pack_connect").isEmpty && operations(142) == 0)
+        card().performPrimaryAction()
         wait("actual title/profile wait receipt") {
             !session.currentStatus.busy && model.state?.waiting == true && !model.connected
         }
@@ -91,6 +143,28 @@ enum DeadCellsPackLiveJourney {
         precondition(operations(142) == 1)
         let calls = commands("pack_status").last!["calls"] as! [[String: Any]]
         precondition(calls.map { $0["call"] as! String } == ["observe"])
+        wait("real native health/cells/gold/ammo readback") {
+            shows(healthField, "100") && shows(cellsField, "42") && shows(goldField, "606")
+                && shows(ammoField, "7") && number("malaise") == 12.5
+        }
+        let sameRun = model.controlGeneration(gold.id)
+        try install(["running": true, "run": 12, "refusePreferences": true,
+                     "readings": ["life": 95, "cells": 46, "money": 0],
+                     "omitInfection": true, "ammo": NSNull()])
+        model.refreshFromHost()
+        wait("same-run actual zero and omitted optional native rows") {
+            !session.currentStatus.busy && shows(healthField, "95") && shows(cellsField, "46") && shows(goldField, "0")
+                && blank(ammoField) && blank(malaiseField) && number("ammo") == nil && number("malaise") == nil
+        }
+        precondition(model.controlGeneration(gold.id) == sameRun && operations(142) == 1 && operations(1) == 0)
+        try install(["running": true, "run": 12, "refusePreferences": true,
+                     "readings": ["life": 100, "cells": 42, "money": 606], "ammo": [7, 12]])
+        model.refreshFromHost()
+        wait("restored current readback, still no native mutation") {
+            !session.currentStatus.busy && shows(healthField, "100") && shows(goldField, "606") && shows(ammoField, "7")
+        }
+        precondition(operations(142) == 1 && operations(1) == 0)
+        try install(["running": true, "run": 12, "refusePreferences": true])
         model.set(gold, to: 607, generation: model.controlGeneration(gold.id))
         wait("current owned edit still works while preferences await explicit retry") {
             !session.currentStatus.busy && number("gold") == 607 && model.state?.waiting == true && operations(1) == 1
@@ -129,6 +203,39 @@ enum DeadCellsPackLiveJourney {
         wait("explicit retry applies preferences exactly once to the actual current run") {
             !session.currentStatus.busy && model.connected && model.state?.waiting != true
                 && model.state?.controls["infiniteHealth"]?.active == true && operations(142) == 2
+        }
+        // A different real worker-reported PID must retire a held report
+        // and show only the replacement process's actual readbacks.
+        let heldRead = fixture.appendingPathComponent("held-read")
+        try FileManager.default.removeItem(at: heldRead)
+        try Data().write(to: fixture.appendingPathComponent("hold-read"))
+        model.refreshFromHost()
+        wait("a process-scoped receipt held before replacement") {
+            FileManager.default.fileExists(atPath: heldRead.path) && session.currentStatus.busy
+        }
+        try install(["running": true, "pid": 4321, "run": 1,
+                     "readings": ["life": 60, "maxLife": 100, "cells": 7, "money": 30, "lifeLock": false],
+                     "omitInfection": true, "ammo": NSNull()])
+        monitor.refresh()
+        precondition(!model.connected && number("gold") == nil)
+        try Data().write(to: fixture.appendingPathComponent("release-read"))
+        wait("earlier process receipt cannot restore its old values") {
+            !session.currentStatus.busy && number("gold") != 609
+        }
+        model.refreshFromHost()
+        wait("actual replacement process readback and no fabricated applied lock") {
+            !session.currentStatus.busy && model.state?.controls["gold"]?.binding?["pid"]?.number == 4321
+                && owner("gold") == 1 && shows(healthField, "60") && shows(cellsField, "7")
+                && shows(goldField, "30") && blank(ammoField) && blank(malaiseField)
+                && model.state?.controls["infiniteHealth"]?.active == false
+        }
+        precondition(operations(142) == 2)
+        // The fake Direct snapshot seeded the new process only. Subsequent
+        // real mutations, including disconnect, must own its state.
+        try install(["running": true, "pid": 4321, "run": 1, "omitInfection": true, "ammo": NSNull()])
+        model.connectFromHost(reason: .manual)
+        wait("explicit attachment after the passive replacement applies the saved preference") {
+            !session.currentStatus.busy && model.state?.controls["infiniteHealth"]?.active == true && operations(142) == 3
         }
         model.disconnectFromHost()
         wait("actual native disable and detached receipt preserve acknowledged durable intent") {

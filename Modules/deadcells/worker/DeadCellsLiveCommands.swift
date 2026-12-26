@@ -70,7 +70,7 @@ final class DeadCellsLiveController {
     private var presenter = DeadCellsLivePresenter()
     private var observed: DeadCellsLiveObservation?
     private var pid: Int32?
-    private var lastObservedPID: Int32?
+    private var lastAttachingPID: Int32?
     private var errorState: WorkerReply?
     private var activeRequestID: String?
 
@@ -231,22 +231,32 @@ final class DeadCellsLiveController {
                            target: ["kind": "process", "pid": Int(pid)])
     }
 
+    /// A passive observation can retire an earlier attachment, but it
+    /// cannot claim the new game's pending preference application.
+    private func observePreferenceOwner(_ pid: Int32, readOnly: Bool, preferences: inout DeadCellsPreferences) {
+        if readOnly {
+            if lastAttachingPID != pid { lastAttachingPID = nil }
+        } else {
+            if lastAttachingPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
+                preferences.markPending(true)
+            }
+            lastAttachingPID = pid
+        }
+    }
+
     private func observeReply(_ read: DeadCellsLiveRead, readOnly: Bool,
                               preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         switch read {
         case .stopped:
             observed = nil
             pid = nil
-            lastObservedPID = nil
+            lastAttachingPID = nil
             presenter.reset()
             return preferences.observation(live: ["phase": "stopped", "rows": []])
         case .waiting(let pid):
-            if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
-                preferences.markPending(true)
-            }
+            observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
             observed = nil
             self.pid = pid
-            lastObservedPID = pid
             presenter.reset()
             return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []])
         case .ready(let pid, let receipt):
@@ -260,12 +270,9 @@ final class DeadCellsLiveController {
                 throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
-            if !readOnly && lastObservedPID != pid && !DeadCellsPreferences.isDefault(preferences.desired) {
-                preferences.markPending(true)
-            }
+            observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
             observed = observation
             self.pid = pid
-            lastObservedPID = pid
             if !readOnly && preferences.preferencesPending { live["preferencesPending"] = true }
             return WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                target: ["kind": "process", "pid": Int(pid)])
