@@ -207,6 +207,8 @@ For a command triggered by a shortcut, the Worker may put `shortcutFeedback` in 
 
 A toggle may instead declare `options:[Row]`, with one or two ordinary toggle options (without shortcuts or nesting) followed by one ordinary select. Core renders the existing compact checkbox group, picker, shortcut and main toggle in one native row. Each option keeps its original ID, separate action binding, availability, receipt and search terms. The main row must not also declare a multiplier.
 
+A named `maximumEdit` or `multiplier` may declare localized `title`, optional `help`, and `searchTerms`. This gives that existing input its own search entry, using its actual admission and value availability. Selection navigates the parent section, without editing a value or sending a command. Omission adds no secondary result; help and search terms require a title.
+
 ### Observed session readiness and feedback
 
 A pack whose connection or launch availability depends on its Worker can declare

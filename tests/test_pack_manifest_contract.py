@@ -820,10 +820,18 @@ done
                 self.assertIn(reason, refused.stderr)
 
             plan = json.loads(original)
-            metric(plan, 2).update(maximumEdit=max_edit, lock=lock)
+            metric(plan, 2).update(maximumEdit={**max_edit, "title": "referencePack.health", "searchTerms": ["referencePack.arrows"]}, lock=lock)
             metric(plan, 4).update(lock={**lock, "id": "powerLock"})
             reseal(workbench, json.dumps(plan))
             self.run_tool("verify-pack", pack)
+
+            metric(plan, 2)["maximumEdit"].pop("title")
+            reseal(workbench, json.dumps(plan))
+            verify_refused("maxHealth needs a title for independent search.")
+            metric(plan, 2)["maximumEdit"]["title"] = "referencePack.noMaxTitle"
+            reseal(workbench, json.dumps(plan))
+            verify_refused("referencePack.noMaxTitle")
+            metric(plan, 2)["maximumEdit"]["title"] = "referencePack.health"
 
             metric(plan, 4).pop("lock")
             metric(plan, 4).update(feature="enabled")
@@ -925,6 +933,17 @@ done
             verify_refused("confirm confirmation requires an ordinary action without inputs or shortcut.")
             confirm.pop("shortcut")
             gain = own(declared, "enabled")["multiplier"]
+            gain["help"] = "referencePack.power.help"
+            reseal(workbench, json.dumps(declared))
+            verify_refused("gain needs a title for independent search.")
+            gain["title"] = "referencePack.power"
+            gain["searchTerms"] = ["referencePack.gifts"]
+            reseal(workbench, json.dumps(declared))
+            self.run_tool("verify-pack", pack)
+            gain["searchTerms"] = ["referencePack.noRateTerm"]
+            reseal(workbench, json.dumps(declared))
+            verify_refused("referencePack.noRateTerm")
+            gain["searchTerms"] = ["referencePack.gifts"]
             gain["preset"] = 0
             reseal(workbench, json.dumps(declared))
             verify_refused("gain has an invalid multiplier preset.")

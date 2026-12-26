@@ -334,6 +334,28 @@ struct DeclaredPackJourney {
 
         let search = TrainerPackGame.workbenchSearch(model: model)!
         guard let observed = model.state else { fail("No confirmed workbench") }
+        let valueResults = search.search("", localization)
+        func searchResult(_ id: String) -> TrainerWorkbenchSearchCatalog.Result? {
+            valueResults.first { $0.id == "control." + id }
+        }
+        guard let maximumResult = searchResult("itemMaximum"), let vitalResult = searchResult("itemVital"),
+              let rateResult = searchResult("gain"), let toggleResult = searchResult("enabled"),
+              maximumResult.title == localization.string("referencePack.health"), maximumResult.sectionID == vitalResult.sectionID,
+              rateResult.title == localization.string("referencePack.power"), rateResult.sectionID == toggleResult.sectionID,
+              search.search(localization.string("referencePack.arrows", language: .zhCN), localization)
+                .contains(where: { $0.id == maximumResult.id }),
+              search.search(localization.string("referencePack.gifts", language: .zhCN), localization)
+                .contains(where: { $0.id == rateResult.id }) else { fail("Independent paired value search entries are missing") }
+        var unavailablePair = observed
+        unavailablePair.controls["itemMaximum"]?.issue = .init("referencePack.error.notRunning")
+        unavailablePair.controls["gain"]?.issue = .init("referencePack.error.notRunning")
+        apply(unavailablePair)
+        guard reason("itemMaximum") == localization.string("referencePack.error.notRunning"),
+              reason("gain") == localization.string("referencePack.error.notRunning"),
+              reason("itemVital") == vitalResult.unavailableReason, reason("enabled") == toggleResult.unavailableReason else {
+            fail("A paired field inherited the wrong search availability")
+        }
+        apply(observed)
         var noCeiling = observed
         noCeiling.controls["gifts"]?.ceiling = .null
         apply(noCeiling)

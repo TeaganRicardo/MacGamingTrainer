@@ -706,7 +706,8 @@ class PackRootResolutionTests(unittest.TestCase):
 
             toggle, = (row for section in plan["sections"] for group in section["groups"]
                        for row in group.get("rows", []) if row["id"] == "enabled")
-            toggle["multiplier"] = {"id": "gain", "preset": 2,
+            toggle["multiplier"] = {"id": "gain", "preset": 2, "title": "referencePack.power",
+                "searchTerms": ["referencePack.gifts"], "help": "referencePack.power.help",
                 "percent": {"minimum": 100, "maximum": 10000, "factor": True, "step": None},
                 "action": {"command": "set_value", "params": {"field": "gain"}, "valueParam": "value"}}
             luck, = (row for section in plan["sections"] for group in section["groups"]
@@ -760,7 +761,8 @@ class PackRootResolutionTests(unittest.TestCase):
             next(card for card in metrics if card["id"] == "power")["feature"] = "enabled"
             metrics.append({
                 "id": "itemVital", "style": "vital", "title": "referencePack.slot", "icon": "heart",
-                "maximumEdit": {"id": "itemMaximum", "count": {"minimum": 0, "maximum": 100.9},
+                "maximumEdit": {"id": "itemMaximum", "title": "referencePack.health",
+                                "searchTerms": ["referencePack.arrows"], "count": {"minimum": 0, "maximum": 100.9},
                                 "action": {"command": "set_item_maximum", "valueParam": "value"}},
                 "lock": {"id": "itemLock", "action": {"command": "set_item_lock", "valueParam": "value"}},
             })
