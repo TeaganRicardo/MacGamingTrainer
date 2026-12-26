@@ -237,18 +237,18 @@ struct DavePackProjection {
         for field in Self.allFields {
             var control = BackendFields()
             control["binding"] = binding
-            control["value"] = values[field].map(Self.number)
+            control["value"] = values[field].map { BackendValue(number: DaveLive.displayedValue(field, $0)) }
             control["issue"] = issue(field)
             // Dynamic bounds use command units; the declared static limits
             // remain the same as the original editor.
             if let snapshot {
                 switch field {
-                case "oxygenLevel": control["ceiling"] = Self.number(max(1, values["oxygenCapacity"] ?? 1))
-                case "oxygenCapacity": control["minimum"] = Self.number(min(9999, max(1, values["oxygenLevel"] ?? 1)))
+                case "oxygenLevel": control["ceiling"] = BackendValue(number: max(1, Double(values["oxygenCapacity"] ?? 1)))
+                case "oxygenCapacity": control["minimum"] = BackendValue(number: min(9999, max(1, Double(values["oxygenLevel"] ?? 1))))
                 case "rounds":
                     control["minimum"] = .integer(active.contains("ammo") ? 1 : 0)
-                    control["ceiling"] = Self.number(max(1, values["magazine"] ?? 1))
-                case "magazine": control["minimum"] = Self.number(min(999, max(Float(snapshot.baseRounds), values["rounds"] ?? 0)))
+                    control["ceiling"] = BackendValue(number: max(1, Double(values["magazine"] ?? 1)))
+                case "magazine": control["minimum"] = BackendValue(number: min(999, max(Double(snapshot.baseRounds), Double(values["rounds"] ?? 0))))
                 case "drones", "traps", "wasabi":
                     control["minimum"] = .integer(Self.paired[field].map(active.contains) == true ? 1 : 0)
                     if field == "wasabi" { control["ceiling"] = .integer(Int64(max(1, snapshot.maxWasabi))) }

@@ -19,7 +19,8 @@
     "quit": {
       "command": "quit"
     },
-    "observedReadiness": true
+    "observedReadiness": true,
+    "refreshAfterSaveRestore": true
   },
   "management": {
     "diagnostics": {
@@ -98,7 +99,7 @@
               "edit": {
                 "count": {
                   "minimum": 1,
-                  "maximum": 9999
+                  "maximum": 9223372036854774784
                 },
                 "action": {
                   "command": "set_value",
@@ -136,7 +137,7 @@
               "edit": {
                 "count": {
                   "minimum": 0,
-                  "maximum": 999
+                  "maximum": 9223372036854774784
                 },
                 "action": {
                   "command": "set_value",

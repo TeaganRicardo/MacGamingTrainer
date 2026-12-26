@@ -117,6 +117,9 @@ def check_declared_pack(root, worker, declaration):
     subprocess.run([str(tool), "emit-pack-manifest", "--manifest", str(manifest), "--pack-dir", str(pack),
                     "--worker", "worker/dave-worker"], cwd=ROOT, check=True)
     manifest = pack / "pack.json"
+    rules = {row["name"]: row for row in json.loads(manifest.read_bytes())["commands"]}
+    assert rules["quit"]["requiresTargetOwnership"] is True and rules["quit"]["requiresTrustedTarget"] is False
+    assert json.loads((pack / "workbench.json").read_bytes())["session"]["refreshAfterSaveRestore"] is True
     home = root / "pack-home"
     commands = [
         ("status", {}), ("connect", {}),
