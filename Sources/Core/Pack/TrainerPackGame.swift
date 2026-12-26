@@ -59,6 +59,7 @@ enum TrainerPackGame: TrainerGameWorkbench {
                             }
                         }
                     case .acquisition(let row): entries.append(entry(section, row))
+                    case .resourceEditor(let editor): entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, model.resourcePanelIssue(editor)))
                     case .management: break
                     }
                 }
@@ -137,10 +138,9 @@ package struct TrainerGamePack {
         guard let manifest = location.manifest else {
             throw GamePackValidationError.missingFile(GamePackManifest.fileName)
         }
-        guard let declared = try GamePackWorkbench.load(for: manifest, resource: { [location] path in
-            guard let data = location.resourceData(relativePath: path) else { throw GamePackValidationError.missingFile(path) }
-            return data
-        }) else { throw GamePackValidationError.invalidField("Pack does not declare a workbench.") }
+        guard let declared = location.workbench else {
+            throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
+        }
         version = name ?? manifest.packVersion
         identity = try TrainerGameIdentity(pack: location, manifest: manifest)
         workbench = declared

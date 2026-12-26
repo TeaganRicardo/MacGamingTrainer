@@ -101,7 +101,7 @@ package struct TrainerPackStore: Sendable {
     }
 
     private func candidate(at source: URL, item: String) throws -> Candidate {
-        let (manifest, digest) = try GamePackValidator.identifyPack(at: source, readManifest: readManifest)
+        let (manifest, digest, _) = try GamePackValidator.identifyPack(at: source, readManifest: readManifest)
         guard manifest.capabilities.workbench != nil else {
             throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
         }

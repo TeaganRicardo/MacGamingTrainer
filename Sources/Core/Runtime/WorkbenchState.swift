@@ -125,6 +125,25 @@ struct WorkbenchState: Codable, Equatable {
         }
     }
 
+    struct ResourceItem: Codable, Equatable {
+        var value: BackendValue?
+        var locked: Bool?
+        var issue: Text?
+        var binding: BackendFields?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            Control.sameValue(lhs.value, rhs.value) && lhs.locked == rhs.locked && lhs.issue == rhs.issue
+                && (lhs.binding == nil) == (rhs.binding == nil) && Control.sameBinding(lhs.binding, rhs.binding)
+        }
+    }
+
+    struct ResourceObservation: Codable, Equatable {
+        var catalogVersion: String?
+        var catalog: BackendValue?
+        var items: [String: ResourceItem]
+        var refreshNeeded: Bool?
+        var missingIssue: Text?
+    }
+
     struct Readback: Codable, Equatable {
         enum Kind: String, Codable { case setting, coefficient, previous, unavailable, configured }
         var kind: Kind
@@ -157,6 +176,7 @@ struct WorkbenchState: Codable, Equatable {
         var detail: Text?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
+        var resource: ResourceObservation?
         /// What an action without inputs is about to change, shown before its button.
         var subject: Choice?
         /// A reported action can change from applying to undoing a plan.
@@ -172,7 +192,7 @@ struct WorkbenchState: Codable, Equatable {
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
-             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil, lockVisible: Bool? = nil) {
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil, lockVisible: Bool? = nil, resource: ResourceObservation? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
@@ -192,6 +212,7 @@ struct WorkbenchState: Codable, Equatable {
             self.latched = latched
             self.inputEnabled = inputEnabled
             self.lockVisible = lockVisible
+            self.resource = resource
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -204,7 +225,7 @@ struct WorkbenchState: Codable, Equatable {
             lhs.count == rhs.count && lhs.allSatisfy { key, value in sameValue(value, rhs[key]) }
         }
 
-        private static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
+        fileprivate static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
             guard let lhs, let rhs else { return lhs == nil && rhs == nil }
             switch (lhs, rhs) {
             case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
@@ -221,7 +242,7 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
-                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled && lhs.lockVisible == rhs.lockVisible
+                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled && lhs.lockVisible == rhs.lockVisible && lhs.resource == rhs.resource
         }
     }
 

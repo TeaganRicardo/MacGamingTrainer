@@ -67,7 +67,7 @@ struct DeclaredPackJourney {
             wait("a click on \(id)") { control(id).map { $0.enabled && $0.press() } == true }
         }
         func field(_ id: String, in view: NSView) -> NSTextField? {
-            // The shared search field has only its placeholder.
+            // Some native controls identify their field by the displayed title.
             if let field = view as? NSTextField, field.accessibilityIdentifier() == id || field.placeholderString == id { return field }
             return view.subviews.lazy.compactMap { field(id, in: $0) }.first
         }
@@ -91,6 +91,31 @@ struct DeclaredPackJourney {
             editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             guard window.makeFirstResponder(nil) else { fail("Could not leave \(id)") }
         }
+        func typeSearch(_ query: String, _ id: String) {
+            func fields(in view: NSView) -> [NSTextField] {
+                (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields(in:))
+            }
+            func input() -> NSTextField? {
+                guard let node = control(id), node.role == "AXTextField", node.enabled else { return nil }
+                if let text = field(id, in: host) ?? node.object as? NSTextField { return text }
+                // SwiftUI can expose a logical AX node instead of its native
+                // NSTextField. Match that specific on-screen control, never
+                // the other resource panel's identical localized placeholder.
+                let center = NSPoint(x: node.frame.midX, y: node.frame.midY)
+                let matching = fields(in: host).filter {
+                    !$0.isHiddenOrHasHiddenAncestor && $0.isEditable && $0.isEnabled &&
+                        !node.frame.isEmpty && $0.accessibilityFrame().contains(center)
+                }
+                return matching.count == 1 ? matching[0] : nil
+            }
+            wait("the identified native resource search \(id)") { input()?.isEnabled == true }
+            let target = input()!
+            guard window.makeFirstResponder(target), let editor = target.currentEditor() as? NSTextView else {
+                fail("Could not edit native resource search \(id)")
+            }
+            editor.insertText(query, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            guard window.makeFirstResponder(nil) else { fail("Could not leave \(id)") }
+        }
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func reason(_ id: String) -> String? {
             TrainerPackGame.workbenchSearch(model: model)!.search("", localization).first { $0.id == "control." + id }?.unavailableReason
@@ -101,6 +126,122 @@ struct DeclaredPackJourney {
         func text(_ key: String) -> Bool {
             nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == key }
         }
+
+        // These reads and edits use the actual installed fixture Worker.
+        let resource = model.workbench.resourceEditors.first { $0.id == "resources" }!
+        let dynamic = model.workbench.resourceEditors.first { $0.id == "dynamicResources" }!
+        let resourceTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+            .appendingPathComponent("admission-commands.txt")
+        func resourceCommands(_ command: String) -> Int {
+            ((try? String(contentsOf: resourceTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == command }.count
+        }
+        let picker = "trainer.resource.resources.item", amount = "trainer.resource.resources.amount"
+        let lock = "trainer.resource.resources.lock", dynamicAmount = "trainer.resource.dynamicResources.amount"
+        wait("both catalog observations, each once") {
+            field(amount, in: host)?.stringValue == "7" && field(dynamicAmount, in: host)?.stringValue == "3" &&
+            !context.session.currentStatus.busy
+        }
+        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 1,
+              options(picker).count == 3, options(picker).contains(where: { $0.title.contains("Shell") }) else {
+            fail("Resource directories did not open, or were read more than once")
+        }
+        pick("other/202", picker)
+        wait("absent resource stays blank and disabled") {
+            field(amount, in: host)?.stringValue == "" && field(amount, in: host)?.isEnabled == false
+        }
+        pick("other/201", picker)
+        wait("explicit zero is editable") {
+            field(amount, in: host)?.stringValue == "0" && field(amount, in: host)?.isEnabled == true
+        }
+        guard resourceCommands("set_resource") == 0 else { fail("Selecting a resource wrote a value") }
+        type("12", amount)
+        wait("the exact typed static item receipt") { field(amount, in: host)?.stringValue == "12" && resourceCommands("set_resource") == 1 }
+        press(lock)
+        wait("selected item locked") { model.resourceReading(resource, item: "other/201")?.locked == true && resourceCommands("lock_resource") == 1 }
+        press(lock)
+        wait("selected item unlocked") { model.resourceReading(resource, item: "other/201")?.locked == false && resourceCommands("lock_resource") == 2 }
+        let searchID = "trainer.resource.resources.search"
+        wait("the two distinct resource search fields") {
+            control(searchID)?.role == "AXTextField" &&
+                control("trainer.resource.dynamicResources.search")?.role == "AXTextField"
+        }
+        typeSearch("贝壳 Shell 201", searchID)
+        wait("bilingual tokenized resource search") { options(picker).compactMap { $0.representedObject as? String } == ["other/201"] }
+        typeSearch("", searchID)
+        wait("resource search cleared") { options(picker).count == 3 }
+
+        let oldDynamicGeneration = model.resourceGeneration(dynamic, item: "runtime")
+        let oldStaticGeneration = model.resourceGeneration(resource, item: "other/201")
+        model.send("advance_resource", params: ["mode": "normal"], operation: "resource fixture")
+        wait("new version of the same display item") {
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v2" &&
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(302) &&
+            field(dynamicAmount, in: host)?.isEnabled == true && !context.session.currentStatus.busy
+        }
+        let writes = resourceCommands("set_resource")
+        model.setResource(dynamic, item: "runtime", to: 100, generation: oldDynamicGeneration)
+        model.setResource(resource, item: "other/201", to: 100, generation: oldStaticGeneration)
+        guard resourceCommands("set_resource") == writes else { fail("Retired resource bindings dispatched") }
+        type("8", dynamicAmount)
+        wait("new native address received only after catalog refresh") {
+            model.resourceReading(dynamic, item: "runtime")?.value == .integer(8) && resourceCommands("set_resource") == writes + 1
+        }
+
+        model.send("advance_resource", params: ["mode": "collision"], operation: "resource fixture")
+        wait("colliding parameter rejects the selected item") {
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v3" &&
+            model.resourceIssue(resource, item: "other/201")?.key == "host.workbench.unreadable" && !context.session.currentStatus.busy
+        }
+        model.setResource(resource, item: "other/201", to: 50, generation: model.resourceGeneration(resource, item: "other/201"))
+        guard resourceCommands("set_resource") == writes + 1 else { fail("Binding replaced a native item parameter") }
+
+        let observations = resourceCommands("read_dynamic")
+        model.send("advance_resource", params: ["mode": "fail"], operation: "resource fixture")
+        wait("one explicit catalog read failed") {
+            resourceCommands("read_dynamic") == observations + 1 && !context.session.currentStatus.busy && field(dynamicAmount, in: host)?.isEnabled == false
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        guard resourceCommands("read_dynamic") == observations + 1 else { fail("A failed resource read polled") }
+        model.refreshFromHost()
+        wait("next eligible status can recover the directory") {
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(304) &&
+            field(dynamicAmount, in: host)?.stringValue == "3" && resourceCommands("read_dynamic") == observations + 2
+        }
+
+
+        // A different Worker deliberately repeats the old version string and
+        // immediately reports a reading, but has a different native address.
+        // Last-known names may stay visible; its first version-only receipt
+        // cannot authorize a write from the old catalog.
+        let replacement = resourceTrace.deletingLastPathComponent().appendingPathComponent("resource-replacement")
+        try! "4".write(to: replacement, atomically: true, encoding: .utf8)
+        let beforeReplacement = resourceCommands("read_dynamic")
+        let beforeReplacementEdits = resourceCommands("set_resource")
+        wait("Worker can restart") { context.backendRestartAllowed }
+        context.restartBackend()
+        wait("same-version replacement requires the directory; first read failed") {
+            resourceCommands("read_dynamic") == beforeReplacement + 1 &&
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v4" &&
+            model.resourceReading(dynamic, item: "runtime") == nil &&
+            field(dynamicAmount, in: host)?.isEnabled == false && !context.session.currentStatus.busy
+        }
+        guard model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(304) else {
+            fail("Detached display directory unexpectedly vanished")
+        }
+        model.setResource(dynamic, item: "runtime", to: 100, generation: model.resourceGeneration(dynamic, item: "runtime"))
+        guard resourceCommands("set_resource") == beforeReplacementEdits else { fail("Unverified old native address dispatched") }
+        model.refreshFromHost()
+        wait("replacement directory and reading verified") {
+            resourceCommands("read_dynamic") == beforeReplacement + 2 &&
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(1304) &&
+            field(dynamicAmount, in: host)?.isEnabled == true
+        }
+        type("18", dynamicAmount)
+        wait("replacement command uses the new native address") {
+            model.resourceReading(dynamic, item: "runtime")?.value == .integer(18) &&
+            resourceCommands("set_resource") == beforeReplacementEdits + 1
+        }
+        try! FileManager.default.removeItem(at: replacement)
 
         wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
         guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
@@ -501,13 +642,30 @@ struct DeclaredPackJourney {
                 && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b2")
         }
         guard repeatCalls() == beforeRepeat else { fail("Changing a group wrote to the Worker") }
+        let previousTarget = model.actionIntent(repeatRow)
         pick("b1", "trainer.input.repeatChoice")
         // A click acts for the page as drawn, so the pick must be on it first.
         wait("the pick on the page") { picked("trainer.input.repeatChoice") == "Beta 1" }
         let repeatGeneration = model.controlGeneration(repeatRow.id)
+        guard model.actionIntent(repeatRow) != previousTarget,
+              model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b1") else {
+            fail("The native picker did not select Beta 1")
+        }
+        var acceptedPreviousTarget: Bool?
+        model.perform(repeatRow, intent: previousTarget, generation: repeatGeneration) { acceptedPreviousTarget = $0 }
+        guard acceptedPreviousTarget == false, repeatCalls() == beforeRepeat, !context.session.currentStatus.busy else {
+            fail("The old Beta 2 action reached the Worker")
+        }
+        // Selecting a menu item updates the model synchronously; the mounted
+        // button still owns its previously rendered intent until SwiftUI updates.
+        wait("the mounted Beta 1 selection and action") {
+            picked("trainer.input.repeatChoice") == "Beta 1"
+                && model.actionIntent(repeatRow).picks["repeatChoice"] == "b1"
+                && control("trainer.action.repeatTarget")?.enabled == true
+        }
         for count in 1...2 {
             press("trainer.action.repeatTarget")
-            wait("the repeated target receipt") {
+            wait("the repeated target receipt \(count)") {
                 value("repeatTarget") == .integer(Int64(count)) && value("repeatChoice") == .string("b1")
                     && value("repeatGroup") == .string("beta") && !context.session.currentStatus.busy
             }

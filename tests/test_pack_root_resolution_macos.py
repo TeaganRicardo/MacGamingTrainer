@@ -99,6 +99,132 @@ def configure_readiness_fixture(source: Path) -> None:
     worker.write_text(code, encoding="utf-8")
 
 
+def configure_resource_fixture(source: Path) -> None:
+    """An actual Worker with typed item addresses and independently versioned live catalog."""
+    plan_file = source / "workbench.json"
+    plan = json.loads(plan_file.read_bytes())
+    editors = [
+        {"id": "resources", "title": "referencePack.gold", "icon": "chest", "catalog": "resources.json",
+         "count": {"minimum": 0, "maximum": 9999}, "action": {"command": "set_resource", "valueParam": "value"},
+         "lock": {"command": "lock_resource", "valueParam": "locked"}, "refresh": {"command": "read_static"}},
+        {"id": "dynamicResources", "title": "referencePack.gifts", "icon": "crystal",
+         "initialItem": "runtime", "count": {"minimum": 0, "maximum": 9999},
+         "action": {"command": "set_resource", "valueParam": "value"}, "refresh": {"command": "read_dynamic"}},
+    ]
+    plan["sections"][0]["groups"] += [{"kind": "resourceEditor", "editor": editor} for editor in editors]
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    module_path = source / "module.json"
+    module = json.loads(module_path.read_bytes())
+    module["appResources"].append({"source": "resources.json", "destination": "resources.json"})
+    module_path.write_text(json.dumps(module), encoding="utf-8")
+    catalog = {"groups": [{"id": "currency", "names": {"en": "Currency", "zh-CN": "货币"}},
+                          {"id": "other", "names": {"en": "Other", "zh-CN": "其他"}}],
+               "items": [
+                   {"id": "currency/101", "group": "currency", "names": {"en": "Coins", "zh-CN": "金币"},
+                    "params": {"store": "currency", "item": 101}},
+                   {"id": "other/201", "group": "other", "names": {"en": "Shell", "zh-CN": "贝壳"},
+                    "params": {"store": "other", "item": 201},
+                    "descriptions": {"en": "A shell", "zh-CN": "一个贝壳"}},
+                   {"id": "other/202", "group": "other", "names": {"en": "Unknown", "zh-CN": "未知"},
+                    "params": {"store": "other", "item": 202}},
+               ]}
+    (source / "resources.json").write_text(json.dumps(catalog), encoding="utf-8")
+    commands_path = source / "commands.json"
+    commands = json.loads(commands_path.read_bytes())
+    for name, template in [("read_static", "status"), ("read_dynamic", "status"), ("advance_resource", "status"),
+                           ("set_resource", "set_gold"), ("lock_resource", "set_gold")]:
+        commands.append({**next(row for row in commands if row["name"] == template), "name": name})
+    commands_path.write_text(json.dumps(commands), encoding="utf-8")
+    worker_path = source / "worker/ReferencePackWorker.swift"
+    code = worker_path.read_text(encoding="utf-8")
+    for old, new in [
+        ("    private var enabled = false", """    private var resourceCounts: [String: Int64] = ["currency/101": 7, "other/201": 0]
+    private var resourceLocks: Set<String> = []
+    private var staticReady = false
+    private var dynamicReady = false
+    private var emitDynamicCatalog = false
+    private var resourceVersion: Int64 = 1
+    private var resourceOffset: Int64 = 0
+    private var dynamicCount: Int64 = 3
+    private var failDynamicRead = false
+    private var resourceCollision = false
+
+    private var resourceOwner: BackendFields { ["save": .string("fixture"), "revision": .integer(resourceVersion)] }
+
+    private var resourceControls: [String: WorkbenchState.Control] {
+        let observed = staticReady ? resourceCounts.mapValues {
+            WorkbenchState.ResourceItem(value: .integer($0))
+        } : [:]
+        var items = observed
+        for key in items.keys {
+            items[key]!.locked = resourceLocks.contains(key)
+            if resourceCollision && key == "other/201" { items[key]!.binding = ["item": .integer(201)] }
+        }
+        let group: BackendValue = .object(["id": .string("runtime"), "names": .object(["en": .string("Runtime"), "zh-CN": .string("运行时")])])
+        let item: BackendValue = .object(["id": .string("runtime"), "group": .string("runtime"),
+            "names": .object(["en": .string("Runtime Item"), "zh-CN": .string("运行时物品")]),
+            "params": .object(["store": .string("runtime"), "item": .integer(300 + resourceVersion + resourceOffset)])])
+        let dynamicCatalog: BackendValue = .object(["groups": .array([group]), "items": .array([item])])
+        return [
+            "resources": .init(binding: resourceOwner, resource: .init(items: items, refreshNeeded: !staticReady)),
+            "dynamicResources": .init(binding: resourceOwner, resource: .init(catalogVersion: "v\\(resourceVersion)",
+                catalog: emitDynamicCatalog ? dynamicCatalog : nil,
+                items: dynamicReady ? ["runtime": .init(value: .integer(dynamicCount))] : [:], refreshNeeded: !dynamicReady)),
+        ]
+    }
+
+    private var enabled = false"""),
+        ("    init(dataDirectory: URL) throws {", """    init(dataDirectory: URL) throws {
+        if let text = try? String(contentsOf: dataDirectory.appendingPathComponent("resource-replacement"), encoding: .utf8),
+           let version = Int64(text) {
+            resourceVersion = version
+            resourceOffset = 1000
+            dynamicReady = true
+            failDynamicRead = true
+        }"""),
+        ("        for (id, value) in values {", "        controls.merge(resourceControls) { $1 }\n        for (id, value) in values {"),
+        ("        switch command {\n", "        emitDynamicCatalog = false\n        switch command {\n"),
+        ("        case .setEnabled:\n", """        case .readStatic: staticReady = true
+        case .readDynamic:
+            if failDynamicRead {
+                failDynamicRead = false
+                throw WorkerFailure.invalid("resource read failed")
+            }
+            dynamicReady = true
+            emitDynamicCatalog = true
+        case .advanceResource:
+            resourceVersion += 1
+            dynamicReady = false
+            failDynamicRead = params["mode"] == .string("fail")
+            resourceCollision = params["mode"] == .string("collision")
+            dynamicCount = 3
+        case .setResource, .lockResource:
+            guard params["save"] == resourceOwner["save"], params["revision"] == resourceOwner["revision"],
+                  case .string(let store)? = params["store"], case .integer(let item)? = params["item"] else {
+                throw WorkerFailure.invalid("resource owner or address changed")
+            }
+            if store == "runtime" {
+                guard dynamicReady, item == 300 + resourceVersion + resourceOffset, command == .setResource else {
+                    throw WorkerFailure.invalid("wrong dynamic item")
+                }
+                dynamicCount = try integer(params["value"], in: 0...9999)
+            } else {
+                let address = "\\(store)/\\(item)"
+                guard staticReady, resourceCounts[address] != nil else { throw WorkerFailure.invalid("wrong static item") }
+                if command == .lockResource {
+                    guard case .bool(let locked)? = params["locked"] else { throw WorkerFailure.invalid("lock must be boolean") }
+                    if locked { resourceLocks.insert(address) } else { resourceLocks.remove(address) }
+                } else { resourceCounts[address] = try integer(params["value"], in: 0...9999) }
+            }
+        case .setEnabled:
+"""),
+    ]:
+        if code.count(old) != 1:
+            raise AssertionError(f"resource fixture anchor not unique: {old}")
+        code = code.replace(old, new)
+    worker_path.write_text(code, encoding="utf-8")
+
+
 HARNESS_SWIFT = r'''
 import AppKit
 import Foundation
@@ -852,6 +978,7 @@ class PackRootResolutionTests(unittest.TestCase):
             return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
                                "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
         case .status: break"""), encoding="utf-8")
+            configure_resource_fixture(source)
             configure_readiness_fixture(source)
             # Exercise the actual independently built and extracted candidate
             # rather than a second compilation just to verify delivery.
@@ -915,7 +1042,6 @@ class PackRootResolutionTests(unittest.TestCase):
             self.assertNotEqual(refused.returncode, 0, refused.stdout)
             self.assertIn("codesign", refused.stderr)
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), receipt["sha256"])
-
             other = tmp / "second_pack"
             shutil.copytree(source, other)
             for file in [path for path in other.rglob("*") if path.is_file()]:
