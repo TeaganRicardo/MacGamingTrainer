@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,27 +20,37 @@ from macos_fixture_policy import launch_fixture
 from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
-OWNERS = {
-    "hades": "HadesPackParity.swift",
-    "hades2": "Hades2PackParity.swift",
-    "deadcells": "DeadCellsPackParity.swift",
-    "dave_the_diver": "DavePackParity.swift",
-}
+from module_inventory import discover_module_manifests
 
 
 def owner_inputs(root: Path = ROOT) -> dict[str, tuple[Path, Path]]:
-    """Explicit acceptance set; no missing owner can be omitted from success."""
+    """The production manifest inventory owns the actual mounted checks."""
+    manifests = discover_module_manifests(root)
+    if len(manifests) < 4:
+        raise RuntimeError(f"Stage 5 requires at least the four production packs, found {len(manifests)}")
     inputs = {}
-    for game, name in OWNERS.items():
-        module = root / "Modules" / game
-        manifest = json.loads((module / "module.json").read_bytes())
-        if manifest["id"] != game or not manifest.get("hostCapabilities", {}).get("workbench"):
+    types = set()
+    for game, declaration in manifests.items():
+        module = declaration.parent
+        manifest = json.loads(declaration.read_bytes())
+        if not manifest.get("hostCapabilities", {}).get("workbench"):
             raise RuntimeError(f"{game} has no independently declared workbench")
-        fixture = module / "tests" / "pack_parity" / name
-        if not fixture.is_file():
-            raise RuntimeError(f"{game} has no mounted parity owner: {fixture}")
+        owners = list((module / "tests" / "pack_parity").glob("*PackParity.swift"))
+        if len(owners) != 1 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*PackParity", owners[0].stem):
+            raise RuntimeError(f"{game} requires one mounted parity owner: {owners}")
+        fixture = owners[0]
+        if fixture.stem in types:
+            raise RuntimeError(f"Multiple modules declared mounted fixture {fixture.stem}")
+        types.add(fixture.stem)
         inputs[game] = (module, fixture)
     return inputs
+
+
+def registry_source(inputs: dict[str, tuple[Path, Path]]) -> str:
+    """Only the test executable links owner assertions; Core has no game names."""
+    rows = [f"        MountedPackParityCase({json.dumps(game)}, owner: {fixture.stem}.self)"
+            for game, (_, fixture) in inputs.items()]
+    return "@MainActor enum MountedPackParityRegistry {\n    static let cases = [\n" + ",\n".join(rows) + "\n    ]\n}\n"
 
 
 def owner_hook(script: Path, hook: str, *, home: Path, module: Path, pack: Path, cwd: Path, env: dict[str, str]) -> None:
@@ -79,19 +90,21 @@ def run_stage5_pack_parity() -> None:
 
         fixtures = ROOT / "tests/fixtures/swift"
         executable = base / "MountedPackParity"
+        registry = base / "MountedPackParityRegistry.swift"
+        registry.write_text(registry_source(inputs))
         # One Core build, even for the four single-pack installations and the
         # combined installation. No legacy SwiftUI game module is compiled.
         build_offline_fixture(
             "stage5_four_pack_mounted_parity",
             modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
             support_flags=("-parse-as-library", "-swift-version", "5"),
-            harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "NativeAccessibility.swift",
+            harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", registry, fixtures / "NativeAccessibility.swift",
                              fixtures / "InMemoryDefaults.swift",
                              *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
             output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
         )
-        for scope in (*OWNERS, "all"):
-            games = tuple(OWNERS) if scope == "all" else (scope,)
+        for scope in (*inputs, "all"):
+            games = tuple(inputs) if scope == "all" else (scope,)
             scenario = base / scope
             home = scenario / "home"
             home.mkdir(parents=True, mode=0o700)
