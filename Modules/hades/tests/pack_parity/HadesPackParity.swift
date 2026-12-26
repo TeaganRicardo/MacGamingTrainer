@@ -114,23 +114,43 @@ enum HadesPackParity {
         }
         journey.changeLanguage(.en)
 
-        try save(journey, model: model)
+        try save(journey, context: context, model: model)
         model.performShortcut("disableAll", play: { _ in })
         journey.wait("detached settings reset") { value("boonRarityEnabled") == .bool(false) && value("forceLegendary") == .bool(false) && settled() }
     }
 
-    private static func save(_ journey: MountedPackParity, model: TrainerPackModel) throws {
+    private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
         let root = journey.home.appendingPathComponent("Library/Application Support/Supergiant Games/Hades")
         let sourceURL = root.appendingPathComponent("Profile1.sav"), targetURL = root.appendingPathComponent("Profile2.sav")
         let original = try Data(contentsOf: sourceURL), before = try Data(contentsOf: targetURL)
         let save = model.makeSaveEditorModel()
-        save.open(language: .en)
+        let icons = (model.workbench.management?.saveEditor?.icons ?? [:]).mapValues { TrainerSemanticIcon.declared($0) }
+        let tool = context.toolWindows.open(id: "hades-pack-save-parity", title: journey.localization.string("host.saveEditor.title"),
+                                            localization: journey.localization, theme: .standard) {
+            save.windowContent(domainIcons: icons)
+        }
+        guard let nativeRoot = tool.contentView else { journey.fail("The real Hades Save window was not mounted") }
+        func press(_ key: String, in root: NSView, role: String = "AXButton") {
+            let title = journey.localization.string(key)
+            journey.wait("native Save control " + title) {
+                root.layoutSubtreeIfNeeded()
+                return namedNativeControl(root, role: role, name: title)?.enabled == true
+            }
+            journey.require(namedNativeControl(root, role: role, name: title)?.press() == true, "could not press " + title)
+        }
+        func editor(_ title: String, in view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.accessibilityIdentifier() == title { return text }
+            return view.subviews.lazy.compactMap { editor(title, in: $0) }.first
+        }
+        func type(_ text: String, into field: NSTextView, in window: NSWindow) {
+            journey.require(window.makeFirstResponder(field), "could not focus actual typed Save editor")
+            field.insertText(text, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+        }
         journey.wait("Hades real Save inventory and default workspace", timeout: 20) {
             save.workspaceID != nil && !save.busy && !save.queryLoading && save.canEditRows
         }
         if save.source?.relativePath != "Profile1.sav" {
             save.selectedSourceID = "main/Profile1.sav"
-            save.openSelection()
             journey.wait("native source workspace") { save.source?.relativePath == "Profile1.sav" && !save.busy && !save.queryLoading }
         }
         save.selectTarget("main/Profile2.sav", baseline: save.baselineGeneration)
@@ -142,27 +162,90 @@ enum HadesPackParity {
         journey.wait("real physical table and breadcrumb") { !save.queryLoading && save.breadcrumbs.count > 1 && save.canBrowse }
         save.browse(save.breadcrumbs.first!, workspace: save.workspaceID, baseline: save.baselineGeneration)
         journey.wait("return to the physical root") { !save.queryLoading && save.breadcrumbs.count == 1 && save.canBrowse }
+
+        // Actual native JSON sheet, focus, close-refusal, invalid-draft and
+        // append-key/value paths on a real physical Hades table.
+        let appendable = save.rows.first { $0.operations.contains("append") }!
+        save.detail(appendable.id, baseline: appendable.baselineGeneration)
+        journey.wait("native Advanced typed editor mounted") { tool.attachedSheet?.contentView != nil && save.editingRow?.id == appendable.id }
+        let sheet = tool.attachedSheet!, sheetRoot = sheet.contentView!
+        journey.wait("the actual typed text view") { editor(appendable.name, in: sheetRoot) != nil }
+        let invalid = editor(appendable.name, in: sheetRoot)!
+        type("invalid JSON draft", into: invalid, in: sheet)
+        let selection = NSRange(location: 3, length: 4)
+        invalid.setSelectedRange(selection)
+        journey.wait("native sheet protects its unsent draft") { save.hasUnsavedDrafts }
+        var quitApproved: Bool?
+        context.toolWindows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
+        journey.wait("close approval requires a typed-draft decision") { save.confirmingClose }
+        let keep = journey.localization.string("host.saveEditor.discardPrompt.keep")
+        journey.wait("actual explicit keep-draft button") {
+            NSApp.windows.contains { window in
+                window.contentView.map { namedNativeControl($0, role: "AXButton", name: keep)?.enabled == true } ?? false
+            }
+        }
+        let keepButton = NSApp.windows.compactMap { window in
+            window.contentView.flatMap { namedNativeControl($0, role: "AXButton", name: keep) }
+        }.first { $0.enabled }
+        journey.require(keepButton?.press() == true, "could not keep the real typed draft")
+        journey.wait("quit refusal keeps original native typed sheet and draft") {
+            quitApproved == false && !save.confirmingClose && tool.attachedSheet === sheet &&
+                sheet.firstResponder === invalid && invalid.selectedRange() == selection && invalid.string == "invalid JSON draft"
+        }
+        press("host.done", in: sheetRoot)
+        journey.wait("invalid JSON cannot stage a physical table") {
+            save.failures[appendable.id] != nil && tool.attachedSheet === sheet && save.review.count == 0
+        }
+        press("host.cancel", in: sheetRoot)
+        journey.wait("native Cancel discards invalid draft") {
+            tool.attachedSheet == nil && !save.hasUnsavedDrafts && !save.busy && save.failures[appendable.id] == nil
+        }
+
+        save.detail(appendable.id, baseline: appendable.baselineGeneration)
+        journey.wait("reopened the same physical table") { tool.attachedSheet?.contentView != nil && save.editingRow?.id == appendable.id }
+        let appendedSheet = tool.attachedSheet!, appendedRoot = appendedSheet.contentView!
+        let appendKey = journey.localization.string("host.saveEditor.appendKey")
+        if appendable.operations.contains("set") {
+            press("host.saveEditor.append", in: appendedRoot, role: "AXCheckBox")
+        }
+        journey.wait("the native append key and value editors") {
+            editor(appendKey, in: appendedRoot) != nil && editor(appendable.name, in: appendedRoot) != nil
+        }
+        type("\"mountedPackProbe\"", into: editor(appendKey, in: appendedRoot)!, in: appendedSheet)
+        type("\"typed-value\"", into: editor(appendable.name, in: appendedRoot)!, in: appendedSheet)
+        press("host.done", in: appendedRoot)
+        journey.wait("actual typed append review receipt") { tool.attachedSheet == nil && save.review.count == 1 && !save.busy }
+        let appended = save.review.actions.first { $0.id == appendable.id }
+        if case .object(let pair)? = appended?.value {
+            journey.require(pair["key"]?.scalarText == "mountedPackProbe" && pair["value"]?.scalarText == "typed-value",
+                            "native append key/value lost typed identity")
+        } else { journey.fail("actual append receipt did not preserve both typed fields") }
+        press("host.saveEditor.discardPrompt.discard", in: nativeRoot)
+        journey.wait("native Review discard removed the real stage") { save.review.count == 0 && !save.hasUnsavedDrafts && !save.busy }
+
         save.selectDomain("resources")
         journey.wait("actual permanent resource rows") {
             !save.queryLoading && save.rows.contains { $0.id == "resource:MetaPoints" && $0.value?.scalarText == "12" }
         }
         let row = save.rows.first { $0.id == "resource:MetaPoints" }!
-        save.stage(row.id, operation: "set", value: 123, workspace: save.workspaceID, baseline: row.baselineGeneration)
+        journey.type("123", in: row.name, root: nativeRoot)
         journey.wait("review and valid native draft") { save.review.count == 1 && save.canApply }
-        save.apply(baseline: save.baselineGeneration)
+        press("host.saveEditor.applyChanges", in: nativeRoot)
         journey.wait("verified separate target receipt", timeout: 20) { save.receipt?.verified == true && !save.applying && !save.busy }
         let sourceAfter = try Data(contentsOf: sourceURL), targetAfter = try Data(contentsOf: targetURL)
         journey.require(sourceAfter == original && targetAfter != before,
                         "native Save apply changed the source or failed to change target")
-        save.close()
-        journey.wait("the native Save workspace closes") { save.workspaceID == nil && !save.busy }
+        tool.performClose(nil)
+        journey.wait("the native Save workspace closes") { save.workspaceID == nil && !save.busy && !context.toolWindows.hasOpenWindows }
 
         let reopened = model.makeSaveEditorModel()
-        reopened.open(language: .en)
+        let destination = context.toolWindows.open(id: "hades-pack-verified-save", title: journey.localization.string("host.saveEditor.title"),
+                                                   localization: journey.localization, theme: .standard) {
+            reopened.windowContent(domainIcons: icons)
+        }
         journey.wait("second real Save workspace") { reopened.workspaceID != nil && !reopened.busy && !reopened.queryLoading }
         if reopened.source?.relativePath != "Profile2.sav" {
             reopened.selectedSourceID = "main/Profile2.sav"
-            reopened.openSelection()
             journey.wait("reopen verified destination") { reopened.source?.relativePath == "Profile2.sav" && !reopened.busy && !reopened.queryLoading }
         }
         reopened.selectDomain("resources")
@@ -170,7 +253,7 @@ enum HadesPackParity {
             !reopened.queryLoading && reopened.rows.contains { $0.id == "resource:MetaPoints" && $0.value?.scalarText == "123" }
         }
         journey.require(!reopened.hasUnsavedDrafts, "reopening a verified target invented a draft")
-        reopened.close()
-        journey.wait("verified destination workspace closes") { reopened.workspaceID == nil && !reopened.busy }
+        destination.performClose(nil)
+        journey.wait("verified destination workspace closes") { reopened.workspaceID == nil && !reopened.busy && !context.toolWindows.hasOpenWindows }
     }
 }
