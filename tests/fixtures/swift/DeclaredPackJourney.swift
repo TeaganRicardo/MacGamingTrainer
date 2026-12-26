@@ -2650,6 +2650,25 @@ struct DeclaredPackJourney {
         wait("the actual restored speed") { value("speed") == .real(1.7) && !context.session.currentStatus.busy }
         model.send("fixture_readiness",params:["mode":"attachable","hide":false,"connected":true],operation:"live speed fixture")
         wait("connected speed with a genuine coefficient") { model.connected && !context.session.currentStatus.busy }
+        let beforeIndependentPower = powerFeedback.count
+        model.set(power, to: 1.75, generation: model.controlGeneration(power.id))
+        wait("connected but independent multiplier acknowledgement") {
+            value("power") == .real(1.75) && !context.session.currentStatus.busy
+        }
+        guard powerFeedback.count == beforeIndependentPower + 1 && powerFeedback.last?.tone == .information
+              && context.feedback.notice?.text.key != "referencePack.power.waiting" else {
+            fail("An independent durable receipt falsely declared a live multiplier applied")
+        }
+        let beforeLivePower = powerFeedback.count
+        model.set(power, to: 1.8, generation: model.controlGeneration(power.id))
+        wait("current live observation receipt permits applied feedback") {
+            value("power") == .real(1.8) && !context.session.currentStatus.busy
+                && powerFeedback.count == beforeLivePower + 2
+                && powerFeedback.last?.tone == .success
+                && powerFeedback.last?.text == .init(key: "referencePack.power.applied", arguments: ["referencePack.power", "180%"])
+        }
+        model.set(power, to: 1, generation: model.controlGeneration(power.id))
+        wait("restore the prior multiplier") { value("power") == .integer(1) && !context.session.currentStatus.busy }
         model.set(speedForReceipt,to:2,generation:model.controlGeneration(speedForReceipt.id))
         wait("a live coefficient before the held key") { value("speed") == .integer(2) && !context.session.currentStatus.busy }
         guard let heldSpeed = model.shortcuts.entries.first(where:{$0.action.rawValue == "increaseGameSpeed"}).flatMap(model.held),
