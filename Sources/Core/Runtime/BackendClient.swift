@@ -635,8 +635,8 @@ final class BackendClient {
                 ? (try? JSONDecoder().decode(BackendHello.Read.self, from: received.payload))?.result : nil,
             save: success && TrainerSaveRequest.Command(rawValue: request.command) != nil
                 ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil,
-            managementPayload: success && BackendManagementCommand(rawValue: request.command) != nil
-                ? received.payload : nil
+            // A pack may name its own passive diagnostics command.
+            managementPayload: success ? received.payload : nil
         )
 
         if request.command == "hello" {

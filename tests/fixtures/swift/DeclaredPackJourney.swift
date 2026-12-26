@@ -380,7 +380,7 @@ struct DeclaredPackJourney {
         guard leaseCalls() == beforeLease + 5 else { fail("A row-wide latch did not settle exactly once") }
 
         let search = TrainerPackGame.workbenchSearch(model: model)!
-        guard let observed = model.state else { fail("No confirmed workbench") }
+        guard var observed = model.state else { fail("No confirmed workbench") }
         let valueResults = search.search("", localization)
         func searchResult(_ id: String) -> TrainerWorkbenchSearchCatalog.Result? {
             valueResults.first { $0.id == "control." + id }
@@ -583,7 +583,7 @@ struct DeclaredPackJourney {
         pick("alpha", "trainer.input.repeatGroup")
         wait("another group remains independent") {
             popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
-                && picked("trainer.input.repeatChoice") == "Alpha Shared"
+                && picked("trainer.input.repeatChoice") == "Alpha 1"
                 && control("trainer.action.repeatTarget")?.text == "Generate"
         }
         pick("locked", "trainer.input.repeatGroup")
@@ -664,6 +664,8 @@ struct DeclaredPackJourney {
         guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group marker was sent") }
         model.drafts = [:]
         apply(repeated)
+        // The Worker keeps these receipts, so later steps start from them.
+        observed = repeated
 
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }
