@@ -315,6 +315,7 @@ private struct HadesPackTraitCatalog {
         let authority: Row = ready ? ["binding": ["target": target!]] : ["issue": reason]
         for operation in ["acquireExact", "acquireChaos"] {
             result[operation]!.merge(authority) { _, new in new }
+            if !ready { result[operation]!["allowedSubjects"] = [String]() }
         }
 
         let reported = ready ? receipt["traits"] as? [Row] ?? [] : []
