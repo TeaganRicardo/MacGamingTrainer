@@ -436,12 +436,12 @@ def build_fixture_mailbox(module, declaration, *, cold):
 
 
 @contextlib.contextmanager
-def connected_worker(worker, manifest, home):
+def connected_worker(worker, manifest, home, *, stderr=None):
     """A connected worker, and how to ask it for one reply at a time."""
     with tempfile.TemporaryDirectory(prefix="mgt-ipc-") as session:
         (Path(session) / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=1 << 20, hostPID=os.getpid())))
         process = subprocess.Popen(
-            [str(worker), str(manifest), "--game", MODULE.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [str(worker), str(manifest), "--game", MODULE.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=session),
         )
 
@@ -624,13 +624,15 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         assert row["ok"], row
         return row["result"]["workbench"]
 
-    with connected_worker(binary, pack / "pack.json", home) as (_, ask):
+    log = root / "DaveLivePack.log"
+    with log.open("wb") as errors, connected_worker(binary, pack / "pack.json", home, stderr=errors) as (_, ask):
         reading = ask("status")
         native = reading["result"]
         state = report(reading)
         controls = state["controls"]
         gen = native["generation"]
         assert state["connected"] and state["connectionMode"] == "attachable", state
+        assert state["runtimeRevision"] == str(native["runtimeRevision"])
         assert controls["gold"]["value"] == native["values"]["gold"]
         assert controls["goldLock"]["binding"] == {"generation": gen}
         assert controls["battery"]["lockVisible"] is True and controls["itemCount"]["lockVisible"] is False
@@ -679,6 +681,10 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         # The original disposable fixture keeps its proof owner independent
         # from this packaged Worker after the real quit path.
         assert report(ask("quit"))["connected"] is False
+    transitions = log.read_text()
+    assert "DaveState scene=dive" in transitions and "active=oxygen" in transitions
+    assert "DaveState disconnected cause=closed" in transitions
+    assert "gold=777" not in transitions and "saveToken" not in transitions
     print("dave_live_pack_receipts_ok")
 
 

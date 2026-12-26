@@ -79,11 +79,52 @@ struct DavePackInventory {
     }
 }
 
+/// Preserve the existing safe scene/control transition log at the owner of
+/// native observations. Only stable module identifiers and the same bounded
+/// status classifications are written through the existing Worker log stream.
+private struct DavePackRuntimeLog {
+    private var previous: String?
+    private static let releases = ["scene", "owner", "protection", "weapon", "tool", "speed", "buffs", "control", "report"]
+    private static let scenes = ["unavailable", "dive", "restaurant", "boat"]
+    private static let issues: Set<String> = ["discovery", "restart", "recovery", "invalidSnapshot", "observation", "readback"]
+
+    mutating func record(_ evidence: DavePackEvidence, payload: [String: Any]) {
+        let line: String
+        var reasons: [String] = []
+        if let snapshot = evidence.snapshot {
+            let region = Self.scenes[Int(snapshot.region)]
+            reasons = Self.releases.enumerated().compactMap { snapshot.releases & (1 << $0.offset) != 0 ? $0.element : nil }
+            let available = DaveLive.features.filter { snapshot.available & $0.value != 0 }.keys.sorted()
+            let active = DaveLive.features.filter { snapshot.active & $0.value != 0 }.keys.sorted()
+            let tracked = region == "restaurant" ? ["wasabi"] : ["drones", "traps", "battery", "itemCount"]
+            let supplies = tracked.map { id in
+                let status = snapshot.values[id].map { $0 > 0 ? "ready" : "empty" } ?? "absent"
+                return "\(id)=\(status)"
+            }.joined(separator: " ")
+            let fishing = "frozen=\(snapshot.frozenFish) removedStops=\(snapshot.removedStops)"
+            line = "DaveState scene=\(region) generation=\(snapshot.generation) " +
+                "desired=\(evidence.desired.switches.sorted().joined(separator: ",")) active=\(active.joined(separator: ",")) " +
+                "locks=\(snapshot.locked.sorted().joined(separator: ",")) available=\(available.joined(separator: ",")) " +
+                "readOnly=\(snapshot.readOnly.sorted().joined(separator: ","))" +
+                (region == "dive" ? " \(fishing) \(supplies)" : region == "restaurant" ? " \(supplies)" : "")
+        } else {
+            let issue = (payload["statusIssue"] as? String).flatMap { Self.issues.contains($0) ? $0 : nil }
+            guard issue != nil || previous?.hasPrefix("DaveState scene=") == true else { return }
+            line = "DaveState disconnected cause=\(issue ?? "closed")"
+        }
+        guard previous != line || !reasons.isEmpty else { return }
+        previous = line
+        let detail = reasons.isEmpty ? "" : " released=\(reasons.joined(separator: ","))"
+        FileHandle.standardError.write(Data((line + detail + "\n").utf8))
+    }
+}
+
 /// Complete reports are assembled from current native/durable evidence, not
 /// earlier UI values. Status/discovery and item reads remain explicit commands.
 struct DavePackProjection {
     private let catalog: DavePackCatalog
     private var inventory = DavePackInventory()
+    private var runtimeLog = DavePackRuntimeLog()
     private var discovery: [String: Any] = [:]
 
     init(resource: URL) throws {
@@ -113,6 +154,7 @@ struct DavePackProjection {
         let payload = receipt.payload
         if payload["liveAvailable"] != nil { discovery = payload }
         inventory.observe(evidence, command: command, payload: payload)
+        if payload["liveAvailable"] != nil || evidence.snapshot == nil { runtimeLog.record(evidence, payload: payload) }
         let snapshot = evidence.snapshot
         let connected = snapshot != nil
         let ready = snapshot.map { $0.region != 0 } == true
@@ -265,6 +307,7 @@ struct DavePackProjection {
         var report: BackendFields = ["connected": .bool(connected), "status": Self.text(running ? "host.status.running" : "host.status.notRunning"),
             "detail": detail, "controls": .object(controls), "connectionMode": .string(live ? "attachable" : canLaunch ? "launchOwned" : "offlineOnly"),
             "sessionIssues": .object(sessionIssues), "currentIssues": .array(issues)]
+        if snapshot != nil { report["runtimeRevision"] = .string(String(DaveLive.Packet.tag)) }
         if command == .setFeature, case .string(let id)? = params["feature"], case .bool(let enabled)? = params["enabled"] {
             let tag = receipt.target["kind"] as? String == "independent" || !available.contains(id) ? "deferred"
                 : active.contains(id) == enabled ? "completed" : "unconfirmed"
