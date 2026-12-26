@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 
+from hades2_test_resources import localization_file
 import json
 from pathlib import Path
 import sys
@@ -15,7 +16,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import load_strings_table  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule  # noqa: E402
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module  # noqa: E402
 
 MODULE = ROOT / "Modules/hades2"
 manifest = MODULE / "module.json"
@@ -79,7 +80,7 @@ assert {row["action"]["command"] for row in published} <= {row["name"] for row i
 
 labels = {}
 for language in ("en", "zh-CN"):
-    module = json.loads((MODULE / f"frontend/Presentation/Localization/hades2.{language}.json").read_bytes())["entries"]
+    module = json.loads((localization_file(language, MODULE)).read_bytes())["entries"]
     host = load_strings_table(ROOT / f"Resources/Localization/{language}.lproj/Host.strings")
     labels[language] = module | host
 
@@ -91,17 +92,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-swift-") as td:
     main_swift = root / "main.swift"
     main_swift.write_text(harness, encoding="utf-8")
     run_offline_xctest("hades2_cheats",
-        modules=[
-            SwiftModule(
-                SWIFT_CORE_MODULE,
-                [ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift", ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
-                 ROOT / "Sources/Core/Input/HotkeyChord.swift", ROOT / "Sources/Core/Input/TrainerShortcutStore.swift"],
-            ),
-            SwiftModule("Hades2CheatsFixture", [ROOT / "Modules/hades2/frontend/Hades2Cheats.swift"], (SWIFT_CORE_MODULE,)),
-        ],
-        test_sources=[main_swift],
+        modules=[SwiftModule(SWIFT_CORE_MODULE, (*portable_runtime_core_module(ROOT).sources,
+            ROOT / "Sources/Core/Input/HotkeyChord.swift",
+            ROOT / "Sources/Core/Input/TrainerShortcutStore.swift",
+            ROOT / "Sources/Core/Pack/TrainerPackShortcuts.swift",
+        ))],
+        test_sources=[main_swift, ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
         methods=["testPublishedCatalog"],
-        inputs={"CATALOG": hades2_catalog_json},
+        inputs={"CATALOG": hades2_catalog_json, "WORKBENCH": MODULE / "workbench.json"},
         cwd=ROOT,
     )
 

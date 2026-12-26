@@ -1,10 +1,11 @@
 import Foundation
 import XCTest
+@testable import TrainerCore
 
 func shortcutSemantics() {
     XCTAssertTrue(Set(ShortcutAction.allCases.map(\.rawValue)).count == ShortcutAction.allCases.count)
     XCTAssertTrue(ShortcutAction.allCases.count <= HotkeyChord.defaultShortcutCapacity)
-    XCTAssertTrue(Hades2ShortcutStore.defaultLayout().count == ShortcutAction.allCases.count)
+    XCTAssertTrue(DeclaredHades2Shortcuts.defaultLayout().count == ShortcutAction.allCases.count)
     XCTAssertTrue(ShortcutAction.allCases.last == .disableAll)
     XCTAssertTrue(HotkeyChord.defaultShortcut(index: 9)?.displayText == "⌃⌥0")
     XCTAssertTrue(HotkeyChord.defaultShortcut(index: 10)?.displayText == "⌃⌥Q")
@@ -13,8 +14,8 @@ func shortcutSemantics() {
     XCTAssertTrue(HotkeyChord.defaultShortcut(index: 72)?.displayText == "⌃⌥⌘1")
     XCTAssertTrue(HotkeyChord.defaultShortcut(index: 108)?.displayText == "⌃⌥⇧⌘1")
     XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity - 1)?.displayText == "⌃⌥⇧⌘M")
-    XCTAssertTrue(Hades2ShortcutStore.defaultLayout()[.disableAll]?.displayText == "⌃⌥⌫", "disable all keeps one fixed panic chord")
-    XCTAssertTrue(Hades2ShortcutStore.controlOptionDefault(index: 9)?.displayText == "⌃⌥A", "legacy v4 defaults must remain frozen")
+    XCTAssertTrue(DeclaredHades2Shortcuts.defaultLayout()[.disableAll]?.displayText == "⌃⌥⌫", "disable all keeps one fixed panic chord")
+    XCTAssertTrue(DeclaredHades2Shortcuts.controlOptionDefault(index: 9)?.displayText == "⌃⌥A", "legacy v4 defaults must remain frozen")
     XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity) == nil)
     let generatedDefaults = (0..<HotkeyChord.defaultShortcutCapacity).compactMap(HotkeyChord.defaultShortcut(index:))
     XCTAssertTrue(Set(generatedDefaults.map { "\($0.keyCode):\($0.modifiers)" }).count == HotkeyChord.defaultShortcutCapacity)
@@ -40,7 +41,7 @@ func shortcutSemantics() {
         }
     }
 
-    func unique(_ store: Hades2ShortcutStore) -> Bool {
+    func unique(_ store: DeclaredHades2Shortcuts) -> Bool {
         let values = ShortcutAction.allCases.map { "\(store.chord($0).keyCode):\(store.chord($0).modifiers)" }
         return Set(values).count == values.count
     }
@@ -85,7 +86,7 @@ func shortcutSemantics() {
 
     func legacyV4DefaultLayout() -> [String: HotkeyChord] {
         Dictionary(uniqueKeysWithValues: legacyV4Order.enumerated().compactMap { index, action in
-            Hades2ShortcutStore.controlOptionDefault(index: index).map { (action, $0) }
+            DeclaredHades2Shortcuts.controlOptionDefault(index: index).map { (action, $0) }
         })
     }
 
@@ -102,39 +103,38 @@ func shortcutSemantics() {
 
     let migratedV3DefaultsStore = makeDefaults()
     seedV3Defaults(migratedV3DefaultsStore)
-    let migratedV3Defaults = Hades2ShortcutStore(defaults: migratedV3DefaultsStore)
-    func matchesDerivedDefaults(_ store: Hades2ShortcutStore) -> Bool {
-        Hades2ShortcutStore.defaultLayout().allSatisfy { action, expected in store.chord(action) == expected }
+    let migratedV3Defaults = DeclaredHades2Shortcuts(defaults: migratedV3DefaultsStore)
+    func matchesDerivedDefaults(_ store: DeclaredHades2Shortcuts) -> Bool {
+        DeclaredHades2Shortcuts.defaultLayout().allSatisfy { action, expected in store.chord(action) == expected }
     }
 
     XCTAssertTrue(matchesDerivedDefaults(migratedV3Defaults))
 
     let migratedV3CustomStore = makeDefaults()
     seedV3Defaults(migratedV3CustomStore, invincibilityOverride: 0)
-    let migratedV3Custom = Hades2ShortcutStore(defaults: migratedV3CustomStore)
+    let migratedV3Custom = DeclaredHades2Shortcuts(defaults: migratedV3CustomStore)
     XCTAssertTrue(migratedV3Custom.chord(.invincibility).keyLabel == "0")
     XCTAssertTrue(migratedV3Custom.chord(.infiniteHealth).keyLabel == "2")
     XCTAssertTrue(migratedV3Custom.chord(.infiniteAmmo).keyLabel == "9")
-    XCTAssertTrue(migratedV3Custom.chord(.moneyMultiplierEnabled) == Hades2ShortcutStore.defaultLayout()[.moneyMultiplierEnabled])
-    let disableAllIndex = ShortcutAction.allCases.firstIndex(of: .disableAll)!
-    let disableAllDefault = Hades2ShortcutStore.defaultLayout()[.disableAll]!
+    XCTAssertTrue(migratedV3Custom.chord(.moneyMultiplierEnabled) == DeclaredHades2Shortcuts.defaultLayout()[.moneyMultiplierEnabled])
+    let disableAllDefault = DeclaredHades2Shortcuts.defaultLayout()[.disableAll]!
     XCTAssertTrue(migratedV3Custom.chord(.disableAll) == disableAllDefault)
     XCTAssertTrue(unique(migratedV3Custom))
 
     let brokenV4Store = makeDefaults()
     seedKnownBrokenV4Defaults(brokenV4Store)
-    let repairedV4 = Hades2ShortcutStore(defaults: brokenV4Store)
+    let repairedV4 = DeclaredHades2Shortcuts(defaults: brokenV4Store)
     XCTAssertTrue(matchesDerivedDefaults(repairedV4))
 
     let retiredAcquisitionIDs = ["acquireChaosPair", "acquireExactBoon"]
     let seededAcquisition = makeDefaults()
-    seededAcquisition.set(Hades2ShortcutStore.currentLayoutVersion, forKey: Hades2ShortcutStore.layoutVersionKey)
+    seededAcquisition.set(DeclaredHades2Shortcuts.currentLayoutVersion, forKey: DeclaredHades2Shortcuts.layoutVersionKey)
     let retainedPoolChord = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
     seededAcquisition.set(retainedPoolChord.payload, forKey: shortcutKey(.openSellTraits))
     for id in retiredAcquisitionIDs {
         seededAcquisition.set(retainedPoolChord.payload, forKey: "hades2.shortcut.action." + id)
     }
-    var retiredAcquisitionStore = Hades2ShortcutStore(defaults: seededAcquisition)
+    var retiredAcquisitionStore = DeclaredHades2Shortcuts(defaults: seededAcquisition)
     XCTAssertTrue(retiredAcquisitionStore.chord(.openSellTraits) == retainedPoolChord)
     var oldAcquisitionProfile: [String: Any] = ["_layoutVersion": 1, "openSellTraits": retainedPoolChord.payload]
     for id in retiredAcquisitionIDs {
@@ -145,16 +145,16 @@ func shortcutSemantics() {
     XCTAssertTrue(retiredAcquisitionStore.applyProfile(oldAcquisitionProfile) == .applied)
     XCTAssertTrue(retiredAcquisitionStore.chord(.openSellTraits) == retainedPoolChord)
     XCTAssertTrue(retiredAcquisitionIDs.allSatisfy { retiredAcquisitionStore.payload()[$0] == nil })
-    let defaults = Hades2ShortcutStore(defaults: makeDefaults())
+    let defaults = DeclaredHades2Shortcuts(defaults: makeDefaults())
     XCTAssertTrue(defaults.chord(.openSellTraits).displayText == "⌃⌥W")
     XCTAssertTrue(defaults.chord(.moneyMultiplierEnabled).displayText == "⌃⌥T")
-    XCTAssertTrue(!Hades2ShortcutStore.defaultLayout().values.contains { ["⌃⌥E", "⌃⌥R"].contains($0.displayText) })
+    XCTAssertTrue(!DeclaredHades2Shortcuts.defaultLayout().values.contains { ["⌃⌥E", "⌃⌥R"].contains($0.displayText) })
     XCTAssertTrue(matchesDerivedDefaults(defaults))
     XCTAssertTrue(unique(defaults))
     XCTAssertTrue(defaults.chord(.disableAll) == disableAllDefault)
     // The panic chord is reserved: another action cannot claim it and push the
     // panic key onto some arbitrary free slot.
-    var reservedStore = Hades2ShortcutStore(defaults: makeDefaults())
+    var reservedStore = DeclaredHades2Shortcuts(defaults: makeDefaults())
     XCTAssertTrue(reservedStore.set(.spawnPickup, chord: disableAllDefault) == .conflict(.disableAll),
                  "the disable-all chord must be reserved")
     XCTAssertTrue(reservedStore.chord(.disableAll) == disableAllDefault)
@@ -187,8 +187,11 @@ func shortcutSemantics() {
     XCTAssertTrue(defaults.payload()["invincibility"] == nil)
     let common: [ShortcutAction] = [.invincibility, .infiniteHealth, .infiniteMana, .infiniteMoney,
         .infiniteRerolls, .forceEnableRerolls, .instantCastCooldown, .hexAlwaysReady, .infiniteAmmo, .autoMiniGames]
-    XCTAssertTrue(Array(Hades2WorkbenchCatalog.orderedShortcutActions.prefix(10)) == common)
-    XCTAssertTrue(Hades2WorkbenchCatalog.shortcutActions(in: .common).filter { !$0.isSpeedAdjustment } == common)
+    XCTAssertTrue(Array(DeclaredHades2Shortcuts.ordered.prefix(10)) == common)
+    let commonRows = DeclaredHades2Shortcuts.workbench.sections.first { $0.id == "common" }!.groups.flatMap { group -> [GamePackWorkbench.Row] in
+        if case .rows(let rows) = group { return rows }; return []
+    }
+    XCTAssertEqual(commonRows.filter(\.shortcut).map(\.id), common.map(\.rawValue))
     XCTAssertTrue(common.map { defaults.chord($0).displayText } == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⌃⌥5", "⌃⌥6", "⌃⌥7", "⌃⌥8", "⌃⌥9", "⌃⌥0"])
     XCTAssertTrue(!ShortcutAction.allCases.contains { $0.rawValue == "damageEnabled" })
     XCTAssertTrue(defaults.payload()["damageEnabled"] == nil)
@@ -198,7 +201,7 @@ func shortcutSemantics() {
     retiredStore.set(6, forKey: "shortcut.layoutVersion")
     retiredStore.set(HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X").payload, forKey: "shortcut.action.gardenQoL")
     retiredStore.set(HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X").payload, forKey: "shortcut.action.damageEnabled")
-    let retired = Hades2ShortcutStore(defaults: retiredStore)
+    let retired = DeclaredHades2Shortcuts(defaults: retiredStore)
     XCTAssertTrue(retiredStore.object(forKey: "shortcut.action.gardenQoL") == nil)
     XCTAssertTrue(retiredStore.object(forKey: "shortcut.action.damageEnabled") == nil)
     XCTAssertTrue(ShortcutAction(rawValue: "gardenQoL") == nil)
@@ -213,9 +216,9 @@ func shortcutSemantics() {
     for action in legacyV4Order {
         legacyDefaultProfile[action] = legacyDefaults[action]!.payload
     }
-    var migratedLegacyProfile = Hades2ShortcutStore(defaults: makeDefaults())
+    var migratedLegacyProfile = DeclaredHades2Shortcuts(defaults: makeDefaults())
     let seedCustom = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
-    var futureVersionStore = Hades2ShortcutStore(defaults: makeDefaults())
+    var futureVersionStore = DeclaredHades2Shortcuts(defaults: makeDefaults())
     let futureVersionOriginal = futureVersionStore.chord(.invincibility)
     let futureVersionResult = futureVersionStore.applyProfile([
         "_layoutVersion": 2,
@@ -230,7 +233,7 @@ func shortcutSemantics() {
 
     var legacyCustomProfile = legacyDefaultProfile
     legacyCustomProfile[ShortcutAction.invincibility.rawValue] = seedCustom.payload
-    var migratedCustomProfile = Hades2ShortcutStore(defaults: makeDefaults())
+    var migratedCustomProfile = DeclaredHades2Shortcuts(defaults: makeDefaults())
     migratedCustomProfile.applyProfile(legacyCustomProfile)
     XCTAssertTrue(migratedCustomProfile.chord(.invincibility) == seedCustom)
     XCTAssertTrue(unique(migratedCustomProfile))
@@ -242,14 +245,14 @@ func shortcutSemantics() {
     for (index, rawAction) in legacyV4Order.enumerated() {
         let key = rawAction == "applyNextRoomReward" ? "applyWorldExit" : rawAction
         guard ShortcutAction(rawValue: key) != nil else { continue }
-        pythonMigratedV4Profile[key] = Hades2ShortcutStore.controlOptionDefault(index: index)!.payload
+        pythonMigratedV4Profile[key] = DeclaredHades2Shortcuts.controlOptionDefault(index: index)!.payload
     }
     pythonMigratedV4Profile[ShortcutAction.invincibility.rawValue] = seedCustom.payload
-    var migratedFromPythonV4 = Hades2ShortcutStore(defaults: makeDefaults())
+    var migratedFromPythonV4 = DeclaredHades2Shortcuts(defaults: makeDefaults())
     let priorCustomWorldExit = HotkeyChord(keyCode: 8, modifiers: HotkeyChord.commandModifier, keyLabel: "C")
     XCTAssertTrue(migratedFromPythonV4.set(.applyWorldExit, chord: priorCustomWorldExit) == .applied)
     migratedFromPythonV4.applyProfile(pythonMigratedV4Profile)
-    XCTAssertTrue(migratedFromPythonV4.chord(.applyWorldExit) == Hades2ShortcutStore.defaultLayout()[.applyWorldExit])
+    XCTAssertTrue(migratedFromPythonV4.chord(.applyWorldExit) == DeclaredHades2Shortcuts.defaultLayout()[.applyWorldExit])
     XCTAssertTrue(migratedFromPythonV4.chord(.invincibility) == seedCustom)
     XCTAssertTrue(unique(migratedFromPythonV4))
 
@@ -264,18 +267,18 @@ func shortcutSemantics() {
     let legacyV3StrippedProfile: [String: Any] = Dictionary(uniqueKeysWithValues: legacyV3Digits.map { action, digit in
         (action, HotkeyChord.controlOptionDigit(digit)!.payload as Any)
     })
-    var migratedV3Profile = Hades2ShortcutStore(defaults: makeDefaults())
+    var migratedV3Profile = DeclaredHades2Shortcuts(defaults: makeDefaults())
     XCTAssertTrue(migratedV3Profile.set(.infiniteHealth, chord: seedCustom) == .applied)
     migratedV3Profile.applyProfile(legacyV3StrippedProfile)
     XCTAssertTrue(matchesDerivedDefaults(migratedV3Profile))
 
-    var currentDefaultProfile = Hades2ShortcutStore(defaults: makeDefaults()).payload()
-    var resetByCurrentProfile = Hades2ShortcutStore(defaults: makeDefaults())
+    let currentDefaultProfile = DeclaredHades2Shortcuts(defaults: makeDefaults()).payload()
+    var resetByCurrentProfile = DeclaredHades2Shortcuts(defaults: makeDefaults())
     XCTAssertTrue(resetByCurrentProfile.set(.invincibility, chord: seedCustom) == .applied)
     resetByCurrentProfile.applyProfile(currentDefaultProfile)
     XCTAssertTrue(matchesDerivedDefaults(resetByCurrentProfile))
 
-    var full = Hades2ShortcutStore(defaults: makeDefaults())
+    var full = DeclaredHades2Shortcuts(defaults: makeDefaults())
     var profile = full.payload()
     profile[ShortcutAction.invincibility.rawValue] = full.chord(.infiniteHealth).payload
     profile[ShortcutAction.infiniteHealth.rawValue] = full.chord(.invincibility).payload
@@ -283,13 +286,13 @@ func shortcutSemantics() {
     XCTAssertTrue(full.chord(.invincibility).keyLabel == "2" && full.chord(.infiniteHealth).keyLabel == "1")
     XCTAssertTrue(unique(full))
 
-    var partial = Hades2ShortcutStore(defaults: makeDefaults())
+    var partial = DeclaredHades2Shortcuts(defaults: makeDefaults())
     let wanted = partial.chord(.infiniteHealth)
     partial.applyProfile([ShortcutAction.invincibility.rawValue: wanted.payload])
     XCTAssertTrue(partial.chord(.invincibility) == wanted && partial.chord(.infiniteHealth) != wanted)
     XCTAssertTrue(unique(partial))
 
-    var partialWithExistingOverride = Hades2ShortcutStore(defaults: makeDefaults())
+    var partialWithExistingOverride = DeclaredHades2Shortcuts(defaults: makeDefaults())
     let custom = HotkeyChord(keyCode: 18, modifiers: HotkeyChord.commandModifier, keyLabel: "1")
     XCTAssertTrue(partialWithExistingOverride.set(.infiniteHealth, chord: custom) == .applied)
     partialWithExistingOverride.applyProfile([ShortcutAction.invincibility.rawValue: custom.payload])
@@ -305,11 +308,11 @@ func shortcutSemantics() {
     migratedV6Preferences.set(unrelatedChord.payload, forKey: unprefixedShortcutKey(.disableAll))
     migratedV6Preferences.set(samePhysical.payload, forKey: unprefixedShortcutKey(.spawnPickup))
     migratedV6Preferences.set(custom.payload, forKey: unprefixedShortcutKey(.invincibility))
-    let migratedFromV6 = Hades2ShortcutStore(defaults: migratedV6Preferences)
+    let migratedFromV6 = DeclaredHades2Shortcuts(defaults: migratedV6Preferences)
     XCTAssertTrue(migratedFromV6.chord(.disableAll) == disableAllDefault)
     XCTAssertTrue(migratedFromV6.chord(.invincibility) == custom)
-    XCTAssertTrue(migratedFromV6.chord(.spawnPickup) == Hades2ShortcutStore.defaultLayout()[.spawnPickup])
-    XCTAssertTrue(migratedV6Preferences.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    XCTAssertTrue(migratedFromV6.chord(.spawnPickup) == DeclaredHades2Shortcuts.defaultLayout()[.spawnPickup])
+    XCTAssertTrue(migratedV6Preferences.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(migratedV6Preferences.object(forKey: "shortcut.layoutVersion") == nil)
     XCTAssertTrue(migratedV6Preferences.object(forKey: unprefixedShortcutKey(.invincibility)) == nil)
     XCTAssertTrue(migratedV6Preferences.object(forKey: shortcutKey(.invincibility)) != nil)
@@ -322,10 +325,10 @@ func shortcutSemantics() {
     savedPreferences.set(unrelatedChord.payload, forKey: shortcutKey(.disableAll))
     savedPreferences.set(samePhysical.payload, forKey: shortcutKey(.spawnPickup))
     savedPreferences.set(custom.payload, forKey: shortcutKey(.invincibility))
-    let reloaded = Hades2ShortcutStore(defaults: savedPreferences)
+    let reloaded = DeclaredHades2Shortcuts(defaults: savedPreferences)
     XCTAssertTrue(reloaded.chord(.disableAll) == disableAllDefault)
     XCTAssertTrue(reloaded.chord(.invincibility) == custom)
-    XCTAssertTrue(reloaded.chord(.spawnPickup) == Hades2ShortcutStore.defaultLayout()[.spawnPickup])
+    XCTAssertTrue(reloaded.chord(.spawnPickup) == DeclaredHades2Shortcuts.defaultLayout()[.spawnPickup])
     XCTAssertTrue(savedPreferences.object(forKey: shortcutKey(.disableAll)) == nil)
     XCTAssertTrue(savedPreferences.object(forKey: shortcutKey(.spawnPickup)) == nil)
     XCTAssertTrue(unique(reloaded))
@@ -337,7 +340,7 @@ func shortcutSemantics() {
     orderedDefaults.set(custom.payload, forKey: unprefixedShortcutKey(.invincibility))
     orderedDefaults.set(seedCustom.payload, forKey: "shortcut.action.gardenQoL")
     orderedDefaults.events.removeAll()
-    let orderedMigrated = Hades2ShortcutStore(defaults: orderedDefaults)
+    let orderedMigrated = DeclaredHades2Shortcuts(defaults: orderedDefaults)
     XCTAssertTrue(orderedMigrated.chord(.invincibility) == custom)
     let v8SetIndex = orderedDefaults.events.firstIndex(of: "set:hades2.shortcut.layoutVersion")!
     let legacyVersionRemoveIndex = orderedDefaults.events.firstIndex(of: "remove:shortcut.layoutVersion")!
@@ -351,9 +354,9 @@ func shortcutSemantics() {
     v7OrderedDefaults.set(7, forKey: "hades2.shortcut.layoutVersion")
     v7OrderedDefaults.set(custom.payload, forKey: legacyWorldExitKey)
     v7OrderedDefaults.events.removeAll()
-    let v7Migrated = Hades2ShortcutStore(defaults: v7OrderedDefaults)
+    let v7Migrated = DeclaredHades2Shortcuts(defaults: v7OrderedDefaults)
     XCTAssertTrue(v7Migrated.chord(.applyWorldExit) == custom)
-    XCTAssertTrue(v7OrderedDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    XCTAssertTrue(v7OrderedDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(v7OrderedDefaults.object(forKey: legacyWorldExitKey) == nil)
     let v7ToV8MarkerIndex = v7OrderedDefaults.events.firstIndex(of: "set:hades2.shortcut.layoutVersion")!
     let worldExitWriteIndex = v7OrderedDefaults.events.firstIndex(of: "set:hades2.shortcut.action.applyWorldExit")!
@@ -398,7 +401,7 @@ func shortcutSemantics() {
         protectedDefaults.set(custom.payload, forKey: shortcutKey(.invincibility))
         protectedDefaults.events.removeAll()
 
-        var protectedStore = Hades2ShortcutStore(defaults: protectedDefaults)
+        var protectedStore = DeclaredHades2Shortcuts(defaults: protectedDefaults)
         XCTAssertTrue(!protectedStore.canEdit && matchesDerivedDefaults(protectedStore))
         XCTAssertTrue(protectedStore.set(.invincibility, chord: seedCustom) == .storageUnavailable)
         XCTAssertTrue(!protectedStore.resetToDefaults())
@@ -417,17 +420,17 @@ func shortcutSemantics() {
     // stays in its own namespace and cannot turn off valid current bindings.
     for legacyMarker: Any in ["garbled", 99] {
         let currentDefaults = RecordingDefaults()
-        currentDefaults.set(Hades2ShortcutStore.currentLayoutVersion, forKey: Hades2ShortcutStore.layoutVersionKey)
+        currentDefaults.set(DeclaredHades2Shortcuts.currentLayoutVersion, forKey: DeclaredHades2Shortcuts.layoutVersionKey)
         currentDefaults.set(custom.payload, forKey: shortcutKey(.invincibility))
         currentDefaults.set(legacyMarker, forKey: "shortcut.layoutVersion")
         currentDefaults.set(seedCustom.payload, forKey: unprefixedShortcutKey(.invincibility))
         currentDefaults.events.removeAll()
 
-        var currentStore = Hades2ShortcutStore(defaults: currentDefaults)
+        var currentStore = DeclaredHades2Shortcuts(defaults: currentDefaults)
         XCTAssertTrue(currentStore.canEdit && currentStore.chord(.invincibility) == custom,
                      "old unreadable layout overrode the authoritative current namespace")
         XCTAssertTrue(currentStore.set(.invincibility, chord: seedCustom) == .applied)
-        let reopened = Hades2ShortcutStore(defaults: currentDefaults)
+        let reopened = DeclaredHades2Shortcuts(defaults: currentDefaults)
         XCTAssertTrue(reopened.chord(.invincibility) == seedCustom)
         XCTAssertTrue(currentDefaults.object(forKey: "shortcut.layoutVersion") as? AnyHashable
                      == legacyMarker as? AnyHashable)
@@ -437,14 +440,14 @@ func shortcutSemantics() {
     }
 
     let interruptedDefaults = makeDefaults()
-    interruptedDefaults.set(Hades2ShortcutStore.currentLayoutVersion, forKey: "hades2.shortcut.layoutVersion")
+    interruptedDefaults.set(DeclaredHades2Shortcuts.currentLayoutVersion, forKey: "hades2.shortcut.layoutVersion")
     interruptedDefaults.set(custom.payload, forKey: shortcutKey(.invincibility))
     interruptedDefaults.set(6, forKey: "shortcut.layoutVersion")
     interruptedDefaults.set(seedCustom.payload, forKey: unprefixedShortcutKey(.invincibility))
     interruptedDefaults.set(seedCustom.payload, forKey: "shortcut.action.gardenQoL")
-    let interruptedRecovered = Hades2ShortcutStore(defaults: interruptedDefaults)
+    let interruptedRecovered = DeclaredHades2Shortcuts(defaults: interruptedDefaults)
     XCTAssertTrue(interruptedRecovered.chord(.invincibility) == custom)
-    XCTAssertTrue(interruptedDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    XCTAssertTrue(interruptedDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(interruptedDefaults.object(forKey: "shortcut.layoutVersion") == nil)
     XCTAssertTrue(interruptedDefaults.object(forKey: unprefixedShortcutKey(.invincibility)) == nil)
     XCTAssertTrue(interruptedDefaults.object(forKey: "shortcut.action.gardenQoL") == nil)
@@ -457,10 +460,10 @@ func shortcutSemantics() {
     v7LeftoverDefaults.set(v7WorldExitChord.payload, forKey: legacyWorldExitKey)
     v7LeftoverDefaults.set(seedCustom.payload, forKey: "shortcut.action.godMode")
     v7LeftoverDefaults.set(seedCustom.payload, forKey: "shortcut.action.gardenQoL")
-    let v7LeftoverMigrated = Hades2ShortcutStore(defaults: v7LeftoverDefaults)
+    let v7LeftoverMigrated = DeclaredHades2Shortcuts(defaults: v7LeftoverDefaults)
     XCTAssertTrue(v7LeftoverMigrated.chord(.invincibility) == custom)
     XCTAssertTrue(v7LeftoverMigrated.chord(.applyWorldExit) == v7WorldExitChord)
-    XCTAssertTrue(v7LeftoverDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    XCTAssertTrue(v7LeftoverDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(v7LeftoverDefaults.object(forKey: "shortcut.action.godMode") == nil)
     XCTAssertTrue(v7LeftoverDefaults.object(forKey: "shortcut.action.gardenQoL") == nil)
     XCTAssertTrue(v7LeftoverDefaults.object(forKey: legacyWorldExitKey) == nil)
@@ -471,13 +474,13 @@ func shortcutSemantics() {
     v7WithStaleV5Defaults.set(custom.payload, forKey: shortcutKey(.invincibility))
     v7WithStaleV5Defaults.set(5, forKey: "shortcut.layoutVersion")
     v7WithStaleV5Defaults.set(seedCustom.payload, forKey: "shortcut.action.godMode")
-    let v7StaleV5Migrated = Hades2ShortcutStore(defaults: v7WithStaleV5Defaults)
+    let v7StaleV5Migrated = DeclaredHades2Shortcuts(defaults: v7WithStaleV5Defaults)
     XCTAssertTrue(v7StaleV5Migrated.chord(.invincibility) == custom)
-    XCTAssertTrue(v7WithStaleV5Defaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    XCTAssertTrue(v7WithStaleV5Defaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(v7WithStaleV5Defaults.object(forKey: "shortcut.layoutVersion") == nil)
     XCTAssertTrue(v7WithStaleV5Defaults.object(forKey: "shortcut.action.godMode") == nil)
 
-    var imported = Hades2ShortcutStore(defaults: makeDefaults())
+    var imported = DeclaredHades2Shortcuts(defaults: makeDefaults())
     let applied = imported.applyProfile([
         "_layoutVersion": 1,
         "disableAll": unrelatedChord.payload,
@@ -499,7 +502,7 @@ func shortcutSemantics() {
     // Reset is a storage operation, not a visual reflow. It removes explicit
     // overrides and persists the current derived layout across a new store.
     let resetDefaults = makeDefaults()
-    var resetStore = Hades2ShortcutStore(defaults: resetDefaults)
+    var resetStore = DeclaredHades2Shortcuts(defaults: resetDefaults)
     let resetChord = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
     XCTAssertTrue(resetStore.set(.infiniteHealth, chord: resetChord) == .applied)
     XCTAssertTrue(resetDefaults.object(forKey: shortcutKey(.infiniteHealth)) != nil)
@@ -508,7 +511,7 @@ func shortcutSemantics() {
     XCTAssertTrue(resetStore.chord(.disableAll) == disableAllDefault)
     XCTAssertTrue(resetDefaults.object(forKey: shortcutKey(.infiniteHealth)) == nil)
     XCTAssertTrue(resetStore.payload().keys.sorted() == ["_layoutVersion"])
-    XCTAssertTrue(matchesDerivedDefaults(Hades2ShortcutStore(defaults: resetDefaults)))
+    XCTAssertTrue(matchesDerivedDefaults(DeclaredHades2Shortcuts(defaults: resetDefaults)))
     // Reset remains meaningful after a Profile import and does not remove Profiles.
     XCTAssertTrue(resetStore.applyProfile(["_layoutVersion": 1, "infiniteHealth": resetChord.payload]) == .applied)
     XCTAssertTrue(resetStore.chord(.infiniteHealth) == resetChord)
@@ -526,25 +529,25 @@ func shortcutSemantics() {
                    forKey: "hades2.shortcut.action.forceLegendary")
     v8Defaults.set(HotkeyChord(keyCode: 8, modifiers: HotkeyChord.commandModifier, keyLabel: "C").payload,
                    forKey: "hades2.shortcut.action.forceDuo")
-    let migratedV8 = Hades2ShortcutStore(defaults: v8Defaults)
-    XCTAssertTrue(v8Defaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    let migratedV8 = DeclaredHades2Shortcuts(defaults: v8Defaults)
+    XCTAssertTrue(v8Defaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(v8Defaults.object(forKey: "hades2.shortcut.action.forceLegendary") == nil)
     XCTAssertTrue(v8Defaults.object(forKey: "hades2.shortcut.action.forceDuo") == nil)
     XCTAssertTrue(migratedV8.chord(.infiniteHealth) == v8HealthChord)
-    XCTAssertTrue(migratedV8.chord(.openSellTraits) == Hades2ShortcutStore.defaultLayout()[.openSellTraits])
+    XCTAssertTrue(migratedV8.chord(.openSellTraits) == DeclaredHades2Shortcuts.defaultLayout()[.openSellTraits])
     XCTAssertTrue(unique(migratedV8))
     let futureStoreDefaults = makeDefaults()
-    futureStoreDefaults.set(Hades2ShortcutStore.currentLayoutVersion + 1, forKey: "hades2.shortcut.layoutVersion")
+    futureStoreDefaults.set(DeclaredHades2Shortcuts.currentLayoutVersion + 1, forKey: "hades2.shortcut.layoutVersion")
     futureStoreDefaults.set(v8HealthChord.payload, forKey: shortcutKey(.infiniteHealth))
     futureStoreDefaults.set(HotkeyChord(keyCode: 11, modifiers: HotkeyChord.commandModifier, keyLabel: "B").payload,
                             forKey: "hades2.shortcut.action.forceLegendary")
-    let _ = Hades2ShortcutStore(defaults: futureStoreDefaults)
-    XCTAssertTrue(futureStoreDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion + 1)
+    let _ = DeclaredHades2Shortcuts(defaults: futureStoreDefaults)
+    XCTAssertTrue(futureStoreDefaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion + 1)
     XCTAssertTrue(futureStoreDefaults.object(forKey: "hades2.shortcut.action.forceLegendary") != nil,
                  "future shortcut schema must not be modified or cleaned up")
 
     // Legacy Profiles containing retired forceLegendary/forceDuo keys still import cleanly.
-    var retiredKeyProfileStore = Hades2ShortcutStore(defaults: makeDefaults())
+    var retiredKeyProfileStore = DeclaredHades2Shortcuts(defaults: makeDefaults())
     XCTAssertTrue(retiredKeyProfileStore.applyProfile([
         "_layoutVersion": 1,
         "forceLegendary": HotkeyChord(keyCode: 11, modifiers: HotkeyChord.commandModifier, keyLabel: "B").payload,

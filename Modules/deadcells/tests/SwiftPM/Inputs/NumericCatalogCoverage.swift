@@ -1,1 +1,0 @@
-../../../../../tests/fixtures/swift/NumericCatalogCoverage.swift

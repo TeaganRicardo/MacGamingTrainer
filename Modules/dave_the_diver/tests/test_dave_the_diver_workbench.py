@@ -90,7 +90,7 @@ if sys.platform != "darwin" or "--portable" in sys.argv:
 # The original native test route now mounts the real verified standalone
 # pack, drives its real Worker and game-side mailbox, and keeps the watchdog.
 from fixture_worker_build import build_fixture_worker
-from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack, has_legacy_frontend
+from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack
 
 with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
     directory = Path(scratch)
@@ -99,10 +99,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
     binary = directory / "DaveWorkbenchHost"
     worker = directory / "DaveWorkbenchWorker"
     build_fixture_worker(ROOT, MODULE.name, worker, optimize=False)
-    build_pack_host(directory, binary, "dave_the_diver_pack_mounted", legacy_mode="workbench")
-    if has_legacy_frontend():
-        from dave_legacy_workbench_fixture import run_legacy_workbench
-        run_legacy_workbench(directory / "legacy-home", binary, MATRIX, NATIVE_NUMERIC_COVERAGE[1])
+    build_pack_host(directory, binary, "dave_the_diver_pack_mounted")
     declaration = json.loads((MODULE / "module.json").read_bytes())
     declaration["targetApplication"] = declare_fixture_identity(directory, declaration, binary)
     build_fixture_mailbox(directory, declaration, cold=False)
@@ -113,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
             [str(binary), str(manifest), FixtureWorker(str(packaged_worker)), str(home / "ui.log"), "numeric"],
             journey=NATIVE_NUMERIC_COVERAGE[0],
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
-                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous, MGT_DAVE_FIXTURE_MODE="pack",
+                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous,
                      MGT_FIXTURE_PHASE_FILE=str(phase)),
             phase_file=phase,
             budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,

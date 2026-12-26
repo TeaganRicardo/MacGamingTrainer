@@ -5,7 +5,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 LUA = (ROOT / "Modules/hades2/runtime/hades.lua").read_text()
 CATALOG = (ROOT / "Modules/hades2/worker/Hades2CatalogLocalization.swift").read_text()
-TYPES = (ROOT / "Modules/hades2/frontend/Hades2Types.swift").read_text()
 
 
 def test_current_run_traits_reuse_official_bilingual_localization_seam():
@@ -16,7 +15,6 @@ def test_current_run_traits_reuse_official_bilingual_localization_seam():
     assert "sourceID($0)" in mounted
     for key in ("displayName", "englishName", "sourceName", "sourceEnglishName"):
         assert f'row["{key}"]' in mounted
-        assert key in TYPES
 
 
 def test_special_npc_ownership_comes_from_native_source_data():
