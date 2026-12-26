@@ -1,0 +1,1471 @@
+{
+  "workbenchVersion": 1,
+  "session": {
+    "refresh": {
+      "command": "status"
+    },
+    "launch": {
+      "command": "launch"
+    },
+    "connect": {
+      "command": "connect"
+    },
+    "disconnect": {
+      "command": "disconnect"
+    },
+    "disableAll": {
+      "command": "disable_all"
+    },
+    "quit": {
+      "command": "quit"
+    }
+  },
+  "management": {
+    "diagnostics": {
+      "help": "daveTheDiver.diagnostics.explanation"
+    },
+    "maintenance": [
+      {
+        "id": "prepare",
+        "title": "daveTheDiver.manage.prepare",
+        "icon": "hammer",
+        "action": {
+          "command": "prepare"
+        },
+        "confirm": "daveTheDiver.manage.prepareHelp"
+      },
+      {
+        "id": "restore",
+        "title": "daveTheDiver.manage.restore",
+        "icon": "undo",
+        "action": {
+          "command": "restore"
+        },
+        "confirm": "daveTheDiver.manage.restoreHelp"
+      }
+    ]
+  },
+  "shortcuts": {
+    "storageVersion": 1,
+    "actionPrefix": "shortcut.",
+    "slots": [
+      "oxygen",
+      "damage",
+      "ammo",
+      "infiniteDrones",
+      "infiniteTraps",
+      "weightless",
+      "stealth",
+      "perfectCatch",
+      "infiniteBattery",
+      "autoHarpoon",
+      "freezeFish",
+      "infiniteItems",
+      "infiniteWasabi",
+      "infiniteStamina",
+      "patientCustomers",
+      "perfectServiceResult",
+      "fishFarmIgnoreDensity",
+      "moneyMultiplier",
+      "itemMultiplier",
+      "noMaterialConsume",
+      "keepMenuPortions",
+      "decreaseGameSpeed",
+      "increaseGameSpeed",
+      "disableAll"
+    ],
+    "aliases": {
+      "infiniteBattery": "infiniteItems"
+    },
+    "speedPrecision": "float32"
+  },
+  "sections": [
+    {
+      "id": "values",
+      "title": "host.section.values",
+      "icon": "chart",
+      "groups": [
+        {
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "oxygenLevel",
+              "title": "daveTheDiver.metric.oxygenLevel",
+              "help": "daveTheDiver.metric.oxygenLevel.help",
+              "icon": "bottle",
+              "tint": "vitality",
+              "edit": {
+                "count": {
+                  "minimum": 1,
+                  "maximum": 9999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "oxygenLevel"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "oxygen",
+              "style": "vital",
+              "maximumEdit": {
+                "id": "oxygenCapacity",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 9999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "oxygenCapacity"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "id": "rounds",
+              "title": "daveTheDiver.metric.rounds",
+              "help": "daveTheDiver.metric.rounds.help",
+              "icon": "charges",
+              "tint": "charge",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "rounds"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "ammo",
+              "style": "vital",
+              "maximumEdit": {
+                "id": "magazine",
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "magazine"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "id": "carryCapacity",
+              "title": "daveTheDiver.metric.carryCapacity",
+              "help": "daveTheDiver.metric.carryCapacity.help",
+              "icon": "chest",
+              "tint": "capacity",
+              "edit": {
+                "count": {
+                  "minimum": 1,
+                  "maximum": 9999,
+                  "whole": false
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "carryCapacity"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "carryCapacityLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "carryCapacity"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
+              "id": "gold",
+              "title": "daveTheDiver.metric.gold",
+              "help": "daveTheDiver.metric.gold.help",
+              "icon": "coin",
+              "tint": "currency",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "gold"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "goldLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "gold"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.currency"
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "metrics",
+          "collapsed": true,
+          "metrics": [
+            {
+              "id": "bei",
+              "title": "daveTheDiver.metric.bei",
+              "help": "daveTheDiver.metric.bei.help",
+              "icon": "coinStacks",
+              "tint": "currency",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "bei"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "beiLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "bei"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.currency",
+                "daveTheDiver.search.seaPeople"
+              ]
+            },
+            {
+              "id": "chefFlame",
+              "title": "daveTheDiver.metric.chefFlame",
+              "help": "daveTheDiver.metric.chefFlame.help",
+              "icon": "flame",
+              "tint": "impact",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "chefFlame"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "chefFlameLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "chefFlame"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "followers",
+              "title": "daveTheDiver.metric.followers",
+              "help": "daveTheDiver.metric.followers.help",
+              "icon": "people",
+              "tint": "chance",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "followers"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "followersLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "followers"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "research",
+              "title": "daveTheDiver.metric.research",
+              "help": "daveTheDiver.metric.research.help",
+              "icon": "book",
+              "tint": "precision",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "research"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "researchLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "research"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.research"
+              ]
+            },
+            {
+              "id": "trust",
+              "title": "daveTheDiver.metric.trust",
+              "help": "daveTheDiver.metric.trust.help",
+              "icon": "people",
+              "tint": "reach",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "trust"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "trustLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "trust"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.seaPeople"
+              ]
+            },
+            {
+              "id": "likes",
+              "title": "daveTheDiver.metric.likes",
+              "help": "daveTheDiver.metric.likes.help",
+              "icon": "starBase",
+              "tint": "chance",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "likes"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "likesLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "likes"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "tips",
+              "title": "daveTheDiver.metric.tips",
+              "help": "daveTheDiver.metric.tips.help",
+              "icon": "coin",
+              "tint": "currency",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "tips"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "tipsLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "tips"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "otherSales",
+              "title": "daveTheDiver.metric.otherSales",
+              "help": "daveTheDiver.metric.otherSales.help",
+              "icon": "coinStacks",
+              "tint": "economy",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "otherSales"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "otherSalesLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "otherSales"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "serving",
+              "title": "daveTheDiver.metric.serving",
+              "help": "daveTheDiver.metric.serving.help",
+              "icon": "wingedShoe",
+              "tint": "mobility",
+              "edit": {
+                "count": {
+                  "minimum": 1,
+                  "maximum": 9999,
+                  "whole": false
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "serving"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "servingLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "serving"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "charm",
+              "title": "daveTheDiver.metric.charm",
+              "help": "daveTheDiver.metric.charm.help",
+              "icon": "people",
+              "tint": "chance",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "charm"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "charmLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "charm"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "wasabi",
+              "title": "daveTheDiver.metric.wasabi",
+              "help": "daveTheDiver.metric.wasabi.help",
+              "icon": "sprout",
+              "tint": "recovery",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 9999
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "wasabi"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "infiniteWasabi",
+              "searchTerms": [
+                "daveTheDiver.search.condiment",
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "stamina",
+              "title": "daveTheDiver.metric.stamina",
+              "help": "daveTheDiver.metric.stamina.help",
+              "icon": "bolt",
+              "tint": "energy",
+              "edit": {
+                "percent": {
+                  "minimum": 0,
+                  "maximum": 100,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "cappedScale"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "stamina"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "feature": "infiniteStamina",
+              "searchTerms": [
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "id": "drones",
+              "title": "daveTheDiver.metric.drones",
+              "help": "daveTheDiver.metric.drones.help",
+              "icon": "wingedShoe",
+              "tint": "capacity",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "drones"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "infiniteDrones",
+              "searchTerms": [
+                "daveTheDiver.search.drones"
+              ]
+            },
+            {
+              "id": "traps",
+              "title": "daveTheDiver.metric.traps",
+              "help": "daveTheDiver.metric.traps.help",
+              "icon": "box",
+              "tint": "precision",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "traps"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "infiniteTraps"
+            },
+            {
+              "id": "battery",
+              "title": "daveTheDiver.metric.battery",
+              "help": "daveTheDiver.metric.battery.help",
+              "icon": "bolt",
+              "tint": "energy",
+              "edit": {
+                "percent": {
+                  "minimum": 0,
+                  "maximum": 100,
+                  "factor": false,
+                  "step": null,
+                  "meaning": "cappedScale"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "battery"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "feature": "infiniteItems"
+            },
+            {
+              "id": "itemCount",
+              "title": "daveTheDiver.metric.itemCount",
+              "help": "daveTheDiver.metric.itemCount.help",
+              "icon": "box",
+              "tint": "capacity",
+              "edit": {
+                "count": {
+                  "minimum": 1,
+                  "maximum": 99
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "itemCount"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "feature": "infiniteItems",
+              "searchTerms": [
+                "daveTheDiver.search.items"
+              ]
+            },
+            {
+              "id": "damageMultiplier",
+              "title": "daveTheDiver.metric.damageMultiplier",
+              "help": "daveTheDiver.metric.damageMultiplier.help",
+              "icon": "hit",
+              "tint": "impact",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "relativeScale"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "damageMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "lock": {
+                "id": "damageMultiplierLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "damageMultiplier"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.attack"
+              ]
+            },
+            {
+              "id": "swimSpeed",
+              "title": "daveTheDiver.metric.swimSpeed",
+              "help": "daveTheDiver.metric.swimSpeed.help",
+              "icon": "waves",
+              "tint": "mobility",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 500,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "relativeScale"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "swimSpeed"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "lock": {
+                "id": "swimSpeedLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "swimSpeed"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
+              "id": "depthBonus",
+              "title": "daveTheDiver.metric.depthBonus",
+              "help": "daveTheDiver.metric.depthBonus.help",
+              "icon": "level",
+              "tint": "reach",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000,
+                  "whole": false
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "depthBonus"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "depthBonusLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "depthBonus"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
+              "id": "hitGrace",
+              "title": "daveTheDiver.metric.hitGrace",
+              "help": "daveTheDiver.metric.hitGrace.help",
+              "icon": "medicalShield",
+              "tint": "protection",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 60,
+                  "whole": false
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "hitGrace"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "hitGraceLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "hitGrace"
+                  },
+                  "valueParam": "locked"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.hitGrace"
+              ]
+            },
+            {
+              "id": "breathTime",
+              "title": "daveTheDiver.metric.breathTime",
+              "help": "daveTheDiver.metric.breathTime.help",
+              "icon": "timer",
+              "tint": "duration",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 1000,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "relativeScale"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "breathTime"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "lock": {
+                "id": "breathTimeLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "breathTime"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
+              "id": "lootPrice",
+              "title": "daveTheDiver.metric.lootPrice",
+              "help": "daveTheDiver.metric.lootPrice.help",
+              "icon": "fish",
+              "tint": "economy",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 1000,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "coefficientOverride"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "lootPrice"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "lock": {
+                "id": "lootPriceLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "lootPrice"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
+              "id": "cargoPrice",
+              "title": "daveTheDiver.metric.cargoPrice",
+              "help": "daveTheDiver.metric.cargoPrice.help",
+              "icon": "exchange",
+              "tint": "economy",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 1000,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "coefficientOverride"
+                },
+                "action": {
+                  "command": "set_value",
+                  "params": {
+                    "field": "cargoPrice"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "style": "stat",
+              "lock": {
+                "id": "cargoPriceLock",
+                "action": {
+                  "command": "set_lock",
+                  "params": {
+                    "field": "cargoPrice"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "common",
+      "title": "host.section.common",
+      "icon": "bolt",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "oxygen",
+              "title": "daveTheDiver.feature.oxygen",
+              "help": "daveTheDiver.feature.oxygen.help",
+              "icon": "bottle",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "oxygen"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "damage",
+              "title": "daveTheDiver.feature.damage",
+              "help": "daveTheDiver.feature.damage.help",
+              "icon": "shield",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "damage"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "ammo",
+              "title": "daveTheDiver.feature.ammo",
+              "help": "daveTheDiver.feature.ammo.help",
+              "icon": "charges",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "ammo"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteDrones",
+              "title": "daveTheDiver.feature.infiniteDrones",
+              "help": "daveTheDiver.feature.infiniteDrones.help",
+              "icon": "wingedShoe",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteDrones"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.drones"
+              ]
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteTraps",
+              "title": "daveTheDiver.feature.infiniteTraps",
+              "help": "daveTheDiver.feature.infiniteTraps.help",
+              "icon": "box",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteTraps"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "weightless",
+              "title": "daveTheDiver.feature.weightless",
+              "help": "daveTheDiver.feature.weightless.help",
+              "icon": "chest",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "weightless"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "perfectCatch",
+              "title": "daveTheDiver.feature.perfectCatch",
+              "help": "daveTheDiver.feature.perfectCatch.help",
+              "icon": "fish",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "perfectCatch"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.threeStars"
+              ]
+            },
+            {
+              "kind": "toggle",
+              "id": "autoHarpoon",
+              "title": "daveTheDiver.feature.autoHarpoon",
+              "help": "daveTheDiver.feature.autoHarpoon.help",
+              "icon": "focus",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "autoHarpoon"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.harpoon"
+              ]
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteItems",
+              "title": "daveTheDiver.feature.infiniteItems",
+              "help": "daveTheDiver.feature.infiniteItems.help",
+              "icon": "box",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteItems"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.tools",
+                "daveTheDiver.search.items"
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "speed",
+              "id": "gameSpeed",
+              "title": "daveTheDiver.metric.gameSpeed",
+              "help": "daveTheDiver.metric.gameSpeed.help",
+              "icon": "speedometer",
+              "percent": {
+                "minimum": 10,
+                "maximum": 500,
+                "factor": true,
+                "step": null,
+                "meaning": "relativeScale",
+                "reset": 1
+              },
+              "action": {
+                "command": "set_game_speed",
+                "valueParam": "value"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fishing",
+      "title": "daveTheDiver.section.fishing",
+      "icon": "fish",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "stealth",
+              "title": "daveTheDiver.feature.stealth",
+              "help": "daveTheDiver.feature.stealth.help",
+              "icon": "eyeOff",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "stealth"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "freezeFish",
+              "title": "daveTheDiver.feature.freezeFish",
+              "help": "daveTheDiver.feature.freezeFish.help",
+              "icon": "pause",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "freezeFish"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.freeze"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "restaurant",
+      "title": "daveTheDiver.section.restaurant",
+      "icon": "fork",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "infiniteWasabi",
+              "title": "daveTheDiver.feature.infiniteWasabi",
+              "help": "daveTheDiver.feature.infiniteWasabi.help",
+              "icon": "sprout",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteWasabi"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.condiment",
+                "daveTheDiver.section.restaurant"
+              ]
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteStamina",
+              "title": "daveTheDiver.feature.infiniteStamina",
+              "help": "daveTheDiver.feature.infiniteStamina.help",
+              "icon": "bolt",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "infiniteStamina"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "patientCustomers",
+              "title": "daveTheDiver.feature.patientCustomers",
+              "help": "daveTheDiver.feature.patientCustomers.help",
+              "icon": "timerOff",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "patientCustomers"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "perfectServiceResult",
+              "title": "daveTheDiver.feature.perfectServiceResult",
+              "help": "daveTheDiver.feature.perfectServiceResult.help",
+              "icon": "starBase",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "perfectServiceResult"
+                },
+                "valueParam": "enabled"
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "keepMenuPortions",
+              "title": "daveTheDiver.feature.keepMenuPortions",
+              "help": "daveTheDiver.feature.keepMenuPortions.help",
+              "icon": "box",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "keepMenuPortions"
+                },
+                "valueParam": "enabled"
+              },
+              "searchTerms": [
+                "daveTheDiver.search.portions",
+                "daveTheDiver.section.restaurant"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "farm",
+      "title": "daveTheDiver.section.farm",
+      "icon": "sprout",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "waterCrops",
+              "title": "daveTheDiver.feature.waterCrops",
+              "help": "daveTheDiver.feature.waterCrops.help",
+              "icon": "water",
+              "button": "daveTheDiver.feature.waterCrops.action",
+              "action": {
+                "command": "water_crops"
+              }
+            },
+            {
+              "kind": "action",
+              "id": "ripenCrops",
+              "title": "daveTheDiver.feature.ripenCrops",
+              "help": "daveTheDiver.feature.ripenCrops.help",
+              "icon": "sprout",
+              "button": "daveTheDiver.feature.ripenCrops.action",
+              "action": {
+                "command": "ripen_crops"
+              }
+            },
+            {
+              "kind": "action",
+              "id": "breedFish",
+              "title": "daveTheDiver.feature.breedFish",
+              "help": "daveTheDiver.feature.breedFish.help",
+              "icon": "fish",
+              "button": "daveTheDiver.feature.breedFish.action",
+              "action": {
+                "command": "breed_fish"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "fishFarmIgnoreDensity",
+              "title": "daveTheDiver.feature.fishFarmIgnoreDensity",
+              "help": "daveTheDiver.feature.fishFarmIgnoreDensity.help",
+              "icon": "pool",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "fishFarmIgnoreDensity"
+                },
+                "valueParam": "enabled"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "items",
+      "title": "daveTheDiver.section.items",
+      "icon": "chest",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "moneyMultiplier",
+              "title": "daveTheDiver.feature.moneyMultiplier",
+              "help": "daveTheDiver.feature.moneyMultiplier.help",
+              "icon": "coin",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "moneyMultiplier"
+                },
+                "valueParam": "enabled"
+              },
+              "multiplier": {
+                "id": "moneyMultiplierRate",
+                "percent": {
+                  "minimum": 100,
+                  "maximum": 10000,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "relativeScale"
+                },
+                "preset": 2,
+                "action": {
+                  "command": "set_multiplier",
+                  "params": {
+                    "feature": "moneyMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "searchTerms": [
+                "daveTheDiver.search.currency"
+              ]
+            },
+            {
+              "kind": "toggle",
+              "id": "itemMultiplier",
+              "title": "daveTheDiver.feature.itemMultiplier",
+              "help": "daveTheDiver.feature.itemMultiplier.help",
+              "icon": "box",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "itemMultiplier"
+                },
+                "valueParam": "enabled"
+              },
+              "multiplier": {
+                "id": "itemMultiplierRate",
+                "percent": {
+                  "minimum": 100,
+                  "maximum": 10000,
+                  "factor": true,
+                  "step": null,
+                  "meaning": "relativeScale"
+                },
+                "preset": 2,
+                "action": {
+                  "command": "set_multiplier",
+                  "params": {
+                    "feature": "itemMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              }
+            },
+            {
+              "kind": "toggle",
+              "id": "noMaterialConsume",
+              "title": "daveTheDiver.feature.noMaterialConsume",
+              "help": "daveTheDiver.feature.noMaterialConsume.help",
+              "icon": "recycle",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "noMaterialConsume"
+                },
+                "valueParam": "enabled"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "resourceEditor",
+          "editor": {
+            "id": "ownedItems",
+            "title": "daveTheDiver.metric.ownedItems",
+            "icon": "chest",
+            "catalog": "dave_the_diver.item_catalog.json",
+            "count": {
+              "minimum": 0,
+              "maximum": 9999
+            },
+            "action": {
+              "command": "set_item_count",
+              "valueParam": "count"
+            },
+            "refresh": {
+              "command": "observe_items"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "management",
+      "title": "host.section.management",
+      "icon": "settings",
+      "groups": [
+        {
+          "kind": "management"
+        }
+      ],
+      "separated": true
+    }
+  ]
+}
