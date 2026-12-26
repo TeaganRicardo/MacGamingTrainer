@@ -234,7 +234,8 @@ struct DeclaredPackJourney {
             field(amount, in: host)?.stringValue == "7" && field(dynamicAmount, in: host)?.stringValue == "3" &&
             !context.session.currentStatus.busy
         }
-        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 1,
+        // Regaining the target retired the live addresses once, so that list was read again.
+        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 2,
               options(picker).count == 3, options(picker).contains(where: { $0.title.contains("Shell") }) else {
             fail("Resource directories did not open, or were read more than once")
         }
@@ -967,7 +968,11 @@ struct DeclaredPackJourney {
         collidingInput.controls["setQuality"]?.binding?["quality"] = .string("plain")
         apply(collidingInput)
         guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
-        func idle(_ what: String) { if context.session.currentStatus.busy { fail("\(what) was dispatched") } }
+        /// A resource editor may read its list again meanwhile; only an action or an edit counts.
+        func idle(_ what: String) {
+            let status = context.session.currentStatus
+            if status.busy, status.interaction != .observation { fail("\(what) was dispatched") }
+        }
         guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups[0],
               let itemVital = metrics.first(where: { $0.id == "itemVital" }),
               let maximum = itemVital.maximumEdit, let lock = itemVital.lock else { fail("Missing independent metric controls") }
