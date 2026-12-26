@@ -121,6 +121,12 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["status"] = "not_running"
         let stopped = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
         XCTAssertEqual(stopped["waiting"] as? Bool, false)
+        XCTAssertEqual((stopped["detail"] as? [String: Any])?["key"] as? String, "host.status.awaitingDetect")
+        receipt["version"] = "38284"
+        receipt["pid"] = 123
+        let detected = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual((detected["detail"] as? [String: Any])?["key"] as? String, "host.status.buildDetailWithPID")
+        XCTAssertEqual((detected["detail"] as? [String: Any])?["arguments"] as? [String], ["38284", "123"])
     }
 
     func testPackRoomAndBoonControlsReturnExistingActionArguments() throws {

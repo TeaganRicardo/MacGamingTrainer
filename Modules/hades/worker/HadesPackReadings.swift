@@ -430,12 +430,25 @@ enum HadesPackReadings {
             case "main_menu": status = "host.status.mainMenu"
             default: status = "host.status.awaitingScene"
             }
-        case "restart_required": status = "host.status.restartRequired"
+        case "restart_required":
+            status = receipt["lastRuntimeObservation"] is Fields ? "hades.status.restartRequiredLastObserved" : "host.status.restartRequired"
         case "not_running": status = "host.status.notRunning"
         case "not_installed": status = "host.status.notInstalled"
         case "incompatible": status = "host.status.incompatible"
+        case "backend_stopped": status = "host.status.backendStopped"
         default: status = connected ? "host.connected" : "host.disconnected"
         }
-        return ["connected": connected, "waiting": receipt["status"] as? String == "waiting", "status": ["key": status], "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
+        let detail: Fields
+        if let version = receipt["version"] as? String, !version.isEmpty {
+            if let pid = receipt["pid"] as? Int {
+                detail = ["key": "host.status.buildDetailWithPID", "arguments": [version, String(pid)]]
+            } else {
+                detail = ["key": "host.status.buildDetail", "arguments": [version]]
+            }
+        } else {
+            detail = ["key": "host.status.awaitingDetect"]
+        }
+        return ["connected": connected, "waiting": receipt["status"] as? String == "waiting", "status": ["key": status],
+                "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
     }
 }

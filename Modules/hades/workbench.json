@@ -2,10 +2,7 @@
   "workbenchVersion": 1,
   "session": {
     "refresh": {
-      "command": "status",
-      "offline": {
-        "command": "observe_status"
-      }
+      "command": "status"
     },
     "connect": {
       "command": "connect"
@@ -21,6 +18,12 @@
     },
     "quit": {
       "command": "finish_session"
+    },
+    "passiveRefresh": {
+      "command": "observe_status"
+    },
+    "reacquire": {
+      "command": "reload_preferences"
     }
   },
   "management": {
@@ -28,7 +31,13 @@
       "help": "hades.profile.explanation"
     },
     "diagnostics": {
-      "help": "hades.diagnostics.explanation"
+      "help": "hades.diagnostics.explanation",
+      "passive": {
+        "command": "observe_status",
+        "params": {
+          "diagnostics": true
+        }
+      }
     },
     "saveEditor": {
       "icons": {

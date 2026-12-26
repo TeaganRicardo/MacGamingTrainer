@@ -71,6 +71,8 @@ final class HadesWorker: WorkerAdapter {
             return OfflineProfileMetadataResponse(reply: reply)
         case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
         case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
+        case .observeStatus where params["diagnostics"] as? Bool == true:
+            return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
     }
