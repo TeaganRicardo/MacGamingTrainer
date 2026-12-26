@@ -466,7 +466,49 @@ class PackRootResolutionTests(unittest.TestCase):
                 if row["name"] in ("load_profile", "save_editor_stage"):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=False, requiresTargetOwnership=True)
             commands.write_text(json.dumps(rows), encoding="utf-8")
-            build(source, pack)
+            # Exercise the actual independently built and extracted candidate
+            # rather than a second compilation just to verify delivery.
+            candidates = tmp / "candidates"
+            env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
+            prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
+                                       "pack", str(source), str(candidates)], cwd=ROOT, env=env,
+                                      check=True, capture_output=True, text=True)
+            receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
+            print(receipt_line)
+            receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
+            archive = Path(receipt["archive"])
+            self.assertEqual(receipt["id"], "reference_pack")
+            self.assertEqual(receipt["version"], json.loads((source / "module.json").read_bytes())["packVersion"])
+            self.assertEqual(receipt["bytes"], archive.stat().st_size)
+            self.assertEqual(receipt["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+            subprocess.run(["shasum", "-a", "256", "-c", archive.name + ".sha256"],
+                           cwd=candidates, check=True, capture_output=True)
+            extracted = tmp / "extracted-candidate"
+            subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
+            pack.parent.mkdir(parents=True)
+            (extracted / "reference_pack.pack").rename(pack)
+
+            # A hash-consistent but unsigned Worker is not a deliverable pack.
+            # Re-seal its file inventory, then demand that extracted ZIP
+            # verification reject it without replacing the known-good archive.
+            unsigned = tmp / "unsigned.pack"
+            shutil.copytree(pack, unsigned)
+            manifest = json.loads((unsigned / "pack.json").read_bytes())
+            subprocess.run(["codesign", "--remove-signature", str(unsigned / manifest["worker"]["path"])],
+                           check=True, capture_output=True)
+            emit = [str(build_tool), "emit-pack-manifest", "--manifest", str(source / "module.json"),
+                    "--pack-dir", str(unsigned), "--worker", manifest["worker"]["path"]]
+            for arch in manifest["worker"]["architectures"]:
+                emit += ["--arch", arch]
+            subprocess.run(emit, cwd=ROOT, check=True, capture_output=True)
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
+            refused = subprocess.run([str(build_tool), "verify-pack", str(unsigned), "--module-dir", str(source),
+                                      "--archive", str(archive), "--linked-sdk", sdk, "--probe-local-worker"],
+                                     cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0, refused.stdout)
+            self.assertIn("codesign", refused.stderr)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), receipt["sha256"])
+
             other = tmp / "second_pack"
             shutil.copytree(source, other)
             for file in [path for path in other.rglob("*") if path.is_file()]:

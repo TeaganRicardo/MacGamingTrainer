@@ -284,18 +284,7 @@ enum BuildPackManifest {
             )
             return true
         case "verify-pack":
-            guard arguments.count == 1 else { throw BuildToolError("Usage: verify-pack <pack-dir>") }
-            let manifest = try GamePackValidator.validatePack(at: URL(fileURLWithPath: arguments[0]))
-            let summary: [String: Any] = [
-                "id": manifest.id,
-                "packVersion": manifest.packVersion,
-                "packSchemaVersion": manifest.packSchemaVersion,
-                "moduleProtocolVersion": manifest.moduleProtocolVersion,
-                "commandCount": manifest.commands.count,
-                "fileCount": manifest.files.count,
-            ]
-            let data = try JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys])
-            print(String(decoding: data, as: UTF8.self))
+            try BuildPackArtifact.verify(arguments)
             return true
         default:
             return false

@@ -143,26 +143,43 @@ struct Router {
             .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
     }
 
-    func artifactPlan(base: String, paths: [String]?) throws -> (Bool, [String], String) {
+    func artifactPlan(base: String, paths: [String]?) throws -> (app: Bool, diagnostics: [String], packs: [String], reason: String) {
         let raw = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
         guard let selected = raw["modules"] as? [String], !selected.isEmpty,
               Set(selected).count == selected.count, Set(selected).isSubset(of: modules) else {
             throw RoutingFailure("app.json must declare unique, discoverable product modules")
         }
-        if env["MGT_CI_FULL"] == "1" { return (true, selected, "full run") }
+        // A still-bundled or standalone SwiftUI module keeps its existing App
+        // verification. Only a declared pack with no legacy frontend and no
+        // place in the bundled App is independently built and downloaded.
+        let independent = try Set(modules.subtracting(selected).filter { id in
+            let module = try MGTBuildManifest.json(root.appendingPathComponent("Modules/\(id)/module.json"))
+            guard module["frontend"] == nil else { return false }
+            return try MGTModuleManifestContract.hostCapabilities(raw: module)?["workbench"] != nil
+        })
+        let allPacks = independent.sorted()
+        if env["MGT_CI_FULL"] == "1" { return (true, selected, allPacks, "full run") }
         do {
             let changed = try paths ?? changedPaths(base)
             let inputs = changed.filter(buildInput)
-            if !changed.isEmpty && inputs.isEmpty { return (false, [], "only tests or non-build documentation changed") }
+            if !changed.isEmpty && inputs.isEmpty { return (false, [], [], "only tests or non-build documentation changed") }
             var owners = Set<String>()
             for path in inputs {
-                guard let module = owner(path) else { return (true, selected, "shared or unknown ownership in \(path)") }
+                guard let module = owner(path) else { return (true, selected, allPacks, "shared or unknown ownership in \(path)") }
                 owners.insert(module)
             }
-            guard owners.count == 1, let module = owners.first else { return (true, selected, "mixed modules or an empty diff") }
-            guard selected.contains(module) else { return (true, selected, "\(module) is not a product module") }
-            return (false, [module], "build inputs only in \(module)")
-        } catch { return (true, selected, "build inputs could not be determined (\(error))") }
+            let packs = owners.intersection(independent).sorted()
+            let legacy = owners.subtracting(independent)
+            if legacy.isEmpty && !packs.isEmpty {
+                return (false, [], packs, "build inputs only in independent packs (\(packs.joined(separator: ", ")))")
+            }
+            guard legacy.count == 1, let module = legacy.first else {
+                return (true, selected, owners.isEmpty ? allPacks : packs, "mixed modules or an empty diff")
+            }
+            guard selected.contains(module) else { return (true, selected, packs, "\(module) is not a product module") }
+            return (false, [module], packs, "build inputs only in \(module)" +
+                    (packs.isEmpty ? "" : " and independent packs (\(packs.joined(separator: ", ")))"))
+        } catch { return (true, selected, allPacks, "build inputs could not be determined (\(error))") }
     }
 
     func plan(base: String, macos: Bool) throws -> [String: Any] {
@@ -183,9 +200,9 @@ struct Router {
             changed = try full ? [] : changedPaths(base)
         } catch {
             let artifacts = try artifactPlan(base: base, paths: nil)
-            return try result(scopes: scopes, app: artifacts.0,
-                          diagnostics: macos && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 ? [] : artifacts.1,
-                          reason: "full suite because scope could not be determined (\(error)); \(artifacts.2)")
+            return try result(scopes: scopes, app: artifacts.app,
+                          diagnostics: macos && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.app ? [] : artifacts.diagnostics,
+                          packs: artifacts.packs, reason: "full suite because scope could not be determined (\(error)); \(artifacts.reason)")
         }
         paths = changed.filter {
             !nonBuildDocumentation($0) && !(macos &&
@@ -216,10 +233,10 @@ struct Router {
             }
         }
         let artifacts = try artifactPlan(base: base, paths: artifactPaths)
-        let diagnostics = macos && !full && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.0 && !paths.contains("build.sh")
-            ? [] : artifacts.1
-        return try result(scopes: scopes, app: artifacts.0, diagnostics: diagnostics,
-                          reason: "\(reason); \(artifacts.2)")
+        let diagnostics = macos && !full && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.app && !paths.contains("build.sh")
+            ? [] : artifacts.diagnostics
+        return try result(scopes: scopes, app: artifacts.app, diagnostics: diagnostics, packs: artifacts.packs,
+                          reason: "\(reason); \(artifacts.reason)")
     }
 
     private func classify(paths: [String], facts: RoutingFacts) -> ([String], String) {
@@ -239,16 +256,16 @@ struct Router {
     }
 
     private func skipped(macos: Bool) -> [String: Any] {
-        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "diagnostics": [],
+        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "diagnostics": [], "packs": [],
          "reason": macos ? "no macOS inputs" : "documentation-only change"]
     }
 
-    private func result(scopes: [String], app: Bool, diagnostics: [String], reason: String) throws -> [String: Any] {
+    private func result(scopes: [String], app: Bool, diagnostics: [String], packs: [String], reason: String) throws -> [String: Any] {
         let data = try command(["bash", discovery, "--macos-weights"] + scopes)
         let weights = try JSONDecoder().decode([String: Int].self, from: data)
         let jobs = lanes(scopes, weights)
         return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
-                "diagnostics": diagnostics, "reason": reason]
+                "diagnostics": diagnostics, "packs": packs, "reason": reason]
     }
 
 }
@@ -273,8 +290,8 @@ do {
     let router = try Router(root: root, discovery: args[4])
     let value: [String: Any]
     if args[2] == "--artifacts" {
-        let (app, diagnostics, reason) = try router.artifactPlan(base: args[1], paths: nil)
-        value = ["app": app, "diagnostics": diagnostics, "reason": reason]
+        let plan = try router.artifactPlan(base: args[1], paths: nil)
+        value = ["app": plan.app, "diagnostics": plan.diagnostics, "packs": plan.packs, "reason": plan.reason]
     } else if args[2] == "--native-preview-plan" {
         value = try router.nativePreviewPlan(base: args[1])
     } else {
