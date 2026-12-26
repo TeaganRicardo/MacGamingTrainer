@@ -1,4 +1,4 @@
-"""Real Dave native mailbox and Core-only Pack test staging, never a frontend build."""
+"""Real Dave native mailbox and the transitional, shared native acceptance executable."""
 from pathlib import Path
 import json
 import shutil
@@ -49,15 +49,54 @@ extension TrainerBackendSession {
     }
 }
 """)
-    core = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
+    fixtures = ROOT / "tests/fixtures/swift"
+    own = MODULE / "tests/fixtures"
+    harness = [fixtures / "InMemoryDefaults.swift", fixtures / "NativeAccessibility.swift", own / "DaveGame.swift"]
     for language in ("en", "zh-CN"):
         destination = directory / f"{language}.lproj"
         shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", destination, dirs_exist_ok=True)
-    build_offline_fixture(profile, modules=[core], patched={source: patched}, output=binary,
-                          harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                                           ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                                           MODULE / "tests/fixtures/DaveGame.swift",
-                                           MODULE / "tests/fixtures/DavePackHost.swift"])
+    if has_legacy_frontend():
+        # The bundled frontend is still shipped during the proof stage.
+        # Preserve its old executable bodies verbatim except their entry
+        # attributes, and dispatch both old and new journeys from one build.
+        staged = directory / "fixture-entries"
+        staged.mkdir()
+        def entry(name, before, after):
+            source = (own / name).read_text()
+            assert source.count(before) == 1, name
+            target = staged / name
+            target.write_text(source.replace(before, after))
+            return target
+        harness += [
+            entry("DaveModel.swift", "@main struct Main", "struct DaveLegacyModelJourney"),
+            entry("DaveWorkbench.swift", "@main\nstruct DaveWorkbenchFixture", "struct DaveWorkbenchFixture"),
+            entry("DavePackHost.swift", "@main @MainActor\nprivate struct DavePackHost", "@MainActor\nstruct DavePackHost"),
+            own / "DaveNumericFixture.swift", ROOT / "tests/fixtures/PercentPathExpectations.swift",
+        ]
+        dispatch = staged / "DaveFixtureMain.swift"
+        dispatch.write_text("""import Foundation
+@main @MainActor struct DaveFixtureMain {
+    static func main() throws {
+        switch ProcessInfo.processInfo.environment["MGT_DAVE_FIXTURE_MODE"] {
+        case "legacy-model": try DaveLegacyModelJourney.main()
+        case "legacy-workbench": try DaveWorkbenchFixture.main()
+        case "pack": try DavePackHost.main()
+        default: preconditionFailure("Unknown Dave fixture journey")
+        }
+    }
+}
+""")
+        harness.append(dispatch)
+        build_offline_fixture(profile, games=(MODULE.name,), patched={source: patched}, output=binary,
+                              harness_sources=harness)
+    else:
+        core = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
+        build_offline_fixture(profile, modules=[core], patched={source: patched}, output=binary,
+                              harness_sources=harness + [own / "DavePackHost.swift"])
+
+
+def has_legacy_frontend():
+    return "frontend" in json.loads((MODULE / "module.json").read_bytes())
 
 
 def seal_fixture_pack(directory, declaration, worker, *, name):
