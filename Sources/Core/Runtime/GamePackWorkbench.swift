@@ -497,9 +497,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let multiplier: Multiplier?
         public let confirmation: Confirmation?
         public let pairedAction: PairedAction?
+        /// The native compact row: one or two option switches, then a picker.
+        public let options: [Row]?
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, multiplier, confirmation, pairedAction
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, destructive, sorted, searchTerms, multiplier, confirmation, pairedAction, options
         }
 
         public init(from decoder: Decoder) throws {
@@ -518,10 +520,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             multiplier = name == "toggle" ? try fields.decodeStrictOptional(Multiplier.self, forKey: .multiplier) : nil
             confirmation = name == "action" ? try fields.decodeStrictOptional(Confirmation.self, forKey: .confirmation) : nil
             pairedAction = name == "percent" ? try fields.decodeStrictOptional(PairedAction.self, forKey: .pairedAction) : nil
+            options = name == "toggle" ? try fields.decodeStrictOptional([Row].self, forKey: .options) : nil
             let own: Set<CodingKeys>
             switch name {
             case "toggle":
-                own = [.shortcut, .multiplier]
+                own = [.shortcut, .multiplier, .options]
                 kind = .toggle
             case "action":
                 own = [.button, .inputs, .shortcut, .destructive, .confirmation]
@@ -670,7 +673,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public var rows: [Row] {
         sections.flatMap(\.groups).flatMap { group -> [Row] in
             switch group {
-            case .rows(let rows): rows
+            case .rows(let rows): rows.flatMap { [$0] + ($0.options ?? []) }
             case .acquisition(let row): [row]
             case .metrics, .management: []
             }
@@ -892,7 +895,7 @@ extension GamePackWorkbench {
             try action(entry.action, for: entry.id, hasValue: false)
             try require(entry.action.offline == nil, "\(entry.id) only runs without the game and needs no offline request.")
         }
-        func row(_ row: Row) throws {
+        func validateRow(_ row: Row) throws {
             try control(row.id)
             try text(row.title)
             try text(row.help)
@@ -913,6 +916,14 @@ extension GamePackWorkbench {
                             "\(row.id) needs a nonnegative speed range in factors.")
                 try require((try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset,
                             "\(row.id) has a speed reset outside its editable range.")
+            }
+            if let options = row.options {
+                try require(row.multiplier == nil && (2...3).contains(options.count) &&
+                            options.last?.kind == .select &&
+                            options.dropLast().allSatisfy { $0.kind == .toggle } &&
+                            options.allSatisfy { !$0.shortcut && $0.multiplier == nil && $0.options == nil },
+                            "\(row.id) options need one or two ordinary switches and one picker.")
+                for option in options { try validateRow(option) }
             }
             if let multiplier = row.multiplier {
                 try control(multiplier.id)
@@ -1032,7 +1043,7 @@ extension GamePackWorkbench {
                 case .rows(let rows):
                     try require(!rows.isEmpty, "section \(section.id) has an empty group.")
                     for entry in rows {
-                        try row(entry)
+                        try validateRow(entry)
                         try require(entry.inputs.count < 2 || entry.inputs.count == 2 && entry.inputs.first?.kind == .choice,
                                     "\(entry.id) may have one input, two choices, or a choice followed by a number.")
                         if entry.kind == .speed {
@@ -1041,7 +1052,7 @@ extension GamePackWorkbench {
                         }
                     }
                 case .acquisition(let entry):
-                    try row(entry)
+                    try validateRow(entry)
                     try require((1...3).contains(entry.inputs.count) && entry.inputs.last?.kind == .choice,
                                 "\(entry.id) needs up to two settings and then the item as a choice.")
                     try require(!entry.shortcut && !entry.destructive, "\(entry.id) cannot have a shortcut or be destructive.")

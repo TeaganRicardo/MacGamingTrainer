@@ -954,6 +954,25 @@ done
             reseal(workbench, json.dumps(declared))
             verify_refused("metric columns must be an integer token.")
 
+            compact = json.loads(original)
+            parent = own(compact, "enabled")
+            option = {"kind": "toggle", "id": "force", "title": "referencePack.health", "icon": "shield",
+                      "action": {"command": "set_enabled", "valueParam": "value"}}
+            picker = {"kind": "select", "id": "rarity", "title": "referencePack.quality", "icon": "chart",
+                      "action": {"command": "select_slot", "valueParam": "slot"}}
+            parent["options"] = [option, {**option, "id": "forceTwo"}, picker]
+            reseal(workbench, json.dumps(compact))
+            self.run_tool("verify-pack", pack)
+            for invalid in [[picker, option], [option, picker, {**picker, "id": "otherPicker"}],
+                            [{**option, "shortcut": True}, picker],
+                            [{**option, "options": [option, picker]}, picker]]:
+                parent["options"] = invalid
+                reseal(workbench, json.dumps(compact))
+                verify_refused("enabled options need one or two ordinary switches and one picker.")
+            parent["options"] = [{**option, "id": "enabled"}, picker]
+            reseal(workbench, json.dumps(compact))
+            verify_refused("duplicate control ID enabled")
+
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):
                     reseal(workbench, original.replace('"workbenchVersion": 1', '"workbenchVersion": ' + token, 1))
