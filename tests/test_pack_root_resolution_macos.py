@@ -26,12 +26,14 @@ def configure_readiness_fixture(source: Path) -> None:
     plan["session"].update(observedReadiness=True,
                            connect={"command": "fixture_connect"}, disconnect={"command": "fixture_disconnect"},
                            launch={"command": "fixture_launch"}, reacquire={"command": "fixture_reacquire"})
+    plan["session"]["deferAutomaticConnectUntilReady"] = True
+    plan["session"]["refreshAfterSaveRestore"] = True
     plan["session"]["passiveRefresh"] = {"command": "fixture_observe"}
     plan["management"]["diagnostics"]["passive"] = {"command": "fixture_observe", "params": {"diagnostics": True}}
     declaration.write_text(json.dumps(plan), encoding="utf-8")
     commands = source / "commands.json"
     rows = json.loads(commands.read_bytes())
-    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness", "fixture_reacquire", "fixture_observe"]:
+    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness", "fixture_reacquire", "fixture_observe", "fixture_lifecycle_signal"]:
         rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
         if name == "fixture_reacquire":
             rows[-1]["requiresTargetOwnership"] = True
@@ -51,6 +53,12 @@ def configure_readiness_fixture(source: Path) -> None:
     private var fixtureHideLock = false
     private var fixtureBlocker = true
     private var fixtureNotice: WorkbenchState.ReceiptNotice?
+    private var fixtureLifecycle: FixtureReadyLifecycle?
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        let observer = FixtureReadyLifecycle(emit: emit)
+        fixtureLifecycle = observer
+        return observer
+    }
     private var fixtureSessionIssues: [String: WorkbenchState.Text] {
         let refusal = WorkbenchState.Text("referencePack.error.notRunning")
         var result = ["disconnect": refusal]
@@ -83,6 +91,10 @@ def configure_readiness_fixture(source: Path) -> None:
             }
         case .fixtureReacquire:
             fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
+        case .fixtureLifecycleSignal:
+            guard case .string(let name)? = params["signal"], let signal = BackendLifecycleSignal(rawValue: name),
+                  let fixtureLifecycle else { throw WorkerFailure.invalid("lifecycle") }
+            fixtureLifecycle.signal(signal)
         case .fixtureConnect:
             guard fixtureMode == .attachable else { throw WorkerFailure.invalid("unexpected connect") }
         case .fixtureDisconnect:
@@ -96,6 +108,48 @@ def configure_readiness_fixture(source: Path) -> None:
         if code.count(old) != 1:
             raise AssertionError(f"session fixture anchor not unique: {old}")
         code = code.replace(old, new)
+    code += """
+private final class FixtureReadyLifecycle: WorkerLifecycleObserver {
+    private let lock = NSLock()
+    private let emit: (UUID, UInt64, BackendLifecycleSignal) -> Void
+    private var subscription: BackendLifecycleRequest?
+    private var sequence: UInt64 = 0
+    private var available = true
+
+    init(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) { self.emit = emit }
+
+    func observe(_ request: BackendLifecycleRequest) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard subscription != request else { return available }
+        subscription = request
+        sequence = 0
+        publish(available ? .observationAvailable : .observationUnavailable)
+        if request.running, available { publish(.initialLoading) }
+        return available
+    }
+
+    func signal(_ value: BackendLifecycleSignal) {
+        lock.lock()
+        defer { lock.unlock() }
+        if value == .observationUnavailable { available = false }
+        if value == .observationAvailable { available = true }
+        publish(value)
+    }
+
+    private func publish(_ value: BackendLifecycleSignal) {
+        guard let subscription, subscription.running || value == .observationAvailable || value == .observationUnavailable else { return }
+        sequence &+= 1
+        emit(subscription.subscription, sequence, value)
+    }
+
+    func stop() {
+        lock.lock()
+        subscription = nil
+        lock.unlock()
+    }
+}
+"""
     worker.write_text(code, encoding="utf-8")
 
 

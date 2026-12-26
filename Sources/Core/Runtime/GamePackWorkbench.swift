@@ -84,8 +84,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let reacquire: Action?
         /// Wait for the Worker’s observed readiness rather than assuming attachment.
         public let observedReadiness: Bool
+        /// A newly launched game has a native boot/readiness signal before it
+        /// accepts automatic attachment. Manual attachment is unchanged.
+        public let deferAutomaticConnectUntilReady: Bool
+        /// After Core restores a save, the module needs a fresh observation.
+        public let refreshAfterSaveRestore: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, observedReadiness }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, observedReadiness, deferAutomaticConnectUntilReady, refreshAfterSaveRestore }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -99,6 +104,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
             reacquire = try fields.decodeStrictOptional(Action.self, forKey: .reacquire)
             observedReadiness = try fields.decodeStrictOptional(Bool.self, forKey: .observedReadiness) ?? false
+            deferAutomaticConnectUntilReady = try fields.decodeStrictOptional(Bool.self, forKey: .deferAutomaticConnectUntilReady) ?? false
+            refreshAfterSaveRestore = try fields.decodeStrictOptional(Bool.self, forKey: .refreshAfterSaveRestore) ?? false
         }
     }
 
@@ -716,6 +723,7 @@ extension GamePackWorkbench {
         try require((session.connect == nil) == (session.disconnect == nil), "declare connect and disconnect together.")
         try require(session.launch == nil || session.connect != nil, "launch needs connect and disconnect.")
         try require(!session.observedReadiness || session.connect != nil, "observedReadiness needs connect and disconnect.")
+        try require(!session.deferAutomaticConnectUntilReady || session.connect != nil, "deferAutomaticConnectUntilReady needs connect and disconnect.")
         func offers(_ name: String, _ needed: [String]) throws {
             let missing = needed.filter { !commands.contains($0) }
             try require(missing.isEmpty, "management.\(name) needs the commands \(missing.joined(separator: ", ")).")
