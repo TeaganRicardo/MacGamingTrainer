@@ -2,7 +2,7 @@ import Foundation
 
 extension Router {
     /// The foreground preview has its own independent hosted check.
-    /// Scenario metadata owns the game and scripted-peer selection.
+    /// Scenario metadata selects actual module declarations, sealed assets and the native peer.
     func nativePreviewOnlyPath(_ path: String) -> Bool {
         path == ".github/workflows/native-speed-preview.yml" || path.hasPrefix("tests/native_speed_preview/")
     }
@@ -36,16 +36,12 @@ extension Router {
         var exact: Set<String> = [
             ".github/workflows/native-speed-preview.yml", "Tools/ci_scope.sh",
             "Tools/CIRouting/main.swift", "Tools/CIRouting/PreviewInputs.swift",
-            ".github/actions/macos-python/action.yml", "Tools/python_runtime.json", "Tools/ci_prerequisites/python.sh",
-            "app.json", "Info.plist",
-            "Tools/BuildSupport/ModuleManifestContract.swift",
-            "Tools/BuildSupport/Manifest.swift", "Tools/BuildSupport/MetadataJSON.swift",
-            "Tools/BuildSupport/SupportedBuild.swift", "Tools/BuildSupport/BuildManifest.swift",
-            "Tools/BuildSupport/BuildIO.swift",
-            "tests/fixtures/swift/TrainerBackendFixture.swift", "tests/fixtures/swift/InMemoryDefaults.swift",
-            "tests/fixtures/swift/NativeAccessibility.swift"
+            "app.json", "tests/fixtures/swift/InMemoryDefaults.swift",
+            // The native pack emitter compiles these BuildSupport symlink targets.
+            "Tools/BindingGenerator/Validation.swift", "Tools/BindingGenerator/BindingSources.swift",
+            "Tools/BindingGenerator/ExactNumericDecimal.swift",
         ]
-        var trees: Set<String> = ["Sources/Core", "Resources/Localization", "Tools/BindingGenerator", "tests/native_speed_preview"]
+        let trees: Set<String> = ["Sources/Core", "Resources/Localization", "Tools/BuildSupport", "tests/native_speed_preview"]
         let data = try Data(contentsOf: root.appendingPathComponent("tests/native_speed_preview/fixture_scenarios.json"))
         guard let scenarios = try MGTBuildManifest.decodeJSON(data) as? [MGTBuildManifest.Object], !scenarios.isEmpty else {
             throw RoutingFailure("Invalid native speed preview scenarios")
@@ -54,32 +50,12 @@ extension Router {
         for scenario in scenarios {
             let game = try MGTBuildManifest.string(scenario["module"], "preview module")
             guard modules.contains(game) else { throw RoutingFailure("Unknown native preview module: \(game)") }
-            let directory = "Modules/\(game)"
-            let worker = try MGTBuildManifest.relative(scenario["worker"], "preview peer")
-            exact.insert(directory + "/tests/" + worker)
             if games.insert(game).inserted {
-                let raw = try MGTBuildManifest.json(root.appendingPathComponent(directory + "/module.json"))
-                let frontend = try MGTBuildManifest.object(raw["frontend"], "frontend")
-                let source = try MGTBuildManifest.relative(frontend["sourceDirectory"], "frontend.sourceDirectory")
-                trees.insert(directory + "/" + source)
-                let resolved = root.appendingPathComponent(directory + "/" + source).resolvingSymlinksInPath()
-                try MGTBuildManifest.check(MGTBuildManifest.within(resolved, root), "Preview frontend outside checkout")
-                trees.insert(MGTBuildManifest.repoRelative(resolved, root))
-                // The preview's localization staging reads this directory.
-                trees.insert(directory + "/frontend/Presentation/Localization")
-                for item in ["module.json", "commands.json", "symbols.json", "data/catalog.json"] {
-                    exact.insert(directory + "/" + item)
-                }
-                if let supported = raw["supportedBuild"] as? MGTBuildManifest.Object {
-                    if let reference = supported["referenceDirectory"] {
-                        let relative = try MGTBuildManifest.relative(reference, "supportedBuild.referenceDirectory")
-                        exact.insert(directory + "/" + relative + "/installed_source_hashes.json")
-                        exact.insert(directory + "/" + relative + "/ui_terminology.json")
-                    }
-                    if let header = supported["nativeUUIDHeader"] {
-                        exact.insert(directory + "/" + (try MGTBuildManifest.relative(header, "nativeUUIDHeader")))
-                    }
-                }
+                exact.insert("Modules/\(game)/module.json")
+                let raw = try MGTBuildManifest.json(root.appendingPathComponent("Modules/\(game)/module.json"))
+                let commands = try MGTBuildManifest.object(raw["commandContract"], "preview commandContract")
+                let metadata = try MGTBuildManifest.relative(commands["metadata"], "preview command metadata")
+                exact.insert("Modules/\(game)/" + metadata)
             }
         }
         return Set(paths.filter { path in
