@@ -52,14 +52,17 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.require(workbench.shortcuts?.slots == slots && workbench.shortcuts?.storageVersion == 6 &&
                         model.shortcuts.entries.map { $0.action.rawValue } == slots.compactMap { $0 },
                         "the declared Hades v6 shortcuts lost their original order or holes")
+        let migratedHealth = journey.defaults.object(forKey: "hades.shortcut.infiniteHealth").flatMap { HotkeyChord(payload: $0) }
+        let blockedMoney = journey.defaults.object(forKey: "hades.shortcut.moneyNoDecrease").flatMap { HotkeyChord(payload: $0) }
         journey.require(journey.defaults.integer(forKey: "hades.shortcut.layoutVersion") == 6 &&
-                        journey.defaults.object(forKey: "hades.shortcut.fullHealth") == nil &&
-                        journey.defaults.object(forKey: "hades.shortcut.moneyNoDecrease") == nil &&
+                        journey.defaults.object(forKey: "hades.shortcut.fullHealth") == nil && migratedHealth == legacy &&
+                        blockedMoney == legacy && journey.defaults.object(forKey: "hades.shortcut.infiniteMoney") == nil &&
                         journey.defaults.object(forKey: "hades.shortcut.heal") == nil,
-                        "legacy Hades scoped defaults did not migrate or retire")
+                        "legacy Hades scope failed to migrate the winner or retain the blocked alias")
         let health = model.shortcuts.store.chord(.init(rawValue: "infiniteHealth"))
         let money = model.shortcuts.store.chord(.init(rawValue: "infiniteMoney"))
-        journey.require(TrainerHotkeyLayout.sameKeys(health, legacy) && !TrainerHotkeyLayout.sameKeys(money, legacy),
+        journey.require(TrainerHotkeyLayout.sameKeys(health, legacy) &&
+                        TrainerHotkeyLayout.sameKeys(money, HotkeyChord.defaultShortcut(index: 2)!),
                         "a legacy conflict consumed a retired slot or replaced the first action")
 
         // The actual detached Worker persists preference choices. It must not
