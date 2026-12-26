@@ -408,6 +408,10 @@ class PackRootResolutionTests(unittest.TestCase):
             instrumented = original_worker.replace(
                 assignment, assignment + '\n            if gold == 9998 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }'
             )
+            speed_assignment = "            values[field] = value"
+            self.assertEqual(instrumented.count(speed_assignment), 1)
+            instrumented = instrumented.replace(speed_assignment, speed_assignment +
+                '\n            if field == "speed" && value == 1.7 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }')
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [

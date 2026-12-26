@@ -138,10 +138,15 @@ extension TrainerPackModel {
         let expectedToggle: Bool?
         if case .row(let row) = entry.target, row.kind == .toggle { expectedToggle = !togglePresentation(row).enabled }
         else { expectedToggle = nil }
-        var confirmed: WorkbenchState.ShortcutFeedback?, retired = false
+        var confirmed: WorkbenchState.ShortcutFeedback?, retired = false, unknownOutcome = false
+        let failed: (BackendFailure) -> Void = { [weak self] failure in
+            guard let self, owner == self.services.targetObservation else { return }
+            unknownOutcome = WorkbenchState.ShortcutFeedback.isUnconfirmed(failure)
+        }
         let received: (BackendReply) -> Void = { [weak self] reply in
             guard let self, owner == self.services.targetObservation,
                   self.services.session.acceptsCurrentReply(reply) else { retired = true; return }
+            if let failure = reply.failure { failed(failure) }
             guard reply.success else { return }
             confirmed = WorkbenchState.ShortcutFeedback.confirm(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
                 controlID: id, expectedToggle: expectedToggle, independent: reply.isIndependentTargetReply)
@@ -149,7 +154,7 @@ extension TrainerPackModel {
         let feedback: (Bool) -> Void = { [weak self] success in
             guard let self, !retired, owner == self.services.targetObservation else { return }
             let sound: TrainerHotkeyFeedback
-            if !success { sound = .rejected }
+            if !success { sound = unknownOutcome ? .unconfirmed : .rejected }
             else {
                 switch confirmed ?? .unconfirmed {
                 case .completed: sound = .completed
@@ -162,21 +167,36 @@ extension TrainerPackModel {
             play(sound)
         }
         switch entry.target {
-        case .disableAll: disableAll(reply: received, completion: feedback)
-        case .row(let row) where row.kind == .toggle: toggle(row, generation: controlGeneration(row.id), reply: received, completion: feedback)
-        case .row(let row): perform(row, generation: controlGeneration(row.id), reply: received, completion: feedback)
+        case .disableAll: disableAll(reply: received, failed: failed, completion: feedback)
+        case .row(let row) where row.kind == .toggle: toggle(row, generation: controlGeneration(row.id), reply: received, failed: failed, completion: feedback)
+        case .row(let row): perform(row, generation: controlGeneration(row.id), reply: received, failed: failed, completion: feedback)
         case .speed(let row, let decreasing):
-            let finish = { (success: Bool) in
-                feedback(success)
-                receipt?(success)
+            guard let target = speedTarget(row, decreasing: decreasing) else { feedback(false); receipt?(false); return }
+            let generation = controlGeneration(row.id)
+            var reportedSpeed: Double?
+            let receiveSpeed: (BackendReply) -> Void = { [weak self] reply in
+                received(reply)
+                guard let self, !retired, self.controlGeneration(row.id) == generation else { retired = true; return }
+                guard reply.success else { return }
+                reportedSpeed = WorkbenchState.confirmedSpeed(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
+                    controlID: row.id, requested: target, singlePrecision: self.workbench.shortcuts?.speedPrecision == .float32)
+                if reportedSpeed == nil { confirmed = .unconfirmed }
             }
-            guard let target = speedTarget(row, decreasing: decreasing) else { finish(false); return }
-            set(row, to: target, generation: controlGeneration(row.id), reply: received) { [weak self] success in
-                if success, !retired, let confirmed, confirmed != .unconfirmed, let self, let speed = self.number(row.id) {
+            set(row, to: target, generation: generation, reply: receiveSpeed, failed: failed) { [weak self] success in
+                guard let self, !retired, owner == self.services.targetObservation,
+                      self.controlGeneration(row.id) == generation else {
+                    if unknownOutcome { feedback(false) }
+                    receipt?(false)
+                    return
+                }
+                let valid = success && reportedSpeed != nil && confirmed != nil && confirmed != .unconfirmed
+                if valid, let speed = reportedSpeed {
                     self.services.feedback.present("host.hotkeys.speedTarget",
                                                    arguments: [TrainerPercentField.wholeGameSpeed.display(speed)], tone: .success)
                 }
-                finish(success)
+                if success && !valid { confirmed = .unconfirmed }
+                feedback(success)
+                receipt?(valid)
             }
         }
     }

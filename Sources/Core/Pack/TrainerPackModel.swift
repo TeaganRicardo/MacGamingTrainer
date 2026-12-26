@@ -131,9 +131,9 @@ final class TrainerPackModel: TrainerHostModel {
 
     func disableAll() { disableAll(completion: nil) }
 
-    func disableAll(reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)?) {
+    func disableAll(reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)?) {
         guard let action = workbench.session.disableAll, disableAllIssue == nil else { completion?(false); return }
-        send(action, operation: "host.disableAll", reply: reply, completion: completion)
+        send(action, operation: "host.disableAll", reply: reply, failed: failed, completion: completion)
     }
 
     func backendDidStart() {
@@ -336,14 +336,14 @@ final class TrainerPackModel: TrainerHostModel {
         )
     }
 
-    func toggle(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+    func toggle(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), let chosen = chosen(row), unavailableReason(row) == nil else {
             completion?(false)
             return
         }
         let next = !(pendingToggles[row.id]?.visible ?? chosen)
         let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[row.id], acknowledged: chosen)
-        send(row.action, control: row.id, value: next, operation: row.title, interaction: .queuedEdit, reply: reply) { [weak self] success in
+        send(row.action, control: row.id, value: next, operation: row.title, interaction: .queuedEdit, reply: reply, failed: failed) { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[row.id]) }
             completion?(success)
@@ -351,11 +351,11 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
-    func perform(_ row: Row, generation: UInt64, keepingInputs: Bool = false, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+    func perform(_ row: Row, generation: UInt64, keepingInputs: Bool = false, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { completion?(false); return }
         var values: [String: Any] = [:]
         for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
-        send(row.action, control: row.id, inputs: values, operation: row.title, reply: reply, completion: completion)
+        send(row.action, control: row.id, inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
         if !keepingInputs { dropDrafts(of: row.id) }
     }
 
@@ -400,23 +400,23 @@ final class TrainerPackModel: TrainerHostModel {
         set(metric.id, edit.action, to: value, operation: metric.title)
     }
 
-    func set(_ row: Row, to value: Double, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+    func set(_ row: Row, to value: Double, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { completion?(false); return }
         // The slider already shows the outcome of each step.
-        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, reply: reply, completion: completion)
+        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, reply: reply, failed: failed, completion: completion)
     }
 
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
-                     announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+                     announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
         send(action, control: id, value: BackendValue(number: value).foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, reply: reply, completion: completion)
+             interaction: .queuedEdit, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: completion)
     }
 
     private func send(
         _ action: Action, control: String? = nil, value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
-        reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
+        reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let request = action.request(connected: connected)
         // Admission above rejects any overlap between binding and declared parameters.
@@ -425,13 +425,13 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         send(request.command, params: params, operation: operation, interaction: interaction,
-             announceSuccess: announceSuccess, reply: reply, completion: completion)
+             announceSuccess: announceSuccess, reply: reply, failed: failed, completion: completion)
     }
 
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
+        announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let replyCallback = reply
         services.session.send(
@@ -446,7 +446,7 @@ final class TrainerPackModel: TrainerHostModel {
                 }
                 replyCallback?(reply)
             },
-            completion: completion
+            failed: failed, completion: completion
         )
     }
 }
