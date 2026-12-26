@@ -49,14 +49,19 @@ extension TrainerPackModel {
                 management.profileWarning = TrainerTextToken(key: "host.profile.damagedCopy", arguments: [path])
             }
         }
-        // Edits and held shortcuts started from the earlier settings, so they end before this reply's state applies.
-        if command == .loadProfile, reply.success { retireEdits() }
-        if command == .loadProfile, let result = reply.result,
-           let shortcuts = reply.decodeManagementResult(BackendProfileLoadMetadata.self)?.shortcutPayload(from: result) {
-            let outcome = self.shortcuts.applyProfile(shortcuts)
-            management.profileWarning = outcome.warningToken
-            if outcome == .applied { installShortcuts() }
-        }
+        // A profile without a shortcut object still replaces the earlier settings.
+        if command == .loadProfile, reply.success, !(reply.result?["shortcuts"] is [String: Any]) { retireEdits() }
+    }
+
+    /// A Worker may have committed the durable profile even if its native
+    /// replay failed or the process was replaced. Its returned shortcut
+    /// object owns that independent part of the receipt.
+    func applyCommittedProfileShortcuts(_ payload: [String: Any]) {
+        guard let values = payload["shortcuts"] as? [String: Any] else { return }
+        retireEdits()
+        let outcome = shortcuts.applyProfile(values)
+        management.profileWarning = outcome.warningToken
+        if outcome == .applied { installShortcuts() }
     }
 
     /// Why one of Core's own sheets cannot send this command now.

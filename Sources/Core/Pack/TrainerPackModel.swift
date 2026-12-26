@@ -321,6 +321,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
+        applyCommittedProfileShortcuts(payload)
         guard let report = payload[WorkbenchState.payloadKey] else { return }
         do {
             // Without fragments, a report that is not an object raises past `catch`.
@@ -423,6 +424,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// changed a setting. Ask once: a second stale answer means that the Host and
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
+        applyCommittedProfileShortcuts(payload)
         guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
         if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }

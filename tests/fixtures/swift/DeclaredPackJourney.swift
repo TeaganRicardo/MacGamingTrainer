@@ -1453,6 +1453,29 @@ struct DeclaredPackJourney {
         model.perform(setLevel, intent: model.actionIntent(setLevel), generation: captured.0)
         model.set(gold, to: 1, generation: captured.1)
         idle("An action captured before the profile")
+        // The Worker committed the durable profile before its game replay failed.
+        shortcut(7)
+        guard save("Partial") else { fail("The partial profile was not saved") }
+        shortcut(8)
+        model.disableAll()
+        wait("the different settings before partial profile") { value("enabled") == .bool(false) && value("speed") == .integer(1) }
+        typeLevel()
+        let partialOwner = model.controlGeneration("setLevel")
+        guard let partialHeld = faster.owner() else { fail("No held shortcut before partial profile") }
+        model.loadProfile("Partial")
+        wait("the committed profile with failed native replay") {
+            context.session.currentStatus.errorCode == "fixture_profile_replay_failed" &&
+                value("enabled") == .bool(true) && value("speed") == .real(0.5) &&
+                model.shortcutText("addGold") == "⌃⌥7" && !context.session.currentStatus.busy
+        }
+        guard model.drafts["level"] == nil, model.controlGeneration("setLevel") != partialOwner, faster.owner() != partialHeld else {
+            fail("A committed profile's failed replay retained old edits or held keys")
+        }
+        model.deleteProfile("Partial")
+        wait("only the original profile remains") { model.management.profiles.map(\.name) == ["Fast"] && !context.session.currentStatus.busy }
+        model.loadProfile("Fast")
+        wait("the original profile restored") { model.shortcutText("addGold") == "⌃⌥9" && !context.session.currentStatus.busy }
+        typeLevel()
         // A newer profile is listed, refused and left alone. One that was cut off is kept beside the new one.
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let profiles = BackendDataLayout.directory(gameID: "reference_pack", home: home).appendingPathComponent("profiles")
