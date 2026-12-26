@@ -95,9 +95,11 @@ enum PackSpeedPreviewWorker {
                     let supplied = params[action.valueParam!]!.number!
                     precondition(speed.speedField.encodedBounds.contains(supplied))
                     value = supplied
+                } else if reads.contains(command) {
+                    // An offline quit may reuse this read-only route.
                 } else if connects.contains(command) { connected = true }
                 else if exits.contains(command) { connected = false }
-                else { precondition(reads.contains(command), "Unexpected preview Worker command \(command)") }
+                else { preconditionFailure("Unexpected preview Worker command \(command)") }
             }
             let record: BackendFields = ["command": .string(command), "params": .object(params), "confirmedSpeed": .init(number: value)]
             try ledger.write(contentsOf: JSONEncoder().encode(record) + Data([10]))
