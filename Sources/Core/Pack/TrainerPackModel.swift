@@ -1275,6 +1275,7 @@ final class TrainerPackModel: TrainerHostModel {
                         waitingNotice = self.services.feedback.notice?.id
                     }, reply: { [weak self] reply in
                         guard let self, current(), self.acceptsWorkbenchReceipt(reply),
+                              !live || !reply.isIndependentTargetReply,
                               self.number(metric.id) == value else { return }
                         self.services.feedback.present(live ? feedback.applied : feedback.saved, arguments: arguments, tone: .success)
                     }, completion: { [weak self] _ in
