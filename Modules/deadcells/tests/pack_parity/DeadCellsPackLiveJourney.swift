@@ -205,6 +205,9 @@ enum DeadCellsPackLiveJourney {
                 && model.state?.controls["infiniteHealth"]?.active == false
         }
         precondition(operations(142) == 2)
+        // The fake Direct snapshot seeded the new process only. Subsequent
+        // real mutations, including disconnect, must own its state.
+        try install(["running": true, "pid": 4321, "run": 1, "omitInfection": true, "ammo": NSNull()])
         model.connectFromHost(reason: .manual)
         wait("explicit attachment after the passive replacement applies the saved preference") {
             !session.currentStatus.busy && model.state?.controls["infiniteHealth"]?.active == true && operations(142) == 3
