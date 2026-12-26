@@ -40,6 +40,7 @@ assert not (ROOT / "Sources/DeadCells").exists()
 # Only the active overlay ships in either Swift product.
 module_dir = ROOT / "Modules/deadcells"
 overlay = Path("data/direct_overlay_patch.json")
+assert overlay.as_posix() in manifest.runtime.host_capabilities.resident_resources
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as work:
     # The retired default output is refused before any source asset can be read.
     missing = Path(work) / "absent-source"
