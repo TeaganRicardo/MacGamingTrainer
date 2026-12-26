@@ -735,6 +735,9 @@ class PackRootResolutionTests(unittest.TestCase):
             builds = {
                 "v1": source("v1", "1.0.0", observed | older),
                 "v2": source("v2", "2.0.0", observed | second),
+                # WorkerBinding embeds backendVersion. Build the changed code
+                # at the same declared version, rather than relabel a v2 binary.
+                "dev-same": source("dev-same", "1.0.0", observed | second),
                 "other": source("other", "1.0.0", launching | {"reference_pack": "other_pack", "referencePack.": "otherPack.",
                                                                game.name: "mgt-othergame"}),
             }
@@ -751,6 +754,15 @@ class PackRootResolutionTests(unittest.TestCase):
             (packs / "damaged/workbench.json").unlink()
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
+            # Development uses the ordinary verified pack replacement.
+            # The freshly built same-version Worker has different bytes;
+            # reuse the existing broken peer for the failed same-version offer.
+            self.assertNotEqual((packs / "v1/worker/reference_pack-worker").read_bytes(),
+                                (packs / "dev-same/worker/reference_pack-worker").read_bytes())
+            shutil.copytree(packs / "broken", packs / "dev-broken")
+            variant("dev-broken", source("dev-broken", "1.0.0", {'"Add Gold"': '"Add More Gold"'}))
+            for name in ("dev-same", "dev-broken"):
+                run("verify-pack", packs / name)
             (packs / "resident/resident.txt").write_text("in-game code 2", encoding="utf-8")
             variant("resident", source("resident", "4.0.0", {}))
             # Only one journey uses these: both see the same game process.
