@@ -380,13 +380,51 @@ struct DeclaredPackJourney {
             press("trainer.action.repeatTarget")
             wait("the repeated target receipt") {
                 value("repeatTarget") == .integer(Int64(count)) && value("repeatChoice") == .string("b1")
-                    && !context.session.currentStatus.busy
+                    && value("repeatGroup") == .string("beta") && !context.session.currentStatus.busy
             }
             guard model.controlGeneration(repeatRow.id) == repeatGeneration,
                   model.drafts["repeatGroup"] == "beta", model.drafts["repeatChoice"] == "b1",
                   repeatCalls() == beforeRepeat + count else { fail("A valid repeat selection was lost or replayed") }
         }
+        // The exact same target ID can appear under two doors. Its display
+        // and action follow the selected group; only same-group duplicates
+        // or an ambiguous flat list are invalid.
+        pick("alpha", "trainer.input.repeatGroup")
+        wait("the same target under Alpha") { picked("trainer.input.repeatChoice") == "Alpha Shared" }
+        let alphaShared = model.choices(repeatRow.inputs[1], in: repeatRow).first { $0.id == "b1" }!.identity
+        pick("beta", "trainer.input.repeatGroup")
+        wait("the same target under Beta") { picked("trainer.input.repeatChoice") == "Beta 1" }
+        pick("b2", "trainer.input.repeatChoice")
+        wait("the current Beta choice") { picked("trainer.input.repeatChoice") == "Beta 2" }
+        model.choose(alphaShared, for: repeatRow.inputs[1], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        guard model.drafts["repeatChoice"] == "b2" else { fail("A stale target menu crossed its displayed group") }
+        model.search("Alpha Shared", for: repeatRow.inputs[1], names: localization)
+        guard model.choices(repeatRow.inputs[1], in: repeatRow).isEmpty else { fail("A search match escaped its group") }
+        model.search("", for: repeatRow.inputs[1], names: localization)
+        wait("the restored Beta catalog") { options("trainer.input.repeatChoice").contains { $0.representedObject as? String == "b1" } }
+        pick("b1", "trainer.input.repeatChoice")
         let retained = model.state!
+        do { try retained.check(for: model.workbench) } catch { fail("A shared group ID was refused: " + String(describing: error)) }
+        var duplicate = retained
+        let sharedChoices = retained.controls["repeatChoice"]!.choices!
+        let betaShared = sharedChoices.first { $0.id == "b1" && $0.group == "beta" }!
+        duplicate.controls["repeatChoice"]?.choices?.append(betaShared)
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A duplicate within one group was admitted") }
+        duplicate = retained
+        duplicate.controls["repeatChoice"]?.choices?.append(.init(id: "b1", title: .init("referencePack.gold")))
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A grouped/flat duplicate was admitted") }
+        duplicate = retained
+        duplicate.controls["repeatGroup"]?.choices?.append(.init(id: "alpha", title: .init("referencePack.gold"), group: "other"))
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A duplicate leader was admitted") }
+        var shared = retained
+        shared.lists = (shared.lists ?? [:]).merging(["targets": sharedChoices]) { $1 }
+        shared.controls["repeatChoice"]?.choices = nil
+        shared.controls["repeatChoice"]?.list = "targets"
+        do { try shared.check(for: model.workbench) } catch { fail("A shared list dropped the group identity") }
+        shared.controls["repeatGroup"]?.choices = nil
+        shared.controls["repeatGroup"]?.list = "targets"
+        guard (try? shared.check(for: model.workbench)) == nil else { fail("A flat consumer admitted ambiguous IDs from a shared list") }
+        guard repeatCalls() == beforeRepeat + 2 else { fail("Group navigation sent an action") }
         let previousRepeat = model.actionIntent(repeatRow)
         var staleRepeat: BackendFailure?
         context.session.send(commandName: "repeat_target", connected: false,
@@ -416,10 +454,13 @@ struct DeclaredPackJourney {
         pick("alpha", "trainer.input.repeatGroup")
         wait("another group remains independent") {
             popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
-                && picked("trainer.input.repeatChoice") == "Alpha 1"
+                && picked("trainer.input.repeatChoice") == "Alpha Shared"
                 && control("trainer.action.repeatTarget")?.text == "Generate"
         }
         pick("locked", "trainer.input.repeatGroup")
+        wait("the group cancellation is drawn again") {
+            picked("trainer.input.repeatChoice") == "Locked 2" && control("trainer.action.repeatTarget")?.text == "Cancel plan"
+        }
         press("trainer.action.repeatTarget")
         wait("the real Worker cancels the installed choice") {
             value("repeatTarget") == .integer(3) && value("repeatChoice") == .string("c2")
@@ -453,7 +494,7 @@ struct DeclaredPackJourney {
         // Beta without a submitted choice. Do not silently choose its first item.
         var missingDefault = repeated
         missingDefault.controls["repeatChoice"]?.value = nil
-        let beta1 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b1" }!
+        let beta1 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b1" && $0.group == "beta" }!
         let beta2 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b2" }!
         let beta3 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b3" }!
         for selection in [[], [beta1, beta2], [beta3]] {

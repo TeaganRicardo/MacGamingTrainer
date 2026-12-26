@@ -10,7 +10,7 @@ extension TrainerPackModel {
         let text: String
         let names: TrainerLocalizationStore
         /// Nil while everything matches.
-        var found: Set<String>?
+        var found: Set<Choice.Identity>?
     }
 
     /// A rendered button must still mean the same thing when its callback arrives.
@@ -35,7 +35,7 @@ extension TrainerPackModel {
 
     func choices(_ input: Input, in row: Row) -> [Choice] {
         var shown = groupedChoices(input, in: row)
-        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.id) } }
+        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.identity) } }
         return shown
     }
 
@@ -124,7 +124,7 @@ extension TrainerPackModel {
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
+        !row.retainsSelection && !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
             guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
@@ -132,9 +132,16 @@ extension TrainerPackModel {
     }
 
     func choose(_ choice: String, for input: Input, in row: Row, generation: UInt64) {
+        guard let current = choices(input, in: row).first(where: { $0.id == choice }) else { return }
+        choose(current.identity, for: input, in: row, generation: generation)
+    }
+
+    /// A native menu's item belongs to the group that displayed it, even if
+    /// another group uses the same command ID.
+    func choose(_ choice: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
         guard generation == controlGeneration(row.id), canChoose(input, in: row),
-              choices(input, in: row).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
-        drafts[input.id] = choice
+              choices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
+        drafts[input.id] = choice.id
         dropMissingChoices()
     }
 
@@ -157,7 +164,7 @@ extension TrainerPackModel {
                 (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
                     choice.title.map { search.names.string($0.key, arguments: $0.arguments ?? [], language: language) }
                 }
-            }.map(\.id))
+            }.map(\.identity))
         }
         dropMissingChoices()
     }
@@ -201,9 +208,24 @@ extension WorkbenchState {
                 throw fail("the subject of \(id) has no binding")
             }
         }
-        for choices in controls.values.compactMap(\.choices) + (lists ?? [:]).values {
-            let ids = choices.map(\.id)
-            if Set(ids).count != ids.count { throw fail("two choices with the same ID in \(ids)") }
+        let dependent = Set(workbench.rows.flatMap { row in
+            row.inputs.filter { input in
+                input.kind == .choice && row.inputs.prefix(while: { $0 != input }).contains { $0.kind == .choice }
+            }.map(\.id)
+        })
+        func checkIDs(_ choices: [Choice], grouped: Bool) throws {
+            for options in Dictionary(grouping: choices, by: \.id).values where options.count > 1 {
+                if !grouped || options.contains(where: { $0.group == nil }) || Set(options.map(\.identity)).count != options.count {
+                    throw fail("two choices with the same ID in \(choices.map(\.id))")
+                }
+            }
+        }
+        for (id, control) in controls {
+            if let choices = control.choices { try checkIDs(choices, grouped: dependent.contains(id)) }
+        }
+        for (list, choices) in lists ?? [:] {
+            let users = controls.filter { $0.value.list == list }.keys
+            try checkIDs(choices, grouped: !users.isEmpty && users.allSatisfy(dependent.contains))
         }
         for row in workbench.rows {
             // Only the row's binding is sent, so an input's own would be lost without a word.

@@ -19,7 +19,7 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(report.choices("target").first?.inputEnabled, false)
         XCTAssertNil(report.choices("target").last?.selected)
         XCTAssertNil(report.choices("target").last?.inputEnabled)
-        XCTAssertEqual(report.frozenChoices("target"), ["a": "one"])
+        XCTAssertEqual(report.frozenChoices("target"), [.init(group: "one", id: "a")])
         XCTAssertNil(report.controls["legacy"]?.inputEnabled)
         XCTAssertNil(report.controls["legacy"]?.button)
         XCTAssertEqual(try JSONDecoder().decode(WorkbenchState.self, from: JSONEncoder().encode(report)), report)
