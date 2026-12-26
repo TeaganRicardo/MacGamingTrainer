@@ -104,6 +104,46 @@ struct DeclaredPackJourney {
             fail("The declared page was not rendered")
         }
 
+        // The mounted page uses readiness from the actual Worker, not merely
+        // the presence of declaration commands. No fake game is launched.
+        let readinessTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        func readinessCommands(_ name: String) -> Int {
+            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
+        }
+        guard model.hostCurrentIssues.map(\.id) == ["reference.ready"], !model.hostActionsEnabled,
+              model.canRefreshFromHost, model.launchActionFromHost == nil else { fail("Observed readiness or current issue was not applied") }
+        model.connectFromHost(reason: .manual)
+        model.disconnectFromHost()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        guard readinessCommands("fixture_connect") == 0, readinessCommands("fixture_disconnect") == 0,
+              readinessCommands("fixture_launch") == 0 else { fail("Unready session action dispatched") }
+        model.send("fixture_readiness", params: ["mode": "launchOwned", "hide": true], operation: "readiness fixture")
+        wait("observed owned launch and hidden numeric lock") {
+            model.connectionMode == .launchOwned && model.launchActionFromHost != nil &&
+            control("trainer.lock.enabled") == nil && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        model.launchActionFromHost?()
+        wait("the admitted launch reached only the fixture Worker") {
+            readinessCommands("fixture_launch") == 1 && !context.services.launch.isPending &&
+            context.session.currentStatus.errorCode == "fixture_launch_refused"
+        }
+        guard readinessCommands("fixture_connect") == 0 else { fail("Launch-owned state admitted an attachment") }
+
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "readiness fixture")
+        wait("exact Worker notice, restored single lock, attachable session") {
+            model.connectionMode == .attachable && control("trainer.lock.enabled") != nil &&
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+            context.services.feedback.notice?.tone == .information && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        wait("actual newly admitted connection request") { readinessCommands("fixture_connect") == 1 && !context.session.currentStatus.busy }
+        guard model.launchActionFromHost == nil else { fail("Attachable-only receipt offered launch") }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
+        wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
+
         // An action goes to the Worker, and only its report changes the page. The Worker
         // refuses the live request of this switch, so this one was the offline request.
         press("trainer.toggle.enabled")

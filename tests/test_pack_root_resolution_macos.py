@@ -19,6 +19,72 @@ from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
 
+def configure_readiness_fixture(source: Path) -> None:
+    """Actual offline Worker reports when its declared session may be invoked."""
+    declaration = source / "workbench.json"
+    plan = json.loads(declaration.read_bytes())
+    plan["session"].update(observedReadiness=True,
+                           connect={"command": "fixture_connect"}, disconnect={"command": "fixture_disconnect"},
+                           launch={"command": "fixture_launch"})
+    declaration.write_text(json.dumps(plan), encoding="utf-8")
+    commands = source / "commands.json"
+    rows = json.loads(commands.read_bytes())
+    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness"]:
+        rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
+    commands.write_text(json.dumps(rows), encoding="utf-8")
+    for language, label in [("en", "The observed game is ready."), ("zh-CN", "游戏状态已就绪。")]:
+        table = source / f"reference_pack.{language}.json"
+        strings = json.loads(table.read_bytes())
+        strings["entries"]["referencePack.readinessChanged"] = label
+        table.write_text(json.dumps(strings), encoding="utf-8")
+    worker = source / "worker/ReferencePackWorker.swift"
+    code = worker.read_text(encoding="utf-8")
+    for old, new in [
+        ("    private var enabled = false", """    private var fixtureMode = WorkbenchState.ConnectionMode.offlineOnly
+    private var fixtureHideLock = false
+    private var fixtureBlocker = true
+    private var fixtureNotice: WorkbenchState.ReceiptNotice?
+    private var fixtureSessionIssues: [String: WorkbenchState.Text] {
+        let refusal = WorkbenchState.Text("referencePack.error.notRunning")
+        var result = ["disconnect": refusal]
+        if fixtureMode != .attachable { result["connect"] = refusal }
+        if fixtureMode != .launchOwned { result["launch"] = refusal }
+        return result
+    }
+    private var enabled = false"""),
+        ("        return WorkbenchState(\n", '        controls["gold"]?.lockVisible = !fixtureHideLock\n        return WorkbenchState(\n'),
+        ('settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]\n',
+         '''settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
+            connectionMode: fixtureMode, sessionIssues: fixtureSessionIssues,
+            currentIssues: fixtureBlocker ? [.init(id: "reference.ready", text: .init("referencePack.error.notRunning"))] : [],
+            notice: fixtureNotice
+'''),
+        ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
+        ("        case .status: break", """        case .fixtureReadiness:
+            guard case .string(let mode)? = params["mode"], let state = WorkbenchState.ConnectionMode(rawValue: mode),
+                  case .bool(let hide)? = params["hide"] else { throw WorkerFailure.invalid("readiness") }
+            fixtureMode = state
+            fixtureHideLock = hide
+            fixtureBlocker = false
+            if state == .attachable {
+                fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
+            }
+        case .fixtureConnect:
+            guard fixtureMode == .attachable else { throw WorkerFailure.invalid("unexpected connect") }
+        case .fixtureDisconnect:
+            throw WorkerFailure.invalid("unexpected disconnect")
+        case .fixtureLaunch:
+            // Prove actual admission, without launching any real game.
+            guard fixtureMode == .launchOwned else { throw WorkerFailure.invalid("unexpected launch") }
+            throw WorkerFailure("fixture_launch_refused", "referencePack.error.notRunning")
+        case .status: break"""),
+    ]:
+        if code.count(old) != 1:
+            raise AssertionError(f"session fixture anchor not unique: {old}")
+        code = code.replace(old, new)
+    worker.write_text(code, encoding="utf-8")
+
+
 HARNESS_SWIFT = r'''
 import AppKit
 import Foundation
@@ -629,6 +695,7 @@ class PackRootResolutionTests(unittest.TestCase):
             return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
                                "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
         case .status: break"""), encoding="utf-8")
+            configure_readiness_fixture(source)
             # Exercise the actual independently built and extracted candidate
             # rather than a second compilation just to verify delivery.
             candidates = tmp / "candidates"
