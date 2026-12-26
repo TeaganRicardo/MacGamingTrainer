@@ -46,7 +46,7 @@ enum TrainerPackGame: TrainerGameWorkbench {
                         for row in rows {
                             entries.append(entry(section, row))
                             if let paired = row.pairedAction {
-                                entries.append(entry(section, paired.id, paired.button, paired.help, [], row.icon, model.pairedIssue(paired)))
+                                entries.append(entry(section, paired.id, paired.shortcutTitle ?? row.title, paired.help, [paired.button], row.icon, model.pairedIssue(paired)))
                             }
                         }
                     case .acquisition(let row): entries.append(entry(section, row))

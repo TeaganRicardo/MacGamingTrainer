@@ -44,7 +44,7 @@ struct TrainerPackShortcuts {
                 entries.append(.init(action: .init(rawValue: row.id), title: row.title, icon: .declared(row.icon), target: .row(row)))
             }
             if let paired = row.pairedAction, paired.shortcut {
-                entries.append(.init(action: .init(rawValue: paired.id), title: paired.button, icon: .declared(row.icon), target: .paired(paired)))
+                entries.append(.init(action: .init(rawValue: paired.id), title: paired.shortcutTitle ?? row.title, icon: .declared(row.icon), target: .paired(paired)))
             }
         }
         if workbench.session.disableAll != nil {

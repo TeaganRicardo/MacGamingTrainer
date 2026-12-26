@@ -294,6 +294,17 @@ struct DeclaredPackJourney {
 
         let search = TrainerPackGame.workbenchSearch(model: model)!
         guard let observed = model.state else { fail("No confirmed workbench") }
+        var noCeiling = observed
+        noCeiling.controls["gifts"]?.ceiling = .null
+        apply(noCeiling)
+        guard model.state?.controls["gifts"]?.ceiling == nil, model.reading("gifts") != nil else {
+            fail("A null optional ceiling invalidated the entire report")
+        }
+        var invalidCeiling = observed
+        invalidCeiling.controls["gifts"]?.ceiling = .string("not numeric")
+        apply(invalidCeiling)
+        guard model.state == nil else { fail("A nonnumeric ceiling was accepted") }
+        apply(observed)
         // A receipt may change only presentation, with exactly the same
         // values and bindings. Every such update must install, not be dropped
         // by state equality before the mounted control sees it.
@@ -820,6 +831,11 @@ struct DeclaredPackJourney {
         press("trainer.percent.luck.action")
         wait("the successful paired action") { value("luck") == .integer(12) && value("generateLuck") == .integer(1) && !context.session.currentStatus.busy }
         let probabilityRow = row("luck"), pair = probabilityRow.pairedAction!
+        let otherPair = row("luckOther").pairedAction!
+        let pairTitles = model.shortcuts.entries.filter { [pair.id, otherPair.id].contains($0.action.rawValue) }.map(\.title)
+        guard pair.button == otherPair.button, pairTitles == ["referencePack.health", "referencePack.power"] else {
+            fail("Two identical Generate buttons lost their different shortcut labels")
+        }
         func submitPaired(_ target: Int64) {
             model.commitPairedProbability(probabilityRow, value: .integer(target), generation: model.controlGeneration(probabilityRow.id),
                                           actionGeneration: model.controlGeneration(pair.id), page: nil)

@@ -452,7 +452,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let action: Action
         public let help: String?
         public let shortcut: Bool
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, button, action, help, shortcut }
+        public let shortcutTitle: String?
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, button, action, help, shortcut, shortcutTitle }
         public init(from decoder: Decoder) throws {
             let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try f.decode(String.self, forKey: .id)
@@ -460,6 +461,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             action = try f.decode(Action.self, forKey: .action)
             help = try f.decodeStrictOptional(String.self, forKey: .help)
             shortcut = try f.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
+            shortcutTitle = try f.decodeStrictOptional(String.self, forKey: .shortcutTitle)
         }
     }
 
@@ -939,7 +941,8 @@ extension GamePackWorkbench {
                 if case .number(let count) = input.kind { try bounds(count.minimum, count.maximum, for: input.id) }
             }
             if let paired = row.pairedAction {
-                try control(paired.id); try text(paired.button); try text(paired.help)
+                try control(paired.id); try text(paired.button); try text(paired.help); try text(paired.shortcutTitle)
+                try require(paired.shortcut || paired.shortcutTitle == nil, "\(paired.id) has a shortcut title without a shortcut.")
                 try action(paired.action, for: paired.id, hasValue: false)
                 if paired.shortcut {
                     shortcuts += 1
