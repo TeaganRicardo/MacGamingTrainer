@@ -59,7 +59,11 @@ def _launch_save_journey(
     fixture: str | None = None,
 ):
     temp = tempfile.TemporaryDirectory(prefix=prefix)
-    base = Path(temp.name)
+    contents = Path(temp.name) / "Contents"
+    base = contents / "Resources/Modules/hades2"
+    base.mkdir(parents=True)
+    helpers = contents / "Helpers"
+    helpers.mkdir()
     (base / ".fixture-owned").touch()
     home = base / "home"
     home.mkdir()
@@ -68,6 +72,7 @@ def _launch_save_journey(
         HOME=str(home),
         CFFIXED_USER_HOME=str(home),
         MGT_SAVE_JOURNEY_FIXTURE=str(base),
+        MGT_SAVE_JOURNEY_CONTENTS=str(contents),
         MGT_SAVE_JOURNEY_KIND=kind,
     )
     stage(base, fixture or kind, FIXTURES.parents[1])

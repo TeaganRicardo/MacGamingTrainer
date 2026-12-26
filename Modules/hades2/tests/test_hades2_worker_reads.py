@@ -185,7 +185,12 @@ def check_declared_read_ownership(root):
     assert "catalog" not in passive and "catalog" not in second and second["items"]["Leaf"]["value"] == 9
     assert refreshed["catalog"] == first["catalog"] and refreshed["items"]["Leaf"]["value"] == 9
     assert not reset["items"] and "binding" not in reports[-2]["acquireExactBoon"]
-    assert reports[-2]["exactReward"]["variants"]["source"]["choices"][0]["id"] == "exact-A"
+    # The real catalog localizer derives the source group; the synthetic
+    # raw sourceGroup is not authoritative. The same exact group and row
+    # must remain browseable after reset, without any action authority.
+    source = reports[0]["exactSource"]["choices"][0]["id"]
+    assert [choice["id"] for choice in reports[-2]["exactSource"]["choices"]] == [source]
+    assert [choice["id"] for choice in reports[-2]["exactReward"]["variants"][source]["choices"]] == ["exact-A"]
     assert not reports[-2]["acquireExactBoon"]["allowedSubjects"]
     assert replacement["catalogVersion"] != version and replacement["items"]["Leaf"]["value"] == 4
     assert reports[0]["acquireExactBoon"]["allowedSubjects"] == ["exact-A"]
