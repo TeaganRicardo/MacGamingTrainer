@@ -39,6 +39,73 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
     }
 
+    func testPackAcquisitionAndCurrentEffectsUseActualCatalogAndPhysicalInstance() throws {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try! FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(at: module.appendingPathComponent("data"), to: root.appendingPathComponent("data"))
+        for language in ["en", "zh-CN"] {
+            let file = "hades.\(language).json"
+            try FileManager.default.copyItem(at: module.appendingPathComponent("frontend/Presentation/Localization/" + file),
+                                             to: root.appendingPathComponent(file))
+        }
+        let catalog = try HadesCatalog(directory: root.appendingPathComponent("data"), declaredPack: true)
+        var report: [String: Any] = ["controls": [String: [String: Any]]()]
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
+        let lists = try XCTUnwrap(report["lists"] as? [String: [[String: Any]]])
+        let initial = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        let sources = try XCTUnwrap(lists["exactSources"])
+        XCTAssertGreaterThan(sources.count, 5)
+        let exact = try XCTUnwrap(initial["exactTrait"]?["variants"] as? [String: [String: Any]])
+        let found = exact.values.flatMap { lists[$0["list"] as! String]! }
+        let equipment = try XCTUnwrap(found.first { $0["id"] as? String == "AchillesPatroclusAssistTrait" })
+        XCTAssertTrue((equipment["help"] as? [String: String])?["en"]?.contains("… marks values") == true)
+        XCTAssertEqual(lists["chaosCurses"]?.count, 13)
+        let curse = try XCTUnwrap(lists["chaosCurses"]?.first)
+        XCTAssertNotEqual(curse["enabled"] as? Bool, false)
+        XCTAssertNotNil(initial["acquireExact"]?["issue"])
+        let levels = try XCTUnwrap(initial["exactLevel"]?["variants"] as? [String: [String: Any]])
+        XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["value"] as? Int, 1)
+        XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["inputEnabled"] as? Bool, false)
+
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "hero-A"]
+        let a: [String: Any] = ["instanceId": "one", "name": "AmmoReclaimTrait", "rarity": "Common",
+            "level": 2, "canEdit": true, "canRemove": true, "remainingUses": 4, "canSetUses": true, "limitation": ""]
+        let b: [String: Any] = ["instanceId": "two", "name": "AmmoReclaimTrait", "rarity": "Rare",
+            "level": 3, "canEdit": false, "canRemove": false, "limitation": "duplicateName"]
+        receipt["traits"] = [a, b]
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        let live = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        let choices = try XCTUnwrap(live["currentTrait"]?["choices"] as? [[String: Any]])
+        XCTAssertEqual(choices.map { $0["id"] as! String }, ["one", "two"])
+        XCTAssertEqual(live["setTraitLevel"]?["allowedSubjects"] as? [String], ["one"])
+        XCTAssertEqual(live["setTraitUses"]?["allowedSubjects"] as? [String], ["one"])
+        let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
+        XCTAssertEqual(current["one"]?["value"] as? Int, 4)
+        XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)
+        let levelChange = try HadesPackReadings.traitComponentRequest(
+            ["instanceId": "one", "level": 5, "rarity": "Legendary"], traits: [a, b], levelEdit: true)
+        XCTAssertEqual(levelChange["rarity"] as? String, "Common")
+        XCTAssertEqual(levelChange["level"] as? Int, 5)
+        let rarityChange = try HadesPackReadings.traitComponentRequest(
+            ["instanceId": "two", "rarity": "Epic", "level": 99], traits: [a, b], levelEdit: false)
+        XCTAssertEqual(rarityChange["level"] as? Int, 3)
+        XCTAssertEqual(rarityChange["rarity"] as? String, "Epic")
+        XCTAssertThrowsError(try HadesPackReadings.traitComponentRequest(["instanceId": "retired", "level": 5], traits: [a, b], levelEdit: true))
+
+        receipt["heroReady"] = false
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        let retired = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual((retired["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
+        XCTAssertNil(retired["setTraitLevel"]?["binding"])
+        XCTAssertEqual(retired["setTraitLevel"]?["allowedSubjects"] as? [String], [])
+    }
+
     func testPackNativeProbabilityAndWaitingAreDistinctReadbacks() throws {
         var prefs = HadesPreferences.defaults
         prefs["fishingChance"] = 0

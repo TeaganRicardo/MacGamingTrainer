@@ -68,6 +68,22 @@ enum HadesPackReadings {
         }
     }
 
+    /// Level and rarity are independent edits. Resolve the untouched component
+    /// from the exact observed instance, never from an unrelated UI draft.
+    static func traitComponentRequest(_ params: Fields, traits: [Fields], levelEdit: Bool) throws -> Fields {
+        guard let id = params["instanceId"] as? String,
+              let trait = traits.first(where: { ($0["instanceId"] as? String)?.utf8.elementsEqual(id.utf8) == true }),
+              let rarity = trait["rarity"] as? String, let level = trait["level"] as? Int else {
+            throw WorkerFailure("runtime_not_ready", "hades.error.staleTrait")
+        }
+        let field = levelEdit ? "level" : "rarity"
+        guard let choice = params[field] else { throw WorkerFailure("invalid_value", "hades.error.invalidValue") }
+        var request = params
+        request["rarity"] = levelEdit ? rarity : choice
+        request["level"] = levelEdit ? choice : level
+        return request
+    }
+
     /// One stable button dispatches to the already-validated native commands.
     /// Cancelling does not infer a replacement lease from an observation.
     static func occurrenceRequest(_ params: Fields) -> (command: String, params: Fields) {

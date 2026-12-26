@@ -700,7 +700,261 @@
                 "command": "set_boon_rarity",
                 "valueParam": "forceDuo"
               }
-            },
+            }
+          ]
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "currentEffects",
+            "title": "hades.currentTraits",
+            "icon": "controls",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "currentTrait",
+                "title": "hades.currentTraits",
+                "param": "instanceId"
+              },
+              {
+                "kind": "number",
+                "id": "currentLevel",
+                "title": "hades.level",
+                "param": "level",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                },
+                "dependsOn": "currentTrait"
+              },
+              {
+                "kind": "choice",
+                "id": "currentRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "currentTrait"
+              },
+              {
+                "kind": "number",
+                "id": "currentUses",
+                "title": "hades.remainingUses",
+                "param": "uses",
+                "count": {
+                  "minimum": 0,
+                  "maximum": 1000,
+                  "whole": true
+                },
+                "dependsOn": "currentTrait",
+                "optional": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "setTraitLevel",
+                "button": "hades.setLevel",
+                "action": {
+                  "command": "set_trait_level"
+                },
+                "inputIDs": [
+                  "currentTrait",
+                  "currentLevel"
+                ],
+                "subject": "currentTrait",
+                "changes": [
+                  "currentLevel"
+                ]
+              },
+              {
+                "id": "setTraitRarity",
+                "button": "hades.setRarity",
+                "action": {
+                  "command": "set_trait_rarity"
+                },
+                "inputIDs": [
+                  "currentTrait",
+                  "currentRarity"
+                ],
+                "subject": "currentTrait",
+                "changes": [
+                  "currentRarity"
+                ]
+              },
+              {
+                "id": "removeTrait",
+                "button": "hades.remove",
+                "action": {
+                  "command": "remove_trait"
+                },
+                "inputIDs": [
+                  "currentTrait"
+                ],
+                "subject": "currentTrait",
+                "destructive": true
+              },
+              {
+                "id": "setTraitUses",
+                "button": "hades.apply",
+                "action": {
+                  "command": "set_trait_uses"
+                },
+                "inputIDs": [
+                  "currentTrait",
+                  "currentUses"
+                ],
+                "subject": "currentTrait",
+                "changes": [
+                  "currentUses"
+                ]
+              },
+              {
+                "id": "refreshTrait",
+                "button": "hades.refreshEffect",
+                "action": {
+                  "command": "refresh_trait"
+                },
+                "inputIDs": [
+                  "currentTrait"
+                ],
+                "subject": "currentTrait"
+              },
+              {
+                "id": "expireTrait",
+                "button": "hades.expireEffect",
+                "action": {
+                  "command": "expire_trait"
+                },
+                "inputIDs": [
+                  "currentTrait"
+                ],
+                "subject": "currentTrait"
+              }
+            ],
+            "searchInput": "currentTrait"
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "chaosAcquisition",
+            "title": "hades.chaosPair",
+            "icon": "focus",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "chaosBlessing",
+                "title": "hades.chaosBlessing",
+                "param": "blessing"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosCurse",
+                "title": "hades.chaosCurse",
+                "param": "curse"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "chaosBlessing",
+                "retainChoice": true
+              },
+              {
+                "kind": "number",
+                "id": "chaosEncounters",
+                "title": "hades.chaosEncounters",
+                "param": "encounters",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                }
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireChaos",
+                "button": "hades.acquire",
+                "action": {
+                  "command": "add_chaos_pair"
+                },
+                "inputIDs": [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "chaosRarity",
+                  "chaosEncounters"
+                ],
+                "subject": "chaosBlessing",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "exactAcquisition",
+            "title": "hades.catalog",
+            "icon": "focus",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "exactSource",
+                "title": "hades.exactSource",
+                "param": "source"
+              },
+              {
+                "kind": "choice",
+                "id": "exactTrait",
+                "title": "hades.selectTrait",
+                "param": "trait",
+                "dependsOn": "exactSource"
+              },
+              {
+                "kind": "choice",
+                "id": "exactRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "exactTrait",
+                "retainChoice": true
+              },
+              {
+                "kind": "number",
+                "id": "exactLevel",
+                "title": "hades.level",
+                "param": "level",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                },
+                "dependsOn": "exactTrait"
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireExact",
+                "button": "hades.acquire",
+                "action": {
+                  "command": "add_trait"
+                },
+                "inputIDs": [
+                  "exactSource",
+                  "exactTrait",
+                  "exactRarity",
+                  "exactLevel"
+                ],
+                "subject": "exactTrait",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              }
+            ],
+            "searchInput": "exactTrait"
+          }
+        },
+        {
+          "kind": "rows",
+          "rows": [
             {
               "kind": "action",
               "id": "openSellTraits",

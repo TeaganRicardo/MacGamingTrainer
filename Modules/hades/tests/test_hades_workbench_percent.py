@@ -29,5 +29,5 @@ if __name__ == "__main__":
         subprocess.run([
             "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", scratch,
             "--filter", "HadesPreferenceTests",
-        ], env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(
+        ], env=dict(os.environ, MGT_HADES_PACK_FIXTURE_ROOT=str(module), MGT_WORKER_LOCALIZATION_FILES=json.dumps(
             [str(p) for p in (frontend / "Presentation/Localization").glob("*.json")])), check=True)

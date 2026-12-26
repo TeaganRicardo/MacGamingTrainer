@@ -36,6 +36,8 @@
   {"name": "toggle_world_occurrence", "timeoutSeconds": 30.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "add_trait", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "update_trait", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "set_trait_level", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "set_trait_rarity", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "remove_trait", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "set_trait_uses", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "expire_trait", "timeoutSeconds": 60.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
