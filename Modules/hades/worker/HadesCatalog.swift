@@ -6,6 +6,7 @@ struct HadesCatalog {
     private let entries: [Row]
     private let traitsByID: [String: Row]
     let resources: [Row]
+    let packRewards: [String: [Row]]
     let rewardIDs: Set<Data>
     let resourceNames: [Data: [String: String]]
     private let common: Row
@@ -27,8 +28,17 @@ struct HadesCatalog {
               let order = world["rewardOrder"] as? [String],
               order.count == rewards.count, Set(order) == Set(rewards.keys),
               let traitNames = catalog["traitNames"], let traitDescriptions = catalog["traitDescriptions"] as? [String: Row],
-              let terms = world["terms"], let descriptions = world["descriptions"] else {
+              let terms = world["terms"], let descriptions = world["descriptions"] as? [String: [String: String]] else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        packRewards = try order.reduce(into: [String: [Row]]()) { groups, id in
+            let reward = rewards[id]!
+            guard let group = reward["group"] as? String, let names = reward["names"] as? [String: String] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            var item: Row = ["id": id, "names": names]
+            if let help = descriptions[id] { item["help"] = help }
+            groups[group, default: []].append(item)
         }
         self.entries = entries
         rewardIDs = Set(rewards.keys.map { Data($0.utf8) })

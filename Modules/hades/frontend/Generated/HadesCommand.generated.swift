@@ -21,6 +21,7 @@ enum HadesCommand: String, TrainerCommandContract {
     case setFishingChance = "set_fishing_chance"
     case setChaosGateChance = "set_chaos_gate_chance"
     case disableAll = "disable_all"
+    case finishSession = "finish_session"
     case lockVital = "lock_vital"
     case lockResource = "lock_resource"
     case lockRerolls = "lock_rerolls"
@@ -64,6 +65,7 @@ enum HadesCommand: String, TrainerCommandContract {
         case .loadProfile: return 120.0
         case .setFeature: return 55.0
         case .disableAll: return 55.0
+        case .finishSession: return 90.0
         case .lockVital: return 55.0
         case .lockResource: return 55.0
         case .lockRerolls: return 55.0
@@ -89,14 +91,14 @@ enum HadesCommand: String, TrainerCommandContract {
 
     var supportsOfflineIntent: Bool {
         switch self {
-        case .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll: return true
+        case .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll, .finishSession: return true
         default: return false
         }
     }
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .reloadPreferences, .launch, .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll: return true
+        case .reloadPreferences, .launch, .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll, .finishSession: return true
         default: return false
         }
     }

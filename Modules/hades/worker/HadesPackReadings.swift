@@ -1,0 +1,135 @@
+import Foundation
+
+/// The numeric and preference controls use the same receipt as the built-in page.
+/// A detached receipt can confirm intent, but its placeholder zeroes are not Hero readings.
+enum HadesPackReadings {
+    typealias Fields = [String: Any]
+
+    static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:]) -> [String: Fields] {
+        let connected = receipt["connected"] as? Bool == true
+        let ready = connected && receipt["heroReady"] as? Bool == true
+        let features = receipt["features"] as? Fields ?? [:]
+        let active = receipt["activeFeatures"] as? [String: Bool] ?? [:]
+        var result: [String: Fields] = [:]
+
+        for (id, value) in features where !(value is NSNull) {
+            if id == "gameSpeed" {
+                if let speed = value as? Fields, let desired = speed["desired"] {
+                    result[id] = ["value": desired]
+                }
+            } else if HadesPreferences.toggles.contains(id) {
+                result[id] = ["value": value, "active": ready && active[id] == true]
+            } else if HadesPreferences.featureKeys.contains(id) {
+                result[id] = ["value": value]
+            }
+        }
+
+        let target = receipt["target"] as? [String: String]
+        let ownsHero = ready && target?["heroId"]?.isEmpty == false
+        let unavailable: Fields = ["key": connected ? "hades.error.heroNotReady" : "hades.error.notConnected"]
+        for id in ["health", "maxHealth", "money", "rerolls", "godGauge"] {
+            guard ownsHero, let value = receipt[id], !(value is NSNull), let target else {
+                result[id] = ["issue": unavailable]
+                continue
+            }
+            var state: Fields = ["value": value, "binding": ["target": target]]
+            if id == "health", let maximum = receipt["maxHealth"], !(maximum is NSNull) {
+                state["maximum"] = maximum
+            }
+            result[id] = state
+        }
+
+        for (id, conflict) in [("healthLock", nil), ("moneyLock", "infiniteMoney"), ("rerollsLock", "infiniteRerolls")] as [(String, String?)] {
+            guard let locked = receipt[id + "ed"] as? Bool else { continue }
+            var state: Fields = ["value": locked, "active": ownsHero && locked]
+            if !ownsHero {
+                state["issue"] = unavailable
+            } else if !locked, let conflict, features[conflict] as? Bool == true {
+                state["issue"] = ["key": "host.workbench.unavailable"]
+            } else if let target {
+                state["binding"] = ["target": target]
+            }
+            result[id] = state
+        }
+        if let target = receipt["boonRarityTarget"] as? String,
+           let legendary = receipt["boonForceLegendary"] as? Bool,
+           let duo = receipt["boonForceDuo"] as? Bool {
+            result["boonRarityTarget"] = [
+                "value": target, "choices": ["Common", "Rare", "Epic", "Heroic"].map {
+                    ["id": $0, "title": ["key": "hades.rarity." + $0]] as Fields
+                }, "binding": ["forceLegendary": legendary, "forceDuo": duo],
+            ]
+            result["forceLegendary"] = ["value": legendary, "active": ready && active["boonRarityEnabled"] == true && legendary,
+                "binding": ["target": target, "forceDuo": duo] as Fields]
+            result["forceDuo"] = ["value": duo, "active": ready && active["boonRarityEnabled"] == true && duo,
+                "binding": ["target": target, "forceLegendary": legendary] as Fields]
+        }
+        if ownsHero, let target {
+            result["openSellTraits"] = receipt["canOpenSellTraits"] as? Bool == true
+                ? ["binding": ["target": target]]
+                : ["issue": ["key": ["house", "courtyard"].contains(receipt["scene"] as? String ?? "")
+                    ? "hades.purgingPool.requiresChamber" : "hades.purgingPool.unavailable"]]
+        } else {
+            result["openSellTraits"] = ["issue": unavailable]
+        }
+        let world = receipt["world"] as? Fields
+        for (id, flag, reasonKey, prefix, fallback) in [
+            ("generateFishing", "canFish", "fishingReason", "hades.fishing.unavailable.", "room"),
+            ("generateChaosGate", "canChaos", "chaosReason", "hades.chaosGate.unavailable.", "progression"),
+        ] {
+            if !ownsHero { result[id] = ["issue": unavailable]; continue }
+            guard let world, let room = world["roomId"] as? String, !room.isEmpty, let target else {
+                result[id] = ["issue": ["key": prefix + "scene"]]; continue
+            }
+            if world[flag] as? Bool == true {
+                result[id] = ["binding": ["target": target, "roomId": room] as Fields]
+            } else {
+                result[id] = ["issue": ["key": prefix + (world[reasonKey] as? String ?? fallback)]]
+            }
+        }
+        for (group, suffix) in [("olympian", "Olympian"), ("pickup", "Pickup"), ("special", "Special")] {
+            let options = rewards[group] ?? []
+            let input = "reward" + suffix, action = "spawn" + suffix
+            var choice: Fields = ["choices": options]
+            if let first = options.first?["id"] { choice["selected"] = first }
+            result[input] = choice
+            guard ownsHero, let target else { result[action] = ["issue": unavailable]; continue }
+            if options.isEmpty { result[action] = ["issue": ["key": "hades.spawn.noItems"]]; continue }
+            if let room = world?["roomId"] as? String, receipt["scene"] as? String == "run" {
+                result[action] = ["binding": ["target": target, "roomId": room] as Fields]
+            } else if world == nil && ["house", "courtyard"].contains(receipt["scene"] as? String ?? "") {
+                result[action] = ["binding": ["target": target]]
+            } else {
+                result[action] = ["issue": ["key": "host.workbench.unavailable"]]
+            }
+        }
+        return result
+    }
+
+    static func report(_ receipt: Fields, rewards: [String: [Fields]]) -> Fields? {
+        guard let connected = receipt["connected"] as? Bool else { return nil }
+        let scene = receipt["scene"] as? String
+        let status: String
+        switch receipt["status"] as? String {
+        case "ready":
+            switch scene {
+            case "house": status = "hades.status.house"
+            case "courtyard": status = "hades.status.courtyard"
+            case "run": status = "host.status.run"
+            default: status = "host.status.operable"
+            }
+        case "waiting":
+            switch scene {
+            case "loading": status = "host.status.loading"
+            case "main_menu": status = "host.status.mainMenu"
+            default: status = "host.status.awaitingScene"
+            }
+        case "restart_required": status = "host.status.restartRequired"
+        case "not_running": status = "host.status.notRunning"
+        case "not_installed": status = "host.status.notInstalled"
+        case "incompatible": status = "host.status.incompatible"
+        default: status = connected ? "host.connected" : "host.disconnected"
+        }
+        return ["connected": connected, "status": ["key": status], "controls": controls(receipt, rewards: rewards)]
+    }
+}
