@@ -1,0 +1,200 @@
+import AppKit
+import Foundation
+import SwiftUI
+import TrainerCore
+
+/// Core-only shared native mount. Each game supplies its own assertions and
+/// actual isolated fixtures, not a second frontend or a fabricated readback.
+@MainActor
+final class MountedPackParity {
+    let home: URL
+    let localization: TrainerLocalizationStore
+    let application: TrainerApplicationCoordinator
+    let library: TrainerPackLibrary
+    let host: NSView
+    let window: NSWindow
+    private var activeGame = "startup"
+    private final class LogBook { var lines: [String] = [] }
+    private let logs: LogBook
+
+    init(home: URL) {
+        self.home = home
+        let defaults = InMemoryDefaults()
+        let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
+        localization.language = .en
+        self.localization = localization
+        let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
+        self.application = application
+        let book = LogBook()
+        logs = book
+        library = TrainerPackLibrary(application: application, defaults: defaults) { book.lines.append($0) }
+        let hosted = NSHostingView(rootView: TrainerGamePages(application: application)
+            .trainerTheme(.standard).environmentObject(localization))
+        host = hosted
+        window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosted
+        window.orderBack(nil)
+        require(home.resolvingSymlinksInPath().path == BackendDataLayout.home.resolvingSymlinksInPath().path, "fixture HOME was not selected")
+        library.start()
+    }
+
+    func fail(_ message: String) -> Never {
+        fputs("FAIL [\(activeGame)]: \(message)\n\(logs.lines.joined(separator: "\n"))\n", stderr)
+        exit(1)
+    }
+
+    func require(_ condition: @autoclosure () -> Bool, _ message: String) {
+        if !condition() { fail(message) }
+    }
+
+    func wait(_ message: String, timeout: TimeInterval = 10, _ ready: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            host.layoutSubtreeIfNeeded()
+            if ready() { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        } while Date() < deadline
+        fail("timed out: \(message)")
+    }
+
+    func context(_ id: String) -> TrainerGameContext<TrainerPackGame> {
+        guard let context = application.context(id: id)?.typed(as: TrainerPackGame.self) else {
+            fail("missing verified standalone context: \(id)")
+        }
+        return context
+    }
+
+    @discardableResult
+    func select(_ id: String) -> TrainerGameContext<TrainerPackGame> {
+        activeGame = id
+        let value = context(id)
+        application.selectedGameID = id
+        wait("mounted page and actual Worker observation") {
+            self.application.selectedGameID == id && self.application.mountedGameIDs.contains(id) &&
+                value.session.currentStatus.backendAvailable && value.model.state != nil && !value.session.currentStatus.busy
+        }
+        require(value.session.hasTargetOwnership, "standalone context did not acquire its own target identity")
+        return value
+    }
+
+    /// During a page change never pick an arbitrary match on a retired page.
+    /// A temporary ambiguity waits under the caller's normal semantic deadline.
+    func control(_ id: String, in root: NSView? = nil) -> NativeAccessibilityControl? {
+        let matches = nativeAccessibilityControls(root ?? host).filter { $0.identifier == id }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    func shows(_ text: String, in root: NSView? = nil) -> Bool {
+        nativeAccessibilityControls(root ?? host).contains { $0.role == "AXStaticText" && $0.text == text }
+    }
+
+    func press(_ id: String, in root: NSView? = nil) {
+        wait("unique enabled native press \(id)") { self.control(id, in: root).map { $0.enabled && $0.press() } == true }
+    }
+
+    private func descendants<T: NSView>(_ type: T.Type, in root: NSView, matches: (T) -> Bool) -> [T] {
+        guard !root.isHiddenOrHasHiddenAncestor else { return [] }
+        var found: [T] = []
+        if let matching = root as? T, matches(matching) { found.append(matching) }
+        found += root.subviews.flatMap { descendants(type, in: $0, matches: matches) }
+        return found
+    }
+
+    func field(_ id: String, in root: NSView? = nil) -> NSTextField? {
+        let matches = descendants(NSTextField.self, in: root ?? host) {
+            $0.accessibilityIdentifier() == id || $0.placeholderString == id
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    func type(_ text: String, in id: String, root: NSView? = nil) {
+        wait("editable native field \(id)") { self.field(id, in: root)?.isEnabled == true }
+        let target = field(id, in: root)!
+        guard let targetWindow = target.window, targetWindow.makeFirstResponder(target),
+              let editor = target.currentEditor() as? NSTextView else { fail("could not edit \(id)") }
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        require(targetWindow.makeFirstResponder(nil), "could not leave native field \(id)")
+    }
+
+    func popup(_ id: String, in root: NSView? = nil) -> NSPopUpButton? {
+        let matches = descendants(NSPopUpButton.self, in: root ?? host) { $0.accessibilityIdentifier() == id }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    func options(_ id: String, in root: NSView? = nil) -> [NSMenuItem] {
+        popup(id, in: root)?.itemArray.filter { $0.representedObject != nil } ?? []
+    }
+
+    func picked(_ id: String, in root: NSView? = nil) -> String? {
+        (popup(id, in: root)?.cell as? NSPopUpButtonCell)?.menuItem?.title
+    }
+
+    func pick(_ option: String, in id: String, root: NSView? = nil) {
+        wait("enabled native picker \(id)") { self.popup(id, in: root)?.isEnabled == true }
+        guard let item = options(id, in: root).first(where: { $0.representedObject as? String == option }),
+              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+            fail("could not pick \(option) in \(id)")
+        }
+    }
+
+    func changeLanguage(_ language: TrainerPresentationLanguage) {
+        localization.language = language
+        host.layoutSubtreeIfNeeded()
+    }
+
+    func start(expected: Set<String>) {
+        wait("all independently verified packs installed", timeout: 50) {
+            let actual = Set(self.application.contexts.map(\.id))
+            let installed = Set(self.library.rows.compactMap { $0.status == .installed ? $0.gameID : nil })
+            return actual == expected && installed == expected && self.library.rows.count == expected.count
+        }
+        let contexts = expected.map(context)
+        require(Set(contexts.map { ObjectIdentifier($0) }).count == expected.count, "contexts shared across games")
+        require(Set(contexts.map { ObjectIdentifier($0.session) }).count == expected.count, "backend sessions shared across games")
+    }
+
+    func finish(expected: Set<String>) {
+        require(application.mountedGameIDs == expected, "not all production pack pages were mounted")
+        let contexts = Dictionary(uniqueKeysWithValues: expected.map { ($0, context($0)) })
+        let lifecycles = contexts.mapValues { $0.session.lifecycleID }
+        for id in expected.sorted() {
+            let value = select(id)
+            require(contexts[id] === value && lifecycles[id] == value.session.lifecycleID,
+                    "returning to mounted \(id) recreated its context or Worker")
+        }
+        activeGame = "shared quit"
+        var approved: Bool?
+        application.prepareForTermination { approved = $0 }
+        wait("all real Workers retired", timeout: 30) {
+            approved == true && contexts.values.allSatisfy { !$0.session.isStarted }
+        }
+        window.contentView = nil
+        window.close()
+    }
+}
+
+@main
+struct FourPackParityJourney {
+    @MainActor static func main() throws {
+        guard CommandLine.arguments.count == 2 else { throw CocoaError(.fileReadUnknown) }
+        NSApplication.shared.setActivationPolicy(.accessory)
+        enableNativeAccessibility()
+        let journey = MountedPackParity(home: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let cases: [(String, @MainActor (MountedPackParity) throws -> Void)] = [
+            ("hades", HadesPackParity.run), ("hades2", Hades2PackParity.run),
+            ("deadcells", DeadCellsPackParity.run), ("dave_the_diver", DavePackParity.run),
+        ]
+        let expected = Set(cases.map(\.0))
+        journey.start(expected: expected)
+        for (id, run) in cases {
+            journey.changeLanguage(.en)
+            journey.select(id)
+            try run(journey)
+            print("stage5_pack_parity_ok \(id)")
+        }
+        journey.finish(expected: expected)
+        print("stage5_four_pack_parity_ok")
+    }
+}
