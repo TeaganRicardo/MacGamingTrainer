@@ -48,7 +48,7 @@ enum DaveWorkbenchPercent {
                   percent: (active.contains("infiniteStamina") ? 1 : 0)...100)
         case .battery:
             .init(.cappedScale, encodedAs: .percentage, basis: "fullToolCharge",
-                  percent: (active.contains("infiniteBattery") ? 0.01 : 0)...100)
+                  percent: (active.contains("infiniteItems") ? 0.01 : 0)...100)
         default: nil
         }
     }

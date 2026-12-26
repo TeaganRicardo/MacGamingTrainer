@@ -38,7 +38,7 @@ struct DaveTheDiverValuesSection: View {
                         metric(.stamina, theme.metricTint(.energy), toggle: .infiniteStamina)
                         metric(.drones, theme.metricTint(.capacity), toggle: .infiniteDrones)
                         metric(.traps, theme.metricTint(.precision), toggle: .infiniteTraps)
-                        metric(.battery, theme.metricTint(.energy), toggle: .infiniteBattery)
+                        metric(.battery, theme.metricTint(.energy), toggle: .infiniteItems)
                         metric(.itemCount, theme.metricTint(.capacity), toggle: .infiniteItems)
                         metric(.damageMultiplier, theme.metricTint(.impact))
                         metric(.swimSpeed, theme.metricTint(.mobility))
@@ -99,6 +99,10 @@ struct DaveTheDiverValuesSection: View {
         let title = key.definition.label.resolve(using: localization)
         let issue = model.valueReason(key)
         let observed = model.metrics.readings[key] != nil
+        // Each tool has either charge or uses. Show one shared switch,
+        // keeping it on the uses card when no tool is selected.
+        let toolField: DaveValue = model.metrics.readings[.battery] == nil ? .itemCount : .battery
+        let feature = action == .infiniteItems && key != toolField ? nil : action.map(featureControl)
         let enabled = model.lockReason == nil
         let onLock = {
             guard generation == model.editGeneration else { return }
@@ -111,12 +115,12 @@ struct DaveTheDiverValuesSection: View {
                     text: observed ? draft(key) : .constant(""), focus: $focused, focusValue: key, unit: .percent(field),
                     accessibilityIdentifier: key.definition.label.rawKey,
                     locked: model.metrics.locked.contains(key), supported: true, available: observed, editable: issue == nil,
-                    lockEnabled: enabled, feature: action.map(featureControl), observed: observed,
+                    lockEnabled: enabled, feature: feature, observed: observed,
                     onLock: action == nil ? onLock : nil, onCommit: completion(key))
-            } else if let action {
+            } else if action != nil {
                 TrainerCounterMetricCard(
                     title: title, icon: key.icon, tint: tint, text: draft(key), focus: $focused, focusValue: key,
-                    detail: nil, feature: featureControl(action), onCommit: completion(key),
+                    detail: nil, feature: feature, onCommit: completion(key),
                     editable: issue == nil, observed: observed)
             } else {
                 TrainerAmountMetricCard(

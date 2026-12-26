@@ -4,10 +4,13 @@ import SwiftUI
 /// components as every other page.
 struct TrainerPackView: View {
     let model: TrainerPackModel
+    @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
         @Bindable var sheets = model
+        let confirming = model.management.confirming
+        let question = confirming.map { localization.string($0.entry.title) } ?? ""
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ForEach(model.workbench.sections) { TrainerPackSection(model: model, section: $0) }
         }
@@ -18,8 +21,15 @@ struct TrainerPackView: View {
         .sheet(isPresented: $sheets.management.diagnosticsPresented) {
             TrainerPackDiagnostics(model: model, help: model.workbench.management?.diagnostics?.help ?? "")
         }
+        // Both buttons resolve their own question. SwiftUI can dismiss the alert before the action runs.
+        .alert(question, isPresented: .constant(confirming != nil), presenting: confirming) { asked in
+            Button(question) { model.answerMaintenance(asked.id, approved: true) }
+            Button(localization.string("host.cancel"), role: .cancel) { model.answerMaintenance(asked.id, approved: false) }
+        } message: { asked in
+            Text(asked.entry.confirm.map { localization.string($0) } ?? "")
+        }
         .trainerDismissOnPageHidden([$sheets.shortcutSettingsPresented, $sheets.management.profilesPresented,
-                                     $sheets.management.diagnosticsPresented])
+                                     $sheets.management.diagnosticsPresented], additional: model.cancelMaintenance)
     }
 }
 
@@ -77,8 +87,8 @@ private struct TrainerPackMetrics: View {
     @State private var drafts = TrainerObservedDrafts<String>()
 
     var body: some View {
-        let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) })
-        let generations = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, model.controlGeneration($0.id)) })
+        let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) } + metrics.compactMap(\.maximumEdit).map { ($0.id, model.reading($0.id)?.numberText ?? "") })
+        let generations = observed.keys.reduce(into: [String: UInt64]()) { $0[$1] = model.controlGeneration($1) }
         TrainerMetricGrid { ForEach(metrics, content: card) }
             .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused)
             .onChange(of: generations) { previous, next in
@@ -106,21 +116,34 @@ private struct TrainerPackMetrics: View {
         let commit = { commit($0, metric, generation: generation) }
         switch metric.style {
         case .vital:
+            let maxEdit = metric.maximumEdit
+            let maxID = maxEdit?.id ?? metric.id + ".maximum"
+            let maxGeneration = model.controlGeneration(maxID)
+            let maxIssue = maxEdit.flatMap(model.maximumIssue)
+            let maxText = maxEdit.flatMap { model.reading($0.id)?.numberText }
             TrainerVitalMetricCard(
                 title: title, icon: icon, tint: tint, current: draft,
-                maximum: .constant(control?.maximum?.numberText ?? ""),
-                focus: $focused, currentField: metric.id, onCurrentCommit: commit, maximumField: metric.id + ".maximum",
-                editable: editable, maximumEditable: false, feature: feature(metric), currentObserved: observed
+                maximum: maxEdit == nil ? .constant(control?.maximum?.numberText ?? "") : $drafts.binding(maxID, default: maxText ?? ""),
+                focus: $focused, currentField: metric.id, onCurrentCommit: commit,
+                onMaximumCommit: { input in
+                    guard let maxEdit, model.controlGeneration(maxID) == maxGeneration else { return model.reading(maxID)?.numberText ?? "" }
+                    let report = model.state?.controls[maxID]
+                    return input.finished(showing: model.reading(maxID)?.numberText ?? "", localization: localization, parse: {
+                        try maxEdit.count.parse($0, capacity: report?.capacity, floor: report?.minimum)
+                    }) { model.set(maxEdit, to: $0, title: metric.title, generation: maxGeneration) }
+                }, maximumField: maxID,
+                editable: editable, maximumEditable: maxEdit != nil, maximumFieldEnabled: maxIssue == nil,
+                maximumGeneration: maxEdit == nil ? nil : maxGeneration, maximumIssue: maxIssue.map { localization.string($0) },
+                feature: feature(metric), currentObserved: observed, maximumObserved: maxText != nil
             )
         case .percent:
             if case .percent(let percent)? = metric.edit?.bounds {
                 let help = metric.help.map { localization.string($0) }
-                TrainerCheatMultiplierCard(
-                    definition: .init(id: "trainer.metric." + metric.id, kind: .value, label: .key(metric.title), icon: icon,
-                                      action: .init(command: "")),
-                    tint: tint, text: draft, focus: $focused, focusValue: metric.id, field: percent.field, editable: editable,
-                    placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
-                    fieldHelp: help, onCommit: commit
+                TrainerMultiplierMetricCard(
+                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    meaning: percent.field.meaning, accessibilityIdentifier: "trainer.metric." + metric.id,
+                    editable: editable, placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
+                    fieldHelp: help, feature: feature(metric), reset: nil, onCommit: commit
                 )
                 .help(help ?? "")
             }
@@ -141,6 +164,13 @@ private struct TrainerPackMetrics: View {
     }
 
     private func feature(_ metric: GamePackWorkbench.Metric) -> TrainerMetricFeatureLock? {
+        if let lock = metric.lock {
+            let generation = model.controlGeneration(lock.id)
+            return TrainerMetricFeatureLock(title: localization.string(metric.title), state: model.lockPresentation(lock),
+                                           help: "", accessibilityIdentifier: "trainer.lock." + lock.id) {
+                model.toggle(lock, title: metric.title, generation: generation)
+            }
+        }
         guard let row = metric.feature.flatMap({ id in model.workbench.toggles.first { $0.id == id } }) else { return nil }
         let generation = model.controlGeneration(row.id)
         return TrainerMetricFeatureLock(
@@ -161,8 +191,8 @@ private struct TrainerPackMetrics: View {
         }
         return input.finished(showing: text(metric), localization: localization, parse: {
             switch edit.bounds {
-            case .count(let count): try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity)
-            case .percent(let percent): try percent.parse($0)
+            case .count(let count): try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum)
+            case .percent(let percent): try percent.parse($0, floor: model.state?.controls[metric.id]?.minimum)
             }
         }) { model.set(metric, to: $0, generation: generation) }
     }

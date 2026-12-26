@@ -43,7 +43,7 @@ enum Hades2PackWorkbench {
     static func rows(_ value: BackendValue?) -> [BackendFields] {
         if case .array(let values) = value { return values.map(object) }; return []
     }
-    static func project(_ state: BackendFields) -> WorkbenchState? {
+    static func project(_ state: BackendFields, materials: WorkbenchState.ResourceObservation? = nil) -> WorkbenchState? {
         guard case .bool(let connected) = state["connected"] else { return nil }
         let live = connected && state["hasCurrentRuntimeObservations"] != .bool(false)
         let generation = live ? string(state["catalogGeneration"]) : nil
@@ -53,6 +53,7 @@ enum Hades2PackWorkbench {
         let capabilities = object(state["capabilities"]), locks = object(state["desiredLocks"])
         let unavailable = Text("host.workbench.unavailable")
         var controls: [String: Control] = [:]
+        if let materials { controls["materials"] = .init(resource: materials) }
         for id in ["invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
                    "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "boonRarityEnabled"] {
             controls[id] = .init(value: desired[id], active: live && active[id] == .bool(true),
@@ -155,13 +156,14 @@ enum Hades2PackWorkbench {
     }
     struct Response: WorkerResponse {
         let reply: WorkerReply
+        let materials: WorkbenchState.ResourceObservation
         func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-            let output = try Hades2PackWorkbench.fields(Hades2PackWorkbench.inputFields(reply.payload))
+            let output = try Hades2PackWorkbench.fields(Hades2PackWorkbench.inputFields(reply.payload), materials: materials)
             return try TypedWorkerReply(body: output, target: .init(evidence: reply.target)).encode(id: id, identity: identity)
         }
     }
-    static func fields(_ input: BackendFields) throws -> BackendFields {
-        guard let state = project(input) else { return input }
+    static func fields(_ input: BackendFields, materials: WorkbenchState.ResourceObservation? = nil) throws -> BackendFields {
+        guard let state = project(input, materials: materials) else { return input }
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
         output[WorkbenchState.payloadKey] = try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)); return output
     }

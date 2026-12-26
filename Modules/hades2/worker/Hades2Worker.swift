@@ -44,6 +44,7 @@ final class Hades2Worker: WorkerAdapter {
     private var timeWarpError: Object?
     private var previous: Object?
     private let declaredWorkbench: Bool
+    private var workbenchMaterials = Hades2PackMaterials()
     private var workbenchCatalog: (owner: ObjectIdentifier, generation: String, fields: Object)?
     private var workbenchBrowsableCatalog: (version: String, rows: [Object])?
 
@@ -313,7 +314,10 @@ final class Hades2Worker: WorkerAdapter {
         }
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         if declaredWorkbench, reply.payload["connected"] != nil {
-            return Hades2PackWorkbench.Response(reply: completeWorkbenchObservation(reply))
+            let observation = completeWorkbenchObservation(reply)
+            let materials = workbenchMaterials.observe(try Hades2PackWorkbench.inputFields(observation.payload),
+                forceCatalog: request.command == "status" || request.command == "scan")
+            return Hades2PackWorkbench.Response(reply: observation, materials: materials)
         }
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
@@ -1041,6 +1045,13 @@ final class Hades2Worker: WorkerAdapter {
                     throw WorkerFailure("stale_action", "host.workbench.unavailable")
                 }
             }
+            if declaredWorkbench && (action == .setResource || action == .lockResource),
+               let resource = commandParams["resource"] as? String, resource != "Money" {
+                let version = commandParams.removeValue(forKey: "expectedResourceVersion") as? String
+                guard workbenchMaterials.admits(resource, version: version) else {
+                    throw WorkerFailure("stale_action", "host.workbench.unavailable")
+                }
+            }
             if declaredWorkbench && action == .setStat { commandParams = Hades2PackWorkbench.statLockParameters(commandParams) }
             if declaredWorkbench && [.generateChamberFacility, .applyWorldExit, .applyWorldOccurrence, .spawnReward,
                 .setTraitLevel, .setTraitRarity, .setTraitRemainingUses, .expireTrait, .removeTrait, .advanceTraitLifecycle].contains(action) {
@@ -1131,8 +1142,10 @@ final class Hades2Worker: WorkerAdapter {
         guard let reply = moduleErrorState() else { return nil }
         guard declaredWorkbench else { return reply.errorObservation }
         let observation = completeWorkbenchObservation(reply)
-        guard let input = try? Hades2PackWorkbench.inputFields(observation.payload),
-              let fields = try? Hades2PackWorkbench.fields(input), (try? JSONEncoder().encode(fields)) != nil else { return nil }
+        guard let input = try? Hades2PackWorkbench.inputFields(observation.payload) else { return nil }
+        let materials = workbenchMaterials.observe(input)
+        guard let fields = try? Hades2PackWorkbench.fields(input, materials: materials),
+              (try? JSONEncoder().encode(fields)) != nil else { return nil }
         return WorkerErrorObservation(fields: fields, target: .init(evidence: observation.target))
     }
 
