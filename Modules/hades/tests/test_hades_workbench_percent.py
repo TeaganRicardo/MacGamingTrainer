@@ -5,6 +5,7 @@
 from pathlib import Path
 import os
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,19 @@ if __name__ == "__main__":
                  for row in group.get("rows", []) if "multiplier" in row}
     assert sum(group["kind"] == "resourceEditor" for group in sections["resources"]) == 1
     verify_readback_inventory(module, values=values, resources=resources | {"resource[id]"})
+    # The staged bundled frontend is still shipped, so retain its independent
+    # readback inventory witness as long as that module exists in the manifest.
+    manifest = json.loads((module / "module.json").read_bytes())
+    if frontend := manifest.get("frontend"):
+        legacy = module / frontend["sourceDirectory"]
+        declared = (legacy / "Sections/HadesWorkbenchPercent.swift").read_text(encoding="utf-8")
+        percentages = set(re.findall(r'^\s*"([\w]+)":', declared, re.M))
+        hero = (legacy / "Views/HadesValuesSection.swift").read_text(encoding="utf-8")
+        hero_fields = hero.split("private static let heroValues:", 1)[1].splitlines()[0]
+        vitals = set(re.findall(r"\.(\w+)", hero_fields))
+        factors = {"moneyMultiplier", "resourceMultiplier"}
+        verify_readback_inventory(module, values=vitals | {"dashBonus"} | (percentages - factors),
+                                  resources=factors | {"resource[id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-hades-workbench-percent-") as scratch:
         subprocess.run([
             "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", scratch,
