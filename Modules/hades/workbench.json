@@ -608,6 +608,13 @@
                   "feature": "gameSpeed"
                 },
                 "valueParam": "value"
+              },
+              "percent": {
+                "minimum": 0,
+                "maximum": 1000,
+                "step": null,
+                "factor": true,
+                "reset": 1
               }
             }
           ]

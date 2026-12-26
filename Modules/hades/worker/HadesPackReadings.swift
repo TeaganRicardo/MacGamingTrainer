@@ -5,7 +5,27 @@ import Foundation
 enum HadesPackReadings {
     typealias Fields = [String: Any]
 
-    static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:]) -> [String: Fields] {
+    struct PermanentResource: Equatable {
+        let amount: Double
+        let lockedAt: Int?
+    }
+
+    /// The save can be writable in the House before a Hero exists. A zero balance
+    /// or zero-valued lock is not an absent resource; a retired save contributes none.
+    static func permanentResources(_ receipt: Fields) -> [String: PermanentResource] {
+        guard receipt["connected"] as? Bool == true, receipt["resourcesReady"] as? Bool == true,
+              let balances = receipt["resources"] as? [String: NSNumber] else { return [:] }
+        let locks = receipt["resourceLocks"] as? [String: Int] ?? [:]
+        var result: [String: PermanentResource] = [:]
+        for id in HadesPreferences.resources {
+            if let balance = balances[id] {
+                result[id] = PermanentResource(amount: balance.doubleValue, lockedAt: locks[id])
+            }
+        }
+        return result
+    }
+
+    static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:], gainChoices: [Fields] = []) -> [String: Fields] {
         let connected = receipt["connected"] as? Bool == true
         let ready = connected && receipt["heroReady"] as? Bool == true
         let features = receipt["features"] as? Fields ?? [:]
@@ -15,7 +35,7 @@ enum HadesPackReadings {
         for (id, value) in features where !(value is NSNull) {
             if id == "gameSpeed" {
                 if let speed = value as? Fields, let desired = speed["desired"] {
-                    result[id] = ["value": desired]
+                    result[id] = ["value": desired, "readback": ["kind": "setting"]]
                 }
             } else if HadesPreferences.toggles.contains(id) {
                 result[id] = ["value": value, "active": ready && active[id] == true]
@@ -87,6 +107,13 @@ enum HadesPackReadings {
                 result[id] = ["issue": ["key": prefix + (world[reasonKey] as? String ?? fallback)]]
             }
         }
+        result["gainResourceChoice"] = ["choices": gainChoices, "selected": "MetaPoints"]
+        result["gainAmount"] = ["start": 100]
+        if ownsHero, let target {
+            result["gainResource"] = ["binding": ["target": target]]
+        } else {
+            result["gainResource"] = ["issue": unavailable]
+        }
         for (group, suffix) in [("olympian", "Olympian"), ("pickup", "Pickup"), ("special", "Special")] {
             let options = rewards[group] ?? []
             let input = "reward" + suffix, action = "spawn" + suffix
@@ -106,7 +133,7 @@ enum HadesPackReadings {
         return result
     }
 
-    static func report(_ receipt: Fields, rewards: [String: [Fields]]) -> Fields? {
+    static func report(_ receipt: Fields, rewards: [String: [Fields]], gainChoices: [Fields] = []) -> Fields? {
         guard let connected = receipt["connected"] as? Bool else { return nil }
         let scene = receipt["scene"] as? String
         let status: String
@@ -130,6 +157,6 @@ enum HadesPackReadings {
         case "incompatible": status = "host.status.incompatible"
         default: status = connected ? "host.connected" : "host.disconnected"
         }
-        return ["connected": connected, "status": ["key": status], "controls": controls(receipt, rewards: rewards)]
+        return ["connected": connected, "status": ["key": status], "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices)]
     }
 }

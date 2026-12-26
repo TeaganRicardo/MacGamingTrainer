@@ -76,8 +76,25 @@ func saveWorkspace() throws {
             let decoded = try HadesLuaValue.tree(encoded)
             precondition(decoded.same(opaque))
         }
+        // Verify the complete pack wire on a separate disposable destination.
+        let copy = SaveKey(rootID: "main", relativePath: "Profile90.sav")
+        let copyURL = saves.appendingPathComponent(copy.relativePath)
+        try original.write(to: copyURL, options: .withoutOverwriting)
+        let separate = try WorkerSave(dataDirectory: base.appendingPathComponent("trainer-declared"),
+                                      codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { false })
+        let writable = try separate.hades("save_editor_open", params: ["source": source, "target": copy.identity], declaredPack: true)
+        let owner = ["workspaceId": writable["workspaceId"]!, "baselineGeneration": writable["baselineGeneration"]!]
+        _ = try separate.hades("save_editor_stage", params: owner.merging(["entryId": resource, "operation": "set", "value": 123]) { _, v in v }, declaredPack: true)
+        let installed = try separate.hades("save_editor_apply", params: owner, declaredPack: true)
+        let bytes = try Data(contentsOf: copyURL)
+        precondition(installed["verified"] as? Bool == true && installed["installedSHA256"] as? String == saveHash(bytes))
+        let reopened = try separate.hades("save_editor_open", params: ["source": copy.identity, "target": copy.identity], declaredPack: true)
+        let detail = try separate.hades("save_editor_detail", params: ["workspaceId": reopened["workspaceId"]!,
+            "baselineGeneration": reopened["baselineGeneration"]!, "entryId": resource], declaredPack: true)
+        precondition(((detail["row"] as! SaveObject)["value"] as? NSNumber)?.intValue == 123)
+        try FileManager.default.removeItem(at: copyURL)
         let unchanged = try Data(contentsOf: sourceURL)
-        precondition(unchanged == original)
+        precondition(unchanged == original && bytes != original)
     }
 
     let session = try worker.hades("save_editor_open", params: ["source": source, "target": target])

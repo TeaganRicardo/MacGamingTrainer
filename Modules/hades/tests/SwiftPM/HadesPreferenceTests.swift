@@ -12,6 +12,7 @@ final class HadesPreferenceTests: XCTestCase {
         var controls = HadesPackReadings.controls(receipt)
         XCTAssertEqual(controls["invincibility"]?["value"] as? Bool, true)
         XCTAssertEqual(controls["invincibility"]?["active"] as? Bool, false)
+        XCTAssertEqual(controls["gameSpeed"]?["readback"] as? [String: String], ["kind": "setting"])
         XCTAssertNil(controls["money"]?["value"])
         XCTAssertNil(controls["health"]?["maximum"])
         XCTAssertEqual(controls["moneyLock"]?["value"] as? Bool, true)
@@ -49,9 +50,13 @@ final class HadesPreferenceTests: XCTestCase {
         let rewards: [String: [[String: Any]]] = ["olympian": [
             ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
         ]]
-        let report = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: rewards))
+        let gains: [[String: Any]] = [["id": "Money", "title": ["key": "hades.money"]], ["id": "MetaPoints"]]
+        let report = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: rewards, gainChoices: gains))
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
         let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual(controls["gainAmount"]?["start"] as? Int, 100)
+        XCTAssertEqual(controls["gainResourceChoice"]?["selected"] as? String, "MetaPoints")
+        XCTAssertEqual(controls["gainResource"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "one"]])
         XCTAssertEqual((controls["generateFishing"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
         XCTAssertEqual((controls["generateChaosGate"]?["issue"] as? [String: String])?["key"], "hades.chaosGate.unavailable.occupied")
         XCTAssertEqual(controls["rewardOlympian"]?["selected"] as? String, "ZeusUpgrade")
@@ -62,10 +67,25 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["scene"] = "loading"
         receipt["heroReady"] = false
         let loading = HadesPackReadings.controls(receipt, rewards: rewards)
+        XCTAssertNil(loading["gainResource"]?["binding"])
+        XCTAssertNotNil(loading["gainResource"]?["issue"])
         XCTAssertNil(loading["spawnOlympian"]?["binding"])
         XCTAssertNil(loading["generateFishing"]?["binding"])
         XCTAssertNotNil(loading["rewardOlympian"]?["choices"])
         XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
+    }
+
+    func testPermanentResourceStateBelongsToTheLoadedSaveNotTheActiveHero() {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["resourcesReady"] = true
+        receipt["resources"] = ["Gems": 0, "LockKeys": 3, "Money": 90]
+        receipt["resourceLocks"] = ["Gems": 0, "SuperGems": 5]
+        let projected = HadesPackReadings.permanentResources(receipt)
+        XCTAssertEqual(projected, ["Gems": .init(amount: 0, lockedAt: 0),
+                                   "LockKeys": .init(amount: 3, lockedAt: nil)])
+        receipt["resourcesReady"] = false
+        XCTAssertTrue(HadesPackReadings.permanentResources(receipt).isEmpty)
     }
 
     func testOfflineCatalogAndLegacyPreferenceFactors() throws {

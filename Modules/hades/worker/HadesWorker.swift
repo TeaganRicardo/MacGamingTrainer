@@ -56,7 +56,7 @@ final class HadesWorker: WorkerAdapter {
         let received = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         let reply: WorkerReply
         if declaredWorkbench,
-           let report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards) {
+           let report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards, gainChoices: catalog.gainResourceChoices) {
             var fields = received.payload
             fields["workbench"] = report
             reply = WorkerReply(fields, target: received.target)
