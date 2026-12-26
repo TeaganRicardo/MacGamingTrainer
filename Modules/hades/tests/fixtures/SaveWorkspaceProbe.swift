@@ -64,6 +64,14 @@ func saveWorkspace() throws {
             preconditionFailure("Physical navigation escaped the workspace that produced it")
         } catch let error as WorkerFailure { precondition(error.presentation == "hades.saveEditor.error.invalidTypedValue") }
         _ = try worker.hades("save_editor_close", params: other, declaredPack: true)
+        let rawBytes = HadesLuaValue.string(Data([0x80, 0xff]))
+        let appended = try pack("stage", ["entryId": navigation, "operation": "append",
+            "value": ["key": 98765, "value": rawBytes.typed] as SaveObject])
+        let appendedAction = (appended["actions"] as! [SaveObject]).first { $0["id"] as? String == navigation }!
+        let pair = appendedAction["value"] as! SaveObject
+        let sameBytes = try HadesLuaValue.tree(HadesSavePack.toLua(pair["value"]!))
+        precondition((pair["key"] as? NSNumber)?.intValue == 98765 && sameBytes.same(rawBytes))
+        _ = try pack("cancel")
         let reviewed = try pack("stage", ["entryId": resource, "operation": "set", "value": 123])
         let staged = (reviewed["actions"] as! [SaveObject]).first { $0["id"] as? String == resource }!
         precondition((staged["value"] as? NSNumber)?.doubleValue == 123)
