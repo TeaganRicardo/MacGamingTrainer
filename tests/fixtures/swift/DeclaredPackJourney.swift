@@ -394,6 +394,87 @@ struct DeclaredPackJourney {
         apply(collidingInput)
         guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
         func idle(_ what: String) { if context.session.currentStatus.busy { fail("\(what) was dispatched") } }
+        guard case .metrics(let metrics, _) = model.workbench.sections[0].groups[0],
+              let itemVital = metrics.first(where: { $0.id == "itemVital" }),
+              let maximum = itemVital.maximumEdit, let lock = itemVital.lock else { fail("Missing independent metric controls") }
+        apply(observed)
+        wait("feature-linked count and percentage locks") {
+            nativeAccessibilityControls(host).filter { $0.role == "AXButton" && $0.identifier == "trainer.lock.enabled" }.count >= 2
+        }
+        var noInteger = observed
+        noInteger.controls[maximum.id]?.minimum = .real(100.2)
+        apply(noInteger)
+        guard model.maximumIssue(maximum) == .capacityTooLow else { fail("A whole editor had no valid integer") }
+        model.set(maximum, to: 100.5, title: itemVital.title, generation: model.controlGeneration(maximum.id))
+        idle("An integer maximum with no whole number")
+        apply(observed)
+        model.set(maximum, to: 6.5, title: itemVital.title, generation: model.controlGeneration(maximum.id))
+        idle("A fractional integer maximum")
+        guard maximum.count.accepts(6, capacity: nil, floor: .real(5.5)) else { fail("The first valid integer was refused") }
+        let oldMax = model.controlGeneration(maximum.id), oldLock = model.controlGeneration(lock.id)
+        var rebound = observed
+        rebound.controls[maximum.id]?.binding = ["slot": .string("side")]
+        rebound.controls[lock.id]?.binding = ["slot": .string("side")]
+        apply(rebound)
+        model.set(maximum, to: 31, title: itemVital.title, generation: oldMax)
+        model.toggle(lock, title: itemVital.title, generation: oldLock)
+        idle("An edit for another item")
+        var absent = observed
+        absent.controls.removeValue(forKey: maximum.id)
+        absent.controls.removeValue(forKey: lock.id)
+        apply(absent)
+        guard model.maximumIssue(maximum) != nil, !model.lockPresentation(lock).supported,
+              model.reading(itemVital) == .integer(5) else { fail("Missing controls stole or synthesized a reading") }
+        var wideMaximum = observed
+        wideMaximum.controls[maximum.id]?.value = .unsigned(.max)
+        apply(wideMaximum)
+        guard model.reading(maximum.id)?.numberText == String(UInt64.max),
+              model.maximumIssue(maximum) == .precision else { fail("A maximum lost digits or stayed writable") }
+        apply(observed)
+        var fractionFloor = observed
+        fractionFloor.controls["power"]?.minimum = .real(1.125)
+        apply(fractionFloor)
+        if case .metrics(let cards, _) = model.workbench.sections[0].groups[0],
+           let power = cards.first(where: { $0.id == "power" }), case .percent(let percent)? = power.edit?.bounds {
+            guard (try? percent.parse("110", floor: .real(1.125))) == nil,
+                  (try? percent.parse("113", floor: .real(1.125))) == 1.13 else { fail("Factor floor compared in display units") }
+            model.set(power, to: 1.1, generation: model.controlGeneration(power.id))
+            idle("A percentage below the live floor")
+        } else { fail("Missing percent card") }
+        // These synthetic reports change the owner's generation synchronously.
+        // Wait for the mounted field to retire and adopt the restored owner;
+        // a still-enabled NSTextField from the earlier owner is not an edit target.
+        let maximumField = "Equipped Item.maximum"
+        apply(absent)
+        wait("the maximum editor without an owner") { field(maximumField, in: host)?.isEnabled == false }
+        apply(observed)
+        wait("the maximum editor for the restored owner") {
+            field(maximumField, in: host)?.isEnabled == true && field(maximumField, in: host)?.stringValue == "20"
+        }
+        let metricTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)).appendingPathComponent("admission-commands.txt")
+        func maximumWrites() -> Int {
+            (try! String(contentsOf: metricTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_item_maximum" }.count
+        }
+        let priorMaximumWrites = maximumWrites()
+        type("5", maximumField)
+        wait("the native fractional-floor rejection") { field(maximumField, in: host)?.stringValue == "5" }
+        idle("A maximum below the Worker's fractional floor")
+        guard maximumWrites() == priorMaximumWrites else { fail("A rejected maximum reached the Worker") }
+        type("31", maximumField)
+        guard context.session.currentStatus.busy || model.reading(maximum.id) == .integer(31) else {
+            fail("Mounted maximum did not commit: \(field(maximumField, in: host)?.toolTip ?? "nil")")
+        }
+        wait("independent maximum receipt") {
+            model.reading(maximum.id) == .integer(31) && maximumWrites() == priorMaximumWrites + 1 && !context.session.currentStatus.busy
+        }
+        guard model.reading(itemVital) == .integer(5) else { fail("Setting a maximum changed current") }
+        press("trainer.lock.itemLock")
+        wait("independent lock receipt") { model.state?.controls[lock.id]?.value == .bool(true) && !context.session.currentStatus.busy }
+        guard model.state?.controls[lock.id]?.active == false, model.reading(maximum.id) == .integer(31) else { fail("Lock replaced a numeric reading") }
+        press("trainer.lock.itemLock")
+        wait("released independent lock") { model.state?.controls[lock.id]?.value == .bool(false) && !context.session.currentStatus.busy }
+        type("20", "Equipped Item.maximum")
+        wait("restored maximum") { model.state == observed && !context.session.currentStatus.busy }
         // A number that an editor would round shows every digit, and is neither edited nor sent.
         let luck = row("luck"), setLevel = row("setLevel")
         guard let power = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
@@ -797,6 +878,36 @@ struct DeclaredPackJourney {
         }) else { fail("A recovery was offered that the pack does not declare") }
         context.toolWindows.closeAll()
         wait("the closed editor") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        // Opening the pack's offline tool needs neither a game nor an edit; cancelling the window sends no data.
+        press("trainer.management.file-transform")
+        wait("the declared file tool in the Core-only app") { context.toolWindows.hasOpenWindows }
+        context.toolWindows.closeAll()
+        wait("closed file tool without a source") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        guard let fileTool = model.workbench.management?.fileTransform else { fail("File tool was not declared") }
+        let transform = model.makeFileTransform(fileTool)
+        let inputFile = home.appendingPathComponent("file-tool-original")
+        try "91".write(to: inputFile, atomically: true, encoding: .utf8)
+        transform.read(inputFile)
+        wait("refused catalog for a different path") { !transform.busy && transform.failure != nil && transform.catalog == nil }
+        transform.export(URL(fileURLWithPath: inputFile.path + "-other"), home, ["count": .integer(29)])
+        guard !transform.busy, !FileManager.default.fileExists(atPath: home.appendingPathComponent("fixture-export").path) else {
+            fail("A catalog response authorized export of a different file")
+        }
+        try "17".write(to: inputFile, atomically: true, encoding: .utf8)
+        transform.read(inputFile)
+        wait("real file catalog") { transform.catalog?.sourcePath == inputFile.path && !transform.busy }
+        let edits: [String: TrainerFileTransformValue] = ["count": .integer(29)]
+        transform.previewEdits(inputFile, edits)
+        wait("real preview, no write") { transform.preview?.report.examples["count"]?.after == "29" && !transform.busy }
+        guard try String(contentsOf: inputFile, encoding: .utf8) == "17" else { fail("Preview edited its input") }
+        transform.export(inputFile, home, edits)
+        wait("offline export receipt") { transform.receipt?.ruleCount == 1 && !transform.busy }
+        let outputFile = home.appendingPathComponent("fixture-export/count")
+        guard try String(contentsOf: outputFile, encoding: .utf8) == "29", try String(contentsOf: inputFile, encoding: .utf8) == "17" else {
+            fail("Export changed its source or missed the separate destination")
+        }
+        transform.export(inputFile, home, edits)
+        wait("export collision is a failure, not a previous receipt") { !transform.busy && transform.failure != nil && transform.receipt == nil }
         guard context.backupEditor(localization: localization) != nil else { fail("A backup cannot be opened in the declared editor") }
         let editing = TrainerSaveEditorModel(session: context.session)
         editing.open(language: .en)

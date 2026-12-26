@@ -116,14 +116,59 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             }
         }
 
+        /// An offline source file with typed edits, a preview and a separate destination.
+        public struct FileTransform: Decodable, Hashable, Sendable {
+            public struct Category: Decodable, Hashable, Sendable {
+                public let id: String
+                public let title: String
+                public let icon: String
+                public init(id: String, title: String, icon: String) { self.id = id; self.title = title; self.icon = icon }
+                private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon }
+                public init(from decoder: Decoder) throws {
+                    let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                    id = try f.decode(String.self, forKey: .id)
+                    title = try f.decode(String.self, forKey: .title)
+                    icon = try f.decode(String.self, forKey: .icon)
+                }
+            }
+
+            public let labels: String
+            public let icon: String
+            public let catalog: String
+            public let export: String
+            public let categories: [Category]
+            public let ruleIcons: [String: String]
+            public init(labels: String, icon: String, catalog: String, export: String, categories: [Category], ruleIcons: [String: String]) {
+                self.labels = labels; self.icon = icon; self.catalog = catalog; self.export = export
+                self.categories = categories; self.ruleIcons = ruleIcons
+            }
+            private enum CodingKeys: String, CodingKey, CaseIterable { case labels, icon, catalog, export, categories, ruleIcons }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                labels = try f.decode(String.self, forKey: .labels)
+                icon = try f.decode(String.self, forKey: .icon)
+                catalog = try f.decode(String.self, forKey: .catalog)
+                export = try f.decode(String.self, forKey: .export)
+                categories = try f.decode([Category].self, forKey: .categories)
+                ruleIcons = try f.decode([String: String].self, forKey: .ruleIcons)
+            }
+            public func key(_ role: String) -> String { labels + role }
+            static let roles = ["title", "explanation", "source", "chooseSource", "sourcePrompt", "noSource", "empty",
+                                "edited", "reset", "preview", "export", "readFailed", "previewFailed", "exportFailed",
+                                "percentMeaning.scale", "percentMeaning.chance", "percentMeaning.discount", "percentRange",
+                                "percentLegacyFactor", "previewedRules", "previewExample", "lastExport", "exportedRules"]
+        }
+
+        public let fileTransform: FileTransform?
         public let profiles: Sheet?
         public let diagnostics: Sheet?
         public let saveEditor: SaveEditor?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case profiles, diagnostics, saveEditor, fileTransform }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            fileTransform = try fields.decodeStrictOptional(FileTransform.self, forKey: .fileTransform)
             profiles = try fields.decodeStrictOptional(Sheet.self, forKey: .profiles)
             diagnostics = try fields.decodeStrictOptional(Sheet.self, forKey: .diagnostics)
             saveEditor = try fields.decodeStrictOptional(SaveEditor.self, forKey: .saveEditor)
@@ -218,7 +263,33 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             }
         }
 
+        public struct MaximumEdit: Decodable, Hashable, Sendable {
+            public let id: String
+            public let count: Count
+            public let action: Action
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, count, action }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                count = try f.decode(Count.self, forKey: .count)
+                action = try f.decode(Action.self, forKey: .action)
+            }
+        }
+
+        public struct Lock: Decodable, Hashable, Sendable {
+            public let id: String
+            public let action: Action
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, action }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                action = try f.decode(Action.self, forKey: .action)
+            }
+        }
+
         public let id: String
+        public let maximumEdit: MaximumEdit?
+        public let lock: Lock?
         public let style: Style
         public let title: String
         /// Only for the percent style: the lock button of another card has its own help.
@@ -229,11 +300,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// The switch this card's lock button repeats.
         public let feature: String?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature, maximumEdit, lock }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try fields.decode(String.self, forKey: .id)
+            maximumEdit = try fields.decodeStrictOptional(MaximumEdit.self, forKey: .maximumEdit)
+            lock = try fields.decodeStrictOptional(Lock.self, forKey: .lock)
             style = try fields.decodeStrictOptional(Style.self, forKey: .style) ?? .count
             title = try fields.decode(String.self, forKey: .title)
             help = try fields.decodeStrictOptional(String.self, forKey: .help)
@@ -576,6 +649,16 @@ extension GamePackWorkbench {
             try text(diagnostics.help)
             try offers("diagnostics", ["diagnostics"])
         }
+        if let tool = management?.fileTransform {
+            try offers("fileTransform", [tool.catalog, tool.export])
+            try icon(tool.icon)
+            try require(tool.labels.hasSuffix("."), "fileTransform labels needs a localization prefix ending in a dot.")
+            for role in Management.FileTransform.roles { try text(tool.key(role)) }
+            try require(!tool.categories.isEmpty && Set(tool.categories.map(\.id)).count == tool.categories.count,
+                        "fileTransform needs distinct categories.")
+            for category in tool.categories { try text(category.title); try icon(category.icon) }
+            for name in tool.ruleIcons.values { try icon(name) }
+        }
         if let editor = management?.saveEditor {
             try offers("saveEditor", Management.saveEditorCommands)
             if !commands.isDisjoint(with: Management.saveRecoveryCommands) {
@@ -633,9 +716,19 @@ extension GamePackWorkbench {
                         if let tint = metric.tint {
                             try require(TrainerMetricTint(rawValue: tint) != nil, "unknown tint \(tint).")
                         }
+                        if let maximum = metric.maximumEdit {
+                            try require(metric.style == .vital, "Only vital cards have a maximum.")
+                            try control(maximum.id)
+                            try bounds(maximum.count.minimum, maximum.count.maximum, for: maximum.id)
+                            try action(maximum.action, for: maximum.id, hasValue: true)
+                        }
+                        if let lock = metric.lock {
+                            try require(metric.feature == nil, "A card cannot have two locks.")
+                            try control(lock.id)
+                            try action(lock.action, for: lock.id, hasValue: true)
+                        }
                         if let feature = metric.feature {
                             try require(toggleIDs.contains(feature), "\(metric.id) names the unknown switch \(feature).")
-                            try require(metric.style != .percent, "\(metric.id) has no place for a switch.")
                         }
                         try require(metric.help == nil || metric.style == .percent, "\(metric.id) has no place for help.")
                         var isPercent = false

@@ -65,6 +65,8 @@ struct WorkbenchState: Codable, Equatable {
         var selected: BackendValue?
         /// The most a vital can hold, a number with every digit the Worker reported.
         var maximum: BackendValue?
+        /// Current lower bound in command units. Independent of the displayed value.
+        var minimum: BackendValue?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
         /// A reported action can change from applying to undoing a plan.
@@ -76,7 +78,7 @@ struct WorkbenchState: Codable, Equatable {
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, capacity: Int? = nil,
+             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil) {
             self.value = value
             self.active = active
@@ -86,6 +88,7 @@ struct WorkbenchState: Codable, Equatable {
             self.list = list
             self.selected = selected
             self.maximum = maximum
+            self.minimum = minimum
             self.capacity = capacity
             self.button = button
             self.latched = latched
@@ -117,7 +120,7 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && sameValue(lhs.maximum, rhs.maximum) && lhs.capacity == rhs.capacity
+                && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && lhs.capacity == rhs.capacity
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
         }
     }

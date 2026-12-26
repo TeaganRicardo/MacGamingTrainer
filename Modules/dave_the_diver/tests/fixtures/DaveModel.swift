@@ -22,7 +22,6 @@ func verifyCheatCatalog(searchIDs: [String]) {
         ["weightless", "toggle", "set_feature", "", "weightless"],
         ["stealth", "toggle", "set_feature", "", "stealth"],
         ["perfectCatch", "toggle", "set_feature", "", "perfectCatch"],
-        ["infiniteBattery", "toggle", "set_feature", "", "infiniteBattery"],
         ["autoHarpoon", "toggle", "set_feature", "", "autoHarpoon"],
         ["freezeFish", "toggle", "set_feature", "", "freezeFish"],
         ["infiniteItems", "toggle", "set_feature", "", "infiniteItems"],
@@ -34,6 +33,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
         ["moneyMultiplier", "toggle", "set_feature", "", "moneyMultiplier"],
         ["itemMultiplier", "toggle", "set_feature", "", "itemMultiplier"],
         ["noMaterialConsume", "toggle", "set_feature", "", "noMaterialConsume"],
+        ["keepMenuPortions", "toggle", "set_feature", "", "keepMenuPortions"],
         ["waterCrops", "one_shot", "water_crops", "", ""],
         ["ripenCrops", "one_shot", "ripen_crops", "", ""],
         ["breedFish", "one_shot", "breed_fish", "", ""],
@@ -150,24 +150,46 @@ func verifyCheatCatalog(searchIDs: [String]) {
             waitFor("release supplies") { model.active.isEmpty && model.hostActionsEnabled }
             _ = step(11)
             precondition(step(12) == 301)
-            model.performShortcut("infiniteBattery")
-            waitFor("battery") { model.active == ["infiniteBattery"] && model.hostActionsEnabled }
+            model.performShortcut("infiniteItems")
+            waitFor("battery") { model.active == ["infiniteItems"] && model.hostActionsEnabled }
             _ = step(22)
             precondition(step(24) == 90)
             _ = step(23)
             model.setValue(.battery, 100)
-            waitFor("replacement tool") { model.values[.battery] == 25 && model.active == ["infiniteBattery"] && model.hostActionsEnabled }
+            waitFor("replacement tool") { model.values[.battery] == 25 && model.active == ["infiniteItems"] && model.hostActionsEnabled }
             precondition(step(24) == 25)
+            let tools = DaveTheDiverCheats.catalog.definition(id: "infiniteItems")!
+            _ = step(37)
+            model.refreshFromHost()
+            waitFor("switch from battery to last mine") {
+                model.values[.battery] == nil && model.values[.itemCount] == 1 && model.hostActionsEnabled
+            }
+            precondition(model.featurePresentation(tools).tint(using: .standard) == TrainerTheme.standard.accent)
+            _ = step(38)
+            precondition(step(39) == 1)
+            model.setValue(.itemCount, 2)
+            waitFor("adjust mine count") { model.values[.itemCount] == 2 && model.hostActionsEnabled }
+            model.setValue(.itemCount, 1)
+            waitFor("last mine while active") { model.values[.itemCount] == 1 && model.hostActionsEnabled }
             model.disableAll()
-            waitFor("release new battery") { model.active.isEmpty }
+            waitFor("release tools") { model.active.isEmpty && model.hostActionsEnabled }
+            _ = step(38)
+            precondition(step(39) == 0)
+            _ = step(23)
+            model.refreshFromHost()
+            waitFor("battery again") { model.values[.battery] == 25 && model.hostActionsEnabled }
             for key in ["weightless", "stealth", "perfectCatch", "autoHarpoon", "freezeFish"] {
                 model.performShortcut(key)
                 waitFor("dive action " + key) { model.active.contains(key) && model.hostActionsEnabled }
             }
             let fishing: Int32 = 256 | 512 | (1 << 15) | (1 << 16)
-            precondition(step(13) == (fishing | 128) && model.valueReason(.carryCapacity) != nil)
+            precondition(step(13) == (fishing | 128) && model.valueReason(.carryCapacity) == nil)
+            precondition(model.values[.carryCapacity] == 250.5)
+            model.setValue(.carryCapacity, 275)
+            waitFor("edit while ignoring weight") { model.values[.carryCapacity] == 275 && model.hostActionsEnabled }
+            precondition(model.active.contains("weightless"))
             model.performShortcut("weightless")
-            waitFor("release capacity") { model.values[.carryCapacity] == 250.5 && model.hostActionsEnabled }
+            waitFor("release weight") { model.values[.carryCapacity] == 275 && !model.active.contains("weightless") && model.hostActionsEnabled }
             precondition(step(13) == fishing)
             let diveGeneration = model.editGeneration
             _ = step(14)
@@ -249,6 +271,15 @@ func verifyCheatCatalog(searchIDs: [String]) {
             model.performShortcut("patientCustomers")
             waitFor("enter service without activating MGT") { model.active == ["patientCustomers"] && model.hostActionsEnabled }
             precondition(step(13) == 4096 && model.bounds(.wasabi).upperBound == 12)
+            model.performShortcut("noMaterialConsume")
+            waitFor("material costs only") { model.active.contains("noMaterialConsume") && model.hostActionsEnabled }
+            precondition(step(40) == 1)
+            model.performShortcut("keepMenuPortions")
+            waitFor("keep listed portions") { model.active.contains("keepMenuPortions") && model.hostActionsEnabled }
+            precondition(step(40) == 1)
+            model.performShortcut("noMaterialConsume")
+            waitFor("keep portions alone") { model.active == ["patientCustomers", "keepMenuPortions"] && model.hostActionsEnabled }
+            precondition(step(40) == 1)
             model.setValue(.wasabi, 13)
             precondition(model.hostActionsEnabled && step(17) == 5100)
             let service: [(DaveValue, Double)] = [(.wasabi, 9), (.stamina, 0.75), (.serving, 420), (.likes, 86),
@@ -269,7 +300,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
             model.disableAll()
             waitFor("release restaurant effects") { model.active.isEmpty && model.hostActionsEnabled }
             _ = step(16)
-            precondition(step(17) == 8050 && step(13) == 0)
+            precondition(step(17) == 8050 && step(13) == 0 && step(40) == 0)
             _ = step(18)
             model.refreshFromHost()
             waitFor("return to dive") { model.values[.oxygenLevel] == 40 && model.hostActionsEnabled }
@@ -554,7 +585,7 @@ func verifyCheatCatalog(searchIDs: [String]) {
             localization.language = language
             let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
             for (alias, feature) in [("currency", "gold"), ("currency", "bei"), ("threeStars", "perfectCatch"),
-                                     ("condiment", "infiniteWasabi")] {
+                                     ("condiment", "infiniteWasabi"), ("portions", "keepMenuPortions")] {
                 let query = localization.string("daveTheDiver.search." + alias, language: alternate)
                 precondition(search.search(query, localization).contains { $0.id == "daveTheDiver.search." + feature },
                              "alternate-language alias missing: \(alias) in \(language)")

@@ -411,9 +411,17 @@ class PackRootResolutionTests(unittest.TestCase):
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [
-                ("private var gifts: Int64 = 0", "private var gifts: Double = 0"),
+                ("private var gifts: Int64 = 0", "private var gifts: Double = 0\n    private var itemMaximum = 20\n    private var itemLocked = false"),
                 ('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts))'),
-                ("        case .disableAll:\n", """        case .setGifts:
+                ('"slot": .init(value:', '"itemVital": .init(value: .integer(5)), "itemMaximum": .init(value: .integer(Int64(itemMaximum)), binding: ["slot": .string(slot)], minimum: .real(5.5)), "itemLock": .init(value: .bool(itemLocked), active: false, binding: ["slot": .string(slot)]), "slot": .init(value:'),
+                ("        case .disableAll:\n", """        case .setItemMaximum:
+            _ = try equippedSlot(params)
+            itemMaximum = Int(try integer(params["value"], in: 6...100))
+        case .setItemLock:
+            _ = try equippedSlot(params)
+            guard case .bool(let value)? = params["value"] else { throw WorkerFailure.invalid("expected lock") }
+            itemLocked = value
+        case .setGifts:
             switch request.params["value"] {
             case .integer(let value): gifts = Double(value)
             case .real(let value): gifts = value
@@ -500,6 +508,14 @@ class PackRootResolutionTests(unittest.TestCase):
                      "count": {"minimum": 1, "maximum": 10}},
                 ],
             })
+            metrics = plan["sections"][0]["groups"][0]["metrics"]
+            next(card for card in metrics if card["id"] == "power")["feature"] = "enabled"
+            metrics.append({
+                "id": "itemVital", "style": "vital", "title": "referencePack.slot", "icon": "heart",
+                "maximumEdit": {"id": "itemMaximum", "count": {"minimum": 0, "maximum": 100.9},
+                                "action": {"command": "set_item_maximum", "valueParam": "value"}},
+                "lock": {"id": "itemLock", "action": {"command": "set_item_lock", "valueParam": "value"}},
+            })
             declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
             for language, texts in {
                 "en": ["Plan", "Apply plan", "Cancel plan", "Target", "Amount"],
@@ -512,8 +528,8 @@ class PackRootResolutionTests(unittest.TestCase):
                 strings.write_text(json.dumps(table), encoding="utf-8")
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
-            rows.extend({**next(row for row in rows if row["name"] == "set_gold"), "name": name}
-                        for name in ("set_gifts", "change_lease"))
+            template = next(row for row in rows if row["name"] == "set_gold")
+            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
@@ -522,8 +538,97 @@ class PackRootResolutionTests(unittest.TestCase):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=True, requiresTargetOwnership=True)
                 if row["name"] in ("load_profile", "save_editor_stage"):
                     row.update(requiresTrustedTarget=True, supportsOfflineIntent=False, requiresTargetOwnership=True)
+            # Offer the same bounded offline tool under another ID and vocabulary.
+            for name in ["fixture_file_catalog", "fixture_file_export"]:
+                rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
             commands.write_text(json.dumps(rows), encoding="utf-8")
-            build(source, pack)
+            plan["management"]["fileTransform"] = {
+                "labels": "referencePack.file.", "icon": "workshop", "catalog": "fixture_file_catalog", "export": "fixture_file_export",
+                "categories": [{"id": "data", "title": "referencePack.section.equipment", "icon": "box"}], "ruleIcons": {"count": "chart"},
+            }
+            declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
+            worker.write_text(worker.read_text(encoding="utf-8").replace("case .status: break", """case .fixtureFileCatalog, .fixtureFileExport:
+            guard case .string(let path)? = params["source"],
+                  let value = Int(try String(contentsOfFile: path, encoding: .utf8)) else { throw WorkerFailure.invalid("unreadable source") }
+            if command == .fixtureFileExport {
+                guard case .string(let destination)? = params["destination"], case .object(let changes)? = params["changes"],
+                      case .integer(let next)? = changes["count"] else { throw WorkerFailure.invalid("missing changes") }
+                let out = URL(fileURLWithPath: destination).appendingPathComponent("fixture-export", isDirectory: true)
+                try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+                try String(next).write(to: out.appendingPathComponent("count"), atomically: true, encoding: .utf8)
+                return WorkerReply(["sourcePath": path, "folder": out.path, "changed": ["count": 1]]).wireResponse
+            }
+            if case .object(let changes)? = params["preview"], case .integer(let next)? = changes["count"] {
+                return WorkerReply(["sourcePath": path, "changed": ["count": 1],
+                                   "examples": ["count": ["before": String(value), "after": String(next)]]]).wireResponse
+            }
+            let echoed = value == 91 ? path + "-other" : path
+            return WorkerReply(["sourcePath": echoed, "rules": [["id": "count", "titleKey": "referencePack.gold", "category": "data",
+                               "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
+        case .status: break"""), encoding="utf-8")
+            # Exercise the actual independently built and extracted candidate
+            # rather than a second compilation just to verify delivery.
+            candidates = tmp / "candidates"
+            env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
+            # The standalone route, unlike build.sh, cannot assume its
+            # caller has exported the correct linker SDK environment.
+            env.pop("SDKROOT", None)
+            prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
+                                       "pack", str(source), str(candidates)], cwd=ROOT, env=env,
+                                      check=False, capture_output=True, text=True)
+            self.assertEqual(prepared.returncode, 0,
+                             f"Release candidate wrapper failed ({prepared.returncode})\n"
+                             f"stdout:\n{prepared.stdout}\nstderr:\n{prepared.stderr}")
+            receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
+            print(receipt_line)
+            receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
+            archive = Path(receipt["archive"])
+            self.assertEqual(receipt["id"], "reference_pack")
+            self.assertEqual(receipt["version"], json.loads((source / "module.json").read_bytes())["packVersion"])
+            self.assertEqual(receipt["bytes"], archive.stat().st_size)
+            self.assertEqual(receipt["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+            subprocess.run(["shasum", "-a", "256", "-c", archive.name + ".sha256"],
+                           cwd=candidates, check=True, capture_output=True)
+            extracted = tmp / "extracted-candidate"
+            subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
+            pack.parent.mkdir(parents=True)
+            (extracted / "reference_pack.pack").rename(pack)
+
+            # Reuse the signed extracted Worker, without another compile or
+            # archive, to prove both exact linked version checks fail closed.
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
+            for options, expected in [
+                (["--linked-sdk", "1.0"], "expected minimum 26.0, SDK 1.0"),
+                (["--linked-sdk", sdk, "--minimum-macos", "99.0"], f"expected minimum 99.0, SDK {sdk}"),
+            ]:
+                with self.subTest(incorrect_build_version=expected):
+                    refused = subprocess.run([str(build_tool), "verify-pack", str(pack), "--module-dir", str(source),
+                                              *options], cwd=ROOT, capture_output=True, text=True)
+                    self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                    self.assertIn("Linked SDK/minimum mismatch", refused.stderr)
+                    self.assertIn("observed minimum", refused.stderr)
+                    self.assertIn(expected, refused.stderr)
+
+            # A hash-consistent but unsigned Worker is not a deliverable pack.
+            # Re-seal its file inventory, then demand that extracted ZIP
+            # verification reject it without replacing the known-good archive.
+            unsigned = tmp / "unsigned.pack"
+            shutil.copytree(pack, unsigned)
+            manifest = json.loads((unsigned / "pack.json").read_bytes())
+            subprocess.run(["codesign", "--remove-signature", str(unsigned / manifest["worker"]["path"])],
+                           check=True, capture_output=True)
+            emit = [str(build_tool), "emit-pack-manifest", "--manifest", str(source / "module.json"),
+                    "--pack-dir", str(unsigned), "--worker", manifest["worker"]["path"]]
+            for arch in manifest["worker"]["architectures"]:
+                emit += ["--arch", arch]
+            subprocess.run(emit, cwd=ROOT, check=True, capture_output=True)
+            refused = subprocess.run([str(build_tool), "verify-pack", str(unsigned), "--module-dir", str(source),
+                                      "--archive", str(archive), "--linked-sdk", sdk, "--probe-local-worker"],
+                                     cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0, refused.stdout)
+            self.assertIn("codesign", refused.stderr)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), receipt["sha256"])
+
             other = tmp / "second_pack"
             shutil.copytree(source, other)
             for file in [path for path in other.rglob("*") if path.is_file()]:
