@@ -178,7 +178,7 @@ enum Hades2PackScenes {
             for index in doorChoices.indices { doorChoices[index].selected = doorChoices[index].id == selected }
             choices += doorChoices
         } }
-        let firstDoor = doors.first?.id, firstTarget = choices.first { $0.group == firstDoor && $0.selected == true }
+        let firstDoor = (doors.first(where: { state["workbenchExit"] == .string($0.id) }) ?? doors.first)?.id, firstTarget = choices.first { $0.group == firstDoor && $0.selected == true }
         var c: [String:Control] = ["worldExitDoor": .init(choices:doors,selected:firstDoor.map(BackendValue.string)), "worldExitTarget": .init(choices:choices,selected:firstTarget.map{.string($0.id)}), "applyWorldExit":action(evidence,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable")]
         let occurrence = fields(world["occurrence"]), pending = available ? text(occurrence["target"]) : nil, lease = pending == nil ? nil : text(occurrence["leaseToken"])
         var options:[Choice] = [], plans:BackendFields = [:]
@@ -315,7 +315,7 @@ enum Hades2PackScenes {
             }
             presentations["remove_trait",default:[:]][id] = removal
         }
-        controls["currentRunTrait"] = .init(choices:subjects,selected:subjects.first.map{.string($0.id)})
+        controls["currentRunTrait"] = .init(choices:subjects,selected:(subjects.first(where: { state["workbenchTrait"] == .string($0.id) }) ?? subjects.first).map{.string($0.id)})
         controls["traitLevel"] = .init(variants:levels)
         controls["traitRarity"] = .init(variants:rarities)
         controls["traitUses"] = .init(variants:uses)

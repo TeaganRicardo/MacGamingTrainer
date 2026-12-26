@@ -200,8 +200,8 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["rewardOlympian"]?["selected"] as? String, "ZeusUpgrade")
         XCTAssertEqual((controls["spawnOlympian"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
         XCTAssertNotNil(controls["spawnPickup"]?["issue"])
-        XCTAssertEqual((controls["forceLegendary"]?["binding"] as? [String: Any])?["target"] as? String, "Heroic")
-        XCTAssertNil((controls["forceLegendary"]?["binding"] as? [String: Any])?["forceLegendary"])
+        // Another rarity setting in the request would undo a click that is still queued.
+        XCTAssertNil(controls["forceLegendary"]?["binding"])
         XCTAssertNotNil(controls["forceLegendary"]?["issue"])
         XCTAssertNotNil(controls["forceDuo"]?["issue"])
         XCTAssertNil(controls["boonRarityTarget"]?["issue"])

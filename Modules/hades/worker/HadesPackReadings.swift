@@ -325,12 +325,10 @@ enum HadesPackReadings {
             result["boonRarityTarget"] = [
                 "value": target, "choices": ["Common", "Rare", "Epic", "Heroic"].map {
                     ["id": $0, "title": ["key": "hades.rarity." + $0]] as Fields
-                }, "binding": ["forceLegendary": legendary, "forceDuo": duo],
+                },
             ]
-            result["forceLegendary"] = ["value": legendary, "active": ready && active["boonRarityEnabled"] == true && legendary,
-                "binding": ["target": target, "forceDuo": duo] as Fields]
-            result["forceDuo"] = ["value": duo, "active": ready && active["boonRarityEnabled"] == true && duo,
-                "binding": ["target": target, "forceLegendary": legendary] as Fields]
+            result["forceLegendary"] = ["value": legendary, "active": ready && active["boonRarityEnabled"] == true && legendary]
+            result["forceDuo"] = ["value": duo, "active": ready && active["boonRarityEnabled"] == true && duo]
             if features["boonRarityEnabled"] as? Bool != true {
                 for id in ["forceLegendary", "forceDuo"] {
                     result[id]!["issue"] = ["key": "host.workbench.unavailable"]

@@ -48,7 +48,7 @@ struct DeadCellsPackWorkbench {
         ["id": "2", "names": ["en": "++", "zh-CN": "++"]],
         ["id": "3", "names": ["en": "S", "zh-CN": "S"]],
     ]
-    private static let finiteAmmo: Set<String> = ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow",
+    private static let finiteAmmo: Set<String> = ["StartBow", "FastBow", "PreciseBow", "LongBow", "CloseCombatBow", "FrostBow",
         "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife",
         "BulletBlade", "FrostCrossBow"]
 
@@ -134,7 +134,10 @@ struct DeadCellsPackWorkbench {
         let observed = rows
         var controls: [String: Fields] = [:]
         for metric in Self.metrics {
-            let reading = ready ? observed[metric.field] : nil
+            var reading = ready ? observed[metric.field] : nil
+            if ["malaise", "levelTime"].contains(metric.id), let value = reading as? Double {
+                reading = (value * 100).rounded() / 100
+            }
             controls[metric.id] = control(value: reading, binding: metric.editable ? runOwner : nil,
                                            issue: reading == nil ? unavailable : nil)
         }
