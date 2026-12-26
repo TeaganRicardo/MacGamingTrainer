@@ -11,7 +11,7 @@ def check_balances(saves, snapshots, request, run):
     source = {"rootId": "main", "relativePath": "Profile1.sav"}
     target = {"rootId": "main", "relativePath": "Profile2.sav"}
     catalog = Path(__file__).resolve().parents[2] / "data/resource_catalog.json"
-    ids = [row["id"] for row in json.loads(catalog.read_bytes())]
+    ids = [row["id"] for row in json.loads(catalog.read_bytes())["items"]]
     balances = Entries([("MetaPoints", 10), ("GiftPoints", 2), ("GiftPoints", 3), ("LockKeys", True),
                         ("LockKeys", 8), (b"\x80", 14), ("Unknown", 1), ("SuperGems", -2), ("SuperLockKeys", 0)])
     game = {"Resources": balances, "LifetimeResourcesGained": dict.fromkeys(ids, 7),

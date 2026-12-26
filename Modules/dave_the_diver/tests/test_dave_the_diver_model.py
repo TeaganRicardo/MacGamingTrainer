@@ -20,13 +20,13 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from fixture_worker_build import build_fixture_worker
+from build_support_fixture import compile_build_tool
 from build_swift_worker import build_worker
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
 from headless_worker import stage_worker_localizations
-from supported_build import native_header
-from swiftpm_offline_fixture import build_offline_fixture
+from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack
 
 
 def compile_dummy_target(output, *, debug_entitlements=False, identifier="com.example.mgt-fixture"):
@@ -417,30 +417,13 @@ def check_plugin(worker, root):
     assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
 
 
-def build_fixture_mailbox(module, declaration, *, cold):
-    native = module / "native"
-    native.mkdir()
-    # Keep the synthetic build identity beside the translation unit. Resolve
-    # all other headers from the module, just as the production build does.
-    shutil.copyfile(MODULE / "native/CommandMailbox.c", native / "CommandMailbox.c")
-    (native / "SupportedBuildIdentity.h").write_text(
-        native_header(declaration["supportedBuild"], game_name=declaration["displayName"])
-    )
-    subprocess.run([
-        "xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra",
-        *(["-DMGT_DAVE_DIRECT_FIXTURE"] if cold else []),
-        "-I", ROOT / "Native/CommandMailbox", "-I", MODULE / "native", native / "CommandMailbox.c",
-        MODULE / "tests/fixtures/DaveGame.c", "-o", native / "libMGTCommandMailbox.dylib",
-    ], check=True)
-
-
 @contextlib.contextmanager
-def connected_worker(worker, manifest, home):
+def connected_worker(worker, manifest, home, *, stderr=None):
     """A connected worker, and how to ask it for one reply at a time."""
     with tempfile.TemporaryDirectory(prefix="mgt-ipc-") as session:
         (Path(session) / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=1 << 20, hostPID=os.getpid())))
         process = subprocess.Popen(
-            [str(worker), str(manifest), "--game", MODULE.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [str(worker), str(manifest), "--game", MODULE.name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_JSONL_SESSION_V1=session),
         )
 
@@ -585,6 +568,126 @@ def check_unsent_requests(executable, worker, slow_worker, manifest, home, rende
     finally:
         game.kill()
         game.wait(timeout=5)
+
+
+
+def check_live_pack(root, module, home, fixture_worker, declaration):
+    """Reuse the already running real native mailbox fixture through a sealed Pack."""
+    shutil.copy2(MODULE / "commands.json", module / "commands.json")
+    pack = root / "DaveLivePack"
+    pack.mkdir()
+    binary = pack / "worker/dave-worker"
+    binary.parent.mkdir()
+    shutil.copy2(fixture_worker, binary)
+    for resource in declaration["appResources"]:
+        relative = resource["source"]
+        if relative.startswith("@supportedBuild/"):
+            actual = MODULE / declaration["supportedBuild"]["referenceDirectory"] / relative.split("/", 1)[1]
+        else:
+            actual = MODULE / relative
+        destination = pack / resource["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.name == "dave_the_diver.installed_source_hashes.json":
+            actual = module / destination.name
+        shutil.copy2(actual, destination)
+    shutil.copytree(module / "native", pack / "native")
+    # The source files used to build the fixture are not Pack resources.
+    for path in (pack / "native").iterdir():
+        if path.suffix != ".dylib":
+            path.unlink()
+    tool = compile_build_tool(root / "DaveLivePackTool")
+    subprocess.run([str(tool), "emit-pack-manifest", "--manifest", str(module / "module.json"),
+                    "--pack-dir", str(pack), "--worker", "worker/dave-worker"], cwd=ROOT, check=True)
+    data = home / "Library/Application Support/MacGamingTrainer/dave_the_diver"
+    fault = data / "fixture-exchange-mode"
+    journal = data / "runtime-recovery.json"
+
+    def report(row):
+        assert row["ok"], row
+        return row["result"]["workbench"]
+
+    log = root / "DaveLivePack.log"
+    with log.open("wb") as errors, connected_worker(binary, pack / "pack.json", home, stderr=errors) as (_, ask):
+        reading = ask("status")
+        native = reading["result"]
+        state = report(reading)
+        controls = state["controls"]
+        gen = native["generation"]
+        assert state["connected"] and state["connectionMode"] == "attachable", state
+        assert state["runtimeRevision"] == str(native["runtimeRevision"])
+        assert controls["gold"]["value"] == native["values"]["gold"]
+        assert controls["goldLock"]["binding"] == {"generation": gen}
+        assert controls["battery"]["lockVisible"] is True and controls["itemCount"]["lockVisible"] is False
+        assert controls["battery"]["value"] == native["values"]["battery"]
+        assert controls["oxygenLevel"]["ceiling"] == native["values"]["oxygenCapacity"]
+        assert controls["magazine"]["minimum"] == max(native["baseRounds"], native["values"]["rounds"])
+        assert controls["gameSpeed"]["readback"]["value"] == native["values"]["gameSpeed"]
+        assert controls["ownedItems"]["resource"]["refreshNeeded"] is True
+        # The same native Float must not journal/publish a write. Fault injection
+        # at the actual packet publication boundary remains unused, then the
+        # genuinely different Float consumes it and is refused.
+        original = journal.read_bytes() if journal.exists() else None
+        fault.write_text("notSent")
+        equivalent = ask("set_value", field="swimSpeed", value=1.00000001, generation=gen)
+        assert report(equivalent)["controls"]["swimSpeed"]["value"] == 1
+        assert fault.exists() and (journal.read_bytes() if journal.exists() else None) == original
+        different = ask("set_value", field="swimSpeed", value=1.25, generation=gen)
+        assert not different["ok"] and different["error"]["code"] == "runtime_unavailable" and not fault.exists(), different
+        assert ask("connect")["ok"]
+        current = ask("status")
+        gen = current["result"]["generation"]
+        assert report(ask("set_value", field="swimSpeed", value=1.25, generation=gen))["controls"]["swimSpeed"]["value"] == 1.25
+        assert report(ask("set_value", field="swimSpeed", value=1, generation=gen))["controls"]["swimSpeed"]["value"] == 1
+
+        inventory_reply = ask("observe_items")
+        inventory = report(inventory_reply)["controls"]["ownedItems"]
+        assert len(inventory_reply["result"]["items"]["jungleItems"]) == 4094
+        rows = inventory["resource"]["items"]
+        assert rows["ingredients/1023001"]["value"] == 12
+        assert rows["inventory/1015001"]["value"] == 4
+        assert rows["ingredients/1020201"]["value"] == 0
+        assert inventory["binding"] == {"generation": gen} and inventory["resource"]["refreshNeeded"] is False
+        refused = ask("set_item_count", store="ingredients", item=1023001, count=3, generation=gen)
+        assert not refused["ok"] and refused["error"]["code"] == "not_ready", refused
+        owner = refused["state"]["workbench"]["controls"]["ownedItems"]
+        assert owner["resource"]["refreshNeeded"] is True, refused
+        # This is the explicit follow-up from Core: first observe the owner,
+        # then read the current items. The refused number never becomes stock.
+        gen = ask("status")["result"]["generation"]
+        retained = report(ask("observe_items"))["controls"]["ownedItems"]
+        assert retained["resource"]["refreshNeeded"] is False and retained["resource"]["items"]["ingredients/1023001"]["value"] == 12
+        edited = report(ask("set_item_count", store="inventory", item=1015001, count=5000, generation=gen))
+        assert edited["controls"]["ownedItems"]["resource"]["items"]["inventory/1015001"]["value"] == 99
+        assert report(ask("set_item_count", store="inventory", item=1015001, count=4, generation=gen))[
+            "controls"]["ownedItems"]["resource"]["items"]["inventory/1015001"]["value"] == 4
+        # A valid scene, specific owner and actual native mutation receipt
+        # determine the toggle/notice; no optimistic frontend success.
+        enabled = report(ask("set_feature", feature="oxygen", enabled=True))
+        assert enabled["controls"]["oxygen"]["active"] is True and enabled["shortcutFeedback"] == "completed"
+        assert report(ask("set_feature", feature="oxygen", enabled=False))["controls"]["oxygen"]["active"] is False
+        frozen = report(ask("set_feature", feature="freezeFish", enabled=True))
+        assert frozen["controls"]["freezeFish"]["active"] is True
+        assert ask("status")["ok"] and ask("status")["ok"]
+        assert ask("set_feature", feature="freezeFish", enabled=False)["ok"]
+        original_gold = ask("status")["result"]["values"]["gold"]
+        assert ask("set_value", field="gold", value=505050, generation=gen)["ok"]
+        assert ask("set_value", field="gold", value=original_gold, generation=gen)["ok"]
+        locked = report(ask("set_lock", field="gold", locked=True, generation=gen))
+        assert locked["controls"]["goldLock"]["active"] is True
+        assert report(ask("set_lock", field="gold", locked=False, generation=gen))["controls"]["goldLock"]["active"] is False
+        farm = report(ask("ripen_crops"))
+        assert farm["notice"] == {"text": {"key": "daveTheDiver.feature.ripenCrops.result", "arguments": ["6"]},
+                                   "tone": "success"}
+        # The original disposable fixture keeps its proof owner independent
+        # from this packaged Worker after the real quit path.
+        assert report(ask("quit"))["connected"] is False
+    transitions = log.read_text()
+    assert "DaveState scene=dive" in transitions and "active=oxygen" in transitions
+    assert "DaveState disconnected cause=closed" in transitions
+    assert "gold=777" not in transitions and "505050" not in transitions and "saveToken" not in transitions
+    assert transitions.count("frozen=4 removedStops=3") == 1, transitions
+    assert "drones=empty" in transitions
+    print("dave_live_pack_receipts_ok")
 
 
 def check_cold_connect(worker, root):
@@ -820,6 +923,8 @@ def check_cold_connect(worker, root):
                 assert cleared_lock["ok"] and cleared_lock["result"]["locks"] == [], cleared_lock
                 assert json.loads(settings.read_bytes())["desiredLocks"] == {}, settings.read_text()
 
+                check_live_pack(root, module, home, refusal_worker, declaration)
+
                 # The same target can immediately recover from faults proven
                 # before publication; the refused setting must not be replayed.
                 trigger = data / "fixture-exchange-mode"
@@ -1018,14 +1123,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     binary = directory / "DaveHost"
-    for language in ("en", "zh-CN"):
-        shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", directory / f"{language}.lproj")
-    build_offline_fixture("dave_the_diver_model", games=(MODULE.name,), output=binary,
-                          harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                                           MODULE / "tests/fixtures/DaveGame.swift",
-                                           MODULE / "tests/fixtures/DaveModel.swift"])
+    build_pack_host(directory, binary, "dave_the_diver_pack_model")
+    live_target = declare_fixture_identity(directory, declaration, binary)
+    build_fixture_mailbox(directory, declaration, cold=False)
+    offline_manifest, offline_worker = seal_fixture_pack(directory, declaration, worker, name="OfflineDavePack")
     launch_fixture(
-        [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "dave.log"), str(changed), str(removed)],
+        [str(binary), str(offline_manifest), FixtureWorker(str(offline_worker)), str(home / "dave.log"), str(changed), str(removed)],
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)), check=True,
         journey="dave_the_diver.offline_saves", budgets={"dave_the_diver.offline_saves": 45.0},
     )
@@ -1049,18 +1152,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
         if file not in (changed, removed):
             assert file.read_bytes() == originals[file], file
     print("dave_the_diver_offline_saves_ok")
-    declaration["targetApplication"] = dict(processName=binary.name, bundleIdentifier="",
-                                             executablePathSuffix=f"{directory.name}/{binary.name}")
-    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    build = declaration["supportedBuild"]
-    build["uuid"] = macho_slice_uuid(binary, architecture="arm64", require_filetype=2)
-    build_fixture_mailbox(directory, declaration, cold=False)
-    reference = directory / "dave_the_diver.installed_source_hashes.json"
-    reference.write_text(json.dumps({"files": {f"{directory.name}/{binary.name}": build["originalExecutableSHA256"]}}))
-    manifest.write_text(json.dumps(declaration))
+    declaration["targetApplication"] = live_target
+    live_manifest, live_worker = seal_fixture_pack(directory, declaration, worker, name="LiveDavePack")
     with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
         launch_fixture(
-            [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "live.log")],
+            [str(binary), str(live_manifest), FixtureWorker(str(live_worker)), str(home / "live.log")],
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                      MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous), check=True,
             journey="dave_the_diver.live", budgets={"dave_the_diver.live": 45.0},

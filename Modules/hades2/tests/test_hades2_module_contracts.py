@@ -17,16 +17,17 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
-    check_module_fixture_preference_isolation,
+    assert_no_global_defaults_mutation,
     check_module_layout,
     check_module_localization,
     check_module_test_isolation,
     check_single_module_production_isolation,
     check_supported_build_contract,
-    verify_command_swift_flags,
+
 )
-from fixture_worker_build import stage_worker_runtime  # noqa: E402
-from product_support import load_selection  # noqa: E402
+from numeric_catalog_fixtures import worker_preference_sources
+from offline_xctest import run_offline_xctest
+from manifest_contract import GameModuleManifest
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
@@ -91,7 +92,6 @@ def check_feature_bindings_codegen():
     generator = "tools/generate_hades2_feature_bindings.py"
     data = "data/feature_bindings.json"
     lua = "runtime/hades.lua"
-    swift = "frontend/Generated/Hades2Feature.generated.swift"
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-feature-bindings-") as temporary:
         isolated = Path(temporary)
         module = isolated / "Modules/hades2"
@@ -101,11 +101,10 @@ def check_feature_bindings_codegen():
             shutil.copy2(source / relative, staged)
         subprocess.run(
             [sys.executable, "-I", "-B", "-S", str(module / generator),
-             "--swift-output", str(module / swift), "--lua-source", str(module / lua)],
+             "--lua-source", str(module / lua)],
             cwd=isolated, check=True,
         )
-        for relative in (swift, lua):
-            assert (module / relative).read_bytes() == (source / relative).read_bytes(), relative
+        assert (module / lua).read_bytes() == (source / lua).read_bytes(), lua
 
 
 check_feature_bindings_codegen()
@@ -121,81 +120,48 @@ for operation in ("inventory", "open", "target", "query", "detail", "stage", "un
     assert not row["requiresTrustedTarget"] and not row["requiresTargetOwnership"], row["name"]
     assert row["timeoutSeconds"] > 0, row["name"]
 
-verify_command_swift_flags(
-    "Hades2",
-    [
-        ROOT / "Modules/hades2/frontend/Hades2API.swift",
-        ROOT / "Modules/hades2/frontend/Hades2Types.swift",
-        ROOT / "Modules/hades2/frontend/Generated/Hades2Command.generated.swift",
-        ROOT / "Modules/hades2/frontend/Generated/Hades2Feature.generated.swift",
-    ],
-    ROOT / "Modules/hades2/tests/fixtures/Hades2CommandFlagTests.swift",
-    contract_file=ROOT / "Modules/hades2/commands.json",
-)
+with tempfile.TemporaryDirectory(prefix="mgt-hades2-worker-admission-") as temporary:
+    sources = worker_preference_sources("hades2", "Hades2", Path(temporary))
+    run_offline_xctest("hades2_command_flags", test_sources=[*sources,
+        ROOT / "Modules/hades2/tests/fixtures/Hades2CommandFlagTests.swift"],
+        methods=["testCommandFlags"], inputs={"COMMANDS": ROOT / "Modules/hades2/commands.json"}, cwd=ROOT)
 
 # 5. Fixture preference isolation and module boundaries.
-check_module_fixture_preference_isolation(
-    "hades2",
-    model_file="test_hades2_model_flow.py",
-    harness_file="fixtures/Hades2ModelFlow.swift",
-    model_ctor="Hades2Model",
-    defaults_label="shortcutDefaults",
-)
+assert_no_global_defaults_mutation(ROOT / "Modules/hades2/tests")
 assert not check_module_test_isolation(ROOT, "hades2"), check_module_test_isolation(ROOT, "hades2")
 assert not check_single_module_production_isolation(ROOT, "hades2"), (
     check_single_module_production_isolation(ROOT, "hades2")
 )
 
-# 6. The default App uses the Swift worker and Direct for Hades II in both standalone and unified builds.
-for selection in ("hades2", "all"):
-    default = load_selection(selection)
-    candidate = load_selection(selection, swift_worker="hades2")
-    assert default == candidate and "hades2" in default.swift_ids
-    assert "hades2" not in default.python_ids
-    assert "hades2" in default.normalized()["swiftWorkerIDs"]
-    with tempfile.TemporaryDirectory() as directory:
-        resources = Path(directory) / "Contents/Resources"
-        plan = candidate.normalized()
-        stage_worker_runtime(ROOT, selection, resources)
-        assert (resources / "Backend/core/server.py").exists() == bool(candidate.python_ids)
-        assert not (resources / "Backend/debugger").exists()
-        assert (resources / "Modules/hades2/backend/runtime/hades.lua").read_bytes() == (ROOT / "Modules/hades2/runtime/hades.lua").read_bytes()
-        assert (resources / "Modules/hades2/backend/symbols.json").read_bytes() == (ROOT / "Modules/hades2/runtime/symbols.json").read_bytes()
-        assert (resources / "Modules/hades2/ui_terminology.json").is_file()
-        notice = "Modules/hades2/data/SAVE_FORMAT_NOTICE.md"
-        assert (resources / notice).read_bytes() == (ROOT / notice).read_bytes()
-        assert not (resources / "Modules/hades2/backend/SAVE_FORMAT_NOTICE.md").exists()
-        assert plan["buildRequirements"]["processTimeWarp"] is True
-        assert "lldbPython" not in plan["buildRequirements"]
-        assert not any((resources / "Modules/hades2/backend").rglob("*.py"))
+# 6. The standalone declaration preserves every packaged Worker input and its own platform.
+module = ROOT / "Modules/hades2"
+raw = json.loads((module / "module.json").read_bytes())
+assert raw["buildRequirements"]["architectures"] == ["arm64"]
+assert raw["buildRequirements"]["minimumMacOS"] == "26.0"
+assert raw["buildRequirements"]["swiftWorker"] and raw["buildRequirements"]["processTimeWarp"]
+assert "lldbPython" not in raw["buildRequirements"]
+runtime = GameModuleManifest.load(module / "module.json")
+for destination, source in (
+    ("backend/runtime/hades.lua", "runtime/hades.lua"),
+    ("backend/symbols.json", "runtime/symbols.json"),
+    ("data/SAVE_FORMAT_NOTICE.md", "data/SAVE_FORMAT_NOTICE.md"),
+):
+    assert runtime.module_resource_path(destination).read_bytes() == (module / source).read_bytes()
+assert runtime.module_resource_path("ui_terminology.json").is_file()
+assert all(not resource.destination.endswith(".py") for resource in runtime.app_resources)
+assert not any(resource.destination == "backend/SAVE_FORMAT_NOTICE.md" for resource in runtime.app_resources)
 
-# The Materials picker passes the workbench locale to its read-only grouping projection.
-resource_view = (ROOT / "Modules/hades2/frontend/Views/Hades2ResourcesSection.swift").read_text(encoding="utf-8")
-picker_groups = resource_view[resource_view.index("private func resourceGroups(") : resource_view.index("private var gainMultipliers")]
-assert "model.materials.display.groups(options, language: localization.language," in picker_groups
-material_display = (ROOT / "Modules/hades2/frontend/Hades2MaterialDisplayCatalog.swift").read_text(encoding="utf-8")
-group_projection = material_display[material_display.index("func groups(") :]
-assert "options.sorted(by: { $0.sortOrder < $1.sortOrder })" in group_projection
-assert "language == .en ? item.englishSectionTitle : item.sectionTitle" in group_projection
-
-def test_hades2_management_views_contract() -> None:
-    # Hades2ManagementViews Profile manager binds TrainerProfileManagerView and shortcut warnings.
-    hades2 = (ROOT / "Modules/hades2/frontend/Views/Hades2ManagementViews.swift").read_text(encoding="utf-8")
-    adapter_slice = hades2[hades2.index("struct Hades2ProfileManagerView") : hades2.index("struct Hades2DiagnosticsView")]
-    assert "TrainerProfileManagerView(" in adapter_slice
-    assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
-    workbench = (ROOT / "Modules/hades2/frontend/Hades2View.swift").read_text(encoding="utf-8")
-    sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: Bindable(model.management).diagnostics")]
-    for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
-        assert command in sheet
-    assert "enabled: { model.canUseLocalManagement }" in sheet
-    assert "loadEnabled: { model.canEditDesired }" in sheet
-    assert "entries: section.entries" in adapter_slice
-    assert "activity.error.map" in adapter_slice
-    assert "section.warning.map" in adapter_slice
-    assert ".onDisappear { section.clearWarning() }" in adapter_slice
-
-
-test_hades2_management_views_contract()
-
+# The generic profile/diagnostic and Save views now consume this declaration;
+# their actual management journeys are covered by Hades2PackParity.
+workbench = json.loads((module / "workbench.json").read_bytes())
+management = workbench["management"]
+assert {"profiles", "diagnostics", "saveEditor"} <= management.keys()
+assert {item["action"]["command"] for item in management["maintenance"]} == {"prepare", "restore"}
+assert all(route in declared for route in ("list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"))
+rows = [row for section in workbench["sections"] for group in section["groups"] for row in group.get("rows", [])]
+rarity = next(row for row in rows if row["id"] == "boonRarityEnabled")
+assert rarity["action"]["command"] == "set_desired"
+assert {row["id"] for row in rarity["options"]} == {"boonForceLegendary", "boonForceDuo", "boonMinimumRarity"}
+assert all(row["action"]["command"] == "set_boon_rarity_desired" and "multiplier" not in row["action"].get("params", {})
+           and row["action"]["valueParam"] != "multiplier" for row in rarity["options"])
 print("hades2_module_contracts_ok")

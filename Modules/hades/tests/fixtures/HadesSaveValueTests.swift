@@ -7,35 +7,48 @@ final class FixtureContracts: XCTestCase {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
+    /// The real Pack path: Core's authored JSON parser, then Hades'
+    /// Worker-owned typed Lua validation and canonical wire representation.
+    private func typedWire(_ text: String) -> [String: Any]? {
+        guard let value = TrainerSaveEditorJSONValue.parseJSON(text) else { return nil }
+        return try? HadesSavePack.toLua(value.anyObject)
+    }
+    private func editorValue(_ value: HadesLuaValue) -> TrainerSaveEditorJSONValue {
+        TrainerSaveEditorJSONValue(any: HadesSavePack.toEditor(value.typed))!
+    }
+
     func testWirePrecision() throws {
         let directory = try fixtureDirectory()
-
-        let finiteRaw = try JSONDecoder().decode(HadesSaveValue.self, from:
-            Data(#"{"luaType":"number","encoding":"ieee754","value":"0000000000004540"}"#.utf8))
-        XCTAssertTrue(finiteRaw == .rawNumber("0000000000004540") && finiteRaw.scalarText == nil,
-              "pending IEEE input must reopen as typed JSON, not an inline decimal")
-        XCTAssertTrue(HadesSaveValue.number(42).scalarText == "42", "ordinary numeric input lost the scalar editor")
+        let finiteRaw = try XCTUnwrap(TrainerSaveEditorJSONValue.parseJSON(
+            #"{"luaType":"number","encoding":"ieee754","value":"0000000000004540"}"#))
+        XCTAssertNil(finiteRaw.scalarText, "pending IEEE input must reopen as typed JSON, not an inline decimal")
+        XCTAssertEqual((finiteRaw.anyObject as? [String: Any])?["encoding"] as? String, "ieee754")
+        XCTAssertTrue(editorValue(.number(bits: Double(42).bitPattern)).scalarText == "42",
+                      "ordinary numeric input lost the scalar editor")
 
         let large = Double(sign: .plus, exponent: 100, significand: 1)
         let exactLarge = "1267650600228229401496703205376"
-        XCTAssertTrue(HadesSaveValue.number(large).scalarText == exactLarge, "scalar prefill rounded an exact large integer")
-        let scalarPrefill = TrainerJSONNumericInput.number(HadesSaveValue.number(large).scalarText!)!
+        let nativeLarge = HadesLuaValue.number(bits: large.bitPattern)
+        let reportedLarge = editorValue(nativeLarge)
+        XCTAssertTrue(reportedLarge.scalarText == exactLarge, "scalar prefill rounded an exact large integer")
+        let scalarPrefill = TrainerJSONNumericInput.number(reportedLarge.scalarText!)!
         XCTAssertTrue(scalarPrefill.bitPattern == large.bitPattern, "scalar prefill could not be submitted unchanged")
-        let typedLarge = HadesSaveValue.inputJSON("{\"luaType\":\"number\",\"value\":\(exactLarge)}")!
-        XCTAssertTrue((typedLarge.object["value"] as! NSNumber).doubleValue.bitPattern == large.bitPattern,
-              "typed input lost its validated large integer before wire output")
-        let prefilledLarge = HadesSaveValue.inputJSON(HadesSaveValue.number(large).json)!
-        let typedZero = HadesSaveValue.inputJSON(#"{"luaType":"number","value":-0.0}"#)!
+        let typedLarge = try XCTUnwrap(typedWire("{\"luaType\":\"number\",\"value\":\(exactLarge)}"))
+        XCTAssertTrue((typedLarge["value"] as! NSNumber).doubleValue.bitPattern == large.bitPattern,
+                      "typed input lost its validated large integer before wire output")
+        let prefilledLarge = try XCTUnwrap(typedWire(reportedLarge.jsonText))
+        let typedZero = try XCTUnwrap(typedWire(#"{"luaType":"number","value":-0.0}"#))
 
-        let table = HadesSaveValue.table(arraySize: 0, hashSize: 6, entries: [
-            .init(key: .string("big"), value: .number(large)),
-            .init(key: .string("zero"), value: .number(-0.0)),
-            .init(key: .string("raw"), value: .rawNumber("010000000000f07f")),
-            .init(key: .rawString("/wA="), value: .rawString("/gA=")),
-            .init(key: .number(large), value: .string("large numeric key")),
-            .init(key: .string("other"), value: .boolean(true))])
-        let prefilledTable = HadesSaveValue.inputJSON(table.json)!
-        let changedTable = HadesSaveValue.inputJSON(table.json.replacingOccurrences(of: "\"other\"", with: "\"changed\""))!
+        let table = HadesLuaValue.table(arrayCount: 0, entries: [
+            (.string(Data("big".utf8)), nativeLarge),
+            (.string(Data("zero".utf8)), .number(bits: (-0.0 as Double).bitPattern)),
+            (.string(Data("raw".utf8)), .number(bits: 0x7ff0000000000001)),
+            (.string(Data([0xff, 0])), .string(Data([0xfe, 0]))),
+            (nativeLarge, .string(Data("large numeric key".utf8))),
+            (.string(Data("other".utf8)), .boolean(true))])
+        let shown = editorValue(table)
+        let prefilledTable = try XCTUnwrap(typedWire(shown.jsonText))
+        let changedTable = try XCTUnwrap(typedWire(shown.jsonText.replacingOccurrences(of: "\"other\"", with: "\"changed\"")))
         for invalid in [#"{"luaType":"number","value":9007199254740993}"#,
                         #"{"luaType":"number","value":1.2676506002282294e30}"#,
                         #"{"luaType":"number","value":true}"#,
@@ -54,22 +67,23 @@ final class FixtureContracts: XCTestCase {
                         #"{"luaType":"table","arraySize":false,"hashSize":0,"entries":[]}"#,
                         #"{"luaType":"table","arraySize":0.5,"hashSize":0,"entries":[]}"#,
                         #"{"luaType":"table","arraySize":0,"entries":[]}"#,
+                        #"{"luaType":"table","hashSize":0,"entries":[]}"#,
                         #"{"luaType":"table","arraySize":0,"hashSize":1,"entries":[{"key":{"luaType":"nil"}}]}"#,
                         #"{"luaType":"table","arraySize":0,"hashSize":1,"entries":[{"key":{"luaType":"string","value":"key"},"value":{"luaType":"number","encoding":"bogus","value":1}}]}"#,
                         #"{"luaType":"table","arraySize":0,"hashSize":1,"entries":[{"key":{"luaType":"string","encoding":"bogus","value":"key"},"value":{"luaType":"nil"}}]}"#,
                         #"{"luaType":"table","arraySize":0,"hashSize":1,"entries":[{"key":{"luaType":"string","value":"key"},"value":{"luaType":"nil"},"extra":true}]}"#] {
-            XCTAssertTrue(HadesSaveValue.inputJSON(invalid) == nil, "typed input silently accepted an invalid shape: \(invalid)")
+            XCTAssertTrue(typedWire(invalid) == nil, "typed input silently accepted an invalid shape: \(invalid)")
         }
         var samples: [[String: Any]] = [
-            ["name": "direct", "value": HadesSaveValue.number(large).object],
-            ["name": "scalar-prefill", "value": HadesSaveValue.number(scalarPrefill).object],
-            ["name": "typed-input", "value": typedLarge.object],
-            ["name": "typed-prefill", "value": prefilledLarge.object],
-            ["name": "negative-zero", "value": HadesSaveValue.number(-0.0).object],
-            ["name": "typed-negative-zero", "value": typedZero.object],
-            ["name": "table", "value": table.object],
-            ["name": "table-prefill", "value": prefilledTable.object],
-            ["name": "table-edited", "value": changedTable.object]]
+            ["name": "direct", "value": nativeLarge.typed],
+            ["name": "scalar-prefill", "value": try HadesSavePack.toLua(scalarPrefill)],
+            ["name": "typed-input", "value": typedLarge],
+            ["name": "typed-prefill", "value": prefilledLarge],
+            ["name": "negative-zero", "value": HadesLuaValue.number(bits: (-0.0 as Double).bitPattern).typed],
+            ["name": "typed-negative-zero", "value": typedZero],
+            ["name": "table", "value": table.typed],
+            ["name": "table-prefill", "value": prefilledTable],
+            ["name": "table-edited", "value": changedTable]]
         for (name, text) in [
             ("null-nil", #"{"luaType":"nil","encoding":null}"#),
             ("null-boolean", #"{"luaType":"boolean","encoding":null,"value":false}"#),
@@ -80,8 +94,8 @@ final class FixtureContracts: XCTestCase {
             ("tag-base64", #"{"luaType":"string","encoding":"base64","value":"/wA="}"#),
             ("tag-ieee754", #"{"luaType":"number","encoding":"ieee754","value":"010000000000f07f"}"#),
             ("node-extra", #"{"luaType":"number","value":1,"extra":true}"#)] {
-            let value = try XCTUnwrap(HadesSaveValue.inputJSON(text), "typed input rejected an accepted shape: \(text)")
-            samples.append(["name": name, "value": value.object])
+            let value = try XCTUnwrap(typedWire(text), "typed input rejected an accepted shape: \(text)")
+            samples.append(["name": name, "value": value])
         }
         let wire = try JSONSerialization.data(withJSONObject: samples, options: [.sortedKeys])
         try wire.write(to: directory.appendingPathComponent("wire.json"))
@@ -91,22 +105,26 @@ final class FixtureContracts: XCTestCase {
         let directory = try fixtureDirectory()
         var results = [Data]()
 
-        struct Detail: Decodable { let row: HadesSaveEditorRow }
+        struct Detail: Decodable { let row: TrainerSaveEditorRow }
         for depth in [169, 170, 171, 200, 249] {
             let input = try String(contentsOf: directory.appendingPathComponent("\(depth).json"), encoding: .utf8)
             guard let envelope = try TrainerJSON.object(with: Data(input.utf8)) as? [String: Any],
                   let result = envelope["result"] as? [String: Any] else { XCTFail("wire depth \(depth)"); continue }
-            // The details consumer reserializes the decoded result before Decodable.
-            let data = try JSONSerialization.data(withJSONObject: result)
-            let detail = try JSONDecoder().decode(Detail.self, from: data)
-            guard let value = detail.row.typedValue,
-                  let unchanged = HadesSaveValue.inputJSON(value.json), unchanged == value,
-                  let changed = HadesSaveValue.inputJSON(value.json.replacingOccurrences(of: "edit-me", with: "edited"))
+            let projected = HadesSavePack.reply(result, domain: "advanced", language: "en")
+            let data = try JSONSerialization.data(withJSONObject: projected)
+            var row = try JSONDecoder().decode(Detail.self, from: data).row
+            row.attachWireFields(projected["row"] as! [String: Any])
+            let prefill = row.sheetText(nil)
+            guard let original = try? HadesSavePack.toLua(row.value!.anyObject),
+                  let unchanged = typedWire(prefill), let edited = TrainerSaveEditorJSONValue.parseJSON(
+                    prefill.replacingOccurrences(of: "edit-me", with: "edited")),
+                  try HadesLuaValue.tree(unchanged).same(HadesLuaValue.tree(original))
             else { XCTFail("typed prefill/edit depth \(depth)"); continue }
-            let request: [String: Any] = ["command": "save_editor_stage", "params": [
-                "entryId": detail.row.id, "baselineGeneration": detail.row.baselineGeneration,
-                "operation": "set", "value": changed.object]]
-            let output: [String: Any] = ["depth": depth, "unchanged": unchanged.object, "request": request]
+            let params = try HadesSavePack.request("save_editor_stage", [
+                "entryId": row.id, "baselineGeneration": row.baselineGeneration, "operation": "set",
+                "value": edited.anyObject])
+            let request: [String: Any] = ["command": "save_editor_stage", "params": params]
+            let output: [String: Any] = ["depth": depth, "unchanged": unchanged, "request": request]
             results.append(try JSONSerialization.data(withJSONObject: output))
         }
         try Data(results.joined(separator: [10])).write(to: directory.appendingPathComponent("details.jsonl"))

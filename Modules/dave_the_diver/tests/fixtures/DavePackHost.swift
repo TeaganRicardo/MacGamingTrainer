@@ -1,0 +1,809 @@
+import AppKit
+import Foundation
+import SwiftUI
+import TrainerCore
+
+@MainActor private func waitFor(_ text: String, _ predicate: () -> Bool) {
+    let limit = Date().addingTimeInterval(15)
+    while !predicate() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+    precondition(predicate(), text)
+}
+
+private func requestCount(_ log: URL, _ command: String) throws -> Int {
+    try String(contentsOf: log, encoding: .utf8).split(separator: "\n").filter {
+        $0.contains("request " + command + " ·")
+    }.count
+}
+
+/// Test-side lookup of declarations and receipts through the actual Core model.
+/// Native steps remain the independent observation of mutations, never a mocked report.
+@MainActor private struct DavePackProbe {
+    typealias Row = GamePackWorkbench.Row
+    typealias Metric = GamePackWorkbench.Metric
+    typealias Item = GamePackWorkbench.ResourceCatalog.Item
+    enum Field: String, CaseIterable {
+        case oxygenLevel, oxygenCapacity, rounds, magazine, drones, traps, swimSpeed, depthBonus, hitGrace
+        case breathTime, gameSpeed, carryCapacity, gold, bei, chefFlame, followers, wasabi, stamina
+        case lootPrice, cargoPrice, research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
+    }
+    enum Gain: String { case moneyMultiplier, itemMultiplier }
+    let context: TrainerGameContext<TrainerPackGame>
+    var actual: TrainerPackModel { context.model }
+    var ready: Bool { actual.transportActionsEnabled && !context.backendStatus.requiresTargetRestart }
+    var connected: Bool { actual.connected }
+    var connectionMode: TrainerHostConnectionMode { actual.connectionMode }
+    var backendStatus: TrainerBackendStatus { context.backendStatus }
+    var canRefreshFromHost: Bool { actual.canRefreshFromHost }
+    var editGeneration: UInt64 { actual.controlGeneration("oxygenLevel") }
+    var metrics: [Metric] {
+        actual.workbench.sections.flatMap(\.groups).flatMap { group in
+            if case .metrics(let values, _, _) = group { return values }
+            return []
+        }
+    }
+    var values: [Field: Double] {
+        Dictionary(uniqueKeysWithValues: Field.allCases.compactMap { id in
+            let number = id == .gameSpeed ? control("gameSpeed")?.readback?.value?.number : control(id.rawValue)?.value?.number
+            return number.map { (id, $0) }
+        })
+    }
+    var active: Set<String> {
+        var result = Set(actual.workbench.rows.compactMap { control($0.id)?.active == true ? $0.id : nil })
+        if let speed = values[.gameSpeed], speed != 1 { result.insert("gameSpeed") }
+        return result
+    }
+    var locked: Set<Field> {
+        Set(Field.allCases.filter { control($0.rawValue + "Lock")?.active == true })
+    }
+    var baseRounds: Double? { control("magazine")?.minimum?.number }
+    var editor: GamePackWorkbench.ResourceEditor { actual.workbench.resourceEditors[0] }
+    var catalog: [Item] { actual.resourceCatalog(editor)!.items }
+    func control(_ id: String) -> WorkbenchState.Control? { actual.state?.controls[id] }
+    func row(_ id: String) -> Row { actual.workbench.rows.first { $0.id == id }! }
+    func metric(_ field: Field) -> Metric { metrics.first { $0.id == field.rawValue }! }
+    func chord(_ id: String) -> HotkeyChord { actual.shortcuts.store.chord(.init(rawValue: id)) }
+    func desired(_ id: String) -> Bool { control(id)?.value == .bool(true) }
+    func editorText(_ field: Field) -> String { row(field.rawValue).speedField.editable(actual.number(field.rawValue)!) }
+    func featurePresentation(_ row: Row) -> TrainerFeaturePresentation { actual.togglePresentation(row) }
+    func valueReason(_ field: Field) -> TrainerTextToken? { actual.unavailableReason(metric(field)) }
+    func actionReason(_ row: Row) -> TrainerTextToken? { actual.unavailableReason(row) }
+    func toggle(_ row: Row) { actual.toggle(row, generation: actual.controlGeneration(row.id)) }
+    func performShortcut(_ id: String) { actual.performShortcut(id) }
+    func disableAll() { actual.disableAll() }
+    func refreshFromHost() { actual.refreshFromHost() }
+    func hostDidBecomeActive() { actual.hostDidBecomeActive() }
+    func toggleLock(_ field: Field) {
+        let card = metric(field), lock = card.lock!
+        actual.toggle(lock, title: card.title, generation: actual.controlGeneration(lock.id))
+    }
+    func setValue(_ field: Field, _ value: Double) {
+        let id = field.rawValue, generation = actual.controlGeneration(id)
+        if field == .gameSpeed { actual.set(row(id), to: value, generation: generation) }
+        else if let card = metrics.first(where: { $0.maximumEdit?.id == id }) {
+            actual.set(card.maximumEdit!, to: value, title: card.title, generation: generation)
+        } else { actual.set(metric(field), to: value, generation: generation) }
+    }
+    func rate(_ gain: Gain) -> Double? { actual.number(gain.rawValue + "Rate") }
+    func setRate(_ gain: Gain, _ value: Double) {
+        let row = row(gain.rawValue), multiplier = row.multiplier!
+        actual.setMultiplier(multiplier, to: value, title: row.title, generation: actual.controlGeneration(multiplier.id))
+    }
+    func itemCount(_ item: Item) -> Int? {
+        guard let number = actual.resourceReading(editor, item: item.id)?.value?.number else { return nil }
+        return Int(exactly: number)
+    }
+    func itemReason(_ item: Item) -> TrainerTextToken? { actual.resourceIssue(editor, item: item.id) }
+    func setItem(_ item: Item, count: Int) {
+        actual.setResource(editor, item: item.id, to: Double(count), generation: actual.resourceGeneration(editor, item: item.id))
+    }
+    func run(_ row: Row) { actual.perform(row, intent: actual.actionIntent(row), generation: actual.controlGeneration(row.id)) }
+}
+
+@main @MainActor
+private struct DavePackHost {
+    static func main() throws {
+        let args = CommandLine.arguments
+        let pack = try TrainerGamePack(verifying: URL(fileURLWithPath: args[1]).deletingLastPathComponent())
+        let log = URL(fileURLWithPath: args[3])
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        let session = TrainerBackendSession.fixturePack(pack: pack, ownedWorker: URL(fileURLWithPath: args[2]))
+        if args.count == 4 || args.last == "numeric" {
+            let step = serveDaveFixture()
+            let monitor = TrainerTargetProcessMonitor(snapshot: {
+                TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: getpid())
+            })
+            let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
+                logSink: TrainerLogSink(url: log), targetMonitor: monitor, localization: localization,
+                makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
+            defer { session.stop() }
+            let model = DavePackProbe(context: context)
+            if args.last == "numeric" {
+                try verifyNativeWorkbench(model, localization, step: step, log: log)
+                print("dave_workbench_ok")
+                return
+            }
+            waitFor("live discovery") { model.actual.state != nil && model.ready }
+            precondition(model.connectionMode == .attachable)
+            // The compatible game was started externally. Only Core may request the initial connection.
+            waitFor("automatic connection to existing session") { model.connected && model.ready }
+            let oxygen = model.row("oxygen")
+            let ammo = model.row("ammo")
+            precondition(model.values.count == 22 && model.values[.oxygenLevel] == 40 && model.values[.rounds] == 4)
+            precondition(model.values[.gold] == 100 && step(20) == 100 && model.locked.isEmpty)
+            model.toggleLock(.gold)
+            waitFor("lock observed gold") { model.locked.contains(.gold) }
+            _ = step(25)
+            precondition(step(20) == 100)
+            model.toggleLock(.gold)
+            waitFor("unlock gold") { model.locked.isEmpty }
+            _ = step(25)
+            precondition(step(20) == 88)
+            precondition(model.values[.traps] == 0 && model.baseRounds == 6)
+            let rates: [(DavePackProbe.Field, Double)] = [
+                (.oxygenLevel, 60), (.oxygenCapacity, 110), (.rounds, 6), (.magazine, 12),
+                (.swimSpeed, 1.25), (.drones, 4), (.traps, 2), (.depthBonus, 80), (.hitGrace, 3),
+                (.damageMultiplier, 2), (.damageMultiplier, 1),
+                (.battery, 90), (.carryCapacity, 250.5), (.lootPrice, 2.5), (.cargoPrice, 2),
+                (.breathTime, 2.5), (.gameSpeed, 2), (.gameSpeed, 1), (.oxygenLevel, 40), (.rounds, 4)
+            ]
+            for (field, value) in rates {
+                model.setValue(field, value)
+                waitFor("metric readback " + field.rawValue) { model.values[field] == value && model.ready }
+            }
+            model.setValue(.rounds, 13)
+            model.setValue(.drones, 1.5)
+            model.setValue(.oxygenLevel, 0)
+            model.setValue(.gameSpeed, 6)
+            precondition(model.ready && step(0) == 400410)
+            model.performShortcut("increaseGameSpeed")
+            waitFor("faster") { model.editorText(.gameSpeed) == "110" && model.ready }
+            model.performShortcut("decreaseGameSpeed")
+            waitFor("normal") { model.values[.gameSpeed] == 1 && model.ready }
+            precondition(model.chord("disableAll") == TrainerHotkeyLayout.disableAllChord)
+            precondition(model.chord("increaseGameSpeed").keyCode == 24 && model.chord("decreaseGameSpeed").keyCode == 27)
+            model.performShortcut("infiniteDrones")
+            waitFor("drones") { model.active == ["infiniteDrones"] && model.ready }
+            model.performShortcut("infiniteTraps")
+            waitFor("traps") { model.active.count == 2 && model.ready }
+            _ = step(11)
+            precondition(step(12) == 402)
+            model.disableAll()
+            waitFor("release supplies") { model.active.isEmpty && model.ready }
+            _ = step(11)
+            precondition(step(12) == 301)
+            model.performShortcut("infiniteItems")
+            waitFor("battery") { model.active == ["infiniteItems"] && model.ready }
+            _ = step(22)
+            precondition(step(24) == 90)
+            _ = step(23)
+            model.setValue(.battery, 100)
+            waitFor("replacement tool") { model.values[.battery] == 25 && model.active == ["infiniteItems"] && model.ready }
+            precondition(step(24) == 25)
+            let tools = model.row("infiniteItems")
+            _ = step(37)
+            model.refreshFromHost()
+            waitFor("switch from battery to last mine") {
+                model.values[.battery] == nil && model.values[.itemCount] == 1 && model.ready
+            }
+            precondition(model.featurePresentation(tools).tint(using: .standard) == TrainerTheme.standard.accent)
+            _ = step(38)
+            precondition(step(39) == 1)
+            model.setValue(.itemCount, 2)
+            waitFor("adjust mine count") { model.values[.itemCount] == 2 && model.ready }
+            model.setValue(.itemCount, 1)
+            waitFor("last mine while active") { model.values[.itemCount] == 1 && model.ready }
+            model.disableAll()
+            waitFor("release tools") { model.active.isEmpty && model.ready }
+            _ = step(38)
+            precondition(step(39) == 0)
+            _ = step(23)
+            model.refreshFromHost()
+            waitFor("battery again") { model.values[.battery] == 25 && model.ready }
+            for key in ["weightless", "stealth", "perfectCatch", "autoHarpoon", "freezeFish"] {
+                model.performShortcut(key)
+                waitFor("dive action " + key) { model.active.contains(key) && model.ready }
+            }
+            let fishing: Int32 = 256 | 512 | (1 << 15) | (1 << 16)
+            precondition(step(13) == (fishing | 128) && model.valueReason(.carryCapacity) == nil)
+            precondition(model.values[.carryCapacity] == 250.5)
+            model.setValue(.carryCapacity, 275)
+            waitFor("edit while ignoring weight") { model.values[.carryCapacity] == 275 && model.ready }
+            precondition(model.active.contains("weightless"))
+            model.performShortcut("weightless")
+            waitFor("release weight") { model.values[.carryCapacity] == 275 && !model.active.contains("weightless") && model.ready }
+            precondition(step(13) == fishing)
+            let diveGeneration = model.editGeneration
+            _ = step(14)
+            model.refreshFromHost()
+            waitFor("boat") { model.values[.gold] == 111 && model.ready }
+            precondition(model.editGeneration != diveGeneration && model.active.isEmpty && step(13) == 0)
+            precondition(model.desired("freezeFish") && model.desired("perfectCatch"))
+            precondition(model.values[.oxygenLevel] == nil && model.values[.wasabi] == nil)
+            let balances: [(DavePackProbe.Field, Double)] = [
+                (.gold, 9999999), (.bei, 321), (.chefFlame, 8), (.followers, 1000), (.research, 30), (.trust, 15)
+            ]
+            for (field, desired) in balances {
+                model.setValue(field, desired)
+                waitFor("balance " + field.rawValue) { model.values[field] == desired && model.ready }
+            }
+            model.setValue(.gold, -1)
+            model.setValue(.bei, 1.1)
+            model.setValue(.gold, 10000000)
+            precondition(step(20) == 9999999 && model.ready)
+            // Owned items arrive once after the connection and again with each scene.
+            let items = model.catalog
+            let ore = items.first { $0.id == "inventory/1015001" }!, fish = items.first { $0.id == "ingredients/1023001" }!
+            waitFor("owned items") { model.itemCount(ore) == 4 && model.ready }
+            precondition(model.itemCount(fish) == 12 && model.itemCount(ore) == 4)
+            let absent = items.first { $0.id.hasPrefix("seaPeople/") }!
+            precondition(model.itemCount(absent) == nil && model.itemReason(absent)?.key == "daveTheDiver.status.storage")
+            for (count, kept) in [(40, 40), (5000, 99), (0, 0), (7, 7)] {
+                model.setItem(ore, count: count)
+                waitFor("item count \(count)") { model.itemCount(ore) == kept && model.ready }
+                precondition(step(29) == kept)
+            }
+            model.setItem(ore, count: 10000)
+            model.setItem(ore, count: 7)
+            precondition(model.ready)
+            model.setItem(fish, count: 3)
+            waitFor("refused item") { step(30) == 1 && model.ready }
+            precondition(model.connected && model.itemCount(fish) == 12)
+            _ = step(28)
+            model.refreshFromHost()
+            waitFor("manual refresh reads items again") { model.itemCount(ore) == 0 && model.ready }
+            // Another save opens before the trainer observes it. A count chosen from
+            // the old save's items is refused, and the new save's items appear.
+            _ = step(34)
+            model.setItem(ore, count: 40)
+            waitFor("items of the replacement save") { model.itemCount(ore) == 9 && model.ready }
+            precondition(model.connected && step(29) == 9)
+            model.setItem(ore, count: 0)
+            waitFor("item edit in the replacement save") { model.itemCount(ore) == 0 && model.ready }
+            precondition(step(29) == 0)
+            let ripen = model.row("ripenCrops")
+            let breed = model.row("breedFish")
+            precondition(model.actionReason(ripen) == nil && model.actionReason(breed)?.key == "daveTheDiver.status.fishFarm")
+            model.run(ripen)
+            model.run(breed)
+            waitFor("one harvest") { step(27) == 1 && model.ready }
+            // Gains follow their switch across scenes. A rate alone changes nothing.
+            model.setRate(.moneyMultiplier, 4)
+            waitFor("staged rate") { model.rate(.moneyMultiplier) == 4 && model.ready }
+            precondition(step(26) == 10100 && model.active.isEmpty)
+            model.performShortcut("itemMultiplier")
+            waitFor("item gain") { model.active == ["itemMultiplier"] && model.ready }
+            precondition(step(26) == 10200)
+            model.setRate(.itemMultiplier, 3.5)
+            model.performShortcut("moneyMultiplier")
+            waitFor("both gains") { model.active == ["itemMultiplier", "moneyMultiplier"] && model.ready }
+            precondition(model.rate(.itemMultiplier) == 3.5 && step(26) == 40350)
+            model.toggleLock(.gold)
+            waitFor("locked before save switch") { model.locked == [.gold] && model.ready }
+            _ = step(19)
+            precondition(step(20) == 200) // Native upkeep already ran, without a Host refresh.
+            model.setValue(.gold, 42)
+            waitFor("replacement profile rejected") { model.values[.gold] == 200 && model.ready }
+            precondition(step(20) == 200 && model.locked.isEmpty)
+            precondition(model.active == ["itemMultiplier", "moneyMultiplier"] && step(26) == 40350)
+            model.disableAll()
+            waitFor("release gains") { model.active.isEmpty && model.ready }
+            precondition(step(26) == 10100 && model.rate(.itemMultiplier) == 2)
+            _ = step(15)
+            model.performShortcut("patientCustomers")
+            waitFor("enter service without activating MGT") { model.active == ["patientCustomers"] && model.ready }
+            precondition(step(13) == 4096 && model.control("wasabi")?.ceiling?.number == 12)
+            model.performShortcut("noMaterialConsume")
+            waitFor("material costs only") { model.active.contains("noMaterialConsume") && model.ready }
+            precondition(step(40) == 1)
+            model.performShortcut("keepMenuPortions")
+            waitFor("keep listed portions") { model.active.contains("keepMenuPortions") && model.ready }
+            precondition(step(40) == 1)
+            model.performShortcut("noMaterialConsume")
+            waitFor("keep portions alone") { model.active == ["patientCustomers", "keepMenuPortions"] && model.ready }
+            precondition(step(40) == 1)
+            model.setValue(.wasabi, 13)
+            precondition(model.ready && step(17) == 5100)
+            let service: [(DavePackProbe.Field, Double)] = [(.wasabi, 9), (.stamina, 0.75), (.serving, 420), (.likes, 86),
+                                                  (.charm, 180), (.tips, 777), (.otherSales, 2500)]
+            for (field, desired) in service {
+                model.setValue(field, desired)
+                waitFor(field.rawValue) { model.values[field] == desired && model.ready }
+            }
+            _ = step(21)
+            model.setValue(.tips, 500)
+            waitFor("replacement report rejected") { model.values[.tips] == 14 && model.ready }
+            for key in ["infiniteWasabi", "infiniteStamina"] {
+                model.performShortcut(key)
+                waitFor(key) { model.active.contains(key) && model.ready }
+            }
+            _ = step(16)
+            precondition(step(17) == 9075)
+            model.disableAll()
+            waitFor("release restaurant effects") { model.active.isEmpty && model.ready }
+            _ = step(16)
+            precondition(step(17) == 8050 && step(13) == 0 && step(40) == 0)
+            _ = step(18)
+            model.refreshFromHost()
+            waitFor("return to dive") { model.values[.oxygenLevel] == 40 && model.ready }
+            precondition(model.values[.wasabi] == nil && model.values[.stamina] == nil)
+            model.actual.shortcutSettingsPresented = true
+            model.performShortcut("oxygen")
+            precondition(model.ready && step(7) == 0)
+            model.actual.shortcutSettingsPresented = false
+            precondition(step(9) == 400410)
+            model.refreshFromHost()
+            waitFor("entry protection") { model.control("oxygen")?.active == false && model.ready }
+            model.performShortcut("oxygen")
+            waitFor("still protected") { model.desired("oxygen") && model.control("oxygen")?.dormant == true && model.ready }
+            precondition(step(7) == 0 && step(8) == 33)
+            precondition(step(10) == 400410)
+            // The protection drops and maintenance arms the switch without a second click.
+            precondition(step(7) == 1 && step(8) == 1)
+            model.refreshFromHost()
+            waitFor("readback") { model.active == ["oxygen"] && model.ready }
+            precondition(step(0) == 400410 && step(7) == 1 && step(8) == 1)
+            model.performShortcut("damage")
+            waitFor("independent protection") { model.active == ["oxygen", "damage"] && model.ready }
+            precondition(step(8) == 33 && step(7) == 2)
+            model.performShortcut("disableAll")
+            waitFor("all off") { model.active.isEmpty && model.connected && model.ready }
+            precondition(step(8) == 0 && step(7) == 4)
+            model.toggle(oxygen)
+            waitFor("lock again") { model.active == ["oxygen"] && model.ready }
+            precondition(step(10) == 400410)
+            model.refreshFromHost()
+            waitFor("game cleared lock, desired restored") { model.active == ["oxygen"] && model.ready }
+            precondition(step(8) == 1 && step(7) == 6)
+            model.toggle(ammo)
+            waitFor("ammo enabled") { model.active.contains("ammo") && model.ready }
+            precondition(step(1) == 400410 && step(7) == 6 && step(2) == 400110)
+            model.refreshFromHost()
+            waitFor("weapon change") { model.values[.rounds] == 1 && model.active == ["oxygen", "ammo"] && model.ready }
+            model.toggle(ammo)
+            waitFor("release new weapon") { model.active == ["oxygen"] && model.ready }
+            model.setValue(.gameSpeed, 0.5)
+            waitFor("half speed") { model.values[.gameSpeed] == 0.5 && model.ready }
+            precondition(step(0) == 400105)
+            model.setValue(.gameSpeed, 1.5)
+            waitFor("one speed at a time") { model.active == ["oxygen", "gameSpeed"] && model.values[.gameSpeed] == 1.5 && model.ready }
+            precondition(step(0) == 400115 && step(3) == 400100 && step(6) == 100 && step(4) == 200115)
+            model.refreshFromHost()
+            waitFor("replacement") { model.values[.oxygenLevel] == 20 && model.active == ["oxygen", "gameSpeed"] }
+            model.disableAll()
+            waitFor("release new diver") { model.active.isEmpty && model.ready }
+            model.setValue(.gameSpeed, 0.5)
+            waitFor("before disconnect") { model.values[.gameSpeed] == 0.5 && model.ready }
+            model.toggleLock(.gold)
+            waitFor("lock gold before disconnect") { model.locked == [.gold] && model.ready }
+            model.setValue(.gold, 333)
+            waitFor("edit locked gold before disconnect") { model.values[.gold] == 333 && model.ready }
+            context.performConnectionAction()
+            waitFor("disconnect") { !model.connected && model.active.isEmpty && model.locked.isEmpty && model.ready }
+            precondition(step(0) == 200110)
+            _ = step(25)
+            precondition(step(20) == 321)
+            model.refreshFromHost()
+            waitFor("manual disconnect sticks") { !model.connected && model.ready }
+            context.performConnectionAction()
+            waitFor("manual reconnect") { model.connected && model.ready }
+            precondition(model.active == ["gameSpeed"] && model.values[.gameSpeed] == 0.5)
+            precondition(model.locked == [.gold] && model.values[.gold] == 333)
+            context.performConnectionAction()
+            waitFor("disconnect before replacement") { !model.connected && model.ready }
+            _ = step(35) // Native tick observes a confirmed unload while disconnected.
+            _ = step(36) // The replacement uses the original hash and object identity.
+            context.performConnectionAction()
+            waitFor("reconnect to replacement save") { model.connected && model.ready }
+            precondition(model.locked.isEmpty && model.values[.gold] == 200 && step(20) == 200)
+            precondition(model.active == ["gameSpeed"] && model.values[.gameSpeed] == 0.5)
+            model.disableAll()
+            waitFor("release restored speed and lock") { model.active.isEmpty && model.locked.isEmpty && model.ready }
+            // A game that is loading starts nothing before the worker's deadline.
+            // Neither a read nor an edit may then end the connection or block writes.
+            waitFor("items before loading") { model.itemCount(ore) == 0 && model.ready }
+            let quiet = step(7)
+            context.feedback.clearNotice()
+            _ = step(31)
+            _ = step(33)
+            model.refreshFromHost()
+            waitFor("read while loading") { !model.backendStatus.busy && model.canRefreshFromHost }
+            precondition(model.connected && model.values[.oxygenLevel] == 20)
+            // The item read that follows is withdrawn too. Nobody asked for it, so it
+            // stays silent and marks the items stale for the next explicit observation.
+            let withdrawn = Date().addingTimeInterval(3)
+            waitFor("item read while loading") {
+                precondition(model.connected && context.feedback.notice == nil)
+                return Date() > withdrawn && !model.backendStatus.busy
+            }
+            precondition(model.itemCount(ore) == 0)
+            let requestsBeforeIdle = try requestCount(log, "status")
+            _ = step(32)
+            // Loading is not a new Host observation. The model retains its last
+            // accepted count; an idle poll must not discover the changed value.
+            RunLoop.current.run(until: Date().addingTimeInterval(1.8))
+            precondition(model.itemCount(ore) == 0 && model.connected && context.feedback.notice == nil)
+            let requestsAfterIdle = try requestCount(log, "status")
+            precondition(requestsAfterIdle == requestsBeforeIdle)
+            model.hostDidBecomeActive()
+            waitFor("items after activation") { model.itemCount(ore) == 9 && model.ready }
+            _ = step(31)
+            model.toggle(oxygen)
+            precondition(model.featurePresentation(oxygen).enabled)
+            waitFor("edit while loading") { !model.featurePresentation(oxygen).enabled && model.ready }
+            precondition(model.connected && !model.backendStatus.requiresTargetRestart && model.valueReason(.gold) == nil)
+            _ = step(32)
+            model.refreshFromHost()
+            waitFor("loaded") { !model.backendStatus.busy && model.active.isEmpty && model.ready }
+            precondition(model.connected && !model.desired("oxygen") && step(7) == quiet && step(8) == 0)
+            model.toggle(oxygen)
+            waitFor("edit after loading") { model.active == ["oxygen"] && model.ready }
+            precondition(step(7) == quiet + 1 && step(8) == 1)
+            model.disableAll()
+            waitFor("release after loading") { model.active.isEmpty && model.ready }
+            // The engine changes scale but returns after the worker deadline.
+            precondition(step(5) == 200110)
+            model.setValue(.gameSpeed, 0.5)
+            waitFor("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
+            let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
+            precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken])
+            precondition(model.actual.sessionIssue(.connect, afterBarrier: true) != nil && model.backendStatus.requiresTargetRestart)
+            let warningText = localization
+            func warningNamesAction() -> Bool {
+                [(TrainerPresentationLanguage.en, "Game Speed: "), (.zhCN, "游戏速度：")].allSatisfy { language, name in
+                    warningText.language = language
+                    return warningText.string(model.backendStatus.errorText).hasPrefix(name)
+                }
+            }
+            precondition(warningNamesAction(), "unknown result does not name its action: \(model.backendStatus.errorText)")
+            // Disconnected toggles stage preferences only. The same command against
+            // a live target and any attempt to reconnect must remain blocked.
+            precondition(model.backendStatus.requiresTargetRestart)
+            precondition(model.actual.sessionIssue(.connect, afterBarrier: true) != nil && model.valueReason(.gold) != nil)
+            precondition(model.actual.unavailableReason(oxygen) == nil && model.canRefreshFromHost)
+            let protectedBefore = step(8), switchesBefore = step(7)
+            model.toggle(oxygen)
+            waitFor("offline intent after unknown") { model.desired("oxygen") && !model.backendStatus.busy }
+            precondition(!model.connected && model.active.isEmpty && step(8) == protectedBefore && step(7) == switchesBefore)
+            precondition(context.backendRestartAllowed)
+            context.restartBackend()
+            waitFor("backend restart after unknown") { model.backendStatus.backendAvailable && !model.backendStatus.busy }
+            model.actual.runDiagnostics()
+            waitFor("inventory after unknown") { model.actual.management.checks.count == 2 }
+            waitFor("persisted restart block") {
+                model.actual.canRefreshFromHost && model.actual.management.checks.count == 2
+            }
+            precondition(model.backendStatus.requiresTargetRestart)
+            precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken],
+                         "Worker restart hid Core's unresolved target blocker")
+            precondition(warningNamesAction(), "a restarted worker lost the action's name: \(model.backendStatus.errorText)")
+            precondition(!model.connected && !model.ready && model.valueReason(.gold) != nil)
+            precondition(model.desired("oxygen") && model.active.isEmpty && model.actual.unavailableReason(oxygen) == nil)
+            precondition(step(8) == protectedBefore && step(7) == switchesBefore)
+            precondition(step(0) == 200110)
+            return
+        }
+        let monitor = TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) })
+        let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
+            logSink: TrainerLogSink(url: log), targetMonitor: monitor, localization: localization,
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
+        defer { session.stop() }
+        let model = context.model, manager = context.saveManager
+        waitFor("actual offline pack inventory") { model.state != nil && model.transportActionsEnabled }
+        precondition(context.canOpenSaveManagementFromHost && !model.connected && model.connectionMode == .offlineOnly)
+        precondition(!context.connectionStatusCard(onLaunch: nil).primaryActionEnabled)
+        model.runDiagnostics()
+        waitFor("actual Dave source diagnostics") { model.management.checks.count == 2 && model.transportActionsEnabled }
+        precondition(model.management.checks.map(\.detail.arguments) == [["4", "2"], ["2", "1"]])
+        var exported: Data?
+        model.exportDiagnostics { data, _, done in exported = data; done(.saved) }
+        waitFor("actual diagnostic export") { exported != nil && model.transportActionsEnabled }
+        let report = try JSONSerialization.jsonObject(with: exported!) as! [String: Any]
+        precondition(report["gameRunning"] as? Bool == false && report["connected"] as? Bool == false)
+        precondition((report["checks"] as? [[String: Any]])?.count == 2)
+        manager.backup(name: "Before dive")
+        waitFor("backup") { !manager.busy && manager.snapshots.count == 1 }
+        let snapshot = manager.snapshots[0]
+        precondition(snapshot.valid && snapshot.fileCount == 6 && !snapshot.hot && snapshot.name == "Before dive")
+        let changed = URL(fileURLWithPath: args[4])
+        let original = try Data(contentsOf: changed)
+        let newBytes = Data([7, 5, 3])
+        try newBytes.write(to: changed)
+        let removed = URL(fileURLWithPath: args[5])
+        try FileManager.default.removeItem(at: removed)
+        let later = changed.deletingLastPathComponent().appendingPathComponent("GameSave_03_GD.sav")
+        try newBytes.write(to: later)
+        manager.restore(id: snapshot.id, preserveCurrent: true)
+        waitFor("verified restore") { !manager.busy && manager.snapshots.count == 2 }
+        let restored = try Data(contentsOf: changed)
+        precondition(restored == original && !FileManager.default.fileExists(atPath: later.path))
+        precondition(FileManager.default.fileExists(atPath: removed.path))
+        let checkpoint = manager.snapshots.first { $0.origin == "preRestore" }!
+        precondition(checkpoint.valid && checkpoint.protected)
+        manager.restore(id: checkpoint.id, preserveCurrent: true)
+        waitFor("recovery snapshot") { !manager.busy && manager.snapshots.count == 3 }
+        let recovered = try Data(contentsOf: changed)
+        precondition(recovered == newBytes && FileManager.default.fileExists(atPath: later.path))
+        precondition(!FileManager.default.fileExists(atPath: removed.path))
+        model.runDiagnostics()
+        waitFor("actual post-restore source inventory") {
+            model.management.checks.map(\.detail.arguments) == [["5", "2"], ["1", "1"]] && model.transportActionsEnabled
+        }
+        try FileManager.default.removeItem(at: later)
+        context.restartBackend()
+        waitFor("restart and rescan") { model.state != nil && model.transportActionsEnabled }
+        model.runDiagnostics()
+        waitFor("actual restored source inventory after Worker restart") {
+            model.management.checks.map(\.detail.arguments) == [["4", "2"], ["1", "1"]] && model.transportActionsEnabled
+        }
+        precondition(!model.connected)
+    }
+    private static func verifyNativeWorkbench(_ probe: DavePackProbe, _ strings: TrainerLocalizationStore,
+                                              step: (Int32) -> Int32, log: URL) throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        enableNativeAccessibility()
+        let model = probe.actual
+        waitFor("actual native Pack page connected") { probe.connected && probe.ready }
+        let theme = TrainerTheme.standard
+        let width = theme.contentMinWidth - 2 * theme.pagePadding
+        let view = TrainerPackGame.makeContent(model: model).frame(width: width)
+            .trainerTheme(theme).environmentObject(strings)
+            .environment(\.trainerGamePageVisibility, probe.context.pageVisibility)
+        let host = NSHostingView(rootView: view)
+        let collapsedSize = host.fittingSize
+        model.expandedSections.insert("values")
+        let expanded = NSHostingView(rootView: view)
+        let size = expanded.fittingSize
+        precondition(abs(size.width - width) < 1 && size.height > collapsedSize.height)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = expanded
+        defer { window.contentView = nil; window.close() }
+
+        func descendants(_ root: NSView) -> [NSView] {
+            if root.isHiddenOrHasHiddenAncestor { return [] }
+            return [root] + root.subviews.flatMap(descendants)
+        }
+        func fields() -> [NSTextField] {
+            expanded.layoutSubtreeIfNeeded()
+            return descendants(expanded).compactMap { $0 as? NSTextField }
+        }
+        func fieldID(_ field: DavePackProbe.Field) -> String {
+            if let card = probe.metrics.first(where: { $0.maximumEdit?.id == field.rawValue }) {
+                return strings.string(card.title) + ".maximum"
+            }
+            let metric = probe.metric(field)
+            switch metric.style {
+            case .vital: return strings.string(metric.title) + ".current"
+            case .count: return strings.string(metric.title)
+            default: return "trainer.metric." + metric.id
+            }
+        }
+        func field(_ id: String) -> NSTextField? {
+            let matching = fields().filter { $0.accessibilityIdentifier() == id }
+            return matching.count == 1 ? matching[0] : nil
+        }
+        func nativeButton(_ id: String) -> NativeAccessibilityControl? {
+            expanded.layoutSubtreeIfNeeded()
+            let matching = nativeAccessibilityControls(expanded).filter { $0.identifier == id }
+            return matching.count == 1 ? matching[0] : nil
+        }
+        func press(_ id: String) {
+            waitFor("native button " + id) { nativeButton(id).map { $0.enabled && $0.press() } == true }
+        }
+        func draft(_ text: String, in id: String) -> NSTextView {
+            waitFor("native field " + id) { field(id)?.isEnabled == true }
+            let target = field(id)!
+            precondition(window.makeFirstResponder(target))
+            let editor = target.currentEditor() as! NSTextView
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            return editor
+        }
+        func enter(_ text: String, in id: String) {
+            draft(text, in: id).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            waitFor("settled native field " + id) { probe.ready }
+        }
+
+        // Actual declarations yield exactly the original 27 cards, 29 fields,
+        // 19 independent locks and seven feature-linked controls; the two tool
+        // readings share one native padlock, not a second checkbox.
+        let features = ["oxygen", "ammo", "infiniteDrones", "infiniteTraps", "infiniteWasabi", "infiniteStamina", "infiniteItems"]
+        let amounts = probe.metrics.compactMap(\.lock).map(\.id)
+        precondition(amounts.count == 19 && probe.metrics.count == 27)
+        let lockIDs = Set((features + amounts).map { "trainer.lock." + $0 })
+        for language in TrainerPresentationLanguage.allCases {
+            strings.language = language
+            let metricIDs = Set(DavePackProbe.Field.allCases.filter { $0 != .gameSpeed }.map(fieldID))
+            waitFor("native metric and padlock inventory in " + language.rawValue) {
+                expanded.layoutSubtreeIfNeeded()
+                let nodes = nativeAccessibilityControls(expanded)
+                let locks = nodes.filter { $0.role == "AXButton" }.compactMap(\.identifier).filter { $0.hasPrefix("trainer.lock.") }
+                let toggles = nodes.filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }.compactMap(\.identifier)
+                let declared = Set(model.workbench.rows.filter { $0.kind == .toggle }.map { "trainer.toggle." + $0.id })
+                let metrics = fields().filter { input in metricIDs.contains(where: { $0 == input.accessibilityIdentifier() }) }
+                return locks.count == lockIDs.count && Set(locks) == lockIDs &&
+                    Set(toggles) == declared && toggles.count == declared.count && metrics.count == 29
+            }
+            let numeric = fields().filter { input in metricIDs.contains(where: { $0 == input.accessibilityIdentifier() }) }
+            let centers = numeric.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
+            var index = 0
+            for count in [6, 4, 4, 4, 4, 4, 3] {
+                precondition(centers[index + count - 1] - centers[index] <= 1, "Misaligned Dave metric fields")
+                index += count
+            }
+        }
+        strings.language = .en
+        verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .neutral)
+        press("trainer.lock.oxygen")
+        waitFor("actual oxygen protection") { probe.active.contains("oxygen") && probe.ready }
+        verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .purple)
+        press("trainer.lock.goldLock")
+        waitFor("actual native gold lock") { probe.locked.contains(.gold) && probe.ready }
+        verifyPaint(in: expanded, identifier: "trainer.lock.goldLock", expected: .purple)
+        press("trainer.lock.goldLock")
+        waitFor("gold unlocked") { probe.locked.isEmpty && probe.ready }
+        let writesBefore = step(41)
+        let requestsBeforeInvalid = try requestCount(log, "set_value")
+        for invalid in ["598.5", "598.0", "598.00000000000000001", "1e2", "10000000", "inf", "150%"] {
+            enter(invalid, in: fieldID(.gold))
+            precondition(step(41) == writesBefore && step(20) == 100)
+        }
+        enter("150%", in: fieldID(.battery))
+        enter("2×", in: fieldID(.swimSpeed))
+        precondition(step(41) == writesBefore)
+        let requestsAfterInvalid = try requestCount(log, "set_value")
+        precondition(requestsAfterInvalid == requestsBeforeInvalid, "invalid numeric input sent a Worker request")
+        enter(" ５９８ ", in: fieldID(.gold))
+        waitFor("actual whole value entered") { probe.values[.gold] == 598 && probe.ready }
+        precondition(step(20) == 598)
+        enter("175%", in: fieldID(.damageMultiplier))
+        waitFor("actual damage rate entered") { probe.values[.damageMultiplier] == 1.75 && probe.ready }
+        enter("50%", in: fieldID(.battery))
+        waitFor("actual battery percentage entered") { probe.values[.battery] == 50 && probe.ready }
+        let writes = step(41)
+        let requestsBeforeNoop = try requestCount(log, "set_value")
+        precondition(writes == writesBefore + 3)
+        enter("50", in: fieldID(.battery))
+        enter("175", in: fieldID(.damageMultiplier))
+        let requestsAfterNoop = try requestCount(log, "set_value")
+        precondition(step(41) == writes && requestsAfterNoop == requestsBeforeNoop,
+                     "equivalent native values dispatched a second mutation")
+        press("trainer.lock.infiniteItems")
+        waitFor("active tool control reports a positive floor") {
+            probe.active.contains("infiniteItems") && probe.control("battery")?.minimum?.number == 0.01 && probe.ready
+        }
+        enter("0%", in: fieldID(.battery))
+        precondition(step(41) == writes && step(24) == 50)
+        press("trainer.lock.infiniteItems")
+        waitFor("tool released") { !probe.active.contains("infiniteItems") && probe.ready }
+
+        // A focused input belongs to one actual tool and one observed field.
+        let requestsBeforeDrafts = try requestCount(log, "set_value")
+        _ = draft("88", in: fieldID(.battery))
+        _ = step(37)
+        model.refreshFromHost()
+        waitFor("tool replacement drops the old draft") {
+            probe.values[.battery] == nil && probe.values[.itemCount] == 1 &&
+                field(fieldID(.battery))?.currentEditor() == nil && probe.ready
+        }
+        precondition(window.makeFirstResponder(nil) && step(41) == writes && step(39) == 1)
+        precondition(nativeButton("trainer.lock.infiniteItems") != nil)
+        _ = draft("250", in: fieldID(.swimSpeed))
+        _ = step(42)
+        model.refreshFromHost()
+        waitFor("same-scene reading withdrawal drops focus") {
+            probe.values[.swimSpeed] == nil && field(fieldID(.swimSpeed))?.currentEditor() == nil && probe.ready
+        }
+        _ = step(43)
+        model.refreshFromHost()
+        waitFor("new observed swim speed") { probe.values[.swimSpeed] == 1.3 && field(fieldID(.swimSpeed))?.stringValue == "130" }
+        precondition(window.makeFirstResponder(nil) && step(41) == writes)
+        let requestsAfterDrafts = try requestCount(log, "set_value")
+        precondition(requestsAfterDrafts == requestsBeforeDrafts, "retired numeric draft dispatched")
+
+        // Real resource picker and save ownership, not a test-injected count.
+        let prefix = "trainer.resource.ownedItems"
+        waitFor("actual owned item editor") {
+            descendants(expanded).contains { ($0 as? NSPopUpButton)?.accessibilityIdentifier() == prefix + ".item" }
+        }
+        let popup = descendants(expanded).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityIdentifier() == prefix + ".item" }!
+        let ore = popup.itemArray.first { $0.representedObject as? String == "inventory/1015001" }!
+        precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
+        waitFor("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
+        let itemRequestsBefore = try requestCount(log, "set_item_count")
+        _ = draft("99", in: prefix + ".amount")
+        _ = step(34)
+        model.refreshFromHost()
+        waitFor("replacement save owns the item") {
+            field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.currentEditor() == nil && probe.ready
+        }
+        precondition(window.makeFirstResponder(nil) && step(29) == 9 && step(41) == writes)
+        let itemRequestsAfter = try requestCount(log, "set_item_count")
+        precondition(itemRequestsAfter == itemRequestsBefore, "retired item draft dispatched")
+
+        // The configuration is separate from measured speed while a game
+        // script owns the clock, then the native keep plan reapplies it.
+        enter("150", in: "trainer.speed.gameSpeed.field")
+        waitFor("actual speed set") { probe.values[.gameSpeed] == 1.5 && probe.ready }
+        _ = step(44)
+        enter("125", in: "trainer.speed.gameSpeed.field")
+        waitFor("desired speed while clock is blocked") {
+            model.number("gameSpeed") == 1.25 && probe.control("gameSpeed")?.readback?.value == nil && probe.ready
+        }
+        precondition(step(0) % 100 == 15)
+        _ = step(45)
+        model.refreshFromHost()
+        waitFor("game releases its clock") { probe.values[.gameSpeed] == 1.25 && probe.ready }
+        let speedRequests = try requestCount(log, "set_game_speed")
+        enter("125%", in: "trainer.speed.gameSpeed.field")
+        let unchanged = try requestCount(log, "set_game_speed")
+        precondition(unchanged == speedRequests)
+        enter("", in: "trainer.speed.gameSpeed.field")
+        waitFor("empty speed restores game time") { probe.values[.gameSpeed] == 1 && probe.ready }
+
+        // Explicit receipts, not old cached availability, own shortcut feedback.
+        probe.disableAll()
+        waitFor("disable all native features") { probe.active.isEmpty && probe.ready }
+        var sounds: [TrainerHotkeyFeedback] = []
+        model.performShortcut("oxygen", play: { sounds.append($0) })
+        waitFor("native shortcut receipt") { sounds == [.completed] && probe.active.contains("oxygen") && probe.ready }
+        let statusReads = try requestCount(log, "status")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.8))
+        let idleReads = try requestCount(log, "status")
+        precondition(idleReads == statusReads, "connected-idle Host polling returned")
+        probe.disableAll()
+        waitFor("clear before restaurant") { probe.active.isEmpty && probe.ready }
+        _ = step(14)
+        _ = step(15)
+        model.refreshFromHost()
+        waitFor("real restaurant stamina") { probe.values[.stamina] == 1 && probe.ready }
+        let beforeService = step(41)
+        enter("150%", in: fieldID(.stamina))
+        precondition(step(41) == beforeService)
+        enter("50", in: fieldID(.stamina))
+        waitFor("actual restaurant percentage") { probe.values[.stamina] == 0.5 && probe.ready }
+        precondition(step(17) == 5050 && step(41) == beforeService + 1)
+        press("trainer.lock.infiniteStamina")
+        waitFor("active stamina control floor") {
+            probe.active.contains("infiniteStamina") && probe.control("stamina")?.minimum?.number == 0.01 && probe.ready
+        }
+        enter("0%", in: fieldID(.stamina))
+        precondition(step(17) == 5050 && step(41) == beforeService + 1)
+        sounds.removeAll()
+        model.performShortcut("oxygen", play: { sounds.append($0) })
+        waitFor("scene-ineligible shortcut is a confirmed deferred setting") {
+            sounds == [.deferred] && probe.desired("oxygen") && !probe.active.contains("oxygen") && probe.ready
+        }
+    }
+
+    enum LockPaint { case neutral, orange, purple }
+
+    // Sample only the production padlock's frame, not the metric's colorful icon.
+    static func verifyPaint(in host: NSView, identifier: String, expected: LockPaint) {
+        waitFor("Incorrect rendered lock color: \(identifier), expected \(expected)") {
+            host.layoutSubtreeIfNeeded()
+            guard let window = host.window,
+                  let control = nativeAccessibilityControls(host).first(where: { $0.role == "AXButton" && $0.identifier == identifier }) else { return false }
+            let rect = host.convert(window.convertFromScreen(control.frame), from: nil).integral
+            guard !rect.isEmpty, host.bounds.contains(rect),
+                  let bitmap = host.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+            host.cacheDisplay(in: rect, to: bitmap)
+            var purple = 0, orange = 0, neutral = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.4 else { continue }
+                    let r = pixel.redComponent, g = pixel.greenComponent, b = pixel.blueComponent
+                    if b - r > 0.10 && r - g > 0.04 { purple += 1 }
+                    if r - g > 0.15 && g - b > 0.14 { orange += 1 }
+                    if max(r, max(g, b)) - min(r, min(g, b)) < 0.06 { neutral += 1 }
+                }
+            }
+            switch expected {
+            case .neutral: return neutral >= 4 && purple < 4 && orange < 4
+            case .orange: return orange >= 4 && purple < 4
+            case .purple: return purple >= 4 && orange < 4
+            }
+        }
+    }
+
+}

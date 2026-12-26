@@ -12,6 +12,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
     case connect = "connect"
     case disconnect = "disconnect"
     case disableAll = "disable_all"
+    case quit = "quit"
     case resetDesired = "reset_desired"
     case setValue = "set_value"
     case setFeature = "set_feature"
@@ -43,14 +44,14 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setMultiplier, .setItemCount, .waterCrops, .ripenCrops, .breedFish: return true
+        case .prepare, .restore, .launch, .connect, .disconnect, .disableAll, .quit, .resetDesired, .setValue, .setFeature, .setLock, .setGameSpeed, .setMultiplier, .setItemCount, .waterCrops, .ripenCrops, .breedFish: return true
         default: return false
         }
     }
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .observeScene, .diagnostics, .launch: return false
+        case .status, .observeScene, .diagnostics, .launch, .quit: return false
         default: return true
         }
     }

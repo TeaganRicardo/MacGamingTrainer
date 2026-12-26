@@ -52,8 +52,7 @@ def main():
             ROOT / "Sources/Core/Input/TrainerJSONNumericInput.swift",
             RUNTIME / "TrainerJSON.swift",
         ))
-        catalog = MODULE / "frontend/DeadCellsWorkshopCatalog.swift"
-        build_offline_fixture("deadcells_workshop_collision", modules=[core], flags=flags, harness_sources=[harness, catalog, *sources], output=binary)
+        build_offline_fixture("deadcells_workshop_collision", modules=[core], flags=flags, harness_sources=[harness, *sources], output=binary)
 
         document = b'{"sheets":[{"name":"hero","lines":[{"props":{"heroLife":%d}}]}]}'
         source = root / "source.pak"

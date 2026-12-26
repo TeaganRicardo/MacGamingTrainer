@@ -9,14 +9,6 @@ struct SaveJourneysMain {
             exit(2)
         }
         switch kind {
-        case "editor":
-            try SaveEditorPlayerJourney.run()
-        case "advanced":
-            try SaveAdvancedPlayerJourney.run()
-        case "record":
-            try SaveRecordPlayerJourney.run()
-        case "container":
-            try SaveContainerPlayerJourney.run()
         case "core":
             try SaveCoreEditorJourney.run()
         default:

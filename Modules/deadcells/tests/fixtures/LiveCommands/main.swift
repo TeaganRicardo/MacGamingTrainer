@@ -228,6 +228,7 @@ let catalog = DeadCellsLiveCatalog(rows: raw["rows"] as! DeadCellsLiveCatalog.Ro
 let route = FakeRoute()
 let controller = DeadCellsLiveController(route: route) { catalog }
 var preferences = DeadCellsPreferences()
+let pack = DeadCellsPackSession { [:] }
 
 while let line = readLine() {
     let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
@@ -242,6 +243,10 @@ while let line = readLine() {
                 requestID: "lost", sequence: 3)
             emit(["proven": record.map { $0 as Any } ?? NSNull()])
             continue
+        case let name where name.hasPrefix("pack_"):
+            reply = try pack.perform(WorkerInvocation(id: "host-request", command: name,
+                                                       params: try params.mapValues(BackendValue.init)),
+                                     controller: controller, prefs: &preferences)
         case "status": reply = preferences.observation()
         case "restore_desired": reply = try preferences.restore(params)
         case "set_desired": reply = try preferences.set(params)
@@ -252,7 +257,12 @@ while let line = readLine() {
         emit(["ok": true, "result": reply.payload, "target": reply.target, "desired": preferences.desired])
     } catch let failure as WorkerFailure {
         var payload: [String: Any] = ["ok": false, "error": failure.fields, "desired": preferences.desired]
-        if let state = controller.stateForError() {
+        let state = controller.stateForError()
+        if command.hasPrefix("pack_"), let projected = pack.errorState(state, prefs: preferences) {
+            let reply = WorkerReply(projected.fields.mapValues(\.foundation), scope: projected.target)
+            payload["state"] = reply.payload
+            payload["stateTarget"] = reply.target
+        } else if let state {
             payload["state"] = state.payload
             payload["stateTarget"] = state.target
         }

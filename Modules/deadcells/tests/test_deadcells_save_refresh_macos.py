@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_fixture_layout import SwiftModule, SWIFT_CORE_MODULE  # noqa: E402
 
 WORKER = r"""
 import json
@@ -198,8 +199,9 @@ def main():
         worker.write_text(WORKER.replace("__MODULE_PROTOCOL__", protocol))
         swift = home / "Probe.swift"
         swift.write_text((Path(__file__).with_name("fixtures") / "SaveRefreshJourney.swift").read_text())
+        core = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
         probe = build_offline_fixture("deadcells_save_refresh_macos",
-            games=("deadcells",),
+            modules=[core], support_flags=("-parse-as-library", "-swift-version", "5"),
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
@@ -210,7 +212,7 @@ def main():
             cwd=home,
         )
         launch_fixture(
-            [probe, FixtureWorker(sys.executable), worker, home, protocol],
+            [probe, FixtureWorker(sys.executable), worker, home, protocol, ROOT / "Modules/deadcells"],
             journey="deadcells_save_refresh",
             provisional=True,
             cwd=home,

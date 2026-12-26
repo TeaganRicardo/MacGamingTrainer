@@ -2,7 +2,6 @@
 # mgt-test: both
 """Hades II desired factors vs. stat percentages, tested with offline preference decoding."""
 import json
-import re
 from pathlib import Path
 import sys
 import tempfile
@@ -11,15 +10,16 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from numeric_catalog_fixtures import verify_readback_inventory, worker_preference_sources
 from offline_xctest import run_offline_xctest
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
+from swift_fixture_layout import portable_runtime_core_module
 
 HARNESS = (Path(__file__).parent / "fixtures/Hades2WorkbenchPercentTests.swift").read_text(encoding="utf-8")
 
 if __name__ == "__main__":
     module = ROOT / "Modules/hades2"
-    navigation = (module / "frontend/Services/Hades2WorkbenchNavigation.swift").read_text(encoding="utf-8")
-    stats_order = navigation.split("static let order: [Self] = [", 1)[1].split("]", 1)[0]
-    stats = set(re.findall(r'\.stat\("(\w+)"\)', stats_order))
+    workbench = json.loads((module / "workbench.json").read_bytes())
+    metrics = [metric for section in workbench["sections"] if section["id"] == "values"
+               for group in section["groups"] for metric in group.get("metrics", [])]
+    stats = {metric["id"] for metric in metrics if metric["style"] == "stat"}
     verify_readback_inventory(module, values=stats | {
         "health", "maxHealth", "mana", "maxMana", "armor", "money", "rerolls", "spellCharge",
         "spellChargeCost", "biomeTime", "damageMultiplier",
@@ -40,23 +40,12 @@ if __name__ == "__main__":
         main.write_text(HARNESS, encoding="utf-8")
         worker = worker_preference_sources("hades2", "Hades2", directory)
         run_offline_xctest("hades2_workbench_percent",
-            modules=[
-                SwiftModule(SWIFT_CORE_MODULE, (
-                    ROOT / "Sources/Core/Input/TrainerPercentField.swift",
-                    ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
-                    ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift",
-                )),
-                SwiftModule("Hades2PercentFixture", (
-                    module / "frontend/Generated/Hades2Feature.generated.swift",
-                    module / "frontend/Sections/Hades2WorkbenchPercent.swift",
-                    module / "frontend/Hades2Cheats.swift",
-                ), (SWIFT_CORE_MODULE,)),
-            ],
+            modules=[portable_runtime_core_module(ROOT)],
             test_sources=[
                 main, ROOT / "tests/fixtures/PercentPathExpectations.swift",
-                ROOT / "tests/fixtures/swift/NumericCatalogCoverage.swift", *worker,
+                *worker,
             ],
             methods=["testWorkbenchPercent"],
-            inputs={"MATRIX": ROOT / "tests/fixtures/percent_migration_paths.tsv"}, cwd=ROOT,
+            inputs={"MATRIX": ROOT / "tests/fixtures/percent_migration_paths.tsv", "WORKBENCH": module / "workbench.json"}, cwd=ROOT,
         )
         print("hades2_workbench_percent_ok")

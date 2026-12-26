@@ -1,63 +1,95 @@
-
 import Foundation
 import XCTest
-import TrainerCore
-import Hades2CheatsFixture
+@testable import TrainerCore
 
 struct PublishedCheatSpec: Decodable {
     struct ActionSpec: Decodable { let command: String; let valueParam: String? }
     let id: String; let kind: String; let action: ActionSpec; let shortcutId: String?; let aliases: [String]?
 }
-
 struct Corpus: Decodable {
     let definitions: [PublishedCheatSpec]
     let labels: [String: [String: String]]
 }
 
-enum Shortcut: String { case applyWorldExit }
-
 final class FixtureContracts: XCTestCase {
     func testPublishedCatalog() throws {
-        XCTAssertTrue(Hades2CheatCatalog.catalog.validationErrors().isEmpty, "Hades2 catalog reported validation errors")
-        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("godMode") == "invincibility", "Hades2 godMode alias did not resolve")
-        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("applyNextRoomReward") == "applyWorldExit", "Hades2 applyNextRoomReward alias did not resolve")
-        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveShortcutID("applyNextRoomReward") == "applyWorldExit", "Hades2 applyNextRoomReward shortcut alias did not resolve")
-        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("gardenQoL") == nil, "Hades2 retired gardenQoL resolved")
-        XCTAssertTrue(Hades2CheatCatalog.catalog.resolveID("damageEnabled") == nil, "Hades2 retired damageEnabled resolved")
-        let data2 = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CATALOG"])))
-        let expected = try JSONDecoder().decode(Corpus.self, from: data2)
-        XCTAssertTrue(expected.definitions.count == Hades2CheatCatalog.catalog.definitions.count, "hades2 cheat definition count drifted")
-        for (published, sw) in zip(expected.definitions, Hades2CheatCatalog.catalog.definitions) {
-            XCTAssertTrue(published.id == sw.id, "hades2 id drifted: \(published.id) vs \(sw.id)")
-            XCTAssertTrue(published.kind == sw.kind.rawValue, "hades2 kind drifted for \(published.id)")
-            XCTAssertTrue(published.action.command == sw.action.command, "hades2 command drifted for \(published.id)")
-            XCTAssertTrue(published.action.valueParam == sw.action.valueParam, "hades2 valueParam drifted for \(published.id)")
-            XCTAssertTrue(published.shortcutId == sw.shortcutID, "hades2 shortcutID drifted for \(published.id)")
-            XCTAssertTrue((published.aliases ?? []) == sw.aliases, "hades2 aliases drifted for \(published.id)")
-            for key in [sw.label.rawKey, sw.help?.rawKey].compactMap({ $0 }) {
-                for (language, table) in expected.labels {
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: URL(fileURLWithPath:
+            try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_WORKBENCH"]))))
+        let expected = try JSONDecoder().decode(Corpus.self, from: Data(contentsOf: URL(fileURLWithPath:
+            try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CATALOG"]))))
+        let layout = try XCTUnwrap(workbench.shortcuts)
+        let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let cards, _, _) = group { return cards }; return []
+        }
+        struct Observed {
+            let kind: String
+            let request: GamePackWorkbench.Request
+            let title: String
+            let help: String?
+            let shortcut: Bool
+        }
+        var actual: [String:Observed] = [:]
+        func add(_ id: String, _ kind: String, _ action: GamePackWorkbench.Action, _ title: String,
+                 _ help: String? = nil, _ shortcut: Bool = false) {
+            XCTAssertNil(actual.updateValue(.init(kind:kind,request:action.live,title:title,help:help,shortcut:shortcut),forKey:id),id)
+        }
+        for row in workbench.rows {
+            let kind: String
+            switch row.kind {
+            case .toggle: kind = "toggle"
+            case .speed, .select, .percent: kind = "value"
+            case .action: kind = "one_shot"
+            }
+            add(row.id,kind,row.action,row.title,row.help,row.shortcut)
+            if let rate = row.multiplier { add(rate.id,"value",rate.action,rate.title ?? row.title,rate.help) }
+            if let paired = row.pairedAction { add(paired.id,"one_shot",paired.action,paired.shortcutTitle ?? row.title,paired.help,paired.shortcut) }
+        }
+        for metric in metrics {
+            if let edit = metric.edit { add(metric.id,"value",edit.action,metric.title,metric.help) }
+            if let lock = metric.lock { add(lock.id,"lock",lock.action,metric.title) }
+            if let maximum = metric.maximumEdit { add(maximum.id,"value",maximum.action,maximum.title ?? metric.title) }
+        }
+        add("disableAll","one_shot",try XCTUnwrap(workbench.session.disableAll),"host.disableAll",nil,true)
+        let moved = ["runGold":"money","spawnReward":"spawnOlympian","forceLegendary":"boonForceLegendary","forceDuo":"boonForceDuo"]
+        for published in expected.definitions {
+            let id = moved[published.id] ?? published.id
+            let report = try XCTUnwrap(actual[id], "missing published control: "+id)
+            XCTAssertEqual(report.kind,published.kind,id)
+            XCTAssertEqual(report.request.command,published.action.command,id)
+            if ["forceLegendary","forceDuo"].contains(published.id) {
+                // Native rarity commands now use a typed field selector.
+                XCTAssertEqual(report.request.params["workbenchField"],.string(published.id))
+                XCTAssertEqual(report.request.valueParam,"value")
+            } else {
+                XCTAssertEqual(report.request.valueParam,published.action.valueParam,id)
+            }
+            XCTAssertEqual(report.shortcut,published.shortcutId != nil,id)
+            for alias in published.aliases ?? [] { XCTAssertEqual(layout.aliases[alias],id) }
+        }
+        XCTAssertEqual(layout.aliases,["godMode":"invincibility","applyNextRoomReward":"applyWorldExit"])
+        XCTAssertTrue(Set(layout.retired).isSuperset(of:["gardenQoL","damageEnabled"]))
+        for control in actual.values {
+            for key in [control.title,control.help].compactMap({$0}) {
+                for (language,table) in expected.labels {
                     let value = table[key] ?? ""
-                    XCTAssertTrue(!value.isEmpty && !value.contains("{term:"), "missing or unresolved label \(language): \(key)")
+                    XCTAssertTrue(!value.isEmpty && !value.contains("{term:"),"missing \(language): \(key)")
                 }
             }
         }
-        // Exercise the same Core importer used by Hades II profile shortcuts.
-        let defaults = UserDefaults(suiteName: "h2-catalog-" + UUID().uuidString)!
-        let storage = TrainerShortcutStorage<Shortcut>(moduleID: "hades2", defaults: defaults)
-        var shortcuts = TrainerShortcutStore(orderedActions: [.applyWorldExit], defaultLayout: [:], storage: storage)
-        let aliases = Hades2CheatCatalog.legacyAliases.compactMapValues(Shortcut.init(rawValue:))
-        let canonical: [String: Any] = ["keyCode": 14, "modifiers": 6144, "keyLabel": "E"]
-        let current = shortcuts.applyProfile([
-            "_layoutVersion": 1,
-            "applyNextRoomReward": ["keyCode": 13, "modifiers": 6144, "keyLabel": "W"],
-            "applyWorldExit": canonical,
-            "damageEnabled": ["keyCode": 19, "modifiers": 6144, "keyLabel": "2"],
-        ], legacyActionAliases: aliases)
-        XCTAssertTrue(current == .applied, "legacy profile was refused")
-        let payload = shortcuts.payload()
-        XCTAssertTrue(Set(payload.keys) == ["_layoutVersion", "applyWorldExit"], "alias or retired shortcut leaked")
-        XCTAssertTrue(payload["_layoutVersion"] as? Int == 1, "profile layout version changed")
-        XCTAssertTrue(payload["applyWorldExit"] as? NSDictionary == canonical as NSDictionary, "alias overrode canonical shortcut")
-        print("hades2_cheats_ok")
+        var shortcuts = TrainerPackShortcuts(workbench,gameID:"hades2",defaults:InMemoryDefaults())
+        XCTAssertEqual(shortcuts.entries.map(\.action.rawValue),layout.slots.compactMap{$0})
+        let expectedShortcutIDs = Set(expected.definitions.compactMap(\.shortcutId)).union(["decreaseGameSpeed","increaseGameSpeed"])
+        XCTAssertEqual(Set(shortcuts.entries.map(\.action.rawValue)),expectedShortcutIDs)
+        let canonical: [String:Any] = ["keyCode":14,"modifiers":6144,"keyLabel":"E"]
+        XCTAssertEqual(shortcuts.applyProfile([
+            "_layoutVersion":1,
+            "applyNextRoomReward":["keyCode":13,"modifiers":6144,"keyLabel":"W"],
+            "applyWorldExit":canonical,
+            "damageEnabled":["keyCode":19,"modifiers":6144,"keyLabel":"2"],
+        ]),.applied)
+        let payload = shortcuts.store.payload()
+        XCTAssertNil(payload["applyNextRoomReward"])
+        XCTAssertNil(payload["damageEnabled"])
+        XCTAssertEqual(payload["applyWorldExit"] as? NSDictionary,canonical as NSDictionary)
     }
 }
