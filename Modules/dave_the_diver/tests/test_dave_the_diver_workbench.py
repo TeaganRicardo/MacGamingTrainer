@@ -58,8 +58,8 @@ def item_catalog():
     catalog = json.loads(next((MODULE / "evidence").glob(f"*-{build['steamBuildID']}/item_catalog.json")).read_text())
     declared = re.search(r"static let stores = (\[.*?\])", (MODULE / "worker/Live/DavePacket.swift").read_text())
     items = catalog["items"]
-    assert {item["store"] for item in items} == set(json.loads(declared[1])), declared[1]
-    assert len({(item["store"], item["id"]) for item in items}) == len(items)
+    assert {item["params"]["store"] for item in items} == set(json.loads(declared[1])), declared[1]
+    assert len({(item["params"]["store"], item["params"]["item"]) for item in items}) == len(items)
     assert {item["group"] for item in items} == {group["id"] for group in catalog["groups"]}
     shown = [row[key].get(lang) for lang in ("en", "zh-CN") for key, rows in (
         ("names", items + catalog["groups"]), ("descriptions", items)) for row in rows]

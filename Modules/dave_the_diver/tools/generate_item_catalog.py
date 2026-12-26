@@ -114,7 +114,8 @@ def generate(items, ingredients, seeds, text):
         key = '.'.join(parts)
         groups[key] = {language: ' · '.join(title[language] for title in titles) for language in names}
         # The store names match DaveLive.stores, in the order of DaveStore in native/DaveRuntime.h.
-        output.append({'store': store, 'id': identifier, 'group': key, 'names': names, 'descriptions': descriptions})
+        output.append({'id': f'{store}/{identifier}', 'group': key, 'names': names, 'descriptions': descriptions,
+                       'params': {'store': store, 'item': identifier}})
     return {'groups': [{'id': key, 'names': names} for key, names in groups.items()], 'items': output}, skipped
 
 
@@ -130,7 +131,7 @@ def main():
     options.output.write_text('{\n' + ',\n'.join(lines) + '\n}\n', encoding='utf-8')
     print(f'{options.output.name}: {len(catalog["items"])} items in {len(catalog["groups"])} groups')
     print(f'Skipped without both names: {len(skipped)}', *skipped, sep='\n  ')
-    bare = [f'{row["store"]} {row["id"]}' for row in catalog['items'] if len([*filter(None, row['descriptions'].values())]) < 2]
+    bare = [row['id'] for row in catalog['items'] if len([*filter(None, row['descriptions'].values())]) < 2]
     print(f'Without both descriptions: {len(bare)}', *bare, sep='\n  ')
 
 
