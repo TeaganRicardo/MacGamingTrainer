@@ -399,11 +399,16 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// The game left what the readings describe, in the same process. The Worker is still connected to it,
     /// but no reply, queued action or edit from before may reach the page or the game.
-    func retireReadings() {
+    func retireReadings(statusText: WorkbenchState.Text? = nil) {
         acceptedWorkbenchReceiptID = nil
         services.session.invalidateTargetObservation()
         retireResourceCatalogAuthority()
-        guard var state, connected || waiting else { return }
+        guard var state else { return }
+        guard connected || waiting else {
+            // A pending readiness event may outlive a detached report.
+            if let statusText { state.status = statusText; self.state = state }
+            return
+        }
         if following.runtimeReadiness != nil {
             keepDurableControls(in: &state)
         } else {
@@ -412,6 +417,7 @@ final class TrainerPackModel: TrainerHostModel {
             // While the game loads, the status still says so.
             if connected { state.status = nil; state.detail = nil }
         }
+        if let statusText { state.status = statusText }
         self.state = state
         management.checks = []
         retireEdits()

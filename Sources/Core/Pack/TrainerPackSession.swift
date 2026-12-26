@@ -45,10 +45,8 @@ extension TrainerPackModel {
                     following.signalled = false
                     following.connects = false
                 }
-                retireReadings()
-                if followingConnectedLog {
-                    state?.status = .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading")
-                }
+                retireReadings(statusText: followingConnectedLog
+                    ? .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading") : nil)
             }
             if let policy {
                 if policy.ready.contains(signal.rawValue) { launchReadiness.observeRuntimeReady() }
