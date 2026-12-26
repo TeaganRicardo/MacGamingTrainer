@@ -13,7 +13,7 @@ enum DavePackParity: MountedPackParityOwner {
         let save = journey.home.appendingPathComponent("Library/Application Support/com.nexon.dave/SteamSData/90001/GameSave_00_GD.sav")
         let original = try Data(contentsOf: save)
         let identity = context.identity, appearance = identity.presentation()
-        journey.require(identity.descriptor.displayName == "DAVE THE DIVER" && appearance.sidebarIcon != nil,
+        journey.require(identity.descriptor.displayName == "DAVE THE DIVER" && appearance.sidebarIcon(displayScale: 1) != nil,
                         "declared Dave identity lost its real sidebar icon")
         let theme = TrainerTheme.standard
         func headerHeight(_ width: CGFloat) -> CGFloat {

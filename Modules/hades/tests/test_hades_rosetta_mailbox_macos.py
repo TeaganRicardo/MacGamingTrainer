@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from build_module_native import build_libraries  # noqa: E402
 from macho_uuid import CPU_TYPE_ARM64, CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import read_fixture_line  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 
 _PROTOCOL = (ROOT / "Native/CommandMailbox/MailboxProtocol.h").read_text(encoding="utf-8")
 _MAILBOX_VALUES = {name: int(value) for name, value in re.findall(r"\bMGT_MAILBOX_(\w+) = (-?\d+)\b", _PROTOCOL)}
@@ -117,8 +118,8 @@ class _RosettaMailbox:
 clang = shutil.which("clang") or subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
 clangxx = shutil.which("clang++") or subprocess.check_output(["xcrun", "--find", "clang++"], text=True).strip()
 sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-manifest = json.loads((ROOT / "Modules/hades/module.json").read_text(encoding="utf-8"))
-minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
+manifest = load_manifest("hades")
+minimum_macos = manifest.requirements.minimum_macos
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as temporary:
     tmp = Path(temporary)
@@ -126,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as tempora
     out_dir = tmp / "out"
     staging.mkdir()
     build_libraries(
-        manifest,
+        manifest.raw,
         ROOT / "Modules/hades",
         staging,
         clang=clang,

@@ -53,8 +53,8 @@ extension FixtureContracts {
 }
 
 extension FixtureContracts {
-    /// Only an explicit Core-only build has no games. Its marker differs from
-    /// the product's, so publication cannot replace one with the other.
+    /// An empty product and explicit Core-only selector name the same App.
+    /// Neither selector may silently include a Worker.
     func testEmptySelectionIsExplicit() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-selection-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -63,9 +63,12 @@ extension FixtureContracts {
             .write(to: root.appendingPathComponent("Info.plist"))
         try Data(#"{"schemaVersion":1,"app":{"bundleIdentifier":"com.example.fixture","displayName":"Fixture"},"architectures":["arm64"],"minimumMacOS":"26.0","modules":[]}"#.utf8)
             .write(to: root.appendingPathComponent("app.json"))
-        XCTAssertThrowsError(try MGTBuildManifest.normalizedSelection(root: root, selection: "all"))
-        let core = try MGTBuildManifest.normalizedSelection(root: root, selection: ":core")
-        XCTAssertEqual(core["id"] as? String, "core-only")
-        XCTAssertEqual(core["moduleIDs"] as? [String], [])
+        for selector in ["all", ":core"] {
+            let core = try MGTBuildManifest.normalizedSelection(root: root, selection: selector)
+            XCTAssertEqual(core["id"] as? String, "core-only")
+            XCTAssertEqual(core["moduleIDs"] as? [String], [])
+            XCTAssertEqual(core["swiftWorkerIDs"] as? [String], [])
+            XCTAssertThrowsError(try MGTBuildManifest.normalizedSelection(root: root, selection: selector, swiftWorker: "unselected"))
+        }
     }
 }

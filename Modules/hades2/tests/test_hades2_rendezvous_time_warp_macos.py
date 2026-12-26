@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from macho_uuid import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
@@ -403,8 +404,9 @@ def build_standins(tmp):
     clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True, timeout=10).strip()
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True, timeout=10).strip()
     module = ROOT / "Modules/hades2"
-    manifest = json.loads((module / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
+    declaration = load_manifest("hades2")
+    manifest = declaration.raw
+    minimum_macos = declaration.requirements.minimum_macos
     build_args = dict(clang=clang, sdk=sdk, minimum_macos=minimum_macos)
     compile_args = [clang, "-isysroot", sdk, "-arch", "arm64", f"-mmacosx-version-min={minimum_macos}", "-std=c11"]
     staging = tmp / "staging"

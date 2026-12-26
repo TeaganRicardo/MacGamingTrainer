@@ -29,6 +29,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 import build_swift_worker  # noqa: E402
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from macho_uuid import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
@@ -246,8 +247,9 @@ def _compile_mailbox_dylib(
 def _prepare(root: Path) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
-    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
+    declaration = load_manifest("hades2")
+    manifest = declaration.raw
+    minimum_macos = declaration.requirements.minimum_macos
 
     target_bin = root / "Hades2DirectFixture"
     subprocess.run(
