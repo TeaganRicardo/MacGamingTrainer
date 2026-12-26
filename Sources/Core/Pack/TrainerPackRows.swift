@@ -373,7 +373,7 @@ private struct TrainerPackPercentRow: View {
     }
 }
 
-/// The same compact option row that the incumbent boon-rarity panels use.
+/// The compact option row of the boon-rarity panels.
 private struct TrainerPackOptionToggleRow: View {
     let model: TrainerPackModel
     let row: GamePackWorkbench.Row

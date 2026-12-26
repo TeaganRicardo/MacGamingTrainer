@@ -157,7 +157,6 @@ extension TrainerPackModel {
     }
 
     /// Only the actual readiness signal may spend the new-launch attach intent.
-    /// The same existing gate is used by the two incumbent Hades frontends.
     @discardableResult
     func consumeDeferredLaunchConnect() -> Bool {
         guard launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
