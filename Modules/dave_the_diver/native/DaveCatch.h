@@ -1,6 +1,6 @@
 // ARM64 gameplay rules for Steam 27054572. DaveDirect verifies the installed
 // files. Independently check the loaded GameAssembly (not the launcher) and
-// the exact calculations before offering either switch. Never edit game files.
+// the exact calculations before offering each switch. Never edit game files.
 //
 // FishAISystem and CarvingLootBody keep the primary bonus in w19. Both
 // LootBox.Add variants and the popup use that same copy. Use the game's
@@ -23,8 +23,39 @@ static const DaveRule rules[] = {
     {DAVE_CATCH,  0x152e5b8, 0xb9404008, 0x52800049}, // SuccessLiftFishByDrone: net bonus
     {DAVE_CATCH,  0x152e5bc, 0xb9401689, 0xb9001689}, // captured popup bonus
     {DAVE_CATCH,  0x152e5c0, 0x0b080121, 0x52800061}, // card grade
+    // CollectCrab selects a final grade (not a bonus) before grouping
+    // by species and grade. The catch record and deferred loot share it.
+    {DAVE_CATCH,  0x1d857a8, 0x1a800108, 0x52800068}, // csel w8, w8, w0, eq -> mov w8, #3
     {DAVE_WASABI, 0x21d7594, 0x12800002, 0x4b0103e2}, // SushiBarStaff.StartCook
     {DAVE_WASABI, 0x21d765c, 0x12800002, 0x4b0103e2}, // OperationData.UsingWasabiInCooking
+    // Compare the overload threshold to itself for pickup admission. On
+    // refresh take the game's normal under-limit path, including removal of
+    // any existing slow and overload icon. Leave both cargo readings alone.
+    {DAVE_WEIGHT, 0x1f64330, 0xbd402e60, 0xbd404260}, // LootBox.CheckOverloadedState
+    {DAVE_WEIGHT, 0x1f66c1c, 0x5400026c, 0xd503201f}, // LootBox.RefreshOverweight
+    // Pass zero cost to these instant-use callbacks. This keeps the final
+    // use in its slot while preserving the action, notification and cleanup.
+    // Remote triggers have a separate installed count and keep their costs.
+    {DAVE_TOOLS, 0x1be59fc, 0x52800021, 0x52800001}, // Ammo
+    {DAVE_TOOLS, 0x1be6ee4, 0x52800021, 0x52800001}, // CamouflagePowder
+    {DAVE_TOOLS, 0x1be7de8, 0x52800021, 0x52800001}, // GunUpgradeKit
+    {DAVE_TOOLS, 0x1be834c, 0x52800021, 0x52800001}, // InstallDevice (SensorBomb)
+    {DAVE_TOOLS, 0x1be9434, 0x52800021, 0x52800001}, // OxygenCapsule
+    {DAVE_TOOLS, 0x1bea880, 0x52800021, 0x52800001}, // SubO2Tank
+    // SubHelperItemInventory.ConsumeBatterySubHelper keeps the current
+    // charge through its usual write and UI update (fmov s0, s8).
+    {DAVE_TOOLS, 0x1d9c010, 0x1e203900, 0x1e204100},
+    // SushiBarMenuManager.Order, after slot, cookability and queue checks.
+    // The verified Place enum is Main 0, Branch 1. Debit Place | isAutoCooking
+    // from nowPlateCount, clamped at zero. Restock only automatic slots
+    // at zero, then let Order handle the save, queue and sale normally.
+    {DAVE_MENU, 0x220c498, 0x51000709, 0x3940a90a}, // ldrb w10, [x8, #0x2a]
+    {DAVE_MENU, 0x220c49c, 0x0aa97d2a, 0x2a0a0289}, // orr w9, w20, w10
+    {DAVE_MENU, 0x220c4a0, 0xb900190a, 0x6b090309}, // subs w9, w24, w9
+    {DAVE_MENU, 0x220c4a4, 0x3940a90a, 0x0aa97d29}, // bic w9, w9, w9, asr #31
+    {DAVE_MENU, 0x220c4a8, 0x7100055f, 0xb9001909}, // str w9, [x8, #0x18]
+    {DAVE_MENU, 0x220c4ac, 0x7a400920, 0x7a41d940}, // ccmp w10, #1, #0, le
+    {DAVE_MENU, 0x220c4b0, 0x5400024c, 0x54000241}, // b.ne past AddMenu
     // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
     // Store the finished five-star rating there, exactly as the game would.
     {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // fmov s0, #5

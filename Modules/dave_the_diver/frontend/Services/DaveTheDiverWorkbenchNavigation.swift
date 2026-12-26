@@ -83,13 +83,17 @@ extension DaveTheDiverGameModule {
             return [restaurant.titleKey]
         case "wasabi", "infiniteWasabi":
             return [restaurant.titleKey, "daveTheDiver.search.condiment"]
+        case "keepMenuPortions":
+            return [restaurant.titleKey, "daveTheDiver.search.portions"]
         case "damageMultiplier":
             return ["daveTheDiver.search.attack"]
         case "autoHarpoon":
             return ["daveTheDiver.search.harpoon"]
         case "freezeFish":
             return ["daveTheDiver.search.freeze"]
-        case "infiniteItems", "itemCount":
+        case "infiniteItems":
+            return ["daveTheDiver.search.tools", "daveTheDiver.search.items"]
+        case "itemCount":
             return ["daveTheDiver.search.items"]
         case "perfectCatch":
             return ["daveTheDiver.search.threeStars"]
