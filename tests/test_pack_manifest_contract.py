@@ -588,7 +588,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "level has invalid bounds": lambda plan: own(plan, "setLevel")["inputs"][0]["count"].update(maximum=0),
                 "duplicate control ID quality": lambda plan: own(plan, "setLevel")["inputs"][0].update(id="quality"),
                 "learnSkill sends skill twice": lambda plan: own(plan, "learnSkill")["inputs"][0].update(param="skill"),
-                "setLevel may have one input or two choices":
+                "setLevel may have one input, two choices, or a choice followed by a number":
                     lambda plan: own(plan, "setLevel")["inputs"].append(own(plan, "setQuality")["inputs"].pop()),
                 "takeItem needs up to two settings and then the item as a choice":
                     lambda plan: own(plan, "takeItem")["inputs"].reverse(),
@@ -613,6 +613,17 @@ class PackManifestContractTests(unittest.TestCase):
                     # Matching hashes are not enough to make a valid declaration.
                     reseal(workbench, json.dumps(plan))
                     verify_refused(reason)
+
+            # Only the existing single/dual choice and the actual mixed row
+            # are admitted. A third input still belongs to an acquisition.
+            mixed = json.loads(original)
+            entry = own(mixed, "setQuality")
+            entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
+            reseal(workbench, json.dumps(mixed))
+            self.run_tool("verify-pack", pack)
+            entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third"})
+            reseal(workbench, json.dumps(mixed))
+            verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):
