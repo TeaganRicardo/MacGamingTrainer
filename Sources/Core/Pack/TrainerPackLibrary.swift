@@ -124,6 +124,12 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
+        // The name may stand for another pack by now.
+        guard !unlisted else {
+            notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
+            scan()
+            return
+        }
         let names = items.filter { item in
             guard let id = row.gameID else { return item.name == row.id }
             // A damaged item of a running game no longer says which game it is.

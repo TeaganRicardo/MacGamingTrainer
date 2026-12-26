@@ -252,6 +252,11 @@ private func coldStart(_ packs: URL) throws {
     try allow(0o300)
     app.install("damaged")
     app.wait("the folder that cannot be listed") { unlisted() }
+    app.library.remove(app.row(Journey.other)!)
+    guard app.library.notice?.key == "host.modules.removeFailed",
+          FileManager.default.fileExists(atPath: store.directory.appendingPathComponent("other_pack.mgtpack").path) else {
+        fail("The player removed an item that could not be looked at")
+    }
     note.close()
     app.settle(0.5)
     guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("An unreadable folder removed a game") }
