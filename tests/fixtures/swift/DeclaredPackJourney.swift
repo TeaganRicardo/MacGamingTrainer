@@ -360,6 +360,182 @@ struct DeclaredPackJourney {
         model.drafts = [:]
         apply(observed)
 
+        // Different groups have different Worker-owned defaults. A group
+        // may also report its actual installed choice, not a suggestion.
+        let repeatRow = model.workbench.rows.first { $0.id == "repeatTarget" }!
+        func repeatCalls() -> Int { sent("repeat_target") }
+        let beforeRepeat = repeatCalls()
+        guard repeatRow.retainsSelection, model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("a1") else {
+            fail("The initial group default was not honored")
+        }
+        pick("beta", "trainer.input.repeatGroup")
+        wait("the explicit default for Beta") {
+            picked("trainer.input.repeatChoice") == "Beta 2"
+                && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b2")
+        }
+        guard repeatCalls() == beforeRepeat else { fail("Changing a group wrote to the Worker") }
+        pick("b1", "trainer.input.repeatChoice")
+        let repeatGeneration = model.controlGeneration(repeatRow.id)
+        for count in 1...2 {
+            press("trainer.action.repeatTarget")
+            wait("the repeated target receipt") {
+                value("repeatTarget") == .integer(Int64(count)) && value("repeatChoice") == .string("b1")
+                    && value("repeatGroup") == .string("beta") && !context.session.currentStatus.busy
+            }
+            guard model.controlGeneration(repeatRow.id) == repeatGeneration,
+                  model.drafts["repeatGroup"] == "beta", model.drafts["repeatChoice"] == "b1",
+                  repeatCalls() == beforeRepeat + count else { fail("A valid repeat selection was lost or replayed") }
+        }
+        // The exact same target ID can appear under two doors. Its display
+        // and action follow the selected group; only same-group duplicates
+        // or an ambiguous flat list are invalid.
+        pick("alpha", "trainer.input.repeatGroup")
+        wait("the same target under Alpha") { picked("trainer.input.repeatChoice") == "Alpha Shared" }
+        let alphaShared = model.choices(repeatRow.inputs[1], in: repeatRow).first { $0.id == "b1" }!.identity
+        pick("beta", "trainer.input.repeatGroup")
+        wait("the same target under Beta") { picked("trainer.input.repeatChoice") == "Beta 1" }
+        pick("b2", "trainer.input.repeatChoice")
+        wait("the current Beta choice") { picked("trainer.input.repeatChoice") == "Beta 2" }
+        model.choose(alphaShared, for: repeatRow.inputs[1], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        guard model.drafts["repeatChoice"] == "b2" else { fail("A stale target menu crossed its displayed group") }
+        model.search("Alpha Shared", for: repeatRow.inputs[1], names: localization)
+        guard model.choices(repeatRow.inputs[1], in: repeatRow).isEmpty else { fail("A search match escaped its group") }
+        model.search("", for: repeatRow.inputs[1], names: localization)
+        wait("the restored Beta catalog") { options("trainer.input.repeatChoice").contains { $0.representedObject as? String == "b1" } }
+        pick("b1", "trainer.input.repeatChoice")
+        let retained = model.state!
+        do { try retained.check(for: model.workbench) } catch { fail("A shared group ID was refused: " + String(describing: error)) }
+        var duplicate = retained
+        let sharedChoices = retained.controls["repeatChoice"]!.choices!
+        let betaShared = sharedChoices.first { $0.id == "b1" && $0.group == "beta" }!
+        duplicate.controls["repeatChoice"]?.choices?.append(betaShared)
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A duplicate within one group was admitted") }
+        duplicate = retained
+        duplicate.controls["repeatChoice"]?.choices?.append(.init(id: "b1", title: .init("referencePack.gold")))
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A grouped/flat duplicate was admitted") }
+        duplicate = retained
+        duplicate.controls["repeatGroup"]?.choices?.append(.init(id: "alpha", title: .init("referencePack.gold"), group: "other"))
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A duplicate leader was admitted") }
+        var shared = retained
+        shared.lists = (shared.lists ?? [:]).merging(["targets": sharedChoices]) { $1 }
+        shared.controls["repeatChoice"]?.choices = nil
+        shared.controls["repeatChoice"]?.list = "targets"
+        do { try shared.check(for: model.workbench) } catch { fail("A shared list dropped the group identity") }
+        shared.controls["repeatGroup"]?.choices = nil
+        shared.controls["repeatGroup"]?.list = "targets"
+        guard (try? shared.check(for: model.workbench)) == nil else { fail("A flat consumer admitted ambiguous IDs from a shared list") }
+        guard repeatCalls() == beforeRepeat + 2 else { fail("Group navigation sent an action") }
+        let previousRepeat = model.actionIntent(repeatRow)
+        var staleRepeat: BackendFailure?
+        context.session.send(commandName: "repeat_target", connected: false,
+                             params: ["owner": 41, "group": "beta", "target": "b1"], operation: "stale repeat",
+                             reply: { staleRepeat = $0.failure })
+        wait("the old repeat owner was rejected") { staleRepeat != nil && !context.session.currentStatus.busy }
+        guard staleRepeat?.code == "stale_action", value("repeatTarget") == .integer(2),
+              repeatCalls() == beforeRepeat + 3 else { fail("A repeated action crossed its owner") }
+
+        // Only the installed group is frozen. Its explicit default would
+        // be Locked 1, and must never replace confirmed Locked 2.
+        pick("locked", "trainer.input.repeatGroup")
+        wait("the installed group freezes only its dependent picker") {
+            picked("trainer.input.repeatChoice") == "Locked 2"
+                && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("c2")
+                && popup("trainer.input.repeatGroup", in: host)?.isEnabled == true
+                && popup("trainer.input.repeatChoice", in: host)?.isEnabled == false
+                && control("trainer.action.repeatTarget")?.text == "Cancel plan"
+                && control("trainer.action.repeatTarget")?.enabled == true
+        }
+        let beforeThaw = model.controlGeneration(repeatRow.id)
+        let installedIntent = model.actionIntent(repeatRow)
+        model.choose("c1", for: repeatRow.inputs[1], in: repeatRow, generation: beforeThaw)
+        guard model.drafts["repeatChoice"] == nil, repeatCalls() == beforeRepeat + 3 else {
+            fail("A frozen group accepted a draft")
+        }
+        pick("alpha", "trainer.input.repeatGroup")
+        wait("another group remains independent") {
+            popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
+                && picked("trainer.input.repeatChoice") == "Alpha Shared"
+                && control("trainer.action.repeatTarget")?.text == "Generate"
+        }
+        pick("locked", "trainer.input.repeatGroup")
+        wait("the group cancellation is drawn again") {
+            picked("trainer.input.repeatChoice") == "Locked 2" && control("trainer.action.repeatTarget")?.text == "Cancel plan"
+        }
+        press("trainer.action.repeatTarget")
+        wait("the real Worker cancels the installed choice") {
+            value("repeatTarget") == .integer(3) && value("repeatChoice") == .string("c2")
+                && !model.actionIntent(repeatRow).latched && !context.session.currentStatus.busy
+                && popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
+        }
+        guard repeatCalls() == beforeRepeat + 4, model.drafts["repeatGroup"] == "locked",
+              model.controlGeneration(repeatRow.id) != beforeThaw else {
+            fail("Group thaw lost the selected leader or did not retire its generation")
+        }
+        model.choose("c1", for: repeatRow.inputs[1], in: repeatRow, generation: beforeThaw)
+        model.perform(repeatRow, intent: installedIntent, generation: beforeThaw)
+        guard model.drafts["repeatChoice"] == nil, repeatCalls() == beforeRepeat + 4 else {
+            fail("An earlier frozen callback survived thaw")
+        }
+
+        // Retention belongs to the exact row owner. A changed owner drops
+        // the group and item; it may not revive old callbacks after returning.
+        let repeated = model.state!
+        var changedRepeat = repeated
+        changedRepeat.controls["repeatTarget"]?.binding?["owner"] = .integer(43)
+        apply(changedRepeat)
+        apply(repeated)
+        guard model.drafts.isEmpty, model.controlGeneration(repeatRow.id) != repeatGeneration else {
+            fail("A retained selection crossed a changed owner")
+        }
+        model.perform(repeatRow, intent: previousRepeat, generation: repeatGeneration)
+        guard repeatCalls() == beforeRepeat + 4 else { fail("The stale retained action was sent") }
+
+        // No default, multiple defaults, and a disabled default must leave
+        // Beta without a submitted choice. Do not silently choose its first item.
+        var missingDefault = repeated
+        missingDefault.controls["repeatChoice"]?.value = nil
+        let beta1 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b1" && $0.group == "beta" }!
+        let beta2 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b2" }!
+        let beta3 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b3" }!
+        for selection in [[], [beta1, beta2], [beta3]] {
+            var invalid = missingDefault
+            for index in [beta1, beta2, beta3] {
+                invalid.controls["repeatChoice"]?.choices?[index].selected = selection.contains(index)
+            }
+            apply(invalid)
+            model.choose("beta", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+            guard model.value(of: repeatRow.inputs[1], in: repeatRow) == nil,
+                  model.unavailableReason(repeatRow) != nil else { fail("An invalid group acquired a default") }
+            model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+            guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group default reached the Worker") }
+        }
+        // Search cannot make a different default unique or replace a hidden
+        // confirmed choice. Ambiguous and disabled confirmations cannot send.
+        apply(missingDefault)
+        model.choose("beta", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        model.search("Beta 1", for: repeatRow.inputs[1], names: localization)
+        guard model.value(of: repeatRow.inputs[1], in: repeatRow) == nil else { fail("Search replaced a hidden default") }
+        model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+        model.searches["repeatChoice"] = nil
+        var malformedFrozen = retained
+        let locked1 = malformedFrozen.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "c1" }!
+        let locked2 = malformedFrozen.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "c2" }!
+        for mode in ["ambiguous", "disabled", "hidden"] {
+            malformedFrozen = retained
+            if mode == "ambiguous" { malformedFrozen.controls["repeatChoice"]?.choices?[locked1].inputEnabled = false }
+            if mode == "disabled" { malformedFrozen.controls["repeatChoice"]?.choices?[locked2].enabled = false }
+            apply(malformedFrozen)
+            model.choose("locked", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+            if mode == "hidden" { model.search("Locked 1", for: repeatRow.inputs[1], names: localization) }
+            guard !model.canChoose(repeatRow.inputs[1], in: repeatRow), model.value(of: repeatRow.inputs[1], in: repeatRow) == nil,
+                  model.unavailableReason(repeatRow) != nil else { fail("An invalid confirmed group was accepted: " + mode) }
+            model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+            model.searches["repeatChoice"] = nil
+        }
+        guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group marker was sent") }
+        model.drafts = [:]
+        apply(repeated)
+
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }
             return result?.isAvailable == false && result?.unavailableReason == localization.string(reason)
