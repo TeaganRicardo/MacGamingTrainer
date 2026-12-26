@@ -662,7 +662,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             repeatable = action.repeatable
             repeatableChoice = nil
             sorted = false
-            searchTerms = []
+            searchTerms = action.searchTerms
             speedPercent = nil
             multiplier = nil
             confirmation = nil
@@ -689,8 +689,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let confirmAdjustment: String?
             public let changes: [String]
             public let repeatable: Bool
+            public let searchTerms: [String]
             private enum CodingKeys: String, CodingKey, CaseIterable {
-                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable
+                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable, searchTerms
             }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -704,6 +705,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 confirmAdjustment = try f.decodeStrictOptional(String.self, forKey: .confirmAdjustment)
                 changes = try f.decodeStrictOptional([String].self, forKey: .changes) ?? []
                 repeatable = try f.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
+                searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             }
         }
 
@@ -711,15 +713,17 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let title: String
         public let icon: String
         public let searchInput: String?
+        public let searchTerms: [String]
         public let inputs: [Input]
         public let actions: [Operation]
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions, searchTerms }
         public init(from decoder: Decoder) throws {
             let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try f.decode(String.self, forKey: .id)
             title = try f.decode(String.self, forKey: .title)
             icon = try f.decode(String.self, forKey: .icon)
             searchInput = try f.decodeStrictOptional(String.self, forKey: .searchInput)
+            searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             inputs = try f.decode([Input].self, forKey: .inputs)
             actions = try f.decode([Operation].self, forKey: .actions)
         }
@@ -1442,6 +1446,7 @@ extension GamePackWorkbench {
                     }
                 case .editor(let editor):
                     try control(editor.id); try text(editor.title); try icon(editor.icon)
+                    for term in editor.searchTerms { try text(term) }
                     try require((1...5).contains(editor.inputs.count) && (1...6).contains(editor.actions.count),
                                 "An editor requires one to five inputs and one to six actions.")
                     var prior: [String: Input] = [:]
