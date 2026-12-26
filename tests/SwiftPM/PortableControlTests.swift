@@ -16,6 +16,13 @@ final class PortableControlTests: XCTestCase {
 
     func testShortcutFeedbackBelongsToAcceptedReceipt() {
         typealias Feedback = WorkbenchState.ShortcutFeedback
+        var failure = BackendFailure(code: "timeout", presentation: "timeout", diagnostic: nil,
+                                     recoveryPath: nil, presentationArguments: [])
+        XCTAssertFalse(Feedback.isUnconfirmed(failure))
+        failure.outcomeUnknown = true
+        XCTAssertTrue(Feedback.isUnconfirmed(failure))
+        failure.earlierAction = true
+        XCTAssertFalse(Feedback.isUnconfirmed(failure))
         let active: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": true]]]
         let inactive: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": false]]]
         XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .completed)
@@ -25,6 +32,14 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true, independent: true), .deferred)
         XCTAssertEqual(Feedback.confirm(active), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(nil), .unconfirmed)
+        let float = Double(Float(0.6))
+        let actual: [String: Any] = ["controls": ["speed": ["value": float]]]
+        XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.6, singlePrecision: false))
+        XCTAssertEqual(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.6, singlePrecision: true), float)
+        XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "another", requested: 0.6, singlePrecision: true))
+        XCTAssertNil(WorkbenchState.confirmedSpeed(actual, controlID: "speed", requested: 0.7, singlePrecision: true))
+        XCTAssertNil(WorkbenchState.confirmedSpeed(nil, controlID: "speed", requested: 0.6, singlePrecision: true))
+        XCTAssertNil(WorkbenchState.confirmedSpeed(["controls": ["speed": ["value": true]]], controlID: "speed", requested: 1, singlePrecision: false))
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"]), .enabled)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], independent: true), .completed)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .deferred)

@@ -52,6 +52,15 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertFalse(store.canEdit)
         XCTAssertNotNil(prefs.object(forKey: "sample.shortcut.oldHealth"))
         XCTAssertFalse(store.reset())
+        // Even an in-process caller that bypasses workbench validation may
+        // not mistake the version record for an alias to remove.
+        prefs.set(5, forKey: "sample.shortcut.layoutVersion")
+        var colliding = TrainerShortcutStore(orderedActions: actions, defaultLayout: physical, lockedActions: fixed,
+            moduleID: "sample", defaults: prefs, storageVersion: 6, actionPrefix: "shortcut.",
+            aliases: ["layoutVersion": .infiniteHealth], retired: [])
+        XCTAssertFalse(colliding.canEdit)
+        XCTAssertFalse(colliding.reset())
+        XCTAssertEqual(prefs.object(forKey: "sample.shortcut.layoutVersion") as? Int, 5)
     }
 
     func testValidCatalogResolvesAliasesAndKeepsOrder() throws {

@@ -146,7 +146,8 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         let versionKey = "\(moduleID).shortcut.layoutVersion"
         let prefix = "\(moduleID).\(actionPrefix)"
         let version = { TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: versionKey) }
-        let canAccess = { version().map { $0 <= storageVersion } == true }
+        let suffixes = orderedActions.map(\.rawValue) + Array(aliases.keys) + retired
+        let canAccess = { !suffixes.contains("layoutVersion") && version().map { $0 <= storageVersion } == true }
         let finalize: () -> Void = {
             guard canAccess() else { return }
             defaults.set(storageVersion, forKey: versionKey)

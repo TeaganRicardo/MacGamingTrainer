@@ -579,6 +579,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "declare game speed once": lambda plan: plan["sections"][1]["groups"].append(
                     {"kind": "rows", "rows": [{**own(plan, "speed"), "id": "secondSpeed"}]}),
                 "disableAll is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="disableAll"),
+                "layoutVersion is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="layoutVersion"),
                 "declare at most 100 shortcuts": lambda plan: plan["sections"][1]["groups"][0]["rows"].extend(
                     {**row(plan, 1), "id": f"extra{index}"} for index in range(99)),
                 # Inputs.
@@ -620,6 +621,8 @@ class PackManifestContractTests(unittest.TestCase):
                  "shortcut slots must name every canonical action exactly once."),
                 ({"slots": original_layout["slots"] + [None] * 144}, "shortcut slots exceed physical capacity."),
                 ({"aliases": {"enabled": "addGold"}}, "invalid shortcut aliases or retired IDs."),
+                ({"aliases": {"layoutVersion": "addGold"}}, "invalid shortcut aliases or retired IDs."),
+                ({"retired": ["layoutVersion"]}, "invalid shortcut aliases or retired IDs."),
                 ({"storageVersion": 0}, "invalid shortcut storage version."),
                 ({"storageVersion": 6.0}, "shortcut storageVersion must be an integer token."),
                 ({"legacyProfileDefaults": [{"oldGold": {"keyCode": 18.0, "modifiers": 6144, "keyLabel": "1"}}]},

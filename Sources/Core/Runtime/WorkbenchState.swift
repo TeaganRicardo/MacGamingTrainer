@@ -5,8 +5,23 @@ import Foundation
 /// patch: a control that is missing here has no reading.
 struct WorkbenchState: Codable, Equatable {
     static let payloadKey = "workbench"
+    static func confirmedSpeed(_ report: [String: Any]?, controlID: String, requested: Double,
+                               singlePrecision: Bool) -> Double? {
+        guard let raw = (report?["controls"] as? [String: [String: Any]])?[controlID]?["value"],
+              let value = (try? BackendValue(raw))?.number, value.isFinite, requested.isFinite else { return nil }
+        if singlePrecision {
+            let actual = Float(value), target = Float(requested)
+            return actual.isFinite && target.isFinite && actual == target ? value : nil
+        }
+        return value == requested ? value : nil
+    }
+
     enum ShortcutFeedback: String {
         case completed, enabled, disabled, deferred, unconfirmed
+
+        static func isUnconfirmed(_ failure: BackendFailure) -> Bool {
+            failure.outcomeUnknown && !failure.earlierAction
+        }
 
         /// The received result, not the most recent mutable page state, owns the sound.
         static func confirm(_ report: [String: Any]?, controlID: String? = nil,

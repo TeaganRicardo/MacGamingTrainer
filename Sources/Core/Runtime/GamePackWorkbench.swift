@@ -419,8 +419,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             }
         }
         public let legacyProfileDefaults: [[String: Chord]]
+        public enum SpeedPrecision: String, Decodable, Hashable, Sendable { case float32 }
+        public let speedPrecision: SpeedPrecision?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case slots, storageVersion, actionPrefix, aliases, retired, legacyProfileDefaults }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case slots, storageVersion, actionPrefix, aliases, retired, legacyProfileDefaults, speedPrecision }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -430,6 +432,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             aliases = try fields.decodeStrictOptional([String: String].self, forKey: .aliases) ?? [:]
             retired = try fields.decodeStrictOptional([String].self, forKey: .retired) ?? []
             legacyProfileDefaults = try fields.decodeStrictOptional([[String: Chord]].self, forKey: .legacyProfileDefaults) ?? []
+            speedPrecision = try fields.decodeStrictOptional(SpeedPrecision.self, forKey: .speedPrecision)
         }
     }
 
@@ -737,10 +740,11 @@ extension GamePackWorkbench {
             try require(layout.slots.count - actual.filter(dedicated.contains).count <= 144,
                         "shortcut slots exceed physical capacity.")
             try require(layout.storageVersion > 0, "invalid shortcut storage version.")
+            try require(layout.speedPrecision == nil || speeds == 1, "shortcut speed precision needs a speed row.")
             try require(layout.actionPrefix == "shortcut." || layout.actionPrefix == "shortcut.action.", "invalid shortcut storage prefix.")
             let legacy = Array(layout.aliases.keys) + layout.retired
             try require(Set(legacy).count == legacy.count && Set(legacy).isDisjoint(with: canonical)
-                        && legacy.allSatisfy { MGTModuleManifestContract.matches($0, identifier) }
+                        && legacy.allSatisfy { $0 != "layoutVersion" && MGTModuleManifestContract.matches($0, identifier) }
                         && layout.aliases.values.allSatisfy { canonical.contains($0) && !dedicated.contains($0) },
                         "invalid shortcut aliases or retired IDs.")
             let understood = canonical.union(layout.aliases.keys).union(layout.retired)

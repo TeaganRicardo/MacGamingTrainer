@@ -838,6 +838,24 @@ struct DeclaredPackJourney {
         model.refreshFromHost()
         wait("confirmed reading after refresh") { shows(gold: "9998", gifts: "2") && model.hostCurrentIssues.isEmpty }
 
+        // The real Worker accepts a speed step but omits its reading. That
+        // receipt cannot authorize the held key's following step or toast a
+        // stale speed, even if the command returned success.
+        let speedForReceipt = model.workbench.rows.first { $0.kind == .speed }!
+        model.set(speedForReceipt, to: 1.6, generation: model.controlGeneration(speedForReceipt.id))
+        wait("the known speed before the defective receipt") { value("speed") == .real(1.6) && !context.session.currentStatus.busy }
+        let speedTraceURL = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)).appendingPathComponent("admission-commands.txt")
+        let priorSpeedTrace = (try! String(contentsOf: speedTraceURL, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
+        var speedStep: Bool?
+        model.performShortcut("increaseGameSpeed", play: { _ in }, receipt: { speedStep = $0 })
+        wait("the held step refused a successful but unreadable speed receipt") { speedStep == false && !context.session.currentStatus.busy }
+        let speedTrace = (try! String(contentsOf: speedTraceURL, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
+        guard model.state == nil, speedTrace == priorSpeedTrace + 1 else { fail("An unreadable speed authorized another command") }
+        model.refreshFromHost()
+        wait("the actual restored speed") { value("speed") == .real(1.7) && !context.session.currentStatus.busy }
+        model.set(speedForReceipt, to: 0.5, generation: model.controlGeneration(speedForReceipt.id))
+        wait("the original profile speed") { value("speed") == .real(0.5) && !context.session.currentStatus.busy }
+
         // Another language needs no new report.
         localization.language = .zhCN
         wait("the Chinese page") { text("示例开关") && picked("trainer.select.slot") == "炸弹 · 等级 9 · 优良" }
