@@ -141,7 +141,11 @@ final class DeadCellsLiveController {
             recordStale(stale, preferences: &preferences)
             throw WorkerFailure("stale_run", "deadcells.live.staleRun")
         } catch let mismatch as DeadCellsLiveMismatch {
-            recordMismatch(mismatch, preferences: &preferences)
+            // A definitely refused preference apply still carries the
+            // verified native observation. It must not hide the run that
+            // finished connecting before the settings were refused.
+            recordMismatch(mismatch, preferences: &preferences,
+                           publishApplyReadback: command == "live_apply_preferences" && !mismatch.failure.outcomeUnknown)
             throw mismatch.failure
         }
     }
@@ -205,12 +209,13 @@ final class DeadCellsLiveController {
                                  target: ["kind": "process", "pid": Int(stale.pid)])
     }
 
-    private func recordMismatch(_ mismatch: DeadCellsLiveMismatch, preferences: inout DeadCellsPreferences) {
+    private func recordMismatch(_ mismatch: DeadCellsLiveMismatch, preferences: inout DeadCellsPreferences,
+                                publishApplyReadback: Bool) {
         pid = mismatch.pid
         let previousRun = observed?.runID
         guard let observation = Self.decodeObservation(mismatch.receipt) else { return }
         let recorded = record(observation, runChanged: previousRun != nil && observation.runID != previousRun)
-        guard mismatch.stateful, let catalog = try? loadCatalog() else { return }
+        guard mismatch.stateful || publishApplyReadback, let catalog = try? loadCatalog() else { return }
         let live = presenter.live(recorded, pid: mismatch.pid, catalog: catalog)
         errorState = WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                  target: ["kind": "process", "pid": Int(mismatch.pid)])

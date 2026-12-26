@@ -16,11 +16,10 @@ final class DeadCellsPackSession {
 
     private var ready: Bool { !detached && live?["phase"] as? String == "ready" }
     private var waiting: Bool { !detached && live?["phase"] as? String == "waiting" }
-    private var pendingPreferences: Bool { ready && live?["preferencesPending"] as? Bool == true }
 
     private func workbench(_ prefs: DeadCellsPreferences) -> DeadCellsPackWorkbench {
         DeadCellsPackWorkbench(live: detached ? nil : live, desired: prefs.desired,
-                               waiting: waiting || pendingPreferences, selectedSlot: selectedSlot,
+                               waiting: waiting || (ready && prefs.preferencesPending), selectedSlot: selectedSlot,
                                descriptions: descriptions, statusKey: statusKey)
     }
 
@@ -67,7 +66,6 @@ final class DeadCellsPackSession {
     /// game is ready, the next admitted connect applies the acknowledged plan
     /// rather than pretending the desired value was observed.
     func loadedProfile(_ reply: WorkerReply, prefs: DeadCellsPreferences) -> WorkerReply {
-        if ready { live?["preferencesPending"] = true }
         return report(prefs, extra: reply.payload, scope: ready ? nil : .independent)
     }
 
@@ -100,8 +98,6 @@ final class DeadCellsPackSession {
            let pid = live?["pid"] as? Int, let runID = live?["runId"] as? Int {
             _ = try send(controller, "live_apply_preferences", ["pid": pid, "runId": runID],
                          requestID: requestID, prefs: &prefs)
-        } else if !attaching, ready, prefs.preferencesPending {
-            live?["preferencesPending"] = true
         }
         return report(prefs, scope: .init(evidence: reply.target))
     }
