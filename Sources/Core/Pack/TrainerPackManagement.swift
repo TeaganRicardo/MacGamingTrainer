@@ -190,7 +190,7 @@ struct TrainerPackProfiles: View {
         let status = model.status
         TrainerProfileManagerView(
             labels: .init(localization: localization, explanation: localization.string(help)),
-            entries: model.management.profiles, busy: status.busy, enabled: model.hostActionsEnabled,
+            entries: model.management.profiles, busy: status.busy, enabled: model.transportActionsEnabled,
             issues: model.profileIssues.mapValues { localization.string($0) },
             warning: model.management.profileWarning.map { localization.string($0) } ?? "",
             error: status.error.isEmpty ? "" : localization.string(status.errorText),

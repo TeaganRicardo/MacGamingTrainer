@@ -1036,7 +1036,17 @@ struct DeclaredPackJourney {
         wait("the settings to save") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
         press("trainer.management.profiles")
         wait("the profile sheet") { window.attachedSheet != nil && !context.session.currentStatus.busy }
-        guard model.management.profiles.isEmpty else { fail("Unexpected profiles") }
+        guard model.management.profiles.isEmpty, model.connectionMode == .offlineOnly else { fail("Unexpected profiles or readiness") }
+        let beforeProfileRefresh = sent("list_profiles")
+        wait("the usable offline-only profile refresh") {
+            guard let sheet = window.attachedSheet?.contentView else { return false }
+            return nativeAccessibilityControls(sheet).first {
+                $0.role == "AXButton" && $0.text == localization.string("host.refresh")
+            }.map { $0.enabled && $0.press() } == true
+        }
+        wait("the actual offline-only profile refresh") {
+            sent("list_profiles") == beforeProfileRefresh + 1 && !context.session.currentStatus.busy
+        }
         func save(_ name: String) -> Bool {
             var saved: Bool?
             model.saveProfile(name) { saved = $0 }
@@ -1182,6 +1192,7 @@ struct DeclaredPackJourney {
         // What an action is about shows before its button, and a switch without anything to act on waits.
         var shown = model.state!
         shown.connected = true
+        shown.connectionMode = .attachable
         shown.controls["enabled"] = .init(value: .bool(true), active: false, dormant: true)
         shown.controls["addGold"]?.subject = .init(id: "vault", names: ["en": "Vault", "zh-CN": "金库"], count: 3)
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(shown))])
@@ -1221,6 +1232,7 @@ struct DeclaredPackJourney {
         model.drafts["quality"] = "plain"
         var live = model.state!
         live.connected = true
+        live.connectionMode = .attachable
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
         guard model.connected, model.drafts.isEmpty else { fail("A pick outlived its connection") }
         var toggled: Bool?
@@ -1294,6 +1306,7 @@ struct DeclaredPackJourney {
         // connection intent belongs to each request, not the opening moment.
         let detachedEditor = model.makeSaveEditorModel()
         live.connected = false
+        live.connectionMode = .offlineOnly
         model.applyBackendPayload(["workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(live))])
         guard !model.connected, context.session.currentStatus.requiresTargetRestart,
               model.profileIssues[.manageNewerProfile] == nil,
