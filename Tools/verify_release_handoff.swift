@@ -97,7 +97,7 @@ func verify(_ path: String, revision: String, checksum: String) throws -> [Strin
     ])
     try match(identity, [
         "sourceRevision": revision, "sourceState": "clean", "origin": "ci",
-        "productSelection": "all", "moduleIDs": modules,
+        "productSelection": modules.isEmpty ? "core-only" : "all", "moduleIDs": modules,
     ])
     guard try MGTMetadataJSON.decode(archiveMember("\(contents)/Resources/GAME_MODULES.json", in: archive)) as? [String] == modules else {
         throw HandoffError("GAME_MODULES.json differs from app.json")

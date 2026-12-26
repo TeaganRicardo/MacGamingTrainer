@@ -145,7 +145,7 @@ struct Router {
 
     func artifactPlan(base: String, paths: [String]?) throws -> (app: Bool, diagnostics: [String], packs: [String], reason: String) {
         let raw = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
-        guard let selected = raw["modules"] as? [String], !selected.isEmpty,
+        guard let selected = raw["modules"] as? [String],
               Set(selected).count == selected.count, Set(selected).isSubset(of: modules) else {
             throw RoutingFailure("app.json must declare unique, discoverable product modules")
         }

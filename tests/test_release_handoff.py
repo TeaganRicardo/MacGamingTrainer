@@ -57,7 +57,7 @@ def test_handoff():
             else:
                 assert result.returncode == 0, result.stderr
                 receipt = json.loads(result.stdout)
-                assert receipt["revision"] == revision and receipt["sha256"] == digest
+                assert receipt["revision"] == source and receipt["sha256"] == digest
                 assert receipt["version"] == "1.2.3" and receipt["build"] == "4"
 
         tested = write()
@@ -81,6 +81,23 @@ def test_handoff():
         for key, value in [("sourceRevision", "a" * 40), ("origin", "local"), ("sourceState", "dirty"),
                            ("productSelection", "one"), ("moduleIDs", ["one"])]:
             check(write(MGTBuildIdentity=identity | {key: value}), key)
+
+        # The final default product's actual source declaration determines
+        # Core-only identity; neither a legacy stamp nor sibling inventory
+        # can stand in for the empty installed App.
+        product["modules"] = []
+        (repo / "app.json").write_text(json.dumps(product))
+        (repo / "Info.plist").write_bytes(plistlib.dumps(version))
+        git("add", "app.json", "Info.plist")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "commit", "-qm", "Core-only candidate", "--no-gpg-sign")
+        core_revision = git("rev-parse", "HEAD")
+        core_identity = identity | {"sourceRevision": core_revision, "productSelection": "core-only", "moduleIDs": []}
+        check(write(modules=[], MGTBuildIdentity=core_identity), source=core_revision)
+        check(write(modules=[], MGTBuildIdentity=core_identity | {"productSelection": "all"}),
+              "productSelection", source=core_revision)
+        check(write(modules=["one"], MGTBuildIdentity=core_identity), "GAME_MODULES.json", source=core_revision)
+        check(write(modules=[], MGTBuildIdentity=core_identity | {"moduleIDs": ["one"]}), "moduleIDs", source=core_revision)
 
 
 if __name__ == "__main__":
