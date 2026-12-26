@@ -159,7 +159,9 @@ struct TrainerPackPicker: View {
 
 extension TrainerLocalizationStore {
     func label(of choice: WorkbenchState.Choice) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: name(of: choice), metadata: (choice.detail ?? []).map { string($0.token) }, multiplicity: choice.count)
+        TrainerPopupLabel(primary: name(of: choice),
+                          metadata: (choice.detailNames?[language.rawValue] ?? []) + (choice.detail ?? []).map { string($0.token) },
+                          multiplicity: choice.count)
     }
 
     func sortedByName(_ choices: [WorkbenchState.Choice]) -> [WorkbenchState.Choice] {

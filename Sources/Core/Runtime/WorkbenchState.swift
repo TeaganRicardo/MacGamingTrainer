@@ -87,6 +87,8 @@ struct WorkbenchState: Codable, Equatable {
         var title: Text?
         /// Short notes shown muted behind the name.
         var detail: [Text]?
+        /// Localized notes whose names belong to the Worker, rather than a string-table key.
+        var detailNames: [String: [String]]?
         /// Show this choice only while the choice input before this one has the option `group`.
         var group: String?
         /// False keeps the choice visible but refuses it.
@@ -118,13 +120,14 @@ struct WorkbenchState: Codable, Equatable {
         var browsable: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
-             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
+             detailNames: [String: [String]]? = nil, group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
              section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
              selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil, browsable: Bool? = nil, searchTerms: [String]? = nil) {
             self.id = id
             self.names = names
             self.title = title
             self.detail = detail
+            self.detailNames = detailNames
             self.group = group
             self.enabled = enabled
             self.help = help

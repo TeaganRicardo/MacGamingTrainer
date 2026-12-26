@@ -10,25 +10,15 @@ struct TrainerPackResourceEditor: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var search = ""
     @State private var selection = ""
+    @State private var revealedItem: String?
     @State private var focused: String?
     @State private var drafts = TrainerObservedDrafts<String>()
 
     private var catalog: GamePackWorkbench.ResourceCatalog? { model.resourceCatalog(editor) }
     private var matching: [Item] {
-        let tokens = search.lowercased().split(whereSeparator: \.isWhitespace)
         let items = catalog?.items ?? []
-        if tokens.isEmpty { return items }
-        return items.filter { item in
-            let identifiers = [item.id] + item.params.values.map { value in
-                switch value {
-                case .string(let value): value
-                case .integer(let value): String(value)
-                case .bool(let value): String(value)
-                }
-            }
-            let searchable = (identifiers + Array(item.names.values)).joined(separator: " ").lowercased()
-            return tokens.allSatisfy { searchable.contains($0) }
-        }
+        guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return items }
+        return TrainerWorkbenchSearch.matches(search, entries: items, terms: \.searchTerms)
     }
     private var selected: Item? { catalog?.items.first { $0.id == selection } }
     private var readings: [String: String] {
@@ -49,6 +39,9 @@ struct TrainerPackResourceEditor: View {
     }
 
     private func repairSelection(_ visible: [String]) {
+        // An explicitly revealed item can still be browsed without a live reading.
+        if let revealedItem, visible.contains(revealedItem) { selection = revealedItem; return }
+        revealedItem = nil
         let reported = visible.filter { model.resourceReading(editor, item: $0)?.value != nil }
         if visible.contains(selection) && (!editor.preferReported || reported.isEmpty || reported.contains(selection)) { return }
         if editor.preferReported, let first = reported.first { selection = first; return }
@@ -63,7 +56,9 @@ struct TrainerPackResourceEditor: View {
         let reason = model.resourceIssue(editor, item: item)
         return TrainerResourceEditor(
             title: localization.string(editor.title), icon: .declared(selected?.icon ?? editor.icon),
-            search: $search, selection: $selection, amount: $drafts.binding(item, default: observed),
+            search: Binding(get: { search }, set: { revealedItem = nil; search = $0 }),
+            selection: Binding(get: { selection }, set: { revealedItem = nil; selection = $0 }),
+            amount: $drafts.binding(item, default: observed),
             sections: sections, enabled: reason == nil, preserveDisabledDraft: observation?.value != nil && observation?.issue == nil,
             lock: editor.lock.map { _ in
                 TrainerResourceLock(locked: observation?.locked == true, enabled: model.resourceIssue(editor, item: item, lock: true) == nil) {
@@ -87,6 +82,12 @@ struct TrainerPackResourceEditor: View {
         )
         .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
+        .onChange(of: model.resourceReveals[editor.id], initial: true) { _, reveal in
+            guard let reveal, let item = model.consumeResourceReveal(editor, reveal) else { return }
+            revealedItem = item
+            search = ""
+            selection = item
+        }
         .onChange(of: matching.map(\.id), initial: true) { _, visible in repairSelection(visible) }
         .onChange(of: editor.preferReported ? matching.filter { model.resourceReading(editor, item: $0.id)?.value != nil }.map(\.id) : []) { _, _ in
             repairSelection(matching.map(\.id))

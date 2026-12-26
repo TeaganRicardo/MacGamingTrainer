@@ -22,12 +22,15 @@ enum TrainerPackGame: TrainerGameWorkbench {
             management: management.map {
                 .init(sectionID: $0.id, titleKey: $0.title, resultIDPrefix: "management.",
                       aliasKeysByActionID: ["saveManagement": ["host.save.createBackup", "host.restore"],
-                                            "diagnostics": ["host.diagnostics.export"]])
+                                            "diagnostics": ["host.diagnostics.export"] + (model.workbench.management?.diagnostics.map { [$0.help] } ?? [])])
             }
         ) { query, localization in
-            TrainerPackSearchEntry.matches(query, workbench: model.workbench) { key in
+            func terms(_ key: String) -> [String] {
                 TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
-            }.map { entry in
+            }
+            let declared: [TrainerWorkbenchSearchCatalog.Result] = TrainerPackSearchEntry.matches(
+                query, workbench: model.workbench, resolving: terms
+            ).map { entry in
                 let reason: TrainerTextToken?
                 switch entry.source {
                 case .metric(let value): reason = model.unavailableReason(value)
@@ -43,7 +46,17 @@ enum TrainerPackGame: TrainerGameWorkbench {
                              isAvailable: reason == nil, canNavigate: true,
                              unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
             }
-
+            let individual = TrainerPackSearchEntry.resources(
+                query, workbench: model.workbench, catalog: model.resourceCatalog, resolving: terms
+            ).map { match -> TrainerWorkbenchSearchCatalog.Result in
+                let reason = model.resourceIssue(match.editor, item: match.item.id)
+                return .init(id: match.id, title: match.item.names[localization.language.rawValue]!,
+                             detail: localization.string(match.section.title), icon: .declared(match.item.icon ?? match.editor.icon),
+                             sectionID: match.section.id, isAvailable: reason == nil, canNavigate: true,
+                             unavailableReason: reason.map { localization.string($0) },
+                             onNavigate: { model.revealResource(match.editor, item: match.item.id) })
+            }
+            return declared + individual
         }
     }
 
