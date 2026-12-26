@@ -652,6 +652,36 @@ struct DeclaredPackJourney {
         }) else { fail("A recovery was offered that the pack does not declare") }
         context.toolWindows.closeAll()
         wait("the closed editor") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        // Opening the pack's offline tool needs neither a game nor an edit; cancelling the window sends no data.
+        press("trainer.management.file-transform")
+        wait("the declared file tool in the Core-only app") { context.toolWindows.hasOpenWindows }
+        context.toolWindows.closeAll()
+        wait("closed file tool without a source") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
+        guard let fileTool = model.workbench.management?.fileTransform else { fail("File tool was not declared") }
+        let transform = model.makeFileTransform(fileTool)
+        let inputFile = home.appendingPathComponent("file-tool-original")
+        try "91".write(to: inputFile, atomically: true, encoding: .utf8)
+        transform.read(inputFile)
+        wait("refused catalog for a different path") { !transform.busy && transform.failure != nil && transform.catalog == nil }
+        transform.export(URL(fileURLWithPath: inputFile.path + "-other"), home, ["count": .integer(29)])
+        guard !transform.busy, !FileManager.default.fileExists(atPath: home.appendingPathComponent("fixture-export").path) else {
+            fail("A catalog response authorized export of a different file")
+        }
+        try "17".write(to: inputFile, atomically: true, encoding: .utf8)
+        transform.read(inputFile)
+        wait("real file catalog") { transform.catalog?.sourcePath == inputFile.path && !transform.busy }
+        let edits: [String: TrainerFileTransformValue] = ["count": .integer(29)]
+        transform.previewEdits(inputFile, edits)
+        wait("real preview, no write") { transform.preview?.report.examples["count"]?.after == "29" && !transform.busy }
+        guard try String(contentsOf: inputFile, encoding: .utf8) == "17" else { fail("Preview edited its input") }
+        transform.export(inputFile, home, edits)
+        wait("offline export receipt") { transform.receipt?.ruleCount == 1 && !transform.busy }
+        let outputFile = home.appendingPathComponent("fixture-export/count")
+        guard try String(contentsOf: outputFile, encoding: .utf8) == "29", try String(contentsOf: inputFile, encoding: .utf8) == "17" else {
+            fail("Export changed its source or missed the separate destination")
+        }
+        transform.export(inputFile, home, edits)
+        wait("export collision is a failure, not a previous receipt") { !transform.busy && transform.failure != nil && transform.receipt == nil }
         guard context.backupEditor(localization: localization) != nil else { fail("A backup cannot be opened in the declared editor") }
         let editing = TrainerSaveEditorModel(session: context.session)
         editing.open(language: .en)
