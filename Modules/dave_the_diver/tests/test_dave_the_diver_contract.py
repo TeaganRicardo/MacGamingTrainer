@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import shutil
+import subprocess
 import struct
 import sys
 import tempfile
@@ -16,6 +18,7 @@ sys.path[:0] = [str(MODULE / "tools"), str(ROOT / "tests"), str(ROOT / "Tools")]
 from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from headless_worker import WorkerSession  # noqa: E402
 from fixture_worker_build import build_fixture_worker
+from build_support_fixture import compile_build_tool
 from macho_uuid import CPU_TYPE_ARM64, LC_UUID, MH_MAGIC_64
 from module_contract_helpers import (
     check_command_contract_codegen, check_module_localization,
@@ -79,6 +82,83 @@ def check_install(root):
         raise AssertionError("accepted a Steam directory outside common")
 
 
+
+def check_declared_pack(root, worker, declaration):
+    """The emitted pack manifest and actual compiled Dave Worker, not a fake report."""
+    source = root / "pack-source"
+    source.mkdir()
+    manifest = source / "module.json"
+    manifest.write_text(json.dumps(declaration))
+    shutil.copy2(MODULE / "commands.json", source / "commands.json")
+    pack = root / "pack"
+    pack.mkdir()
+    binary = pack / "worker/dave-worker"
+    binary.parent.mkdir()
+    shutil.copy2(worker, binary)
+    for resource in declaration["appResources"]:
+        relative = resource["source"]
+        if relative.startswith("@supportedBuild/"):
+            actual = MODULE / declaration["supportedBuild"]["referenceDirectory"] / relative.split("/", 1)[1]
+        else:
+            actual = MODULE / relative
+        destination = pack / resource["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(actual, destination)
+    for library in declaration["nativeLibraries"]:
+        native = source / library["source"]
+        native.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(MODULE / library["source"], native)
+        # This portable fixture never connects to a game or executes a native
+        # library. The mounted Mac journey builds/signs the real native pack.
+        inert = pack / "native" / library["filename"]
+        inert.parent.mkdir(parents=True, exist_ok=True)
+        inert.write_bytes(b"offline native placeholder")
+    tool = compile_build_tool(root / "pack-tool")
+    subprocess.run([str(tool), "emit-pack-manifest", "--manifest", str(manifest), "--pack-dir", str(pack),
+                    "--worker", "worker/dave-worker"], cwd=ROOT, check=True)
+    manifest = pack / "pack.json"
+    home = root / "pack-home"
+    commands = [
+        ("status", {}), ("connect", {}),
+        ("set_feature", {"feature": "oxygen", "enabled": True}),
+        ("set_feature", {"feature": "keepMenuPortions", "enabled": True}),
+        ("set_multiplier", {"feature": "moneyMultiplier", "value": 2.5}),
+        ("set_game_speed", {"value": 1.5}),
+        ("set_lock", {"field": "gold", "locked": True}),
+        ("set_item_count", {"store": "ingredients", "item": 1020201, "count": 3}),
+        ("observe_items", {}), ("diagnostics", {}), ("status", {}),
+        ("quit", {}), ("status", {}),
+    ]
+    rows = worker_exchange(binary, manifest, home, [
+        dict(id=str(i), command=command, params=params)
+        for i, (command, params) in enumerate(commands)
+    ])
+    status, connect, oxygen, portions, gain, speed, lock, items, observe, diagnostics, before, quit, final = rows
+    def report(row):
+        assert row["ok"], row
+        return row["result"]["workbench"]
+    baseline = report(status)
+    controls = baseline["controls"]
+    assert baseline["connectionMode"] == "offlineOnly" and not baseline["connected"]
+    assert set(baseline["sessionIssues"]) >= {"connect", "disconnect", "launch"}
+    assert controls["gold"].get("value") is None and controls["goldLock"].get("value") is None
+    assert controls["battery"]["lockVisible"] is False and controls["itemCount"]["lockVisible"] is True
+    assert controls["ownedItems"]["resource"]["items"] == {} and controls["ownedItems"]["resource"]["refreshNeeded"] is False
+    assert not connect["ok"] and not lock["ok"] and not items["ok"] and not observe["ok"]
+    assert report(oxygen)["shortcutFeedback"] == "deferred" and report(oxygen)["controls"]["oxygen"]["value"] is True
+    assert report(portions)["controls"]["keepMenuPortions"]["value"] is True
+    assert report(gain)["controls"]["moneyMultiplierRate"]["value"] == 2.5 and report(gain)["controls"]["moneyMultiplier"]["value"] is False
+    assert report(speed)["controls"]["gameSpeed"]["value"] == 1.5
+    assert report(speed)["controls"]["gameSpeed"]["readback"] == {"kind": "configured"}
+    assert len(assert_diagnostic_report(diagnostics)["checks"]) == 2
+    assert report(before)["controls"]["keepMenuPortions"]["value"] is True
+    assert report(quit)["controls"]["oxygen"]["value"] is False
+    assert report(final)["controls"]["gameSpeed"]["value"] == 1
+    assert report(final)["controls"]["moneyMultiplierRate"]["value"] == 2
+    assert report(final)["controls"]["keepMenuPortions"]["value"] is False
+    print("dave_declared_pack_worker_ok")
+
+
 def check_inventory(root):
     home = root / "home"
     worker = root / "worker"
@@ -89,6 +169,7 @@ def check_inventory(root):
     declaration = json.loads((MODULE / "module.json").read_text())
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
+    check_declared_pack(root, worker, declaration)
 
     def exchange(*commands):
         return worker_exchange(worker, manifest, home,
