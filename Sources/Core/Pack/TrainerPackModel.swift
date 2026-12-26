@@ -795,11 +795,11 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         let next = !(pendingToggles[id]?.visible ?? chosen)
         let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
-        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed) { [weak self] success in
+        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
-        }
+        })
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
@@ -981,11 +981,11 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
-        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed) { [weak self] in
+        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
-        }
+        })
     }
 
     /// Every command that reads or changes what the page shows answers with the complete state.
