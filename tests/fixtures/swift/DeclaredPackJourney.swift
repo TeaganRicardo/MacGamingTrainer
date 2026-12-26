@@ -2339,22 +2339,41 @@ struct DeclaredPackJourney {
         signal("observationAvailable")
         wait("actual lifecycle available again") { model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy }
         let beforeRuntimeRead = commands("status"), beforeRuntimeReset = commands("fixture_runtime_reset")
+        let durable = pack.workbench.rows.first { $0.id == "enabled" }!
+        guard case .bool(let previousChoice)? = model.state?.controls[durable.id]?.value else { fail("Missing durable choice") }
+        func durableChoice(_ value: Bool) -> Bool {
+            model.state?.controls[durable.id]?.value == .bool(value)
+        }
+        func retiredRuntime() -> Bool {
+            model.following.runtimeReadiness == .awaiting &&
+                model.state?.controls["gifts"] == nil && model.state?.controls["gold"] == nil &&
+                model.state?.controls["itemMaximum"] == nil && model.state?.controls["itemLock"] == nil &&
+                model.state?.controls["leaseAction"] == nil &&
+                model.state?.controls[durable.id]?.active == false
+        }
         signal(runtimeOnly ? "mainMenu" : "roomTransitionStarted")
         wait("the connected native scene retires without authorizing its old reading") {
-            model.following.runtimeReadiness == .awaiting && model.state?.controls.isEmpty == true && !context.session.currentStatus.busy
+            retiredRuntime() && durableChoice(previousChoice) && !context.session.currentStatus.busy
         }
         guard commands("status") == beforeRuntimeRead else { fail("Retired native scene was read before readiness") }
         model.hostDidBecomeActive()
+        let settingCount = commands("set_enabled")
+        model.toggle(durable, generation: model.controlGeneration(durable.id))
+        wait("the actual offline-intent choice settles while native values remain retired") {
+            commands("set_enabled") == settingCount + 1 && durableChoice(!previousChoice) &&
+                model.state?.controls[durable.id]?.dormant == !previousChoice && retiredRuntime() && !context.session.currentStatus.busy
+        }
+        guard commands("status") == beforeRuntimeRead else { fail("Durable setting acknowledgement restored retired runtime readings") }
         if runtimeOnly {
             signal("runtimeReset")
             wait("runtime invalidation settles, but does not authorize a reading") {
                 commands("fixture_runtime_reset") == beforeRuntimeReset + 1 &&
-                    model.following.runtimeReadiness == .awaiting && model.state?.controls.isEmpty == true && !context.session.currentStatus.busy
+                    retiredRuntime() && durableChoice(!previousChoice) && !context.session.currentStatus.busy
             }
         } else {
             signal("mainMenu")
             wait("Hades I's attached menu does not use its startup readiness proof") {
-                model.following.runtimeReadiness == .awaiting && model.state?.controls.isEmpty == true && !context.session.currentStatus.busy
+                retiredRuntime() && durableChoice(!previousChoice) && !context.session.currentStatus.busy
             }
         }
         guard commands("status") == beforeRuntimeRead else { fail("An activation or reset acknowledgement read the retired native scene") }

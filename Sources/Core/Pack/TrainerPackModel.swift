@@ -324,15 +324,59 @@ final class TrainerPackModel: TrainerHostModel {
         retireEdits()
     }
 
+    /// Offline-intent rules distinguish independent preferences from live
+    /// document, room and value owners. Keep confirmed preference values
+    /// through an attached loading transition, never their native effect.
+    private func keepDurableControls(in report: inout WorkbenchState) {
+        func isDurable(_ action: Action) -> Bool {
+            commands.rule(for: action.request(connected: true).command)?.supportsOfflineIntent == true
+        }
+        var kept: [String: WorkbenchState.Control] = [:]
+        func keep(_ id: String, _ action: Action, toggle: Bool = false, speed: Bool = false, retainBinding: Bool = false) {
+            guard isDurable(action), let old = report.controls[id],
+                  retainBinding || old.binding?.isEmpty != false else { return }
+            let dormant: Bool?
+            if toggle, case .bool(let desired)? = old.value { dormant = desired } else { dormant = nil }
+            kept[id] = .init(value: old.value, active: toggle ? false : nil, issue: old.issue,
+                             binding: retainBinding ? old.binding : nil, choices: old.choices, list: old.list,
+                             selected: old.selected, dormant: dormant,
+                             readback: speed || old.readback != nil ? .init(kind: .setting) : nil,
+                             inputEnabled: old.inputEnabled)
+        }
+        for row in workbench.rows {
+            switch row.kind {
+            case .toggle: keep(row.id, row.action, toggle: true, retainBinding: true)
+            case .select: keep(row.id, row.action, retainBinding: true)
+            case .percent: keep(row.id, row.action, retainBinding: true)
+            case .speed: keep(row.id, row.action, speed: true, retainBinding: true)
+            case .action: break
+            }
+            if let multiplier = row.multiplier { keep(multiplier.id, multiplier.action) }
+        }
+        for group in workbench.sections.flatMap(\.groups) {
+            guard case .metrics(let metrics, _, _) = group else { continue }
+            for metric in metrics where metric.style != .vital && metric.maximumEdit == nil && metric.lock == nil {
+                if let edit = metric.edit { keep(metric.id, edit.action) }
+            }
+        }
+        let usedLists = Set(kept.values.compactMap(\.list))
+        report.controls = kept
+        report.lists = report.lists?.filter { usedLists.contains($0.key) }
+    }
+
     /// The game left what the readings describe, in the same process. The Worker is still connected to it,
     /// but no reply, queued action or edit from before may reach the page or the game.
     func retireReadings() {
         services.session.invalidateTargetObservation()
         guard var state, connected || waiting else { return }
-        state.controls = [:]
-        state.lists = nil
-        // While the game loads, the status still says so.
-        if connected { state.status = nil; state.detail = nil }
+        if following.runtimeReadiness != nil {
+            keepDurableControls(in: &state)
+        } else {
+            state.controls = [:]
+            state.lists = nil
+            // While the game loads, the status still says so.
+            if connected { state.status = nil; state.detail = nil }
+        }
         self.state = state
         management.checks = []
         retireEdits()
@@ -483,8 +527,7 @@ final class TrainerPackModel: TrainerHostModel {
                 // Reset acknowledgements and same-process setting replies do
                 // not establish a new native scene. Keep their durable settings
                 // and session outcome, not the retired runtime controls.
-                next.controls = [:]
-                next.lists = nil
+                keepDurableControls(in: &next)
                 next.waiting = true
                 next.status = state?.status
             }
