@@ -25,7 +25,7 @@ enum TrainerPackGame: TrainerGameWorkbench {
                                             "diagnostics": ["host.diagnostics.export"] + (model.workbench.management?.diagnostics.map { [$0.help] } ?? [])])
             }
         ) { query, localization in
-            func terms(_ key: String) -> [String] {
+            let terms: (String) -> [String] = { key in
                 TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
             }
             let declared: [TrainerWorkbenchSearchCatalog.Result] = TrainerPackSearchEntry.matches(
