@@ -452,6 +452,30 @@ enum HadesPackReadings {
                               "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
         report["gameVersion"] = receipt["version"] as? String
         report["runtimeRevision"] = receipt["runtimeRevision"] as? String
+        var issues: [Fields] = []
+        if let warnings = receipt["releaseMetadataWarnings"] as? [String], !warnings.isEmpty {
+            issues.append(["id": "release-metadata", "text": ["key": "hades.status.releaseMetadataAdvisory",
+                "arguments": [warnings.joined(separator: ", ")]] as Fields])
+        }
+        if let features = receipt["features"] as? Fields, let speed = features["gameSpeed"] as? Fields,
+           let error = speed["errorPresentation"] as? String {
+            issues.append(["id": "runtime.gameSpeed", "title": ["key": "hades.gameSpeed"], "text":
+                ["key": error, "arguments": speed["errorArguments"] as? [String] ?? []] as Fields])
+        }
+        if let recovery = receipt["recovery"] as? Fields,
+           (receipt["pid"] as? NSNumber)?.intValue == nil || (recovery["pid"] as? NSNumber)?.intValue == nil ||
+               (receipt["pid"] as? NSNumber)?.intValue == (recovery["pid"] as? NSNumber)?.intValue {
+            let key: String
+            switch recovery["outcome"] as? String {
+            case "unknown": key = "host.backend.error.targetOutcomeUnknown"
+            case "confirmed": key = "hades.error.commandResultConnectionLost"
+            default: key = "hades.error.recoveryFailed"
+            }
+            issues.append(["id": "recovery", "text": ["key": key]])
+        } else if receipt["status"] as? String == "restart_required" {
+            issues.append(["id": "recovery", "text": ["key": status]])
+        }
+        if !issues.isEmpty { report["currentIssues"] = issues }
         return report
     }
 }
