@@ -164,9 +164,9 @@ final class TrainerPackModel: TrainerHostModel {
 
     func disableAll() { disableAll(completion: nil) }
 
-    func disableAll(completion: ((Bool) -> Void)?) {
+    func disableAll(reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)?) {
         guard let action = workbench.session.disableAll, disableAllIssue == nil else { completion?(false); return }
-        send(action, operation: "host.disableAll", completion: completion)
+        send(action, operation: "host.disableAll", reply: reply, failed: failed, completion: completion)
     }
 
     /// Only a new Worker needs the settings, and before anything else.
@@ -232,11 +232,23 @@ final class TrainerPackModel: TrainerHostModel {
             // through Foundation's integral-Double/negative-zero JSON spelling.
             let controls = (report as! [String: Any])["controls"] as! [String: [String: Any]]
             for (id, raw) in controls {
-                if next.controls[id]!.value != nil {
-                    next.controls[id]!.value = try BackendValue(raw["value"]!)
+                if let value = raw["value"] {
+                    next.controls[id]!.value = try BackendValue(value)
                 }
                 if next.controls[id]!.selected != nil {
                     next.controls[id]!.selected = try BackendValue(raw["selected"]!)
+                }
+                if let report = next.controls[id]!.readback, report.value != nil {
+                    let value = try BackendValue((raw["readback"] as! [String: Any])["value"]!)
+                    guard report.kind == .configured, value.numberText != nil else {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported coefficient for \(id)"))
+                    }
+                    next.controls[id]!.readback!.value = value
+                }
+                if next.controls[id]!.ceiling != nil {
+                    let value = try BackendValue(raw["ceiling"]!)
+                    guard value.numberText != nil else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid ceiling for \(id)")) }
+                    next.controls[id]!.ceiling = value
                 }
                 if next.controls[id]!.minimum != nil {
                     let floor = try BackendValue(raw["minimum"]!)
@@ -357,12 +369,14 @@ final class TrainerPackModel: TrainerHostModel {
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
         let hasReading = switch row.kind {
         case .toggle: chosen(row.id) != nil
-        case .percent, .speed: reading(row.id) != nil
+        case .percent(let percent): reading(row.id) != nil || (percent.resetsToNative && state?.controls[row.id]?.value == .null)
+        case .speed: reading(row.id) != nil
         case .action, .select: true // These need a control report, not a scalar value.
         }
         if let reason = unavailableReason(row.id, row.action, inputs: row.inputs, hasReading: hasReading) { return reason }
         switch row.kind {
         case .toggle: return nil
+        case .percent(let percent) where percent.resetsToNative && state?.controls[row.id]?.value == .null: return nil
         case .percent, .speed: return percentage(row)?.isEditable == true ? nil : .precision
         case .select: return choices(row.id).isEmpty ? .nothingToChoose : nil
         case .action(_, let inputs):
@@ -406,9 +420,9 @@ final class TrainerPackModel: TrainerHostModel {
         )
     }
 
-    func toggle(_ row: Row, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
+    func toggle(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         toggle(row.id, action: row.action, title: row.title, generation: generation,
-               reason: unavailableReason(row), completion: completion)
+               reason: unavailableReason(row), reply: reply, failed: failed, completion: completion)
     }
 
     func toggle(_ lock: Metric.Lock, title: String, generation: UInt64) {
@@ -416,11 +430,11 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
-                        reason: TrainerTextToken?, completion: ((Bool) -> Void)? = nil) {
+                        reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         let next = !(pendingToggles[id]?.visible ?? chosen)
         let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
-        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit) { [weak self] success in
+        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed) { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
@@ -428,16 +442,20 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
-    /// A button passes its rendered intent. A late click cannot apply a different action.
+    /// A confirmed action retains the original rendered intent and target.
     func perform(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool = false,
-                 completion: ((Bool) -> Void)? = nil) {
+                 confirmationTarget: TrainerTargetObservation? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        if row.confirmation != nil {
+            services.refreshTargetPresence()
+            guard confirmationTarget == services.targetObservation else { completion?(false); return }
+        }
         guard generation == controlGeneration(row.id), intent == actionIntent(row), unavailableReason(row) == nil else {
             completion?(false)
             return
         }
         var values: [String: Any] = [:]
         for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
-        send(row.action, with: binding(row.id), inputs: values, operation: row.title, completion: completion)
+        send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
         if !keepingInputs { dropDrafts(of: row.id) }
     }
 
@@ -463,8 +481,10 @@ final class TrainerPackModel: TrainerHostModel {
         guard let edit = metric.edit, let value = reading(metric.id) else { return nil }
         switch edit.bounds {
         case .count(let count):
-            if !count.holds(value) { return .precision }
-            return count.bounds(capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) == nil ? .capacityTooLow : nil
+            if metric.style == .clock {
+                guard let seconds = value.number, seconds.isFinite, abs(seconds) <= 999_999 else { return .precision }
+            } else if !count.holds(value) { return .precision }
+            return count.bounds(capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) == nil ? .capacityTooLow : nil
         case .percent(let percent): return percent.field.reading(value)?.isEditable == true
             ? percent.floorIssue(state?.controls[metric.id]?.minimum) : .precision
         }
@@ -472,14 +492,85 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// What the percentage or game speed field of a row shows.
     func percentage(_ row: Row) -> (text: String, isEditable: Bool)? {
-        let field = if case .percent(let percent) = row.kind { percent.field } else { TrainerPercentField.wholeGameSpeed }
+        let field = if case .percent(let percent) = row.kind { percent.field } else { row.speedField }
         return reading(row.id).flatMap(field.reading)
+    }
+
+    func clearIssue(_ relative: Metric.Relative) -> TrainerTextToken? {
+        unavailableReason(relative.clear.id, relative.clear.action, hasReading: true)
+    }
+    func clear(_ relative: Metric.Relative, title: String, generation: UInt64) {
+        guard generation == controlGeneration(relative.clear.id), clearIssue(relative) == nil else { return }
+        send(relative.clear.action, with: binding(relative.clear.id), operation: title, interaction: .queuedEdit)
+    }
+    func resetNative(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(row.id), case .percent(let percent) = row.kind,
+              percent.resetsToNative, unavailableReason(row) == nil, state?.controls[row.id]?.value != .null else { completion?(false); return }
+        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit, reply: reply, completion: completion)
+    }
+    func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
+        unavailableReason(paired.id, paired.action, hasReading: true)
+    }
+    func performPaired(_ paired: GamePackWorkbench.PairedAction, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil else { completion?(false); return }
+        send(paired.action, with: binding(paired.id), operation: paired.button, reply: reply, failed: failed, completion: completion)
+    }
+    func commitPairedProbability(_ row: Row, value: BackendValue, generation: UInt64,
+                                 actionGeneration: UInt64, page: TrainerGamePageVisibility?) {
+        guard let paired = row.pairedAction, generation == controlGeneration(row.id),
+              actionGeneration == controlGeneration(paired.id), pairedIssue(paired) == nil else { return }
+        let target = services.targetObservation
+        let reported = state?.controls[row.id]?.value
+        if value == .null ? reported == .null : value.number != nil && reported?.number == value.number {
+            performPaired(paired, generation: actionGeneration); return
+        }
+        var confirmed = false
+        let receipt: (BackendReply) -> Void = { [weak self] reply in
+            guard let self, reply.success, self.services.session.acceptsCurrentReply(reply),
+                  self.services.targetObservation == target,
+                  let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any],
+                  let controls = report["controls"] as? [String: [String: Any]],
+                  let raw = controls[row.id]?["value"], let returned = try? BackendValue(raw) else { return }
+            confirmed = value == .null ? returned == .null : value.number != nil && returned.number == value.number
+        }
+        let follow: (Bool) -> Void = { [weak self] success in
+            guard success, confirmed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, page?.isVisible != false, self.services.targetObservation == target,
+                      generation == self.controlGeneration(row.id), actionGeneration == self.controlGeneration(paired.id) else { return }
+                let reported = self.state?.controls[row.id]?.value
+                guard value == .null ? reported == .null : value.number != nil && reported?.number == value.number else { return }
+                self.performPaired(paired, generation: actionGeneration)
+            }
+        }
+        if value == .null { resetNative(row, generation: generation, reply: receipt, completion: follow) }
+        else if let number = value.number { set(row, to: number, generation: generation, reply: receipt, completion: follow) }
+    }
+    func multiplierIssue(_ multiplier: GamePackWorkbench.Multiplier) -> TrainerTextToken? {
+        if let issue = unavailableReason(multiplier.id, multiplier.action, hasReading: reading(multiplier.id) != nil) { return issue }
+        return reading(multiplier.id).flatMap(multiplier.percent.field.reading)?.isEditable == true ? nil : .precision
+    }
+    func setMultiplier(_ multiplier: GamePackWorkbench.Multiplier, to value: Double, title: String, generation: UInt64) {
+        guard generation == controlGeneration(multiplier.id), multiplierIssue(multiplier) == nil,
+              (try? multiplier.percent.field.parse(multiplier.percent.field.editable(value), locale: Locale(identifier: "en_US_POSIX"))) == value else { return }
+        set(multiplier.id, multiplier.action, to: value, operation: title)
+    }
+    func speedReadback(_ row: Row) -> TrainerValueReadback {
+        guard let control = state?.controls[row.id], reading(row.id) != nil else { return .unavailable }
+        guard let report = control.readback else { return connected ? .coefficient : .setting }
+        switch report.kind {
+        case .setting: return .setting
+        case .coefficient: return .coefficient
+        case .previous: return .previous
+        case .unavailable: return .unavailable
+        case .configured: return .configured(reportedCoefficient: report.value.flatMap(row.speedField.reading).map { $0.text + "%" })
+        }
     }
 
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
         guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
         if case .count(let count) = edit.bounds,
-           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) { return }
+           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) { return }
         if case .percent(let percent) = edit.bounds, !percent.accepts(value, floor: state?.controls[metric.id]?.minimum) { return }
         set(metric.id, edit.action, to: value, operation: metric.title)
     }
@@ -488,27 +579,30 @@ final class TrainerPackModel: TrainerHostModel {
         let control = state?.controls[maximum.id]
         if let issue = unavailableReason(maximum.id, maximum.action, hasReading: reading(maximum.id) != nil) { return issue }
         guard let value = reading(maximum.id), maximum.count.holds(value) else { return .precision }
-        return maximum.count.bounds(capacity: control?.capacity, floor: control?.minimum) == nil ? .capacityTooLow : nil
+        return maximum.count.bounds(capacity: control?.capacity, floor: control?.minimum, ceiling: control?.ceiling) == nil ? .capacityTooLow : nil
     }
 
     func set(_ maximum: Metric.MaximumEdit, to value: Double, title: String, generation: UInt64) {
         let control = state?.controls[maximum.id]
         guard generation == controlGeneration(maximum.id), maximumIssue(maximum) == nil,
-              maximum.count.accepts(value, capacity: control?.capacity, floor: control?.minimum) else { return }
+              maximum.count.accepts(value, capacity: control?.capacity, floor: control?.minimum, ceiling: control?.ceiling) else { return }
         set(maximum.id, maximum.action, to: value, operation: title)
     }
 
-    func set(_ row: Row, to value: Double, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
+    func set(_ row: Row, to value: Double, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { completion?(false); return }
+        if row.kind == .speed, (try? row.speedField.parse(row.speedField.editable(value), locale: Locale(identifier: "en_US_POSIX"))) != value {
+            completion?(false); return
+        }
         // The slider already shows the outcome of each step.
-        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, completion: completion)
+        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, reply: reply, failed: failed, completion: completion)
     }
 
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
-                     announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil) {
+                     announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
         send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, completion: completion)
+             interaction: .queuedEdit, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: completion)
     }
 
     func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
@@ -517,7 +611,7 @@ final class TrainerPackModel: TrainerHostModel {
     func send(
         _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
-        completion: ((Bool) -> Void)? = nil
+        reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let request = action.request(connected: connected)
         // Admission above rejects any overlap between binding and declared parameters.
@@ -526,7 +620,7 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
-        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess) { [weak self] in
+        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed) { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
@@ -536,8 +630,9 @@ final class TrainerPackModel: TrainerHostModel {
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil
+        announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
+        let replyCallback = reply
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
             interaction: interaction, announceSuccess: announceSuccess,
@@ -548,7 +643,9 @@ final class TrainerPackModel: TrainerHostModel {
                 if reply.success, reply.isForCurrentTarget, reply.result?[WorkbenchState.payloadKey] == nil {
                     self?.invalidateReport("Workbench command \(command) returned no state.")
                 }
+                replyCallback?(reply)
             },
+            failed: failed,
             completion: { [weak self] success in
                 completion?(success)
                 self?.connectIfNewlyWaiting()

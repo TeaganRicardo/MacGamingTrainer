@@ -5,6 +5,46 @@ import Foundation
 /// patch: a control that is missing here has no reading.
 struct WorkbenchState: Codable, Equatable {
     static let payloadKey = "workbench"
+    static func confirmedSpeed(_ report: [String: Any]?, controlID: String, requested: Double,
+                               singlePrecision: Bool) -> Double? {
+        guard let raw = (report?["controls"] as? [String: [String: Any]])?[controlID]?["value"],
+              let value = (try? BackendValue(raw))?.number, value.isFinite, requested.isFinite else { return nil }
+        if singlePrecision {
+            let actual = Float(value), target = Float(requested)
+            return actual.isFinite && target.isFinite && actual == target ? value : nil
+        }
+        return value == requested ? value : nil
+    }
+
+    enum ShortcutFeedback: String {
+        case completed, enabled, disabled, deferred, unconfirmed
+
+        static func isUnconfirmed(_ failure: BackendFailure) -> Bool {
+            failure.outcomeUnknown && !failure.earlierAction
+        }
+
+        /// The received result, not the most recent mutable page state, owns the sound.
+        static func confirm(_ report: [String: Any]?, controlID: String? = nil,
+                            expectedToggle: Bool? = nil, independent: Bool = false) -> Self {
+            if let tag = report?["shortcutFeedback"] as? String {
+                guard let declared = Self(rawValue: tag) else { return .unconfirmed }
+                // An independent toggle can change durable intent, never a live effect.
+                if independent, expectedToggle != nil, [.enabled, .disabled, .completed].contains(declared) { return .deferred }
+                return declared
+            }
+            if independent { return .deferred }
+            guard let report else { return .unconfirmed }
+            if let reportConnected = report["connected"], (try? BackendValue(reportConnected)) == .bool(false) { return .deferred }
+            guard let controlID, let expectedToggle,
+                  let control = (report["controls"] as? [String: [String: Any]])?[controlID],
+                  let choice = control["value"], (try? BackendValue(choice)) == .bool(expectedToggle),
+                  let active = control["active"], (try? BackendValue(active)) == .bool(expectedToggle) else {
+                return .unconfirmed
+            }
+            return .completed
+        }
+    }
+
 
     /// A key of the pack's string tables, or one the Host owns.
     struct Text: Codable, Equatable {
@@ -61,6 +101,12 @@ struct WorkbenchState: Codable, Equatable {
         }
     }
 
+    struct Readback: Codable, Equatable {
+        enum Kind: String, Codable { case setting, coefficient, previous, unavailable, configured }
+        var kind: Kind
+        var value: BackendValue? = nil
+    }
+
     struct Control: Codable, Equatable {
         /// The value the game or the Worker last confirmed, never a requested one.
         var value: BackendValue?
@@ -68,6 +114,7 @@ struct WorkbenchState: Codable, Equatable {
         var active: Bool?
         /// For a switch that is on: it works, but the game has nothing for it to act on now.
         var dormant: Bool?
+        var readback: Readback?
         /// Why the control cannot be used now.
         var issue: Text?
         /// Parameters Core returns unread with the control's next action. The Worker
@@ -82,6 +129,8 @@ struct WorkbenchState: Codable, Equatable {
         var maximum: BackendValue?
         /// Current lower bound in command units. Independent of the displayed value.
         var minimum: BackendValue?
+        var ceiling: BackendValue?
+        var detail: Text?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
         /// What an action without inputs is about to change, shown before its button.
@@ -95,11 +144,12 @@ struct WorkbenchState: Codable, Equatable {
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil,
-             dormant: Bool? = nil, subject: Choice? = nil,
+             maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
+             dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil) {
             self.value = value
             self.active = active
+            self.readback = readback
             self.issue = issue
             self.binding = binding
             self.choices = choices
@@ -107,6 +157,8 @@ struct WorkbenchState: Codable, Equatable {
             self.selected = selected
             self.maximum = maximum
             self.minimum = minimum
+            self.ceiling = ceiling
+            self.detail = detail
             self.capacity = capacity
             self.dormant = dormant
             self.subject = subject
@@ -140,7 +192,7 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && lhs.capacity == rhs.capacity
+                && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
         }

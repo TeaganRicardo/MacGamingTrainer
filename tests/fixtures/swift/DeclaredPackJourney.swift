@@ -124,7 +124,7 @@ struct DeclaredPackJourney {
 
         // The numeric edit uses the same model and native field as the page.
         guard let gold = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first } else { nil }
         }) else { fail("No gold card") }
         // Change the binding while a native field editor owns an unfinished draft.
         // The Worker lets a command change gold only with the matching binding.
@@ -151,7 +151,7 @@ struct DeclaredPackJourney {
         // The real editable-decimal Worker must return all fractional digits,
         // including small decimal readings the editor must accept a second time.
         guard let gifts = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { return metrics.first { $0.id == "gifts" } }
+            if case .metrics(let metrics, _, _) = group { return metrics.first { $0.id == "gifts" } }
             return nil
         }) else { fail("No real-valued metric") }
         func editGift(_ text: String, value: Double) {
@@ -169,6 +169,13 @@ struct DeclaredPackJourney {
         editGift("1.125", value: 1.125)
         editGift("0.00001", value: 0.00001)
         editGift("0.000001", value: 0.000001)
+        guard case .count(let bounds)? = gifts.edit?.bounds,
+              bounds.accepts(100.25, capacity: nil, floor: nil, ceiling: .real(100.25)),
+              !bounds.accepts(100.251, capacity: nil, floor: nil, ceiling: .real(100.25)) else { fail("The decimal non-presented ceiling changed") }
+        model.set(gifts, to: 100.251, generation: model.controlGeneration(gifts.id))
+        guard !context.session.currentStatus.busy, model.state?.controls[gifts.id]?.detail?.arguments == ["100.25"] else {
+            fail("A value exceeded its independent ceiling or lost its caption")
+        }
         model.set(gifts, to: 2, generation: model.controlGeneration(gifts.id))
         wait("the restored reading") { shows(gold: "150", gifts: "2") && !context.session.currentStatus.busy }
 
@@ -287,6 +294,17 @@ struct DeclaredPackJourney {
 
         let search = TrainerPackGame.workbenchSearch(model: model)!
         guard let observed = model.state else { fail("No confirmed workbench") }
+        var noCeiling = observed
+        noCeiling.controls["gifts"]?.ceiling = .null
+        apply(noCeiling)
+        guard model.state?.controls["gifts"]?.ceiling == nil, model.reading("gifts") != nil else {
+            fail("A null optional ceiling invalidated the entire report")
+        }
+        var invalidCeiling = observed
+        invalidCeiling.controls["gifts"]?.ceiling = .string("not numeric")
+        apply(invalidCeiling)
+        guard model.state == nil else { fail("A nonnumeric ceiling was accepted") }
+        apply(observed)
         // A receipt may change only presentation, with exactly the same
         // values and bindings. Every such update must install, not be dropped
         // by state equality before the mounted control sees it.
@@ -497,7 +515,7 @@ struct DeclaredPackJourney {
         apply(collidingInput)
         guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
         func idle(_ what: String) { if context.session.currentStatus.busy { fail("\(what) was dispatched") } }
-        guard case .metrics(let metrics, _) = model.workbench.sections[0].groups[0],
+        guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups[0],
               let itemVital = metrics.first(where: { $0.id == "itemVital" }),
               let maximum = itemVital.maximumEdit, let lock = itemVital.lock else { fail("Missing independent metric controls") }
         apply(observed)
@@ -537,7 +555,7 @@ struct DeclaredPackJourney {
         var fractionFloor = observed
         fractionFloor.controls["power"]?.minimum = .real(1.125)
         apply(fractionFloor)
-        if case .metrics(let cards, _) = model.workbench.sections[0].groups[0],
+        if case .metrics(let cards, _, _) = model.workbench.sections[0].groups[0],
            let power = cards.first(where: { $0.id == "power" }), case .percent(let percent)? = power.edit?.bounds {
             guard (try? percent.parse("110", floor: .real(1.125))) == nil,
                   (try? percent.parse("113", floor: .real(1.125))) == 1.13 else { fail("Factor floor compared in display units") }
@@ -581,7 +599,7 @@ struct DeclaredPackJourney {
         // A number that an editor would round shows every digit, and is neither edited nor sent.
         let luck = row("luck"), setLevel = row("setLevel")
         guard let power = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "power" } } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first { $0.id == "power" } } else { nil }
         }) else { fail("No percentage card") }
         for (value, points, factor) in [
             (BackendValue.integer(9_007_199_254_740_993), "9007199254740993", "900719925474099300"),
@@ -683,7 +701,7 @@ struct DeclaredPackJourney {
         apply(observed)
         // A capacity below the lowest number leaves nothing to set.
         guard let health = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "health" } } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first { $0.id == "health" } } else { nil }
         }), case .count(let healthCount)? = health.edit?.bounds, healthCount.minimum == 1 else { fail("No card that starts at 1") }
         var empty = observed
         empty.controls["health"]?.capacity = 0
@@ -696,7 +714,7 @@ struct DeclaredPackJourney {
         idle("A number above its capacity")
         // No `Double` holds this capacity. The number above it is refused, and the one below can still be sent.
         guard let arrows = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
-            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "arrows" } } else { nil }
+            if case .metrics(let metrics, _, _) = group { metrics.first { $0.id == "arrows" } } else { nil }
         }), case .count(let arrowCount)? = arrows.edit?.bounds else { fail("No card with a capacity") }
         for (capacity, below, above) in [(9_007_199_254_740_995, 9_007_199_254_740_994, "9007199254740996"),
                                          (9_007_199_254_740_994, 9_007_199_254_740_994, "9007199254740996")] {
@@ -801,9 +819,93 @@ struct DeclaredPackJourney {
         type("40", "trainer.percent.luck.field")
         wait("the percentage") { value("luck") == .integer(40) && control("host.percent.restoreNative")?.enabled == true }
         press("host.percent.restoreNative")
-        wait("the game's own percentage") { value("luck") == .integer(-1) && field("trainer.percent.luck.field", in: host)?.stringValue == "" }
+        wait("the game's own percentage") { value("luck") == .null && field("trainer.percent.luck.field", in: host)?.stringValue == "" }
+        type("0", "trainer.percent.luck.field")
+        wait("explicit zero chance") { value("luck") == .integer(0) && control("host.percent.restoreNative")?.enabled == true }
+        type("", "trainer.percent.luck.field")
+        wait("blank restores native chance") { value("luck") == .null }
+        guard let probability = field("trainer.percent.luck.field", in: host), window.makeFirstResponder(probability),
+              let probabilityEditor = probability.currentEditor() as? NSTextView else { fail("No paired probability field") }
+        probabilityEditor.insertText("12", replacementRange: NSRange(location: 0, length: probabilityEditor.string.utf16.count))
+        guard value("luck") == .null, value("generateLuck") == .integer(0) else { fail("A paired draft reached the Worker early") }
+        press("trainer.percent.luck.action")
+        wait("the successful paired action") { value("luck") == .integer(12) && value("generateLuck") == .integer(1) && !context.session.currentStatus.busy }
+        let probabilityRow = row("luck"), pair = probabilityRow.pairedAction!
+        let otherPair = row("luckOther").pairedAction!
+        let pairTitles = model.shortcuts.entries.filter { [pair.id, otherPair.id].contains($0.action.rawValue) }.map(\.title)
+        guard pair.button == otherPair.button, pairTitles == ["referencePack.health", "referencePack.power"] else {
+            fail("Two identical Generate buttons lost their different shortcut labels")
+        }
+        func submitPaired(_ target: Int64) {
+            model.commitPairedProbability(probabilityRow, value: .integer(target), generation: model.controlGeneration(probabilityRow.id),
+                                          actionGeneration: model.controlGeneration(pair.id), page: nil)
+        }
+        submitPaired(13)
+        wait("the refused paired setting") { !context.session.currentStatus.busy }
+        guard value("generateLuck") == .integer(1), value("luck") == .integer(12) else { fail("A refused setting ran its trailing action") }
+        submitPaired(15)
+        wait("the mismatched paired setting") { value("luck") == .integer(14) && !context.session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        guard value("generateLuck") == .integer(1) else { fail("A different receipt ran the trailing action") }
+        model.performShortcut(pair.id)
+        wait("the paired shortcut") { value("generateLuck") == .integer(2) && !context.session.currentStatus.busy }
+        model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
+        wait("the restored native chance") { value("luck") == .null }
+        let priorGainToggle = value("enabled")
+        type("250.125", "gain")
+        wait("the independent multiplier") { value("gain") == .real(2.50125) && value("enabled") == priorGainToggle }
+        type("200", "gain")
+        wait("restored gain") { value("gain") == .integer(2) }
+        type("02:34", "trainer.metric.clock")
+        wait("clock conversion") { value("clock") == .integer(154) }
+        type("01:05", "trainer.metric.clock")
+        wait("restored clock") { value("clock") == .integer(65) }
+        type("123.125", "trainer.metric.relative")
+        wait("relative target and independent measurement") {
+            value("relative") == .real(123.125) && model.state?.controls["relative"]?.readback?.value == .integer(85)
+        }
+        guard let relative = metrics.first(where: { $0.id == "relative" })?.relative else { fail("No relative control") }
+        let confirm = row("confirmFixture")
+        model.perform(confirm, intent: model.actionIntent(confirm), generation: model.controlGeneration(confirm.id))
+        idle("An unconfirmed action")
+        guard value("relative") == .real(123.125) else { fail("An unconfirmed action changed a value") }
+        model.clear(relative, title: "referencePack.speed", generation: model.controlGeneration(relative.clear.id))
+        wait("the independent clear receipt") { value("relative") == .integer(100) }
+        type("125", "trainer.metric.relative")
+        wait("the changed target before confirmation") { value("relative") == .integer(125) }
+        model.perform(confirm, intent: model.actionIntent(confirm), generation: model.controlGeneration(confirm.id), confirmationTarget: model.services.targetObservation)
+        wait("the confirmed action receipt") { value("relative") == .integer(100) && !context.session.currentStatus.busy }
         type("50", "trainer.speed.speed.field")
         wait("the game speed") { value("speed") == .real(0.5) && field("trainer.speed.speed.field", in: host)?.stringValue == "50" }
+
+        let speedRow = row("speed")
+        type("993.125", "trainer.speed.speed.field")
+        wait("the configured speed separately from its live coefficient") {
+            value("speed") == .real(9.93125) && model.speedReadback(speedRow) == .configured(reportedCoefficient: "75%")
+        }
+        model.performShortcut("increaseGameSpeed")
+        wait("the declared upper limit") { value("speed") == .integer(10) && !context.session.currentStatus.busy }
+        model.set(speedRow, to: 10.1, generation: model.controlGeneration("speed"))
+        idle("An out-of-range speed")
+        type("", "trainer.speed.speed.field")
+        wait("the declared reset") { value("speed") == .integer(1) && !context.session.currentStatus.busy }
+        type("0", "trainer.speed.speed.field")
+        wait("the declared lower limit") { value("speed") == .integer(0) }
+        type("50", "trainer.speed.speed.field")
+        wait("the restored game speed") { value("speed") == .real(0.5) }
+        guard let speedReport = model.state else { fail("No speed receipt") }
+        for (tag, presentation): (WorkbenchState.Readback, TrainerValueReadback) in [
+            (.init(kind: .setting), .setting), (.init(kind: .previous), .previous), (.init(kind: .coefficient), .coefficient),
+            (.init(kind: .unavailable), .unavailable), (.init(kind: .configured), .configured(reportedCoefficient: nil)),
+        ] {
+            var changed = speedReport
+            changed.controls["speed"]?.readback = tag
+            apply(changed)
+            guard value("speed") == .real(0.5), model.speedReadback(speedRow) == presentation else {
+                fail("The reported coefficient replaced the configured speed")
+            }
+        }
+        apply(speedReport)
 
         // An input shows the reading and sends nothing until its action is pressed.
         guard field("trainer.input.level", in: host)?.stringValue == "1", control("trainer.action.setLevel")?.enabled == false,
@@ -991,7 +1093,10 @@ struct DeclaredPackJourney {
 
         // A profile keeps the Worker's settings together with Core's shortcuts.
         func shortcut(_ digit: Int) { if model.setShortcut("addGold", chord: .controlOptionDigit(digit)!) != .applied { fail("No shortcut \(digit)") } }
-        press("trainer.toggle.enabled")
+        var heard: [TrainerHotkeyFeedback] = []
+        model.performShortcut("enabled", play: { heard.append($0) })
+        wait("the acknowledged detached shortcut") { value("enabled") == .bool(true) && !context.session.currentStatus.busy && heard.count == 1 }
+        guard case .deferred? = heard.last else { fail("A durable offline setting was announced as active") }
         type("50", "trainer.speed.speed.field")
         wait("the settings to save") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
         press("trainer.management.profiles")
@@ -1337,6 +1442,24 @@ struct DeclaredPackJourney {
               !model.togglePresentation(enabled).supported else { fail("Missing receipt kept an old value available") }
         model.refreshFromHost()
         wait("confirmed reading after refresh") { shows(gold: "9998", gifts: "2") && model.hostCurrentIssues.isEmpty }
+
+        // The real Worker accepts a speed step but omits its reading. That
+        // receipt cannot authorize the held key's following step or toast a
+        // stale speed, even if the command returned success.
+        let speedForReceipt = model.workbench.rows.first { $0.kind == .speed }!
+        model.set(speedForReceipt, to: 1.6, generation: model.controlGeneration(speedForReceipt.id))
+        wait("the known speed before the defective receipt") { value("speed") == .real(1.6) && !context.session.currentStatus.busy }
+        let speedTraceURL = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)).appendingPathComponent("admission-commands.txt")
+        let priorSpeedTrace = (try! String(contentsOf: speedTraceURL, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
+        var speedStep: Bool?
+        model.performShortcut("increaseGameSpeed", play: { _ in }, receipt: { speedStep = $0 })
+        wait("the held step refused a successful but unreadable speed receipt") { speedStep == false && !context.session.currentStatus.busy }
+        let speedTrace = (try! String(contentsOf: speedTraceURL, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_value" }.count
+        guard model.state == nil, speedTrace == priorSpeedTrace + 1 else { fail("An unreadable speed authorized another command") }
+        model.refreshFromHost()
+        wait("the actual restored speed") { value("speed") == .real(1.7) && !context.session.currentStatus.busy }
+        model.set(speedForReceipt, to: 0.5, generation: model.controlGeneration(speedForReceipt.id))
+        wait("the original profile speed") { value("speed") == .real(0.5) && !context.session.currentStatus.busy }
 
         // Another language needs no new report.
         localization.language = .zhCN

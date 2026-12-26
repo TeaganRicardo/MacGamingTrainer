@@ -459,11 +459,32 @@ class PackRootResolutionTests(unittest.TestCase):
             instrumented = original_worker.replace(
                 assignment, assignment + '\n            if gold == 9998 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }'
             )
+            speed_assignment = "            values[field] = value"
+            self.assertEqual(instrumented.count(speed_assignment), 1)
+            instrumented = instrumented.replace(speed_assignment, speed_assignment +
+                '\n            if field == "speed" && value == 1.7 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }')
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [
-                ("private var gifts: Int64 = 0", "private var gifts: Double = 0\n    private var itemMaximum = 20\n    private var itemLocked = false"),
-                ('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts))'),
+                ('"speed": 0.25...3', '"speed": 0...10, "gain": 1...100, "clock": 0...999999, "relative": 0...1000, "luckOther": 0...100'),
+                ('"luck": nativeLuck]', '"luck": nativeLuck, "gain": 2, "clock": 65.25, "relative": 100, "luckOther": 20]'),
+                ('        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }',
+                 '        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }\n'
+                 '        if values["luck"] == Self.nativeLuck { controls["luck"]?.value = .null }\n'
+                 '        controls["relative"]?.readback = .init(kind: .configured, value: .integer(85))\n'
+                 '        controls["clearRelative"] = .init()\n        controls["confirmFixture"] = .init()\n'
+                 '        controls["generateLuck"] = .init(value: .integer(Int64(generated)))\n        controls["generateOther"] = .init()'),
+                ('        case .setValue:\n', '        case .clearRelative: values["relative"] = 100\n'
+                 '        case .generateLuck: generated += 1\n'
+                 '        case .setValue:\n'
+                 '            if params["field"] == .string("luck"), params["value"] == .null {\n'
+                 '                values["luck"] = Self.nativeLuck; break\n'
+                 '            }\n'
+                 '            if params["field"] == .string("luck"), params["value"] == .integer(13) { throw WorkerFailure.invalid("refused probability") }\n'
+                 '            if params["field"] == .string("luck"), params["value"] == .integer(15) { values["luck"] = 14; break }\n'),
+                ('        controls["health"]?.maximum =', '        controls["speed"]?.readback = .init(kind: .configured, value: .real(0.75))\n        controls["health"]?.maximum ='),
+                ("private var gifts: Int64 = 0", "private var gifts: Double = 0\n    private var itemMaximum = 20\n    private var itemLocked = false\n    private var generated = 0"),
+                ('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts), ceiling: .real(100.25), detail: .init("referencePack.level.detail", arguments: ["100.25"]))'),
                 ('"slot": .init(value:', '"itemVital": .init(value: .integer(5)), "itemMaximum": .init(value: .integer(Int64(itemMaximum)), binding: ["slot": .string(slot)], minimum: .real(5.5)), "itemLock": .init(value: .bool(itemLocked), active: false, binding: ["slot": .string(slot)]), "slot": .init(value:'),
                 ("        case .disableAll:\n", """        case .setItemMaximum:
             _ = try equippedSlot(params)
@@ -559,6 +580,9 @@ class PackRootResolutionTests(unittest.TestCase):
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
+            speed, = (row for section in plan["sections"] for group in section["groups"]
+                      for row in group.get("rows", []) if row["kind"] == "speed")
+            speed["percent"] = {"minimum": 0, "maximum": 1000, "step": None, "factor": True, "reset": 1}
             gifts = plan["sections"][0]["groups"][0]["metrics"][1]
             self.assertEqual(gifts["id"], "gifts")
             gifts["edit"] = {"count": {"minimum": 0, "maximum": 9999, "whole": False},
@@ -573,7 +597,42 @@ class PackRootResolutionTests(unittest.TestCase):
                      "count": {"minimum": 1, "maximum": 10}},
                 ],
             })
+
+            toggle, = (row for section in plan["sections"] for group in section["groups"]
+                       for row in group.get("rows", []) if row["id"] == "enabled")
+            toggle["multiplier"] = {"id": "gain", "preset": 2,
+                "percent": {"minimum": 100, "maximum": 10000, "factor": True, "step": None},
+                "action": {"command": "set_value", "params": {"field": "gain"}, "valueParam": "value"}}
+            luck, = (row for section in plan["sections"] for group in section["groups"]
+                    for row in group.get("rows", []) if row["id"] == "luck")
+            luck["percent"]["reset"] = None
+            luck["pairedAction"] = {"id": "generateLuck", "button": "referencePack.gold", "shortcut": True,
+                                    "shortcutTitle": "referencePack.health", "action": {"command": "generate_luck"}}
+            chance_group = next(group for section in plan["sections"] for group in section["groups"]
+                                if luck in group.get("rows", []))
+            chance_group["rows"].append({
+                **luck, "id": "luckOther", "title": "referencePack.arrows",
+                "action": {"command": "set_value", "params": {"field": "luckOther"}, "valueParam": "value"},
+                "pairedAction": {"id": "generateOther", "button": "referencePack.gold", "shortcut": True,
+                                 "shortcutTitle": "referencePack.power", "action": {"command": "clear_relative"}},
+            })
+            plan["sections"][0]["groups"][0]["columns"] = 5
+            plan["sections"][1]["groups"][0]["rows"].append({
+                "id": "confirmFixture", "kind": "action", "title": "referencePack.health", "icon": "shield",
+                "button": "referencePack.gold", "action": {"command": "clear_relative"},
+                "confirmation": {"title": "referencePack.health", "message": "referencePack.power.help"}})
             metrics = plan["sections"][0]["groups"][0]["metrics"]
+            metrics.extend([
+                {"id": "clock", "style": "clock", "title": "referencePack.gifts", "icon": "timer",
+                 "edit": {"count": {"minimum": 0, "maximum": 999999},
+                          "action": {"command": "set_value", "params": {"field": "clock"}, "valueParam": "value"}}},
+                {"id": "relative", "style": "stat", "title": "referencePack.speed", "icon": "chart",
+                 "edit": {"percent": {"minimum": 0, "maximum": 1000, "step": None, "reset": 100},
+                          "action": {"command": "set_value", "params": {"field": "relative"}, "valueParam": "value"}},
+                 "relative": {"measurement": "referencePack.level.detail", "resetTitle": "referencePack.gold",
+                              "clearTitle": "referencePack.health",
+                              "clear": {"id": "clearRelative", "action": {"command": "clear_relative"}}}},
+            ])
             next(card for card in metrics if card["id"] == "power")["feature"] = "enabled"
             metrics.append({
                 "id": "itemVital", "style": "vital", "title": "referencePack.slot", "icon": "heart",
@@ -594,7 +653,7 @@ class PackRootResolutionTests(unittest.TestCase):
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             template = next(row for row in rows if row["name"] == "set_gold")
-            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease"])
+            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
