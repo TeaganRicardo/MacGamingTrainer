@@ -224,8 +224,10 @@ private func coldStart(_ packs: URL) throws {
 /// Everything that depends on whether the game runs is here: both halves see its process.
 @MainActor
 private func changes(_ app: Journey, game: String) throws {
-    app.install("v1", "other")
+    // One drop with a damaged pack: the good ones are installed, and the player still learns about the other.
+    app.install("damaged", "v1", "other")
     app.wait("two installed games") { app.status() == .installed && app.status(Journey.other) == .installed }
+    guard app.library.notice?.key == "host.modules.refused.damaged" else { fail("The drop hid its refusal") }
     app.application.selectedGameID = Journey.other
     app.wait("the other game's Worker") { app.context(Journey.other)?.model.state != nil }
     let other = app.context(Journey.other)!, otherLifecycle = other.session.lifecycleID
@@ -250,6 +252,7 @@ private func changes(_ app: Journey, game: String) throws {
     func held(by hold: TrainerGameHold) -> Bool { app.status() == .updating(version: "2.0.0", hold: hold) }
     app.install("v2")
     app.wait("the connected game") { held(by: .connected) }
+    guard app.library.notice == nil else { fail("A new drop kept the refusal of the last one") }
     app.toggleEnabled()
     app.wait("the open tool window") { held(by: .toolWindow) }
     app.addGold()
