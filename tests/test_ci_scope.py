@@ -1057,6 +1057,14 @@ def check_independent_pack_routes(root: Path) -> None:
     # change checks Core plus all packs and no legacy diagnostic Apps.
     prior = git("rev-parse", "HEAD")
     write("app.json", json.dumps({"modules": []}))
+    incomplete = commit()
+    # A premature empty product cannot silently omit still-bundled modules
+    # from both artifact lanes.
+    for mode in ("--artifacts", "--macos-plan", "--plan"):
+        rejected = route(root, prior, mode)
+        assert rejected.returncode != 0 and "Core-only product requires independently declared packs" in rejected.stderr, rejected
+        rejected = route(root, incomplete, mode, full=True)
+        assert rejected.returncode != 0 and "Core-only product requires independently declared packs" in rejected.stderr, rejected
     for owner in ("alpha", "transitional"):
         write(f"Modules/{owner}/module.json", json.dumps({"id": owner, "hostCapabilities": {
             "recoversLostOutcomes": False, "quitResetSettingsPaths": [], "presentationKeyPrefix": owner + ".",
@@ -1076,6 +1084,32 @@ def check_independent_pack_routes(root: Path) -> None:
     for event in ("push", "pull_request"):
         check(cutover, app=True, packs=all_packs, scopes=scopes, event=event)
     check(core_change, app=True, packs=all_packs, scopes=scopes, full=True)
+
+    # This one mounted journey needs the actual signed pack candidates.
+    # Test-only changes select the same pack job without a Core App build.
+    write("Modules/alpha/tests/pack_parity/AlphaPackParity.swift", "let receipt = 1")
+    owner_parity = commit()
+    for event in ("push", "pull_request"):
+        check(core_change, packs=("alpha",), scopes=("alpha",), event=event)
+    write("Modules/gamma/tests/pack_parity/prepare.py", "pass")
+    mixed_parity = commit()
+    check(core_change, packs=("alpha", "gamma"), scopes=("alpha", "gamma"))
+    check(owner_parity, packs=("gamma",), scopes=("gamma",))
+    write("Modules/beta/worker/Worker.swift", "let value = 4")
+    mixed_source = commit()
+    check(owner_parity, packs=("beta", "gamma"), scopes=("beta", "gamma"))
+    write("tests/stage5_pack_parity.py", "pass")
+    shared_parity = commit()
+    check(mixed_source, packs=all_packs, scopes=("core",))
+    write("tests/fixtures/swift/pack_parity/MountedPackParity.swift", "let receipt = 2")
+    shared_helper = commit()
+    check(shared_parity, packs=all_packs, scopes=("core",))
+    write("Modules/alpha/tests/test_worker.py", MAC + "assert 3")
+    ordinary = commit()
+    check(shared_helper, scopes=("alpha",))
+    write("Modules/alpha/tests/pack_parity/README.md", "Fixture notes")
+    commit()
+    check(ordinary, scopes=("alpha",))
 
 
 def check_linux_event_policy(root: Path) -> None:
