@@ -2,7 +2,7 @@ import TrainerCore
 
 extension GamePackWorkbench.Management.FileTransform {
     static let deadCellsWorkshop = Self(
-        labels: "deadcells.workshop", icon: "workshop", catalog: "workshop_catalog", export: "export_workshop",
+        labels: "deadcells.workshop.", icon: "workshop", catalog: "workshop_catalog", export: "export_workshop",
         categories: [
             .init(id: "combat", title: "deadcells.category.combat", icon: "burst"),
             .init(id: "movement", title: "deadcells.category.movement", icon: "shoe"),

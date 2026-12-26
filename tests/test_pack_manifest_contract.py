@@ -519,7 +519,7 @@ class PackManifestContractTests(unittest.TestCase):
 
             refusals = {
                 "management.fileTransform needs the commands missing_catalog, missing_export": lambda plan:
-                    plan["management"].update(fileTransform={"labels": "referencePack.file", "icon": "workshop",
+                    plan["management"].update(fileTransform={"labels": "referencePack.file.", "icon": "workshop",
                         "catalog": "missing_catalog", "export": "missing_export", "categories": [], "ruleIcons": {}}),
                 "Unsupported workbenchVersion 2": newer,
                 "Unknown field in pack: color": lambda plan: metric(plan).update(color="red"),
@@ -618,26 +618,19 @@ class PackManifestContractTests(unittest.TestCase):
                     verify_refused(reason)
 
             # The complete offline tool in a pack with a different ID and two string tables.
-            before = {}
-            for language in ("en", "zh-CN"):
-                file = pack / f"reference_pack.{language}.json"
-                before[file] = file.read_text(encoding="utf-8")
-                table = json.loads(before[file])
-                source = ROOT / f"Modules/deadcells/frontend/Presentation/Localization/deadcells.{language}.json"
-                for key, value in json.loads(source.read_bytes())["entries"].items():
-                    if key.startswith("deadcells.workshop."):
-                        table["entries"][key.replace("deadcells.workshop.", "referencePack.file.", 1)] = value
-                reseal(file, json.dumps(table))
             sample = json.loads(original)
-            tool = {"labels": "referencePack.file", "icon": "workshop", "catalog": "status", "export": "set_value",
+            tool = {"labels": "referencePack.file.", "icon": "workshop", "catalog": "status", "export": "set_value",
                     "categories": [{"id": "data", "title": "referencePack.gold", "icon": "box"}], "ruleIcons": {"count": "chart"}}
             sample["management"]["fileTransform"] = tool
             reseal(workbench, json.dumps(sample))
             self.run_tool("verify-pack", pack)
+            tool["labels"] = "referencePack.file"
+            reseal(workbench, json.dumps(sample))
+            verify_refused("fileTransform labels needs a localization prefix ending in a dot.")
+            tool["labels"] = "referencePack.file."
             tool["categories"] *= 2
             reseal(workbench, json.dumps(sample))
             verify_refused("fileTransform needs distinct categories.")
-            for file, saved in before.items(): reseal(file, saved)
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):

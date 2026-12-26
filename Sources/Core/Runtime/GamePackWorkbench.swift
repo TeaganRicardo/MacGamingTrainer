@@ -152,7 +152,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 categories = try f.decode([Category].self, forKey: .categories)
                 ruleIcons = try f.decode([String: String].self, forKey: .ruleIcons)
             }
-            public func key(_ role: String) -> String { labels + "." + role }
+            public func key(_ role: String) -> String { labels + role }
             static let roles = ["title", "explanation", "source", "chooseSource", "sourcePrompt", "noSource", "empty",
                                 "edited", "reset", "preview", "export", "readFailed", "previewFailed", "exportFailed",
                                 "percentMeaning.scale", "percentMeaning.chance", "percentMeaning.discount", "percentRange",
@@ -624,6 +624,7 @@ extension GamePackWorkbench {
         if let tool = management?.fileTransform {
             try offers("fileTransform", [tool.catalog, tool.export])
             try icon(tool.icon)
+            try require(tool.labels.hasSuffix("."), "fileTransform labels needs a localization prefix ending in a dot.")
             for role in Management.FileTransform.roles { try text(tool.key(role)) }
             try require(!tool.categories.isEmpty && Set(tool.categories.map(\.id)).count == tool.categories.count,
                         "fileTransform needs distinct categories.")

@@ -470,18 +470,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
             commands.write_text(json.dumps(rows), encoding="utf-8")
             plan["management"]["fileTransform"] = {
-                "labels": "referencePack.file", "icon": "workshop", "catalog": "fixture_file_catalog", "export": "fixture_file_export",
+                "labels": "referencePack.file.", "icon": "workshop", "catalog": "fixture_file_catalog", "export": "fixture_file_export",
                 "categories": [{"id": "data", "title": "referencePack.section.equipment", "icon": "box"}], "ruleIcons": {"count": "chart"},
             }
             declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
-            for language in ("en", "zh-CN"):
-                reference_text = source / f"reference_pack.{language}.json"
-                strings = json.loads(reference_text.read_bytes())
-                existing = ROOT / f"Modules/deadcells/frontend/Presentation/Localization/deadcells.{language}.json"
-                prototype = json.loads(existing.read_bytes())["entries"]
-                strings["entries"].update({key.replace("deadcells.workshop.", "referencePack.file.", 1): value
-                                           for key, value in prototype.items() if key.startswith("deadcells.workshop.")})
-                reference_text.write_text(json.dumps(strings), encoding="utf-8")
             worker.write_text(worker.read_text(encoding="utf-8").replace("case .status: break", """case .fixtureFileCatalog, .fixtureFileExport:
             guard case .string(let path)? = params["source"],
                   let value = Int(try String(contentsOfFile: path, encoding: .utf8)) else { throw WorkerFailure.invalid("unreadable source") }
