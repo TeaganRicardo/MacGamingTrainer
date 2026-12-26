@@ -22,13 +22,21 @@ from module_contract_helpers import (  # noqa: E402
     check_single_module_production_isolation,
 )
 import module_support  # noqa: E402
+import product_support  # noqa: E402
+from fixture_worker_build import stage_worker_runtime  # noqa: E402
 from build_support_fixture import compile_build_tool  # noqa: E402
 from test_pack_manifest_contract import native_resource_paths  # noqa: E402
 
-# 1. The module-owned source declaration is independent of the Core-only App.
+# 1. Preserve each actual delivery path while the bundled frontend still ships.
 manifest = module_support.load_manifest("deadcells")
 check_module_layout("deadcells", expected_swift_module="DeadCells", expected_lua=())
-assert manifest.frontend is None
+bundled_selections = ()
+if manifest.frontend is not None:
+    selection = product_support.load_selection("deadcells")
+    assert selection.swift_ids == ("deadcells",) and selection.python_ids == (), selection
+    unified = product_support.load_selection("all")
+    assert "deadcells" in unified.swift_ids and unified.python_ids == (), unified
+    bundled_selections = selection, unified
 assert manifest.requirements.swift_worker is True
 assert manifest.requirements.debugger_entitlement is True
 assert manifest.requirements.entitlements == "Modules/deadcells/signing/trainer-entitlements.plist"
@@ -44,6 +52,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as w
                             capture_output=True, text=True)
     assert result.returncode == 2 and "Specify --direct-hl or --direct-manifest." in result.stderr, result.stderr
     assert not missing.exists()
+
+    for app in bundled_selections:
+        resources = base / f"{app.selection_id}.app/Contents/Resources"
+        stage_worker_runtime(ROOT, app.selection_id, resources)
+        staged = resources / "Modules/deadcells"
+        assert not tuple(staged.rglob("live_boot_patch.json"))
+        assert (staged / overlay).read_bytes() == (module_dir / overlay).read_bytes()
 
     # Do not build or execute a game Worker in this portable inventory test.
     # Prove the actual native declaration seal over every exact staged resource.

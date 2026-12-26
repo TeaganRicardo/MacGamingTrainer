@@ -33,6 +33,9 @@ enum DeadCellsPackNativeLayout {
             if let field = root as? NSTextField, field.accessibilityIdentifier() == id { return field }
             return root.subviews.lazy.compactMap { textField($0, id) }.first
         }
+        func menuTitle(_ popup: NSPopUpButton?) -> String? {
+            (popup?.cell as? NSPopUpButtonCell)?.menuItem?.title
+        }
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 760, height: 520),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -48,7 +51,7 @@ enum DeadCellsPackNativeLayout {
         report(ready)
         wait("missing runes must leave a disabled dash") {
             progression.layoutSubtreeIfNeeded()
-            return menu()?.isEnabled == false && menu()?.selectedItem?.title == "—"
+            return menu()?.isEnabled == false && menuTitle(menu()) == "—"
         }
         let initialHeight = progression.fittingSize.height
         var empty = ready
@@ -56,7 +59,7 @@ enum DeadCellsPackNativeLayout {
         report(empty)
         wait("empty grants must leave the same disabled dash") {
             progression.layoutSubtreeIfNeeded()
-            return menu()?.isEnabled == false && menu()?.selectedItem?.title == "—"
+            return menu()?.isEnabled == false && menuTitle(menu()) == "—"
         }
         precondition(abs(progression.fittingSize.height - initialHeight) <= 1)
         var mixed = ready
@@ -131,7 +134,7 @@ enum DeadCellsPackNativeLayout {
         wait("non-matching equipment search disables the picker") {
             equip.layoutSubtreeIfNeeded()
             return popup(equip, itemID)?.isEnabled == false &&
-                popup(equip, itemID)?.selectedItem?.title == localization.localized("host.resource.noMatches")
+                menuTitle(popup(equip, itemID)) == localization.localized("host.resource.noMatches")
         }
         precondition(!nativeAccessibilityControls(equip).contains {
             $0.role == "AXStaticText" && $0.text == localization.localized("host.resource.noMatches")
@@ -142,7 +145,7 @@ enum DeadCellsPackNativeLayout {
         report(absent)
         wait("no equipment choices leaves a disabled dash") {
             equip.layoutSubtreeIfNeeded()
-            return popup(equip, itemID)?.isEnabled == false && popup(equip, itemID)?.selectedItem?.title == "—"
+            return popup(equip, itemID)?.isEnabled == false && menuTitle(popup(equip, itemID)) == "—"
         }
         precondition(abs(equip.fittingSize.height - height) <= 1)
         // Return to the actual signed Worker's detached receipt before testing
