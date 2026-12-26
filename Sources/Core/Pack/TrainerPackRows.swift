@@ -235,7 +235,7 @@ private struct TrainerPackPercentRow: View {
             },
             onCommit: { edit in
                 guard !edit.changed || generation == model.controlGeneration(row.id) else { return reading }
-                func submit(_ value: BackendValue) {
+                @MainActor func submit(_ value: BackendValue) {
                     if edit.followsPairedAction, let actionGeneration {
                         handledPair = true
                         model.commitPairedProbability(row, value: value, generation: generation,
