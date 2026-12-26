@@ -296,11 +296,32 @@ struct DeclaredPackJourney {
             model.set(power, to: 1.1, generation: model.controlGeneration(power.id))
             idle("A percentage below the live floor")
         } else { fail("Missing percent card") }
+        // These synthetic reports change the owner's generation synchronously.
+        // Wait for the mounted field to retire and adopt the restored owner;
+        // a still-enabled NSTextField from the earlier owner is not an edit target.
+        let maximumField = "Equipped Item.maximum"
+        apply(absent)
+        wait("the maximum editor without an owner") { field(maximumField, in: host)?.isEnabled == false }
         apply(observed)
-        type("5", "Equipped Item.maximum")
+        wait("the maximum editor for the restored owner") {
+            field(maximumField, in: host)?.isEnabled == true && field(maximumField, in: host)?.stringValue == "20"
+        }
+        let metricTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)).appendingPathComponent("admission-commands.txt")
+        func maximumWrites() -> Int {
+            (try! String(contentsOf: metricTrace, encoding: .utf8)).split(separator: "\n").filter { $0 == "set_item_maximum" }.count
+        }
+        let priorMaximumWrites = maximumWrites()
+        type("5", maximumField)
+        wait("the native fractional-floor rejection") { field(maximumField, in: host)?.stringValue == "5" }
         idle("A maximum below the Worker's fractional floor")
-        type("31", "Equipped Item.maximum")
-        wait("independent maximum receipt") { model.reading(maximum.id) == .integer(31) && !context.session.currentStatus.busy }
+        guard maximumWrites() == priorMaximumWrites else { fail("A rejected maximum reached the Worker") }
+        type("31", maximumField)
+        guard context.session.currentStatus.busy || model.reading(maximum.id) == .integer(31) else {
+            fail("Mounted maximum did not commit: \(field(maximumField, in: host)?.toolTip ?? "nil")")
+        }
+        wait("independent maximum receipt") {
+            model.reading(maximum.id) == .integer(31) && maximumWrites() == priorMaximumWrites + 1 && !context.session.currentStatus.busy
+        }
         guard model.reading(itemVital) == .integer(5) else { fail("Setting a maximum changed current") }
         press("trainer.lock.itemLock")
         wait("independent lock receipt") { model.state?.controls[lock.id]?.value == .bool(true) && !context.session.currentStatus.busy }
