@@ -157,18 +157,39 @@ struct Router {
             guard module["frontend"] == nil else { return false }
             return try MGTModuleManifestContract.hostCapabilities(raw: module)?["workbench"] != nil
         })
+        if selected.isEmpty {
+            let missing = modules.subtracting(independent).sorted()
+            guard missing.isEmpty else {
+                throw RoutingFailure("Core-only product requires independently declared packs for: \(missing.joined(separator: ", "))")
+            }
+        }
         let allPacks = independent.sorted()
         if env["MGT_CI_FULL"] == "1" { return (true, selected, allPacks, "full run") }
         do {
             let changed = try paths ?? changedPaths(base)
+            // The mounted journey consumes the signed candidate from this
+            // job. A change to its input needs that same artifact; ordinary
+            // test inputs continue to run without building a product.
+            let parityPaths = changed.filter { !$0.hasSuffix(".md") }
+            let sharedParity = parityPaths.contains {
+                $0 == "tests/stage5_pack_parity.py" || $0.hasPrefix("tests/fixtures/swift/pack_parity/")
+            }
+            let parityPacks = sharedParity ? independent : Set(parityPaths.compactMap { path -> String? in
+                guard let id = owner(path), independent.contains(id),
+                      path.hasPrefix("Modules/\(id)/tests/pack_parity/") else { return nil }
+                return id
+            })
             let inputs = changed.filter(buildInput)
-            if !changed.isEmpty && inputs.isEmpty { return (false, [], [], "only tests or non-build documentation changed") }
+            if !changed.isEmpty && inputs.isEmpty {
+                return (false, [], parityPacks.sorted(), parityPacks.isEmpty
+                    ? "only tests or non-build documentation changed" : "mounted pack parity inputs changed")
+            }
             var owners = Set<String>()
             for path in inputs {
                 guard let module = owner(path) else { return (true, selected, allPacks, "shared or unknown ownership in \(path)") }
                 owners.insert(module)
             }
-            let packs = owners.intersection(independent).sorted()
+            let packs = owners.intersection(independent).union(parityPacks).sorted()
             let legacy = owners.subtracting(independent)
             if legacy.isEmpty && !packs.isEmpty {
                 return (false, [], packs, "build inputs only in independent packs (\(packs.joined(separator: ", ")))")
