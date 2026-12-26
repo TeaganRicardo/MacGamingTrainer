@@ -39,7 +39,10 @@ def worker_instrument(source):
             .init(id: "beta", names: ["en": "Beta", "zh-CN": "乙"])
         ], selected: .string("alpha"))
         controls["editSubject"] = .init(variants: [
-            "alpha": .init(selected: .string("a"), choices: [.init(id: "a", names: ["en": "First owner", "zh-CN": "第一对象"])]),
+            "alpha": .init(selected: .string("a"), choices: [
+                .init(id: "a", names: ["en": "First owner", "zh-CN": "第一对象"]),
+                .init(id: "a2", names: ["en": "Other first source owner", "zh-CN": "同源对象"])
+            ]),
             "beta": .init(choices: [.init(id: "b", names: ["en": "Second owner", "zh-CN": "第二对象"])])
         ])
         let common = WorkbenchState.Choice(id: "common", names: ["en": "Common", "zh-CN": "普通"])
@@ -50,6 +53,7 @@ def worker_instrument(source):
         ], choiceOrder: ["common", "rare"])
         controls["editLevel"] = .init(variants: [
             "a": .init(value: .integer(1), selected: .integer(2), minimum: .integer(1), ceiling: .integer(5)),
+            "a2": .init(value: .integer(1), selected: .integer(2), ceiling: .integer(5)),
             "b": .init(omitted: true)
         ])
         controls["editMode"] = .init(choices: [.init(id: "normal", names: ["en": "Normal", "zh-CN": "普通"])],

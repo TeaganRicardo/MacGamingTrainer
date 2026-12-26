@@ -121,6 +121,20 @@ struct DeclaredPackJourney {
             picked("trainer.input.editSource") == "Alpha" && picked("trainer.input.editGrade") == "Rare" &&
                 field("trainer.input.editLevel", in: host)?.stringValue == "2"
         }
+        guard (model.inputRevisions[levelInput.id] ?? 0) == 0 else { fail("Initial editor observation advanced its input revision") }
+        pick("a2", "trainer.input.editSubject")
+        wait("a different owner in the same source has exactly one input revision") {
+            model.inputRevisions[levelInput.id] == 1 &&
+            field("trainer.input.editLevel", in: host)?.isEnabled == true
+        }
+        let retiredOne = model.inputGeneration(levelInput, in: acquire)
+        model.retireEdits()
+        guard model.canEdit(levelInput, in: acquire) else { fail("The replacement input should be editable") }
+        model.type("5", for: levelInput, in: acquire, generation: retiredOne)
+        guard model.drafts[levelInput.id] == nil, model.inputGeneration(levelInput, in: acquire) != retiredOne else {
+            fail("A single input revision collided with its owner's next generation")
+        }
+        wait("the original owner is restored after retirement") { picked("trainer.input.editSubject") == "First owner" }
         let oldLevel = model.inputGeneration(levelInput, in: acquire)
         type("4", "trainer.input.editLevel")
         wait("the chosen level remains a local draft") {
@@ -172,6 +186,12 @@ struct DeclaredPackJourney {
         guard editorCalls("editor_acquire") == 2 else { fail("A removed option wrote its automatic fallback") }
         press("trainer.action.editorAcquire")
         wait("the reviewed fallback arrives in the real Worker") { value("editorAcquire") == .integer(3) && editorCalls("editor_acquire") == 3 }
+
+        let oldInput = model.inputGeneration(levelInput, in: acquire)
+        model.retireEdits()
+        let newInput = model.inputGeneration(levelInput, in: acquire)
+        model.type("5", for: levelInput, in: acquire, generation: oldInput)
+        guard newInput != oldInput, model.drafts[levelInput.id] == nil else { fail("Retired input callback regained its generation") }
 
         let expiredIntent = model.actionIntent(acquire), expiredGeneration = model.controlGeneration(acquire.id)
         model.send("editor_advance", params: [:], operation: "editor owner")
