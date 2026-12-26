@@ -809,6 +809,31 @@ private struct DavePackHost {
         waitForPack("scene-ineligible shortcut is a confirmed deferred setting") {
             sounds == [.deferred] && probe.desired("oxygen") && !probe.active.contains("oxygen") && probe.ready
         }
+
+        // Quitting ends the reads. A save that opens during the last one gets no read of its own.
+        _ = step(18)
+        model.refreshFromHost()
+        waitForPack("the dive's items") { probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && probe.ready }
+        precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
+        let context = probe.context, readsBeforeQuit = try requestCount(log, "observe_items")
+        var requests = 0
+        let quitting = context.session.observeStatus { previous, current in
+            guard !previous.busy, current.busy else { return }
+            requests += 1
+            // The status is the first request and the items are the second.
+            if requests == 2 { DispatchQueue.main.async { context.beginTermination() } }
+        }
+        model.refreshFromHost()
+        waitForPack("the last item read") {
+            !FileManager.default.fileExists(atPath: replaced.path) && model.following.ending && !context.session.currentStatus.busy
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        context.session.removeStatusObserver(quitting)
+        let readsAfterQuit = try requestCount(log, "observe_items")
+        precondition(readsAfterQuit == readsBeforeQuit + 1, "\(readsAfterQuit - readsBeforeQuit) item reads while quitting")
+        var quit = false
+        context.prepareForTermination { quit = true }
+        waitForPack("quit after the last item read") { quit }
     }
 
     enum LockPaint { case neutral, orange, purple }

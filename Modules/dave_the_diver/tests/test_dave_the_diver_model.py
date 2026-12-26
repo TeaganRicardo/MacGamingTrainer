@@ -690,12 +690,14 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         owned = report(ask("observe_items"))["controls"]["ownedItems"]
         assert owned["resource"]["items"]["inventory/1015001"]["value"] == 9 and owned["resource"]["refreshNeeded"] is False, owned
         # Another save was loaded only while the items were counted. Both status reads see the first save.
-        (root / "save.visited").touch()
-        visited = ask("observe_items")
-        assert not (root / "save.visited").exists() and "items" not in visited["result"], visited["result"].keys()
-        assert report(visited)["controls"]["ownedItems"]["resource"]["items"] == {}, report(visited)["controls"]["ownedItems"]
-        owned = report(ask("observe_items"))["controls"]["ownedItems"]
-        assert owned["resource"]["items"]["inventory/1015001"]["value"] == 9 and owned["resource"]["refreshNeeded"] is False, owned
+        # The second time the game cannot say yet which save that is. Its items have no count then, not zero.
+        for unnamed in ("", "unnamed"):
+            (root / "save.visited").write_text(unnamed)
+            visited = ask("observe_items")
+            assert not (root / "save.visited").exists() and not visited["result"].get("items"), visited["result"].get("items")
+            assert report(visited)["controls"]["ownedItems"]["resource"]["items"] == {}, report(visited)["controls"]["ownedItems"]
+            owned = report(ask("observe_items"))["controls"]["ownedItems"]
+            assert owned["resource"]["items"]["inventory/1015001"]["value"] == 9 and owned["resource"]["refreshNeeded"] is False, owned
         # The original disposable fixture keeps its proof owner independent
         # from this packaged Worker after the real quit path.
         assert report(ask("quit"))["connected"] is False

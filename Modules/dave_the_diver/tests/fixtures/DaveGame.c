@@ -32,13 +32,17 @@ static DaveFrame readFrame(DaveFlags locks) {
     f.actions = DAVE_STORAGE | DAVE_CROPS;
     return f;
 }
-// While this file exists, another save is loaded between two status reads and for one count only.
-static bool visiting(void) {
-    const char *path = getenv("MGT_DAVE_FIXTURE_VISITED");
-    return path && access(path, F_OK) == 0;
-}
+// Once this file exists, another save is loaded for the next count only. Any text
+// in the file means that the game cannot say yet which save that is.
+static bool visiting;
 static DaveFrame readSave(void) {
-    return (DaveFrame){.profile = frame.profile, .saveObject = frame.saveObject + (visiting() ? 1 : 0), .saveUnloaded = frame.saveUnloaded};
+    const char *path = getenv("MGT_DAVE_FIXTURE_VISITED");
+    FILE *file = path ? fopen(path, "r") : NULL;
+    bool unnamed = file && fgetc(file) != EOF;
+    visiting = file != NULL;
+    if (file) { fclose(file); unlink(path); }
+    return (DaveFrame){.profile = unnamed ? 0 : frame.profile, .saveObject = unnamed ? 0 : frame.saveObject + visiting,
+                       .saveUnloaded = frame.saveUnloaded};
 }
 static int switches, valueEdits;
 static bool refuseProtection;
@@ -125,8 +129,7 @@ static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
     unsigned n = 0;
     loseReader();
     replaceSave();
-    int32_t loaded = visiting() ? 55 : ore;
-    if (visiting()) unlink(getenv("MGT_DAVE_FIXTURE_VISITED"));
+    int32_t loaded = visiting ? 55 : ore;
     out[n++] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
     if (loaded) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, loaded};
     while (n < capacity) {

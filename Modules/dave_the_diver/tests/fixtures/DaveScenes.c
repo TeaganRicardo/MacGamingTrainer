@@ -214,6 +214,11 @@ static void oneShots(void) {
     const uint32_t action = DAVE_COUNTS;
     size_t count = 0;
     memcpy(packet + 4, &action, sizeof(action));
+    // No save is confirmed here, so no store is readable.
+    char none[64];
+    snprintf(none, sizeof(none), "[%u,%u,0,0]", DAVE_PACKET_TAG, DAVE_COUNTS);
+    CHECK(!daveCounts(packet, sizeof(packet), reply, &count) && count == strlen(none) && !memcmp(reply, none, count));
+    world = (DaveFrame){.region = BOAT, .actor = 1, .profile = 1, .saveObject = 1};
     CHECK(isCountsRequest(packet, sizeof(packet)) && !daveCounts(packet, sizeof(packet), reply, &count));
     reply[count] = 0;
     puts(reply);
