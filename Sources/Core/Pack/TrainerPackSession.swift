@@ -102,8 +102,13 @@ extension TrainerPackModel {
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {
         let previous = following.target
         following.target = observation
-        if let disconnected = following.disconnected, disconnected.process == nil {
-            following.disconnected = .init(process: observation.processIdentifier)
+        if let disconnected = following.disconnected {
+            if let process = disconnected.process {
+                // Once the process has ended, macOS can give its number to a later one.
+                if !observation.runningProcessIdentifiers.contains(process) { following.disconnected = nil }
+            } else {
+                following.disconnected = .init(process: observation.processIdentifier)
+            }
         }
         lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
         if connected {

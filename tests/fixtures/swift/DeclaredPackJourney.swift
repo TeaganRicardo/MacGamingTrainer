@@ -280,11 +280,27 @@ struct DeclaredPackJourney {
             ("a select row", { $0.controls["slot"]!.choices![0].destructive = true }),
             ("a panel", { $0.controls["item"]!.choices![0].button = act }),
             ("a panel through a shared list", { $0.lists!["qualities"]![0].destructive = true }),
+            ("a number", { $0.controls["level"]!.choices = [.init(id: "1", destructive: true)] }),
+            ("a number through a shared list", {
+                $0.lists!["levels"] = [.init(id: "1", button: act)]
+                $0.controls["level"]!.list = "levels"
+            }),
+            ("a switch", { $0.controls["enabled"]!.choices = [.init(id: "on", button: act)] }),
+            ("an action itself", { $0.controls["addGold"]!.choices = [.init(id: "more", button: act)] }),
+            ("the subject of a card", { $0.controls["gold"]!.subject = .init(id: "vault") }),
+            ("the subject of a switch", {
+                $0.controls["enabled"]!.subject = .init(id: "vault")
+                $0.controls["enabled"]!.binding = ["vault": .integer(1)]
+            }),
+            ("the subject of an action with a number", { $0.controls["setLevel"]!.subject = .init(id: "vault") }),
+            ("the subject of an action with a picker", { $0.controls["changeCharm"]!.subject = .init(id: "vault") }),
+            ("the subject of a panel", { $0.controls["takeItem"]!.subject = .init(id: "vault") }),
+            ("the subject of an input", { $0.controls["charm"]!.subject = .init(id: "vault"); $0.controls["charm"]!.issue = act }),
         ] as [(String, (inout WorkbenchState) -> Void)] {
             var report = observed
             change(&report)
             apply(report)
-            guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"] else { fail("\(place) changed a button") }
+            guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"] else { fail("Core showed \(place)") }
         }
         var second = observed
         second.controls["skill"]!.choices![0].destructive = true

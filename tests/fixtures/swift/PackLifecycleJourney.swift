@@ -732,12 +732,29 @@ private func loading(_ app: Journey, game: String) throws {
     app.wait("the third process") { context.services.refreshTargetPresence(); return observed.processIdentifier == third.processIdentifier }
     guard requests({ model.connectFromHost(reason: .automatic(targetJustLaunched: true)) }) == [] else { fail("Finding the process undid a disconnect") }
     guard requests({ model.connectFromHost(reason: .manual) }) == ["connect"] else { fail("The player could not connect to the found process") }
-    // It ends with the process, or when the player launches the game before macOS has named one.
+    // It ends with the process, not with another one that macOS shows beside it.
     guard requests({ model.disconnectFromHost() }) == ["disconnect"], model.isHeld else { fail("The disconnect does not hold") }
+    let real = observed
+    func observe(_ process: pid_t?, running: Set<pid_t>) {
+        context.services.targetObservation = .init(isRunning: process != nil, launchGeneration: real.launchGeneration,
+                                                   processIdentifier: process, runningProcessIdentifiers: running)
+        model.hostTargetLifetimeChanged(observation: observed)
+    }
+    let held = real.processIdentifier!, beside = pid_t(getpid())
+    observe(beside, running: [held, beside])
+    observe(held, running: [held, beside])
+    guard requests({ model.connectFromHost(reason: .automatic(targetJustLaunched: true)) }) == [] else { fail("Another process undid a disconnect") }
+    // A later process can get the same number. The player did not disconnect from that one.
+    observe(nil, running: [])
+    observe(held, running: [held])
+    guard requests({ model.connectFromHost(reason: .automatic(targetJustLaunched: true)) }) == ["connect"] else {
+        fail("The disconnect outlived its process")
+    }
+    // The player's launch lifts it as well, before macOS has named a process.
     third.terminate()
     third.waitUntilExit()
     app.wait("the end of the third process") { context.services.refreshTargetPresence(); return !observed.isRunning }
-    guard !model.isHeld, requests({ model.disconnectFromHost() }) == ["disconnect"], model.isHeld else { fail("The disconnect outlived its process") }
+    guard requests({ model.disconnectFromHost() }) == ["disconnect"] else { fail("The last disconnect was not sent") }
 
     // A game that ends while it loads leaves nothing to wait for.
     if !exists("loading") { set("loading") }

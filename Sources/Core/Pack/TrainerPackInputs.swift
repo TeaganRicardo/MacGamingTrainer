@@ -166,19 +166,21 @@ extension WorkbenchState {
             // Only the row's binding is sent, so an input's own would be lost without a word.
             for input in row.inputs where controls[input.id]?.binding != nil { throw fail("the input \(input.id) has a binding") }
         }
-        for group in workbench.sections.flatMap(\.groups) {
-            // One picker of an ordinary action can say what its button does. Nothing else shows that.
-            let (rows, limit) = switch group {
-            case .rows(let rows): (rows, 1)
-            case .acquisition(let row): ([row], 0)
-            case .metrics, .management: ([GamePackWorkbench.Row](), 0)
+        // An action in `rows` shows its subject if it has no inputs. Otherwise one of its pickers can say what its button does.
+        let actions = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Row] in
+            if case .rows(let rows) = group { rows } else { [] }
+        }.filter { if case .action = $0.kind { true } else { false } }
+        let pickers = actions.map { Set($0.inputs.filter { $0.kind == .choice }.map(\.id)) }
+        for id in controls.keys.sorted() {
+            if controls[id]!.subject != nil, !actions.contains(where: { $0.id == id && $0.inputs.isEmpty }) {
+                throw fail("\(id) has no place for a subject")
             }
-            for row in rows {
-                let deciding = (row.kind == .select ? [row.id] : row.inputs.map(\.id)).filter { choices($0).contains(where: \.decides) }
-                if deciding.count > (row.kind == .select ? 0 : limit) {
-                    throw fail("the choices of \(deciding.joined(separator: " and ")) cannot change the button of \(row.id)")
-                }
+            if choices(id).contains(where: \.decides), !pickers.contains(where: { $0.contains(id) }) {
+                throw fail("the choices of \(id) cannot change a button")
             }
+        }
+        for inputs in pickers where inputs.filter({ choices($0).contains(where: \.decides) }).count > 1 {
+            throw fail("both of \(inputs.sorted()) change one button")
         }
     }
 }
