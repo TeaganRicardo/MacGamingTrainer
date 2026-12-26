@@ -730,6 +730,7 @@ done
                 "host.quit is not a Host text that packs may use": lambda plan: row(plan).update(title="host.quit"),
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
+                "observedReadiness needs connect and disconnect": lambda plan: plan["session"].update(observedReadiness=True),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
                 "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
                 # A constant could replace a setting that the Worker reported.

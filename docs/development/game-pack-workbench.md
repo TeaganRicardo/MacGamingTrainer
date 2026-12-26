@@ -196,3 +196,22 @@ A workbench may declare `shortcuts: {slots, storageVersion, actionPrefix?, alias
 For a command triggered by a shortcut, the Worker may put `shortcutFeedback` in that reply's workbench: `completed`, `enabled`, `disabled`, `deferred`, or `unconfirmed`. Core never treats a connected process as proof that an effect happened. Without an explicit outcome it can confirm a toggle only from the same receipt's matching desired and active Booleans; detached intent is deferred, and unknown outcomes have distinct feedback. Retired target replies stay silent. A held speed shortcut advances only when the current receipt confirms the requested numeric reading; declare optional `shortcuts.speedPrecision: "float32"` when that game reports a native single-precision coefficient. Other speed readings compare exactly. Unknown or missing effect confirmation cannot advance the held shortcut.
 
 A toggle may instead declare `options:[Row]`, with one or two ordinary toggle options (without shortcuts or nesting) followed by one ordinary select. Core renders the existing compact checkbox group, picker, shortcut and main toggle in one native row. Each option keeps its original ID, separate action binding, availability, receipt and search terms. The main row must not also declare a multiplier.
+
+### Observed session readiness and feedback
+
+A pack whose connection or launch availability depends on its Worker can declare
+`session.observedReadiness: true`. Its complete reports carry `connectionMode`
+(`attachable`, `launchOwned`, or `offlineOnly`) and may carry `sessionIssues`,
+a dictionary of localized refusal tokens keyed by the declared session roles
+`refresh`, `connect`, `disconnect`, `launch`, and `disableAll`. Before a current
+observation, the opted-in pack cannot authorize attachment or launch. Process
+lifetime and activation events can refresh readiness; an idle connected pack
+does not acquire a recurring timer. The Worker still verifies every actual command.
+
+A report may carry persistent `currentIssues` (`[{id,text}]`) and, on a successful
+action receipt, a `notice:{text,tone}` with `success` or `information`. Core presents
+these through its existing issue and feedback surface; a stale receipt never
+presents a notice or reauthorizes the connection. A metric may report
+`lockVisible:false` to omit the declared lock on that card when one linked
+feature is displayed on another current metric. A visibility change retires
+captured metric-control interactions. Other packs keep the existing defaults.

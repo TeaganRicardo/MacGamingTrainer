@@ -46,6 +46,19 @@ struct WorkbenchState: Codable, Equatable {
     }
 
 
+    enum ConnectionMode: String, Codable { case attachable, launchOwned, offlineOnly }
+    enum SessionRole: String, CaseIterable { case refresh, connect, disconnect, launch, disableAll }
+
+    struct CurrentIssue: Codable, Equatable {
+        var id: String
+        var text: Text
+    }
+    struct ReceiptNotice: Codable, Equatable {
+        enum Tone: String, Codable { case success, information }
+        var text: Text
+        var tone: Tone
+    }
+
     /// A key of the pack's string tables, or one the Host owns.
     struct Text: Codable, Equatable {
         var key: String
@@ -141,12 +154,14 @@ struct WorkbenchState: Codable, Equatable {
         /// An input may be frozen while its reported selection remains valid
         /// for the row's action (for example, cancelling an installed plan).
         var inputEnabled: Bool?
+        /// The Worker may place one linked lock on the currently observed metric.
+        var lockVisible: Bool?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
-             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil) {
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil, lockVisible: Bool? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
@@ -165,6 +180,7 @@ struct WorkbenchState: Codable, Equatable {
             self.button = button
             self.latched = latched
             self.inputEnabled = inputEnabled
+            self.lockVisible = lockVisible
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -194,11 +210,15 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
-                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled && lhs.lockVisible == rhs.lockVisible
         }
     }
 
     var connected: Bool
+    var connectionMode: ConnectionMode?
+    var sessionIssues: [String: Text]?
+    var currentIssues: [CurrentIssue]?
+    var notice: ReceiptNotice?
     /// The Worker is not done connecting: the game is not ready, or settings wait
     /// to be applied to it. Core sends `session.connect` again when that may have changed.
     var waiting: Bool?
@@ -212,8 +232,14 @@ struct WorkbenchState: Codable, Equatable {
     var settings: BackendFields?
 
     init(connected: Bool, waiting: Bool? = nil, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
-         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil) {
+         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil,
+         connectionMode: ConnectionMode? = nil, sessionIssues: [String: Text]? = nil,
+         currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil) {
         self.connected = connected
+        self.connectionMode = connectionMode
+        self.sessionIssues = sessionIssues
+        self.currentIssues = currentIssues
+        self.notice = notice
         self.waiting = waiting
         self.status = status
         self.detail = detail

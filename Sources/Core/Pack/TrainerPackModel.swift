@@ -98,14 +98,51 @@ final class TrainerPackModel: TrainerHostModel {
         return connected ? .connected : .disconnected
     }
     var connectionDetailText: TrainerTextToken { state?.detail?.token ?? statusTitle }
-    var connectionMode: TrainerHostConnectionMode { workbench.session.connect == nil ? .offlineOnly : .attachable }
-    var hostActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    var connectionMode: TrainerHostConnectionMode {
+        guard workbench.session.observedReadiness else { return workbench.session.connect == nil ? .offlineOnly : .attachable }
+        switch state?.connectionMode {
+        case .attachable: return .attachable
+        case .launchOwned: return .launchOwned
+        case .offlineOnly, nil: return .offlineOnly
+        }
+    }
+    private var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    private var primaryRole: WorkbenchState.SessionRole {
+        if connected { return .disconnect }
+        return workbench.session.launch != nil && !services.targetObservation.isRunning ? .launch : .connect
+    }
+    var hostActionsEnabled: Bool {
+        guard transportActionsEnabled else { return false }
+        guard workbench.session.observedReadiness else { return true }
+        return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
+    }
     var hostCurrentIssues: [TrainerCurrentIssue] {
-        unreadableState ? [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] : []
+        if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] }
+        return (state?.currentIssues ?? []).compactMap {
+            // Core already owns this admission blocker.
+            if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
+            return .init(id: $0.id, text: $0.text.token)
+        }
+    }
+
+    func sessionIssue(_ role: WorkbenchState.SessionRole, afterBarrier: Bool = false) -> TrainerTextToken? {
+        let session = workbench.session
+        let action: Action? = switch role {
+        case .refresh: session.refresh
+        case .connect: session.connect
+        case .disconnect: session.disconnect
+        case .launch: session.launch
+        case .disableAll: session.disableAll
+        }
+        guard let action else { return .notReported }
+        if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
+        if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
+        return state?.sessionIssues?[role.rawValue]?.token
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard let connect = workbench.session.connect, !following.ending, hostActionsEnabled, issue(connect) == nil else { return }
+        guard let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
+              !workbench.session.observedReadiness || connectionMode == .attachable else { return }
         if reason == .manual { following.disconnected = nil }
         // macOS can report a launch late, after the player has connected and disconnected.
         if isHeld { return }
@@ -113,7 +150,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func disconnectFromHost() {
-        guard let disconnect = workbench.session.disconnect, hostActionsEnabled, issue(disconnect) == nil else { return }
+        guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
+              !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
@@ -121,8 +159,10 @@ final class TrainerPackModel: TrainerHostModel {
     /// The Host refuses a second launch while the first one is under way.
     var launchActionFromHost: (@MainActor () -> Void)? {
         guard let launch = workbench.session.launch else { return nil }
+        if workbench.session.observedReadiness && (connectionMode == .offlineOnly || sessionIssue(.launch) != nil) { return nil }
         return { [weak self] in
-            guard let self, !self.following.ending, self.hostActionsEnabled, self.issue(launch) == nil else { return }
+            guard let self, !self.following.ending, self.transportActionsEnabled, self.sessionIssue(.launch) == nil,
+                  !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
             self.services.launchGame { finished in
                 self.following.disconnected = nil
                 self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
@@ -142,25 +182,25 @@ final class TrainerPackModel: TrainerHostModel {
         let (action, title): (Action?, String) = connected ? (session.disconnect, "host.disconnectGame")
             : session.launch == nil || services.targetObservation.isRunning ? (session.connect, "host.connectGame")
             : (session.launch, "host.launchGame")
-        guard let action, let reason = issue(action) else { return nil }
+        guard action != nil, let reason = sessionIssue(primaryRole) else { return nil }
         return .unavailable(title: .init(key: title), reason: reason)
     }
 
     /// While another App owns the game, the Host uses a refresh to ask for it again.
-    var canRefreshFromHost: Bool { hostActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
-    var refreshIssue: TrainerTextToken? { issue(workbench.session.refresh, afterBarrier: true) }
+    var canRefreshFromHost: Bool { transportActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
+    var refreshIssue: TrainerTextToken? { sessionIssue(.refresh, afterBarrier: true) }
 
     func refreshFromHost() {
-        if hostActionsEnabled { refresh() }
+        if transportActionsEnabled { refresh() }
     }
 
     /// Waits behind the requests already sent.
     func refresh() {
-        guard !following.ending, !connectAgain(), issue(workbench.session.refresh) == nil else { return }
+        guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
         send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
     }
 
-    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll.flatMap { issue($0, afterBarrier: true) } }
+    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true) }
 
     func disableAll() { disableAll(completion: nil) }
 
@@ -171,7 +211,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Only a new Worker needs the settings, and before anything else.
     private func restoreAndRefresh() {
-        guard !following.ending, hostActionsEnabled else { return }
+        guard !following.ending, transportActionsEnabled else { return }
         if let settings, let restore = workbench.session.restore, issue(restore) == nil {
             send(restore, with: settings, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         }
@@ -182,6 +222,13 @@ final class TrainerPackModel: TrainerHostModel {
         hadWorker = true
         refreshFromHost()
     }
+    /// A disconnected report can keep its durable settings, but the old
+    /// process observation must no longer authorize an automatic connection.
+    func retireObservedReadiness() {
+        state?.connectionMode = nil
+        state?.sessionIssues = nil
+    }
+
     func backendWillRestart() { retire() }
     func backendDidStop() { retire() }
 
@@ -218,6 +265,24 @@ final class TrainerPackModel: TrainerHostModel {
     /// Profiles and diagnostics arrive beside the state, which is applied as usual.
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         applyManagementReply(reply)
+        if workbench.session.observedReadiness, reply.success, !services.session.acceptsCurrentReply(reply),
+           let payload = reply.result, payload[WorkbenchState.payloadKey] != nil {
+            // Even an independent desired-setting acknowledgement cannot
+            // restore the primary action for a retired process observation.
+            applyStaleBackendPayload(payload)
+            return true
+        }
+        if reply.success, services.session.acceptsCurrentReply(reply), let payload = reply.result,
+           let report = payload[WorkbenchState.payloadKey] as? [String: Any], report["notice"] != nil {
+            // Decode and admit the complete report first. This exact receipt,
+            // not mutable page state or a subsequent command, owns the notice.
+            applyBackendPayload(payload)
+            if let notice = state?.notice, !unreadableState {
+                services.feedback.suppressNextStatus()
+                services.feedback.present(notice.text.token, tone: notice.tone == .success ? .success : .information)
+            }
+            return true
+        }
         return false
     }
 
@@ -282,7 +347,8 @@ final class TrainerPackModel: TrainerHostModel {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
-                        || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
+                        || (old?.inputEnabled != false) != (new?.inputEnabled != false)
+                        || (old?.lockVisible != false) != (new?.lockVisible != false) {
                         // An input that goes and comes back may belong to another item, like its action.
                         let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                         bindingRevisions[owner, default: 0] &+= 1

@@ -171,6 +171,23 @@ extension WorkbenchState {
     /// Refuse what the page could only show or send wrongly.
     func check(for workbench: GamePackWorkbench) throws {
         func fail(_ message: String) -> DecodingError { .dataCorrupted(.init(codingPath: [], debugDescription: message)) }
+        let session = workbench.session
+        if session.observedReadiness {
+            guard let connectionMode else { throw fail("missing observed connection readiness") }
+            if connected && connectionMode != .attachable { throw fail("connected but not attachable") }
+            if connectionMode == .launchOwned && (session.launch == nil || connected) { throw fail("no owned launch") }
+            let offered: [String: Bool] = ["refresh": true, "connect": session.connect != nil,
+                "disconnect": session.disconnect != nil, "launch": session.launch != nil, "disableAll": session.disableAll != nil]
+            for name in sessionIssues?.keys.map({ $0 }) ?? [] {
+                guard offered[name] == true else { throw fail("unknown session issue role \(name)") }
+            }
+        } else if connectionMode != nil || sessionIssues != nil {
+            throw fail("undeclared observed connection readiness")
+        }
+        if let currentIssues {
+            let ids = currentIssues.map(\.id)
+            guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw fail("duplicate or empty current issue ID") }
+        }
         for (id, control) in controls {
             // It would look like nothing to choose.
             if let list = control.list, lists?[list] == nil { throw fail("\(id) names the missing list \(list)") }
