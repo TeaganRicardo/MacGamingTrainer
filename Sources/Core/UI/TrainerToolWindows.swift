@@ -79,8 +79,11 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
             .init(window: identity, revision: content.closeRevision(), ready: content.canClose())
         }
     }
-    private var entries: [String: Entry] = [:]
+    private var entries: [String: Entry] = [:] {
+        didSet { if hasOpenWindows == entries.isEmpty { hasOpenWindows = !entries.isEmpty } }
+    }
     @Published private(set) var interactionEnabled = true
+    @Published private(set) var hasOpenWindows = false
 
     func setInteractionEnabled(_ enabled: Bool) {
         interactionEnabled = enabled
@@ -89,9 +92,10 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
         }
     }
 
-    #if MGT_DEVELOPMENT_WORKER
-    var hasOpenWindows: Bool { !entries.isEmpty }
-    #endif
+    /// Whether `window` is one of these windows, or a sheet on one.
+    func owns(_ window: NSWindow) -> Bool {
+        sequence(first: window, next: \.sheetParent).contains { shown in entries.values.contains { $0.window === shown } }
+    }
 
     var canCloseAll: Bool { entries.values.allSatisfy { $0.content.canClose() } }
 

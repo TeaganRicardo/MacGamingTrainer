@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// The installed game modules, what each one waits for, and why one was refused.
+package struct TrainerPacksView: View {
+    @ObservedObject private var library: TrainerPackLibrary
+    private let dismiss: () -> Void
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+
+    package init(library: TrainerPackLibrary, dismiss: @escaping () -> Void) {
+        _library = ObservedObject(wrappedValue: library)
+        self.dismiss = dismiss
+    }
+
+    package var body: some View {
+        TrainerSheetScaffold(title: localization.localized("host.modules.title"), icon: .box, width: 620) {
+            EmptyView()
+        } content: {
+            VStack(alignment: .leading, spacing: theme.sheetSpacing) {
+                if let notice = library.notice {
+                    TrainerInlineNotice(color: theme.warning) { Text(localization.string(notice)) }
+                }
+                ForEach(library.rows) { row in
+                    HStack(spacing: theme.rowContentSpacing) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.version.map { row.name + " · " + $0 } ?? row.name).font(.headline)
+                            Text(statusText(row)).font(.caption)
+                                .foregroundStyle(row.status == .installed ? Color.secondary : theme.warning)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .help(row.detail ?? "")
+                        Spacer(minLength: 0)
+                        TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
+                                                     enabled: !row.status.isRemoving, role: .destructive) { library.remove(row) }
+                            .accessibilityIdentifier("host.modules.remove.\(row.id)")
+                    }
+                    .padding(theme.listCardPadding)
+                    .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
+                }
+                Text(localization.localized("host.modules.hint")).foregroundStyle(.secondary)
+            }
+        } footer: {
+            HStack(spacing: TrainerTheme.inlineGroupSpacing) {
+                TrainerSecondaryActionButton(title: localization.localized("host.modules.showFolder"), action: library.showFolder)
+                Spacer(minLength: 0)
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), action: dismiss)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in library.install(urls); return !urls.isEmpty }
+    }
+
+    private func statusText(_ row: TrainerPackLibrary.Row) -> String {
+        func waiting(_ key: String, _ arguments: [String], _ hold: TrainerGameHold?) -> String {
+            ([localization.localized(key, arguments: arguments)] + (hold.map { [localization.string($0.token)] } ?? []))
+                .joined(separator: " ")
+        }
+        return switch row.status {
+        case .installed: localization.localized("host.modules.installed")
+        case .starting: localization.localized("host.modules.starting")
+        case .updating(let version, let hold): waiting("host.modules.updating", [version], hold)
+        case .removing(let hold): waiting("host.modules.removing", [], hold)
+        case .refused(let reason): localization.string(reason)
+        }
+    }
+}
+
+extension TrainerPackLibrary.Status {
+    var isRemoving: Bool { if case .removing = self { true } else { false } }
+}
+
+extension TrainerGameHold {
+    var token: TrainerTextToken {
+        let reason = switch self {
+        case .connected: "connected"
+        case .toolWindow: "toolWindow"
+        case .editing: "editing"
+        case .gameRunning, .targetRestartRequired: "gameRunning"
+        case .quitting, .changing, .busy: "busy"
+        }
+        return TrainerTextToken(key: "host.modules.hold." + reason)
+    }
+}
+
+/// Shows the modules sheet and takes modules dropped anywhere on the window.
+package struct TrainerPacksPresentation: ViewModifier {
+    @ObservedObject var library: TrainerPackLibrary
+
+    package init(library: TrainerPackLibrary) { _library = ObservedObject(wrappedValue: library) }
+
+    package func body(content: Content) -> some View {
+        content
+            .dropDestination(for: URL.self) { urls, _ in
+                library.install(urls)
+                library.isPresented = true
+                return !urls.isEmpty
+            }
+            .sheet(isPresented: $library.isPresented) {
+                TrainerPacksView(library: library) { library.isPresented = false }
+            }
+    }
+}
+
+package struct TrainerPacksCommands: Commands {
+    @ObservedObject private var library: TrainerPackLibrary
+    @ObservedObject private var localization: TrainerLocalizationStore
+
+    package init(library: TrainerPackLibrary, localization: TrainerLocalizationStore) {
+        _library = ObservedObject(wrappedValue: library)
+        _localization = ObservedObject(wrappedValue: localization)
+    }
+
+    package var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(localization.localized("host.modules.menu")) { library.isPresented = true }
+        }
+    }
+}

@@ -34,7 +34,7 @@ enum MGTModuleManifestContract {
         guard let value = raw["hostCapabilities"] else { return nil }
         let caps = try object(value, "hostCapabilities")
         let required: Set<String> = ["recoversLostOutcomes", "quitResetSettingsPaths", "presentationKeyPrefix"]
-        let allowed = required.union(["sidebarIconResource", "workbench"])
+        let allowed = required.union(["sidebarIconResource", "workbench", "residentResources"])
         try check(
             Set(caps.keys).isSuperset(of: required) && Set(caps.keys).isSubset(of: allowed),
             "hostCapabilities has missing or unknown fields."
@@ -62,6 +62,11 @@ enum MGTModuleManifestContract {
         ]
         if let icon = caps["sidebarIconResource"] {
             result["sidebarIconResource"] = try relative(icon, "hostCapabilities.sidebarIconResource")
+        }
+        if let resident = caps["residentResources"] {
+            result["residentResources"] = try array(resident, "hostCapabilities.residentResources").map {
+                try relative($0, "hostCapabilities.residentResources")
+            }
         }
         if let workbench = caps["workbench"] {
             result["workbench"] = try relative(workbench, "hostCapabilities.workbench")

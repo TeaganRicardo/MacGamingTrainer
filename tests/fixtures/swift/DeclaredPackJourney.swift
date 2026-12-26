@@ -30,15 +30,16 @@ struct DeclaredPackJourney {
         localization.language = .en
         var log: [String] = []
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        TrainerInstalledPacks.open(in: application, log: { log.append($0) })
-        guard application.contexts.map(\.id) == ["reference_pack"], application.contexts[0].moduleVersion == "1.0.0",
+        let library = TrainerPackLibrary(application: application) { log.append($0) }
+        library.start()
+        guard application.contexts.map(\.id) == ["reference_pack"], application.contexts[0].moduleVersion.hasPrefix("1.0.0-"),
               application.selectedGameID == "reference_pack" else {
             fail("Wrong packs opened: \(log)")
         }
         // Damaged files, the same game twice, and a different game that claims the same text keys.
         guard log.contains(where: { $0.hasPrefix("Game pack damaged refused:") && $0.contains("workbench.json") }),
-              log.contains("Game pack second-copy refused: reference_pack 1.0.0, alreadyInstalled."),
-              log.contains("Game pack same-keys refused: other_pack 1.0.0, presentationPrefix."),
+              library.rows.contains(where: { $0.id == "second-copy" && $0.status == .refused(.init(key: "host.modules.refused.otherCopy")) }),
+              log.contains("Game pack same-keys refused: second_pack 1.0.0, presentationPrefix."),
               log.contains(where: { $0.hasPrefix("Game pack invalid-workbench-version refused:") && $0.contains("workbenchVersion must be an integer") }),
               log.contains(where: { $0.hasPrefix("Game pack invalid-locale-version refused:") && $0.contains("unsupported schemaVersion") }),
               log.contains(where: { $0.hasPrefix("Game pack duplicate-locale-key refused:") && $0.contains("Duplicate JSON key") }) else {

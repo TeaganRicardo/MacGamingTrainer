@@ -79,7 +79,11 @@ private struct WindowCloseBridge: NSViewRepresentable {
 /// publishes, so a coordinator publication does not rebuild the window scene.
 private final class ApplicationOwner: ObservableObject {
     let coordinator: TrainerApplicationCoordinator
-    init(_ coordinator: TrainerApplicationCoordinator) { self.coordinator = coordinator }
+    let packs: TrainerPackLibrary
+    init(_ coordinator: TrainerApplicationCoordinator, packs: TrainerPackLibrary) {
+        self.coordinator = coordinator
+        self.packs = packs
+    }
 }
 
 /// Follows the coordinator for the window title alone.
@@ -113,13 +117,15 @@ private struct WindowTitleBridge: View {
         _localization = StateObject(wrappedValue: localization)
         let application = TrainerApplicationCoordinator(
             contexts: TrainerGameCatalog.makeContexts(), localization: localization)
-        TrainerInstalledPacks.open(in: application)
-        _owner = StateObject(wrappedValue: ApplicationOwner(application))
+        let packs = TrainerPackLibrary(application: application)
+        packs.start()
+        _owner = StateObject(wrappedValue: ApplicationOwner(application, packs: packs))
     }
 
     var body: some Scene {
         Window(appDisplayName, id: "main") {
             TrainerGamePages(application: application)
+                .modifier(TrainerPacksPresentation(library: owner.packs))
                 .trainerTheme(.standard)
                 .environmentObject(localization)
                 .environment(\.trainerUnifiedTopBar, true)
@@ -141,6 +147,7 @@ private struct WindowTitleBridge: View {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) { }
+            TrainerPacksCommands(library: owner.packs, localization: localization)
             TrainerLanguageCommands(localization: localization)
             #if MGT_DEVELOPMENT_WORKER
             CommandMenu("Development") {

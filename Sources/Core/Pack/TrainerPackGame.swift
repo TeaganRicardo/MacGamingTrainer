@@ -71,7 +71,8 @@ package struct TrainerGamePack {
     let workbench: GamePackWorkbench
     let commands: TrainerCommandAdmissionTable
 
-    package init(verifying directory: URL) throws {
+    /// `name` tells two builds with the same pack version apart.
+    package init(verifying directory: URL, name: String? = nil) throws {
         location = try GamePackLocation.loadStandalonePack(at: directory)
         guard let manifest = location.manifest else {
             throw GamePackValidationError.missingFile(GamePackManifest.fileName)
@@ -80,7 +81,7 @@ package struct TrainerGamePack {
             guard let data = location.resourceData(relativePath: path) else { throw GamePackValidationError.missingFile(path) }
             return data
         }) else { throw GamePackValidationError.invalidField("Pack does not declare a workbench.") }
-        version = manifest.packVersion
+        version = name ?? manifest.packVersion
         identity = try TrainerGameIdentity(pack: location, manifest: manifest)
         workbench = declared
         commands = try location.makeCommandAdmissionTable()

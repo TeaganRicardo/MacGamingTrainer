@@ -190,6 +190,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &subscriptions)
+        // A change of the game can wait for its last tool window to close.
+        toolWindows.$hasOpenWindows.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
             self?.applicationBecameActive()
         }.store(in: &subscriptions)
@@ -728,6 +732,10 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
     private let startBackend: () -> Void
     fileprivate let workerIsStarted: () -> Bool
     fileprivate let runningTargetNeedsRestart: () -> Bool
+    fileprivate let hasOpenToolWindows: () -> Bool
+    fileprivate let ownsToolWindow: (NSWindow) -> Bool
+    fileprivate let targetIsRunning: () -> Bool
+    private let backendStatusValue: () -> TrainerBackendStatus
     fileprivate let restartLock: () -> TrainerRestartLock?
     fileprivate let inherit: (TrainerRestartLock) -> Void
     fileprivate let release: (TrainerLocalizationStore) -> Void
@@ -759,6 +767,10 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
         workerIsStarted = { context.session.isStarted }
         runningTargetNeedsRestart = { context.runningTargetNeedsRestart }
         restartLock = { context.restartLock }
+        hasOpenToolWindows = { context.toolWindows.hasOpenWindows }
+        ownsToolWindow = context.toolWindows.owns
+        targetIsRunning = { context.targetMonitor.refresh(); return context.services.targetObservation.isRunning }
+        backendStatusValue = { context.backendStatus }
         inherit = context.inherit
         release = context.release
         #if MGT_DEVELOPMENT_WORKER
@@ -779,6 +791,7 @@ package final class AnyTrainerGameContext: ObservableObject, Identifiable {
 
     var connected: Bool { connectedValue() }
     var canTerminate: Bool { canTerminateValue() }
+    var backendStatus: TrainerBackendStatus { backendStatusValue() }
 
     func makeSidebarCard(selected: Bool, onSelect: @escaping () -> Void) -> AnyView {
         sidebarCard(selected, onSelect)
@@ -847,6 +860,15 @@ package enum TrainerGameChangeRefusal: Equatable {
     case targetRestartRequired
     /// The player kept a tool window that has unsaved work.
     case toolWindowKept
+    /// The caller could not record the change.
+    case notRecorded
+}
+
+/// Why a game's module cannot change right now. It never names another game.
+package enum TrainerGameHold: Equatable {
+    case quitting, changing, targetRestartRequired, connected, busy, toolWindow, editing
+    /// The running game may hold code that only its exit replaces.
+    case gameRunning
 }
 
 @MainActor
@@ -908,21 +930,51 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     }
 
     package func addGame(_ game: TrainerModuleVersion) -> TrainerGameChangeRefusal? {
-        if let refusal = changeRefusal { return refusal }
-        guard !contexts.contains(where: { $0.id == game.id }) else { return .alreadyInstalled }
-        guard canPresent(game) else { return .presentationPrefix }
+        if let refusal = refusal(adding: game.id, prefix: game.presentationKeyPrefix) { return refusal }
         contexts.append(open(game))
         selectedGameID = selectedGameID ?? game.id
         return nil
     }
 
+    func refusal(adding id: String, prefix: String) -> TrainerGameChangeRefusal? {
+        if let refusal = changeRefusal { return refusal }
+        guard !contexts.contains(where: { $0.id == id }) else { return .alreadyInstalled }
+        return canPresent(prefix, for: id) ? nil : .presentationPrefix
+    }
+
     /// Stop the installed version as quitting would, then open the new one in its place.
-    package func replaceGame(with game: TrainerModuleVersion, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
-        changeGame(game.id, to: game, completion: completion)
+    /// `record` runs once, when nothing else can refuse the change. If it returns false, the installed version stays.
+    package func replaceGame(with game: TrainerModuleVersion, record: @escaping () -> Bool = { true },
+                             completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
+        changeGame(game.id, to: game, record: record, completion: completion)
     }
 
     package func removeGame(id: String, completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
-        changeGame(id, to: nil, completion: completion)
+        changeGame(id, to: nil, record: { true }, completion: completion)
+    }
+
+    /// Whether a change may happen without asking the player anything. An open
+    /// tool window or a field being edited holds it, even without a draft.
+    func hold(on id: String) -> TrainerGameHold? {
+        if let refusal = changeRefusal { return refusal == .quitting ? .quitting : .changing }
+        guard let game = contexts.first(where: { $0.id == id }) else { return nil }
+        if game.runningTargetNeedsRestart() { return .targetRestartRequired }
+        if game.connected { return .connected }
+        if game.hasOpenToolWindows() { return .toolWindow }
+        if !game.canTerminate { return .busy }
+        // The Host window and its sheets show the selected game's page. A tool
+        // window belongs to its own game, whichever page is selected. A closed
+        // window can stay in this list with its field still active.
+        let editing = id == selectedGameID && NSApplication.shared.windows.contains { window in
+            (window.isVisible || window.isMiniaturized || NSApplication.shared.isHidden)
+                && (window.firstResponder as? NSTextView)?.isFieldEditor == true
+                && !contexts.contains { $0.ownsToolWindow(window) }
+        }
+        return editing ? .editing : nil
+    }
+
+    func targetIsRunning(_ id: String) -> Bool {
+        contexts.first { $0.id == id }?.targetIsRunning() == true
     }
 
     private var changeRefusal: TrainerGameChangeRefusal? {
@@ -930,9 +982,10 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         return changingGames ? .anotherChangeRunning : nil
     }
 
-    private func canPresent(_ game: TrainerModuleVersion, replacing old: AnyTrainerGameContext? = nil) -> Bool {
-        game.presentationKeyPrefix.isEmpty || localization.canRegisterModulePresentation(
-            prefix: game.presentationKeyPrefix, replacing: old?.presentationKeyPrefix ?? "")
+    /// Whether the texts of a new version of `id` would leave every other game's alone.
+    func canPresent(_ prefix: String, for id: String) -> Bool {
+        prefix.isEmpty || localization.canRegisterModulePresentation(
+            prefix: prefix, replacing: contexts.first { $0.id == id }?.presentationKeyPrefix ?? "")
     }
 
     private func open(_ game: TrainerModuleVersion) -> AnyTrainerGameContext {
@@ -944,13 +997,13 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         return context
     }
 
-    private func changeGame(_ id: String, to game: TrainerModuleVersion?,
+    private func changeGame(_ id: String, to game: TrainerModuleVersion?, record: @escaping () -> Bool,
                             completion: @escaping (TrainerGameChangeRefusal?) -> Void) {
         if let refusal = changeRefusal { completion(refusal); return }
         guard let old = contexts.first(where: { $0.id == id }) else { completion(.notInstalled); return }
         if let game {
             guard game.version != old.moduleVersion else { completion(.alreadyInstalled); return }
-            guard canPresent(game, replacing: old) else { completion(.presentationPrefix); return }
+            guard canPresent(game.presentationKeyPrefix, for: id) else { completion(.presentationPrefix); return }
         }
         func stopRefusal() -> TrainerGameChangeRefusal? {
             if old.runningTargetNeedsRestart() { return .targetRestartRequired }
@@ -969,6 +1022,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         approveClosingToolWindows(of: [old]) { [self] approved in
             // The game stayed usable while a window asked the player.
             if let refusal = approved ? stopRefusal() : .toolWindowKept { finish(refusal); return }
+            guard record() else { finish(.notRecorded); return }
             stoppingGameID = id
             GlobalHotkeys.retire(gameID: id)
             stop([old]) { [self] in

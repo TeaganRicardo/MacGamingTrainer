@@ -192,6 +192,7 @@ class HostCapabilitiesSpec:
     presentation_key_prefix: str
     sidebar_icon_resource: Optional[str] = None
     workbench: Optional[str] = None
+    resident_resources: Tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         result = {
@@ -203,6 +204,8 @@ class HostCapabilitiesSpec:
             result['sidebarIconResource'] = self.sidebar_icon_resource
         if self.workbench is not None:
             result['workbench'] = self.workbench
+        if self.resident_resources:
+            result['residentResources'] = list(self.resident_resources)
         return result
 
 
@@ -213,7 +216,7 @@ def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
     if not isinstance(raw, dict):
         raise ManifestError('hostCapabilities must be an object.')
     required = {'recoversLostOutcomes', 'quitResetSettingsPaths', 'presentationKeyPrefix'}
-    allowed = required | {'sidebarIconResource', 'workbench'}
+    allowed = required | {'sidebarIconResource', 'workbench', 'residentResources'}
     if not required <= raw.keys() or raw.keys() - allowed:
         raise ManifestError('hostCapabilities has missing or unknown fields.')
     recovers = raw.get('recoversLostOutcomes')
@@ -252,6 +255,10 @@ def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
         presentation_key_prefix=prefix,
         sidebar_icon_resource=sidebar_icon,
         workbench=workbench,
+        resident_resources=tuple(
+            _app_resource_relative_path(item, 'hostCapabilities.residentResources')
+            for item in raw.get('residentResources', ())
+        ),
     )
 
 
