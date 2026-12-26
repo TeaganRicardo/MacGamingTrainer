@@ -162,7 +162,20 @@ enum Hades2PackWorkbench {
                      status: status.map { .init($0) }, detail: detail, controls: controls,
                      connectionMode: .attachable, sessionIssues: sessionIssues,
                      currentIssues: currentIssues(state, controls: controls, materials: materials),
-                     gameVersion: version.isEmpty ? nil : version, runtimeRevision: string(revision) ?? number(revision).map { String(describing: $0.foundation) })
+                     gameVersion: version.isEmpty ? nil : version, runtimeRevision: string(revision) ?? number(revision).map { String(describing: $0.foundation) },
+                     scene: scene(state, generation: generation))
+    }
+    /// What Core compares when the log missed the end of a load. Every reload of the game's scripts starts a new generation.
+    private static func scene(_ state: BackendFields, generation: String?) -> WorkbenchState.Scene? {
+        guard state["connected"] == .bool(true) else { return nil }
+        switch string(state["scene"]) {
+        case "main_menu": return .init(phase: .menu)
+        case "loading": return .init(phase: .loading)
+        case "crossroads", "run":
+            guard state["status"] == .string("ready"), let generation else { return nil }
+            return .init(phase: .ready, owners: ["generation": generation])
+        default: return nil
+        }
     }
     private static func currentIssues(_ state: BackendFields, controls: [String: Control],
                                       materials: WorkbenchState.ResourceObservation?) -> [WorkbenchState.CurrentIssue] {
