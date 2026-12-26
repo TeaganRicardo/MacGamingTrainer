@@ -573,6 +573,7 @@ class PackManifestContractTests(unittest.TestCase):
                 "luck has invalid bounds": lambda plan: own(plan, "luck")["percent"].update(minimum=101),
                 "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
                 "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
+                "Unknown workbench retainsSelection for select": lambda plan: own(plan, "slot").update(retainsSelection=True),
                 "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
                 "speed needs a group of its own": lambda plan: plan["sections"][1]["groups"][0]["rows"].append(
                     plan["sections"][1]["groups"].pop(1)["rows"][0]),
@@ -619,6 +620,7 @@ class PackManifestContractTests(unittest.TestCase):
             mixed = json.loads(original)
             entry = own(mixed, "setQuality")
             entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
+            entry["retainsSelection"] = True
             reseal(workbench, json.dumps(mixed))
             self.run_tool("verify-pack", pack)
             entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third"})

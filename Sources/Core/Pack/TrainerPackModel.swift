@@ -357,7 +357,7 @@ final class TrainerPackModel: TrainerHostModel {
         var values: [String: Any] = [:]
         for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
         send(row.action, control: row.id, inputs: values, operation: row.title, completion: completion)
-        if !keepingInputs { dropDrafts(of: row.id) }
+        if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
     }
 
     /// The choice may change what other controls describe, so they wait for the answer.

@@ -34,9 +34,13 @@ struct WorkbenchState: Codable, Equatable {
         var help: [String: String]?
         /// This choice's action reverses a currently installed plan.
         var latched: Bool?
+        /// The Worker's explicit default for this choice's group. A group
+        /// with zero or multiple defaults does not acquire one from Core.
+        var selected: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
-             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil, latched: Bool? = nil) {
+             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil, latched: Bool? = nil,
+             selected: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -45,6 +49,7 @@ struct WorkbenchState: Codable, Equatable {
             self.enabled = enabled
             self.help = help
             self.latched = latched
+            self.selected = selected
         }
     }
 

@@ -147,3 +147,13 @@ revive an old native callback; a changed binding or freeze state retires the
 row's editing generation. The Worker still owns all lease and command
 admission. A choice followed by a number uses the existing picker and fixed
 numeric editor in the same shared action row.
+
+A grouped input may receive one explicit `Choice.selected: true` per Worker
+group. It is used only if the player's pick, the control's selected default,
+and its reading no longer identify an available choice in that group. Core
+does not pick the first choice: a missing, ambiguous, disabled or
+search-hidden group default cannot be submitted. This fallback never replaces
+a frozen input's confirmed value. An action row may declare
+`retainsSelection: true` to preserve still-valid choices and number drafts
+for another invocation against the same binding; stale bindings or removed
+options still retire them.
