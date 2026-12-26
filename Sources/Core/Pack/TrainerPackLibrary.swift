@@ -126,6 +126,8 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
+        lastRequest += 1
+        let request = lastRequest
         // The name may stand for another pack by now.
         guard !unlisted else {
             notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
@@ -138,8 +140,6 @@ package final class TrainerPackLibrary: ObservableObject {
         }
         let store = store
         notice = nil
-        lastRequest += 1
-        let request = lastRequest
         Task { [weak self] in
             // This reads every file of the item once more.
             let failure = await Task.detached { () -> String? in
