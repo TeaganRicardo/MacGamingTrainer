@@ -15,10 +15,12 @@ package struct TrainerPickerSection<Item: Identifiable>: Identifiable {
 /// The selected item's lock, for a game that offers one on this editor.
 package struct TrainerResourceLock {
     let locked: Bool
+    let enabled: Bool
     let toggle: () -> Void
 
-    package init(locked: Bool, toggle: @escaping () -> Void) {
+    package init(locked: Bool, enabled: Bool = true, toggle: @escaping () -> Void) {
         self.locked = locked
+        self.enabled = enabled
         self.toggle = toggle
     }
 }
@@ -49,6 +51,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     let searchPlaceholder: String
     let emptyLabel: String
     let itemLabel: (Item) -> String
+    let identifierPrefix: String?
     let itemDescription: ((Item) -> String?)?
     let popupItemLabel: ((Item) -> TrainerPopupLabel)?
     let onCommit: (TrainerTextField.Completion) -> String
@@ -66,6 +69,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         lock: TrainerResourceLock?,
         searchPlaceholder: String = "host.resource.searchPlaceholder",
         emptyLabel: String = "host.resource.noMatches",
+        identifierPrefix: String? = nil,
         itemLabel: @escaping (Item) -> String,
         popupItemLabel: ((Item) -> TrainerPopupLabel)? = nil,
         itemDescription: ((Item) -> String?)? = nil,
@@ -83,6 +87,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         self.lock = lock
         self.searchPlaceholder = searchPlaceholder
         self.emptyLabel = emptyLabel
+        self.identifierPrefix = identifierPrefix
         self.itemLabel = itemLabel
         self.popupItemLabel = popupItemLabel
         self.itemDescription = itemDescription
@@ -107,7 +112,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                               toolTip: itemDescription?(item))
                     }
                 },
-                menuTitle: title
+                menuTitle: title, accessibilityIdentifier: identifierPrefix.map { $0 + ".item" }
             ) { selection = $0 }
             .trainerPicker(.expanding, state: (popupItemLabel != nil || enabled) && hasOptions ? .interactive : .unavailable)
         } else {
@@ -154,6 +159,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                 TrainerNumberField(
                     text: $amount,
                     placeholder: "host.amount",
+                    accessibilityIdentifier: identifierPrefix.map { $0 + ".amount" },
                     width: theme.resourceFieldWidth,
                     enabled: enabled && !selection.isEmpty,
                     onEditingChanged: onEditingChanged,
@@ -167,7 +173,8 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     TrainerLockButton(
                         title: title,
                         locked: lock.locked,
-                        enabled: enabled && !selection.isEmpty,
+                        enabled: enabled && lock.enabled && !selection.isEmpty,
+                        accessibilityIdentifier: identifierPrefix.map { $0 + ".lock" },
                         action: lock.toggle
                     )
                 }
