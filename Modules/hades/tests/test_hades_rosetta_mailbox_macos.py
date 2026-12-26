@@ -118,7 +118,7 @@ clang = shutil.which("clang") or subprocess.check_output(["xcrun", "--find", "cl
 clangxx = shutil.which("clang++") or subprocess.check_output(["xcrun", "--find", "clang++"], text=True).strip()
 sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
 manifest = json.loads((ROOT / "Modules/hades/module.json").read_text(encoding="utf-8"))
-minimum_macos = manifest["frontend"]["minimumMacOS"]
+minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-rosetta-mailbox-") as temporary:
     tmp = Path(temporary)

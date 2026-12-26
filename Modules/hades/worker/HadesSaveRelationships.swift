@@ -1,36 +1,5 @@
 import Foundation
 
-extension HadesLuaValue {
-    static func typedScalar(_ value: Any?) throws -> Self {
-        let invalid = SaveFailure("save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
-                                  "Expected a typed Lua scalar.")
-        guard let typed = value as? SaveObject, let kind = typed["luaType"] as? String else { throw invalid }
-        let plain = typed["encoding"] == nil || typed["encoding"] is NSNull
-        switch kind {
-        case "nil" where plain: return .none
-        case "boolean" where plain:
-            guard let flag = saveBool(typed["value"]) else { throw invalid }
-            return .boolean(flag)
-        case "number": return .number(bits: try typedNumber(value).bitPattern)
-        case "string":
-            guard let text = typed["value"] as? String else { throw invalid }
-            if plain { return .string(Data(text.utf8)) }
-            // Foundation can decode "====" as a NUL. Require complete quartets and
-            // at most two trailing pads, but keep Python's tolerance of nonzero pad bits.
-            let padding = text.hasSuffix("==") ? 2 : text.hasSuffix("=") ? 1 : 0
-            guard typed["encoding"] as? String == "base64", text.utf8.count % 4 == 0,
-                  text.utf8.dropLast(padding).allSatisfy({ byte in
-                      switch byte {
-                      case 65...90, 97...122, 48...57, 43, 47: return true
-                      default: return false
-                      }
-                  }), let bytes = Data(base64Encoded: text) else { throw invalid }
-            return .string(bytes)
-        default: throw invalid
-        }
-    }
-}
-
 /// Relationship identity belongs to the physical occurrence (including duplicates), not the NPC name.
 /// Only catalogue-backed records may enter the ordinary domain; unknown fields stay in Advanced.
 extension HadesLuaBrowser {

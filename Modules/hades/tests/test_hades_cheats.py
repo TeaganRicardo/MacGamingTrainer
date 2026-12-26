@@ -5,14 +5,11 @@
 import json
 from pathlib import Path
 import sys
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from command_metadata import load_command_rows
 from hades_connected_vectors import ALIASES
-from offline_xctest import run_offline_xctest
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
 
 def definition(identifier, kind, command, value=None, shortcut=False):
@@ -46,24 +43,64 @@ commands = {row["name"] for row in load_command_rows(ROOT / "Modules/hades/modul
 assert {row["action"]["command"] for row in published} <= commands
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-hades-cheat-swift-") as td:
-    root = Path(td)
-    catalog_json = root / "published_catalog.json"
-    catalog_json.write_text(json.dumps(published), encoding="utf-8")
-    main_swift = Path(__file__).parent / "fixtures/HadesCheatsTests.swift"
-    run_offline_xctest("hades_cheats",
-        modules=[
-            SwiftModule(
-                SWIFT_CORE_MODULE,
-                [ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift", ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift"],
-            ),
-            SwiftModule("HadesCheatsFixture", [ROOT / "Modules/hades/frontend/HadesCheats.swift"], (SWIFT_CORE_MODULE,)),
-        ],
-        test_sources=[main_swift],
-        methods=["testPublishedCatalog"],
-        inputs={"CATALOG": catalog_json},
-        cwd=ROOT,
-    )
+module = ROOT / "Modules/hades"
+workbench = json.loads((module / "workbench.json").read_text())
+layout = workbench["shortcuts"]
+actual = {}
 
 
+def register(identifier, kind, action, shortcut=False):
+    assert identifier not in actual, identifier
+    aliases = sorted(old for old, new in layout["aliases"].items() if new == identifier)
+    actual[identifier] = {"id": identifier, "kind": kind,
+                          "action": {"command": action["command"], "valueParam": action.get("valueParam")},
+                          "shortcutId": identifier if shortcut else None, "aliases": aliases}
+
+
+def register_row(row):
+    kind = {"speed": "value", "percent": "value", "select": "value", "action": "one_shot"}.get(row["kind"], row["kind"])
+    register(row["id"], kind, row["action"], row.get("shortcut", False))
+    if multiplier := row.get("multiplier"):
+        register(multiplier["id"], "value", multiplier["action"])
+    if paired := row.get("pairedAction"):
+        register(paired["id"], "one_shot", paired["action"], paired.get("shortcut", False))
+    for option in row.get("options", []):
+        register_row(option)
+
+
+for section in workbench["sections"]:
+    for group in section["groups"]:
+        for row in group.get("rows", []):
+            register_row(row)
+        for metric in group.get("metrics", []):
+            register(metric["id"], "value", metric["edit"]["action"])
+            if maximum := metric.get("maximumEdit"):
+                register(maximum["id"], "value", maximum["action"])
+            if lock := metric.get("lock"):
+                register(lock["id"], "lock", lock["action"])
+register("disableAll", "one_shot", workbench["session"]["disableAll"], True)
+
+# All pinned legacy definitions still route to their original commands. The
+# former one-shot spawnReward split into the three original visible groups.
+for expected in published:
+    identifier = expected["id"]
+    if identifier == "spawnReward":
+        for suffix in ("Olympian", "Pickup", "Special"):
+            row = actual["spawn" + suffix]
+            assert row["kind"] == expected["kind"] and row["action"] == expected["action"]
+            assert row["shortcutId"] == "spawn" + suffix
+    else:
+        assert actual[identifier] == expected, (identifier, actual[identifier], expected)
+
+# Extra visible controls are the original context-specific rows that the
+# old frontend defined independently of HadesCheatCatalog.
+expected_extra = {"boonRarityTarget", "fishingChance", "chaosGateChance", "applyWorldExit",
+                  "applyWorldOccurrence", "generateChamberObject", "spawnOlympian", "spawnPickup", "spawnSpecial"}
+assert set(actual) - {row["id"] for row in published} == expected_extra
+assert {row["action"]["command"] for row in actual.values()} <= commands
+speed = next(row for section in workbench["sections"] for group in section["groups"]
+             for row in group.get("rows", []) if row["id"] == "gameSpeed")
+assert speed["help"] == "hades.gameSpeed.hint"
+assert layout["aliases"] == {old: new for new, old in ALIASES.items()}
+print("hades_cheats_ok")
 print("test_hades_cheats_ok")

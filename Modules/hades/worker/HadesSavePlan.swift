@@ -19,48 +19,6 @@ private extension HadesCatalogKey {
 }
 
 extension HadesLuaValue {
-    static func tree(_ input: Any?, depth: Int = 0) throws -> Self {
-        guard let node = input as? SaveObject, node["luaType"] as? String == "table" else {
-            return try .typedScalar(input)
-        }
-        guard depth < 250, let rows = node["entries"] as? [SaveObject] else { throw invalid }
-        let flat = node["encoding"] as? String == "pairs"
-        guard flat ? rows.count.isMultiple(of: 2) : node["encoding"] == nil || node["encoding"] is NSNull else {
-            throw invalid
-        }
-        let count = flat ? rows.count / 2 : rows.count
-        guard let array = BackendFiles.integer(node["arraySize"] ?? 0), (0...count).contains(array),
-            BackendFiles.integer(node["hashSize"] ?? (count - array)) == count - array
-        else { throw invalid }
-        var entries = [Entry]()
-        for i in 0..<count {
-            let key: Any
-            let value: Any
-            if flat {
-                key = rows[i * 2]
-                value = rows[i * 2 + 1]
-            } else {
-                guard rows[i].count == 2, let k = rows[i]["key"], let v = rows[i]["value"] else { throw invalid }
-                key = k
-                value = v
-            }
-            entries.append((try tree(key, depth: depth + 1), try tree(value, depth: depth + 1)))
-        }
-        return .table(arrayCount: array, entries: entries)
-    }
-
-    func same(_ other: Self) -> Bool {
-        switch (self, other) {
-        case (.none, .none): return true
-        case (.boolean(let a), .boolean(let b)): return a == b
-        case (.number(let a), .number(let b)): return a == b
-        case (.string(let a), .string(let b)): return a == b
-        case (.table(let a, let p), .table(let b, let q)):
-            return a == b && p.count == q.count && zip(p, q).allSatisfy { $0.key.same($1.key) && $0.value.same($1.value) }
-        default: return false
-        }
-    }
-
     /// Re-resolve after physical writes. A rename can expose a nil parent;
     /// fill it in place, preserving sibling order and rejecting ambiguity.
     fileprivate mutating func setCatalogValue(_ value: Self, at path: ArraySlice<Key>) throws {

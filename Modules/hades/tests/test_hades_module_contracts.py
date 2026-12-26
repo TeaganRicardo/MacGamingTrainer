@@ -10,20 +10,19 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
-    check_module_fixture_preference_isolation,
+    assert_no_global_defaults_mutation,
     check_module_layout,
     check_module_localization,
     check_module_test_isolation,
     check_single_module_production_isolation,
     check_supported_build_contract,
-    verify_command_swift_flags,
 )
-from fixture_worker_build import stage_worker_runtime  # noqa: E402
+from hades_pack_fixture import seal_hades_pack  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
@@ -53,72 +52,59 @@ for operation in ("inventory", "open", "close", "target", "query", "detail", "st
     assert route["requiresTrustedTarget"] is False and route["requiresTargetOwnership"] is False, route["name"]
     assert route["timeoutSeconds"] > 0, route["name"]
 
-verify_command_swift_flags(
-    "Hades",
-    [
-        ROOT / "Modules/hades/frontend/HadesAPI.swift",
-        ROOT / "Modules/hades/frontend/Generated/HadesCommand.generated.swift",
-    ],
-    ROOT / "Modules/hades/tests/fixtures/HadesCommandFlagTests.swift",
-)
+# Flag semantics are compiled against the actual generated Worker enum by
+# HadesPreferenceTests.testCommandFlags (existing portable numeric entry).
+# The native generator's exact output is compared above, not a second
+# checked-in frontend stub.
 
-# 5. Fixture preference isolation and module boundaries.
-check_module_fixture_preference_isolation(
-    "hades",
-    model_file="test_hades_frontend.py",
-    harness_file="fixtures/HadesFrontend.swift",
-    model_ctor="HadesModel",
-    defaults_label="defaults",
-)
+# 5. Fixture preference isolation and module boundaries. The actual
+# TrainerPackShortcut store uses InMemoryDefaults in HadesPreferenceTests;
+# the mounted four-pack harness also injects one isolated defaults owner.
+assert_no_global_defaults_mutation(ROOT / "Modules/hades/tests")
 assert not check_module_test_isolation(ROOT, "hades"), check_module_test_isolation(ROOT, "hades")
 assert not check_single_module_production_isolation(ROOT, "hades"), (
     check_single_module_production_isolation(ROOT, "hades")
 )
 
-# 6. The default App has exactly one Hades adapter, even in a mixed product.
-for selection in ("hades", "all"):
-    default = load_selection(selection)
-    candidate = load_selection(selection, swift_worker="hades")
-    assert default == candidate and "hades" in default.swift_ids
-    assert "hades" not in default.python_ids
-    assert "hades" in default.normalized()["swiftWorkerIDs"]
-    with tempfile.TemporaryDirectory() as directory:
-        resources = Path(directory) / "Contents/Resources"
-        plan = candidate.normalized()
-        stage_worker_runtime(ROOT, selection, resources)
-        assert (resources / "Backend").exists() == bool(candidate.python_ids)
-        assert "lldbPython" not in plan["buildRequirements"]
-        backend = resources / "Modules/hades/backend"
-        assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
-        assert (backend / "symbols.json").read_bytes() == (ROOT / "Modules/hades/runtime/symbols.json").read_bytes()
-        assert (backend / "runtime.lua").read_bytes() == (ROOT / "Modules/hades/runtime/hades.lua").read_bytes()
-        data = backend.parent / "data"
-        assert {path.name for path in data.iterdir()} == {
-            "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json", "SAVE_FORMAT_NOTICE.md",
-        }
-        for asset in data.iterdir():
-            assert asset.read_bytes() == (ROOT / "Modules/hades/data" / asset.name).read_bytes()
-        assert not (backend.parent / "resource_catalog.json").exists()
-        assert (backend.parent / "workbench.json").read_bytes() == (ROOT / "Modules/hades/workbench.json").read_bytes()
+# 6. One independent Pack, no legacy App adapter. Every old runtime and
+# data byte is independently checked through the native sealing tool.
+module = ROOT / "Modules/hades"
+manifest = load_manifest("hades")
+assert manifest.frontend is None
+assert manifest.requirements.swift_worker
+assert "lldbPython" not in manifest.raw["buildRequirements"]
+assert "hades" not in load_selection("all").ids
+with tempfile.TemporaryDirectory(prefix="hades-module-contract-") as directory:
+    pack = Path(directory) / "Hades.pack"
+    sealed = seal_hades_pack(module, pack)
+    assert sealed["id"] == "hades" and sealed["worker"]["path"] == "worker/hades-worker"
+    assert not (pack / "Backend").exists()
+    backend = pack / "backend"
+    assert {path.name for path in backend.rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
+    assert (backend / "symbols.json").read_bytes() == (module / "runtime/symbols.json").read_bytes()
+    assert (backend / "runtime.lua").read_bytes() == (module / "runtime/hades.lua").read_bytes()
+    data = pack / "data"
+    assert {path.name for path in data.iterdir()} == {
+        "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json", "SAVE_FORMAT_NOTICE.md",
+    }
+    for asset in data.iterdir():
+        assert asset.read_bytes() == (module / "data" / asset.name).read_bytes()
+    assert not (pack / "resource_catalog.json").exists()
+    assert (pack / "workbench.json").read_bytes() == (module / "workbench.json").read_bytes()
+    assert set(sealed["resources"]) == ({row["destination"] for row in manifest.raw["appResources"]} |
+                                        {"native/" + row["filename"] for row in manifest.raw["nativeLibraries"]})
+    assert {rule["name"] for rule in sealed["commands"]} == set(declared)
 
-# HadesManagement Profile manager uses Core's TrainerProfileManagerView directly.
-mg_source = (ROOT / "Modules/hades/frontend/Views/HadesManagementViews.swift").read_text(encoding="utf-8")
-adapter_slice = mg_source[mg_source.index("struct HadesProfileManagerView") : mg_source.index("struct HadesDiagnosticsView")]
-assert "TrainerProfileManagerView(" in adapter_slice
-assert "Picker(" not in adapter_slice and "TrainerSheetScaffold(" not in adapter_slice
-workbench = (ROOT / "Modules/hades/frontend/HadesView.swift").read_text(encoding="utf-8")
-profile_sheet = workbench[workbench.index(".sheet(isPresented: $profiles") : workbench.index(".sheet(isPresented: $management.diagnostics")]
-for command in ("model.listProfiles", "model.saveProfile", "model.loadProfile", "model.deleteProfile", "model.manageNewerProfile"):
-    assert command in profile_sheet
-assert "enabled: { model.canUseBackend && model.canAcceptRuntimeAction }" in profile_sheet
-assert "observationIssue: model.observationIssue" in profile_sheet
-assert "activity.error.map" in adapter_slice
-
-# Diagnostics percent presentation now belongs to Core, not a module-local
-# editor. The native speed-transition fixture still renders distinct raw
-# factors in both languages, including the canonical high-precision case.
-assert "TrainerDiagnosticEntry(check: $0" in mg_source
-assert "TrainerPercentField" not in mg_source and "displayCheck(" not in mg_source
+# The declared page uses Core's single management surface and existing
+# offline command contract. Mounted HadesPackParity exercises the real
+# profile/diagnostic routes, not a game-specific sheet implementation.
+workbench = json.loads((module / "workbench.json").read_bytes())
+management = workbench["management"]
+assert management["profiles"]["help"] == "hades.profile.explanation"
+assert management["diagnostics"]["passive"] == {"command": "observe_status", "params": {"diagnostics": True}}
+for command in ("list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"):
+    assert command in declared
+assert "diagnostics" in declared and "observe_status" in declared
 core_diagnostics = (ROOT / "Sources/Core/Host/TrainerDiagnosticsService.swift").read_text(encoding="utf-8")
 assert 'case "factor": return argument.number.flatMap' in core_diagnostics
 assert "TrainerPercentField.gameSpeed.display($0)" in core_diagnostics

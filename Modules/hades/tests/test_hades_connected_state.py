@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="hades-connected-state-") as temporary:
         "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
-        binding, MODULE / "frontend/HadesScenePolicy.swift",
+        binding,
         *(worker / f"{name}.swift" for name in (
             "HadesPreferences", "HadesColdConnect", "HadesResidentScene", "HadesLockRestoration",
             "HadesConnectedPreferences", "HadesHeroValues", "HadesPermanentResource",

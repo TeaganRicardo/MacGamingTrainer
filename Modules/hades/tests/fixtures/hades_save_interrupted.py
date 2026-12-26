@@ -120,7 +120,7 @@ def check_interrupted_apply(saves, snapshots, request, run):
     assert not invalid["ok"], invalid
     error = invalid["error"]
     assert (error["code"], error["presentation"]) == ("save_editor_invalid", "hades.saveEditor.error.checksumMismatch")
-    localization = Path(__file__).resolve().parents[2] / "frontend/Presentation/Localization"
+    localization = Path(__file__).resolve().parents[2] / "presentation/Localization"
     for lang, expected in (("en", "This Hades save file failed checksum verification."),
                            ("zh-CN", "此 Hades 存档文件的校验和不匹配。")):
         strings = json.loads((localization / f"hades.{lang}.json").read_bytes())["entries"]

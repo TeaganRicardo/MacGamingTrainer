@@ -1,7 +1,6 @@
 import Foundation
-import TrainerCore
+@testable import TrainerCore
 import XCTest
-@testable import HadesPercentFixture
 
 final class HadesPreferenceTests: XCTestCase {
     func testPackReadingsFollowTheirOwnerNotDetachedPlaceholders() throws {
@@ -47,7 +46,7 @@ final class HadesPreferenceTests: XCTestCase {
         try FileManager.default.copyItem(at: module.appendingPathComponent("data"), to: root.appendingPathComponent("data"))
         for language in ["en", "zh-CN"] {
             let file = "hades.\(language).json"
-            try FileManager.default.copyItem(at: module.appendingPathComponent("frontend/Presentation/Localization/" + file),
+            try FileManager.default.copyItem(at: module.appendingPathComponent("presentation/Localization/" + file),
                                              to: root.appendingPathComponent(file))
         }
         let catalog = try HadesCatalog(directory: root.appendingPathComponent("data"), declaredPack: true)
@@ -381,39 +380,68 @@ final class HadesPreferenceTests: XCTestCase {
         ]
         let gains: Set<String> = ["moneyMultiplier", "resourceMultiplier"]
         let bonus: Set<String> = ["criticalBonus", "dodgeBonus"]
-        let fields = HadesWorkbenchPercent.fields
-        let percent = fields.merging(["gameSpeed": .gameSpeed]) { _, speed in speed }
-        let other: [String: NumericCatalogUnit] = [
-            "dashBonus": .count, "health": .count, "maxHealth": .count,
-            "money": .count, "rerolls": .count, "godGauge": .count,
-        ]
-        let catalog = HadesCheatCatalog.catalog
-        checkNumericCatalog("hades", catalog, percent: percent, other: other)
-        let hostSettings = Set(catalog.definitions(ofKind: .value)
-            .filter { $0.action.command == "set_feature" }.map(\.id))
-        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).union(["gameSpeed"])
-        XCTAssertTrue(hostSettings == workerSettings,
-                     "hades: numeric settings; Host \(hostSettings.sorted()), Worker \(workerSettings.sorted()).")
-
-        // Removing either side must fail even though the remaining fields agree.
-        let unclassified = other.filter { $0.key != "dashBonus" }
-        XCTAssertTrue(numericCatalogIssues("hades", catalog, percent: percent, other: unclassified)
-            == ["hades: dashBonus: numeric classification; expected exactly one, got none."])
-        let orphan = TrainerCheatCatalog(definitions: catalog.definitions.filter { $0.id != "dashBonus" })
-        XCTAssertTrue(numericCatalogIssues("hades", orphan, percent: percent, other: other)
-            == ["hades: dashBonus: Host numeric definition; expected value, got missing."])
-        XCTAssertTrue(Set(fields.keys) == combat.union(gains).union(bonus))
+        let workbench = try declaredWorkbench()
+        let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let metrics, _, _) = group { return metrics }; return []
+        }
+        var fields: [String: TrainerPercentField] = [:]
+        var specs: [String: GamePackWorkbench.Percent] = [:]
+        var actions: [String: GamePackWorkbench.Action] = [:]
+        var counts = Set<String>()
+        for metric in metrics {
+            let edit = try XCTUnwrap(metric.edit)
+            actions[metric.id] = edit.action
+            switch edit.bounds {
+            case .count: counts.insert(metric.id)
+            case .percent(let percent):
+                specs[metric.id] = percent
+                fields[metric.id] = try XCTUnwrap(percent.editor)
+            }
+            if let maximum = metric.maximumEdit {
+                counts.insert(maximum.id)
+                actions[maximum.id] = maximum.action
+            }
+        }
         let expectedToggles = ["moneyMultiplier": "moneyMultiplierEnabled", "resourceMultiplier": "resourceMultiplierEnabled"]
-        for (valueID, field) in fields {
-            XCTAssertTrue(field.binding?.valueID == valueID)
-            XCTAssertTrue(field.binding?.toggleID == expectedToggles[valueID])
+        var actualToggles: [String: String] = [:]
+        for row in workbench.rows {
+            if let multiplier = row.multiplier {
+                specs[multiplier.id] = multiplier.percent
+                fields[multiplier.id] = try XCTUnwrap(multiplier.percent.editor)
+                actions[multiplier.id] = multiplier.action
+                actualToggles[multiplier.id] = row.id
+                XCTAssertEqual(multiplier.preset, 2)
+                XCTAssertEqual(multiplier.resetTitle, "hades.percent.restoreOriginal")
+            }
+        }
+        XCTAssertEqual(actualToggles, expectedToggles)
+        XCTAssertEqual(counts, ["dashBonus", "health", "maxHealth", "money", "rerolls", "godGauge"])
+        XCTAssertEqual(Set(fields.keys), combat.union(gains).union(bonus))
+        XCTAssertEqual(Set(metrics.compactMap { $0.lock?.id }), ["healthLock", "moneyLock", "rerollsLock"])
+        XCTAssertEqual(metrics.first(where: { $0.id == "godGauge" })?.feature, "fullGodGauge")
+        let speedRow = try XCTUnwrap(workbench.speed)
+        let speedField = speedRow.speedField
+        actions[speedRow.id] = speedRow.action
+        let hostSettings = Set(actions.filter { $0.value.live.command == "set_feature" }.keys)
+        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).union(["gameSpeed"])
+        XCTAssertEqual(hostSettings, workerSettings)
+        XCTAssertEqual(hostSettings.subtracting(["dashBonus"]).subtracting(workerSettings), [])
+        XCTAssertNotEqual(hostSettings.subtracting(["dashBonus"]), workerSettings)
+        XCTAssertNotEqual(hostSettings, workerSettings.subtracting(["dashBonus"]))
+        for (id, action) in actions {
+            XCTAssertEqual(action.live.valueParam, "value")
+            let name = action.live.command == "set_feature" ? "feature" : "field"
+            XCTAssertEqual(action.live.params[name], .string(id))
         }
         for id in combat.union(gains).sorted() {
             let field = fields[id]!
             let minimum = gains.contains(id) ? 100 : 10
-            let restore = HadesWorkbenchPercent.originalText(for: id)
+            let spec = try XCTUnwrap(specs[id])
+            XCTAssertEqual(spec.reset, 1)
+            XCTAssertFalse(spec.resetsToNative)
+            let restore = field.display(try XCTUnwrap(spec.reset))
             XCTAssertTrue(restore == "100%" && field.reset == nil)
-            let original = try field.parse(restore!)
+            let original = try field.parse(restore)
             XCTAssertTrue(original == 1)
             do { _ = try field.parse(""); XCTFail("\(id): blank silently restored") }
             catch TrainerPercentField.InputError.invalid {}
@@ -436,13 +464,19 @@ final class HadesPreferenceTests: XCTestCase {
             catch TrainerPercentField.InputError.legacyFactor(let correction) { XCTAssertTrue(correction == "200") }
         }
         for id in bonus {
-            XCTAssertTrue(HadesWorkbenchPercent.originalText(for: id) == nil)
+            XCTAssertNil(specs[id]?.reset)
+            XCTAssertEqual(specs[id]?.meaning, .addedPoints)
             let field = fields[id]!
             let increase = try field.parse("10")
             XCTAssertTrue(increase == 10 && 20 + increase == 30)
         }
-        XCTAssertTrue(HadesWorkbenchPercent.originalText(for: "fishingChance") == nil)
-        XCTAssertTrue(HadesWorkbenchPercent.originalText(for: "chaosGateChance") == nil)
+        for id in ["fishingChance", "chaosGateChance"] {
+            guard let row = workbench.rows.first(where: { $0.id == id }), case .percent(let spec) = row.kind else {
+                XCTFail("missing declared probability \(id)"); continue
+            }
+            XCTAssertNil(spec.reset)
+            XCTAssertTrue(spec.resetsToNative)
+        }
         // Independent synthetic outcome checks; no real game or runtime dispatch.
         let stock = HadesPreferences.defaults
         for (valueID, toggleID) in expectedToggles {
@@ -474,9 +508,103 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertTrue(interval * 2 == 3 && duration * 5 == 4)
         XCTAssertTrue((3 * gain).rounded(.toNearestOrAwayFromZero) == 5)
         var migrated = fields.filter { !bonus.contains($0.key) }
-        migrated["gameSpeed"] = .gameSpeed
-        try checkWorkbenchMatrix("hades", fields: migrated, matrixPath: matrix)
+        migrated["gameSpeed"] = speedField
+        // The old matrix's basis labels described the native field, not a UI
+        // setting. Keep that independent native mapping and check the actual
+        // Worker command owner above; the common renderer no longer embeds it.
+        let nativeBasis = ["gameSpeed": "normal game time", "damageMultiplier": "outgoingDamage",
+            "incomingDamageMultiplier": "incomingDamage", "moveSpeedMultiplier": "moveSpeed",
+            "attackSpeedMultiplier": "inverseAttackPeriod", "dashIntervalMultiplier": "dashRecoveryInterval",
+            "enemyProjectileSpeedMultiplier": "enemyProjectileSpeed", "enemyHealthMultiplier": "enemyHealth",
+            "attackHitboxMultiplier": "attackHitbox", "specialHitboxMultiplier": "specialHitbox",
+            "castDurationMultiplier": "castEffectDuration", "moneyMultiplier": "eligibleObolGain",
+            "resourceMultiplier": "eligiblePermanentResourceGain"]
+        let matrixRows = try String(contentsOfFile: matrix, encoding: .utf8).split(separator: "\n").dropFirst()
+            .map { $0.components(separatedBy: "\t") }.filter { $0[0] == "hades" && $0[1] == "workbench" }
+        XCTAssertEqual(nativeBasis, Dictionary(uniqueKeysWithValues: matrixRows.map { ($0[2], $0[5]) }))
+        try checkWorkbenchMatrix("hades", fields: migrated, matrixPath: matrix) { valid, message in
+            if message.hasSuffix(": basis") {
+                let id = String(message.split(separator: ":")[0].dropFirst("hades.".count))
+                XCTAssertNotNil(nativeBasis[id])
+                XCTAssertEqual(actions[id]?.live.params["feature"], .string(id))
+            } else {
+                XCTAssertTrue(valid, message)
+            }
+        }
         print("hades_workbench_percent_ok")
+    }
+
+    private func declaredWorkbench() throws -> GamePackWorkbench {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let commands = try JSONSerialization.jsonObject(with: Data(contentsOf: module.appendingPathComponent("commands.json"))) as! [[String: Any]]
+        let localization = try JSONSerialization.jsonObject(with: Data(contentsOf: module.appendingPathComponent("presentation/Localization/hades.en.json"))) as! [String: Any]
+        let texts = localization["entries"] as! [String: String]
+        return try GamePackWorkbench.validated(Data(contentsOf: module.appendingPathComponent("workbench.json")),
+            commands: Set(commands.map { $0["name"] as! String }), prefix: "hades.", texts: Set(texts.keys))
+    }
+
+    func testReleasedShortcutSlotsConflictsAndPersistenceOnDeclaredPack() throws {
+        let workbench = try declaredWorkbench()
+        let defaults = InMemoryDefaults()
+        defaults.set(1, forKey: "hades.shortcut.heal")
+        var shortcuts = TrainerPackShortcuts(workbench, gameID: "hades", defaults: defaults)
+        let ordered = ["invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "fullGodGauge",
+            "infiniteAmmo", "forceEnableRerolls", "autoFishing", "freezeTightDeadline", "decreaseGameSpeed",
+            "increaseGameSpeed", "boonRarityEnabled", "openSellTraits", "moneyMultiplierEnabled",
+            "resourceMultiplierEnabled", "generateFishing", "applyWorldExit", "applyWorldOccurrence",
+            "generateChamberObject", "generateChaosGate", "spawnOlympian", "spawnPickup", "spawnSpecial", "disableAll"]
+        XCTAssertEqual(shortcuts.entries.map { $0.action.rawValue }, ordered)
+        XCTAssertEqual(workbench.sections.map(\.id), ["values", "common", "boons", "resources", "rooms", "management"])
+        func action(_ id: String) -> TrainerPackShortcut { .init(rawValue: id) }
+        let invincibility = action("invincibility"), health = action("infiniteHealth"), disable = action("disableAll")
+        XCTAssertNil(defaults.object(forKey: "hades.shortcut.heal"))
+        XCTAssertEqual(shortcuts.store.chord(action("spawnOlympian")).displayText, "⌃⌥A")
+        XCTAssertEqual(shortcuts.store.chord(action("spawnPickup")).displayText, "⌃⌥S")
+        XCTAssertEqual(shortcuts.store.chord(action("spawnSpecial")).displayText, "⌃⌥D")
+        let clash = shortcuts.store.chord(health)
+        let original = shortcuts.store.chord(invincibility)
+        XCTAssertEqual(shortcuts.store.set(invincibility, chord: HotkeyChord(keyCode: clash.keyCode,
+            modifiers: clash.modifiers, keyLabel: "different")), .conflict(health))
+        let custom = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.controlModifier | HotkeyChord.commandModifier, keyLabel: "F3")
+        XCTAssertEqual(shortcuts.store.set(invincibility, chord: custom), .applied)
+        XCTAssertEqual(TrainerPackShortcuts(workbench, gameID: "hades", defaults: defaults).store.chord(invincibility), custom)
+        let panic = TrainerHotkeyLayout.disableAllChord
+        XCTAssertEqual(shortcuts.store.chord(disable), panic)
+        XCTAssertEqual(shortcuts.store.set(disable, chord: custom), .conflict(disable))
+        XCTAssertEqual(shortcuts.store.set(disable, chord: panic), .applied)
+        let altPanic = HotkeyChord(keyCode: 51, modifiers: panic.modifiers, keyLabel: "Backspace")
+        XCTAssertEqual(shortcuts.store.set(health, chord: altPanic), .conflict(disable))
+        let saved = InMemoryDefaults()
+        saved.set(HotkeyChord(keyCode: 98, modifiers: HotkeyChord.commandModifier, keyLabel: "F4").payload, forKey: "hades.shortcut.disableAll")
+        saved.set(altPanic.payload, forKey: "hades.shortcut.infiniteHealth")
+        saved.set(custom.payload, forKey: "hades.shortcut.invincibility")
+        let reloaded = TrainerPackShortcuts(workbench, gameID: "hades", defaults: saved)
+        XCTAssertEqual(reloaded.store.chord(disable), panic)
+        XCTAssertEqual(reloaded.store.chord(invincibility), custom)
+        XCTAssertEqual(reloaded.store.chord(health), clash)
+        XCTAssertNil(saved.object(forKey: "hades.shortcut.disableAll"))
+        XCTAssertNil(saved.object(forKey: "hades.shortcut.infiniteHealth"))
+        let identities = ordered.map { TrainerHotkeyLayout.identity(reloaded.store.chord(action($0))) }
+        XCTAssertEqual(Set(identities).count, identities.count)
+        XCTAssertTrue(shortcuts.store.reset())
+        XCTAssertEqual(TrainerPackShortcuts(workbench, gameID: "hades", defaults: defaults).store.chord(invincibility), original)
+    }
+
+    func testCommandFlags() throws {
+        XCTAssertTrue(HadesCommand.setFeature.offlineIntent(connected: false))
+        XCTAssertTrue(!HadesCommand.setFeature.offlineIntent(connected: true))
+        XCTAssertTrue(!HadesCommand.setFeature.requiresTrustedTarget(connected: false))
+        XCTAssertTrue(HadesCommand.setFeature.requiresTrustedTarget(connected: true))
+        XCTAssertTrue(!HadesCommand.catalog.requiresTrustedTarget(connected: true))
+        XCTAssertTrue(!HadesCommand.saveEditorOpen.requiresTrustedTarget(connected: true))
+        XCTAssertTrue(HadesCommand.addTrait.requiresTrustedTarget(connected: false))
+        XCTAssertTrue(HadesCommand.connect.timeout == 190.0)
+        XCTAssertTrue(HadesCommand.loadProfile.timeout == 120.0)
+        XCTAssertTrue(HadesCommand.setFeature.timeout == 55.0)
+        XCTAssertTrue(HadesCommand.launch.timeout > 32.0)
+        XCTAssertTrue(HadesCommand.launch.requiresTargetOwnership && HadesCommand.reloadPreferences.requiresTargetOwnership)
+        XCTAssertTrue(HadesCommand.setFeature.requiresTargetOwnership && HadesCommand.loadProfile.requiresTargetOwnership)
+        XCTAssertTrue(!HadesCommand.diagnostics.requiresTargetOwnership && !HadesCommand.addTrait.requiresTargetOwnership)
     }
 
     private func checkUneditedFactors(_ defaults: HadesPreferences.Fields, fields: [String: TrainerPercentField],

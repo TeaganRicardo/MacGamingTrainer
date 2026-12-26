@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -48,6 +49,10 @@ def read_observations():
 
 with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFIXED_USER_HOME=tmp):
     root = Path(tmp)
+    shutil.copytree(MODULE / "data", root / "data")
+    for language in ("en", "zh-CN"):
+        name = f"hades.{language}.json"
+        shutil.copy2(MODULE / "presentation/Localization" / name, root / name)
     observed = read_observations()
     raw = [row["receipt"] for row in observed]
     # A stale configure reply is not a fresh status, even with a current request ID.
@@ -60,14 +65,14 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
         "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
-        binding, MODULE / "frontend/HadesScenePolicy.swift", MODULE / "worker/HadesPreferences.swift",
+        binding, MODULE / "worker/HadesPackReadings.swift", MODULE / "worker/HadesPreferences.swift",
         MODULE / "worker/HadesCatalog.swift", MODULE / "worker/HadesColdConnect.swift",
         MODULE / "worker/HadesResidentScene.swift", MODULE / "worker/HadesTraitEdit.swift",
         FIXTURES / "ResidentScene.swift", "-o", binary,
     ], check=True, timeout=90)
     # The same binary also accepts independent fixtures, without any legacy Python imports.
     subprocess.run([sys.executable, "-I", "-S", Path(__file__).with_name("hades_scene_contract.py"), binary], check=True)
-    result = launch_worker_fixture([str(binary), str(root), str(MODULE / "data"), "--trait-contracts"],
+    result = launch_worker_fixture([str(binary), str(root), str(root / "data"), "--trait-contracts"],
                                     journey="hades.resident_scene",
                                    budgets={"hades.resident_scene": 15}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -75,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     for language in ("en", "zh-CN"):
         ordered = ordered_catalog_labels(MODULE / "data", language)
         assert rows.pop(0) == {"language": language, "ordered": ordered}
-        terms = json.loads((MODULE / f"frontend/Presentation/Localization/hades.{language}.json").read_text())["entries"]
+        terms = json.loads((MODULE / f"presentation/Localization/hades.{language}.json").read_text())["entries"]
         for key in ("hades.warning.runOwnedReset", "hades.warning.spawnedRewardReset"):
             assert terms[key].strip()
     summary = rows.pop()

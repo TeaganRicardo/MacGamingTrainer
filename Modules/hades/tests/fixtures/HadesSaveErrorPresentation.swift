@@ -10,8 +10,10 @@ import Foundation
         }
 
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        let pack = try GamePackLocation.loadStandalonePack(at: directory.appendingPathComponent("Hades.pack"))
+        let table = TrainerModuleStringTable(packLocation: pack)
         let registered = localization.registerModulePresentation(prefix: "hades.") {
-            HadesPresentation.text($0, language: $2, arguments: $1)
+            table.string($0, language: $2, arguments: $1)
         }
         precondition(registered, "Hades presentation resolver did not register")
         _ = try HadesSaveDocument(decoding: bytes("valid"))

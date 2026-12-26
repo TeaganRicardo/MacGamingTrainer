@@ -35,7 +35,7 @@ def replay(binary, root):
     receipt("configure", "house", "first", "ready", roomName="DeathArea", resources={"MetaPoints": 5})
     receipt("status", "courtyard", "court", "ready", roomName="RoomPreRun")
     receipt("status", "loading", "", "waiting", resources={"MetaPoints": 23})
-    receipt("status", "run", "runner", "ready", roomName="RoomOpening", world={"room": "RoomOpening"},
+    receipt("status", "run", "runner", "ready", roomName="RoomOpening", world={"room": "RoomOpening", "roomId": "fixture-room"},
             features={"moneyNoDecrease": True}, moneyLocked=True, moneyLock=71)
     receipt("status", "loading", "runner", "waiting", roomName="RoomOpening")
     receipt("status", "house", "returned", "ready")

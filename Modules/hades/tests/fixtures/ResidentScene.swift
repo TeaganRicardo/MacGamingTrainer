@@ -17,7 +17,8 @@ final class RecordedScenes: WorkerAdapter {
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
                                          codec: JournalFormat.singleRequest(version: 2))
         connection = HadesColdConnect(journal: journal)
-        catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
+        catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]),
+                                   declaredPack: CommandLine.arguments.contains("--trait-contracts"))
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
@@ -85,7 +86,7 @@ enum ResidentScene {
             for field in ["catalog", "resourceCatalog"] {
                 ordered[field] = (catalog[field] as! [[String: Any]]).map { item in
                     let id = item["id"] as! String
-                    if field == "catalog" { equipment[id] = HadesScenePolicy.isEquipment(item["kind"] as! String) }
+                    if field == "catalog" { equipment[id] = ["keepsake", "companion"].contains(item["kind"] as! String) }
                     return [id, item["name"] as! String]
                 }
             }
@@ -127,18 +128,27 @@ enum ResidentScene {
             if index == 0 && CommandLine.arguments.dropFirst(3).contains("--trait-contracts") {
                 try verifyTraitContracts(catalog: source.catalog, observed: observed)
             }
-            let policy = HadesScenePolicy(scene: observed.scene)
-            let owned = !observed.heroID.isEmpty
+            let receipt = reply["result"] as! [String: Any]
+            let target = receipt["target"] as! [String: String]
             let traits = observed.fields["traits"] as? [[String: Any]] ?? []
-            let warnings = traits.map { trait in
-                policy.warning(runOwned: owned && equipment[trait["name"] as! String] != true) as Any
+            func warning(_ command: String, _ fields: [String: Any]) -> String? {
+                HadesPackReadings.successWarning(command, params: fields.merging(["target": target]) { _, v in v },
+                    before: receipt, receipt: receipt, isEquipment: { equipment[$0] == true })
             }
+            let warnings = traits.map { trait in warning("add_trait", ["trait": trait["name"]!]) as Any }
+            // The separate handwritten scene replay intentionally has no
+            // shipped catalog. Supply its one admissible reward; the shipped
+            // Lua replay uses the independently declared real reward catalog.
+            let rewardChoices: [String: [[String: Any]]] = CommandLine.arguments.contains("--trait-contracts")
+                ? source.catalog.packRewards : ["olympian": [["id": "fixtureReward"]]]
+            let controls = HadesPackReadings.controls(receipt, rewards: rewardChoices,
+                gainChoices: source.catalog.gainResourceChoices, chamberObjects: source.catalog.chamberObjects)
             let pending = try source.journal.read()
             precondition(pending == nil)
             try emit(["reply": reply, "checks": observed.sceneChecks, "ready": source.connection.ready,
-                      "reward": owned && policy.allowsReward(hasWorld: observed.fields["world"] is [String: Any]),
-                      "temporaryWarning": policy.warning(runOwned: owned) as Any,
-                      "rewardWarning": policy.warning(runOwned: owned, key: HadesScenePolicy.rewardReset) as Any,
+                      "reward": controls["spawnOlympian"]?["binding"] != nil,
+                      "temporaryWarning": warning("set_value", ["field": "godGauge"]) as Any,
+                      "rewardWarning": warning("spawn_reward", [:]) as Any,
                       "traitWarnings": warnings])
         }
         source.close()

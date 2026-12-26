@@ -80,6 +80,35 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.require(value("forceLegendary") == .bool(true) && value("forceDuo") == .bool(false),
                         "changing rarity changed independent force intent")
 
+        // The old game-specific sheet is gone; the mounted Core manager
+        // still saves, reloads and deletes an actual Hades Worker profile.
+        let profileName = "Mounted Hades Profile"
+        model.openProfiles()
+        journey.wait("the actual Hades profile manager opens") { model.management.profilesPresented && settled() }
+        var savedProfile: Bool?
+        model.saveProfile(profileName) { savedProfile = $0 }
+        journey.wait("the Worker saves its actual settings and shortcuts") {
+            savedProfile == true && model.management.profiles.contains { $0.name == profileName } && settled()
+        }
+        model.management.profilesPresented = false
+        journey.wait("the real profile sheet closes") { journey.window.attachedSheet == nil }
+        model.performShortcut(rarity.id, play: { _ in })
+        journey.wait("a different detached setting") { value(rarity.id) == .bool(false) && settled() }
+        model.loadProfile(profileName)
+        journey.wait("profile restores the original independent settings") {
+            value(rarity.id) == .bool(true) && value("forceLegendary") == .bool(true)
+                && value("forceDuo") == .bool(false) && value("boonRarityTarget") == .string("Epic") && settled()
+        }
+        journey.require(TrainerHotkeyLayout.sameKeys(model.shortcuts.store.chord(.init(rawValue: "infiniteHealth")), health),
+                        "a native profile lost the saved shortcut")
+        model.deleteProfile(profileName)
+        journey.wait("the actual profile deletion settles") {
+            !model.management.profiles.contains { $0.name == profileName } && settled()
+        }
+        model.runDiagnostics()
+        journey.wait("actual Hades diagnostics") { !model.management.checks.isEmpty && settled() }
+        journey.require(!model.connected, "diagnostic observation attached a game")
+
         // As in the old row, native and an explicit 0% are different settings.
         journey.require(value("fishingChance") == .null, "native fishing probability was not reported")
         journey.type("0", in: "trainer.percent.fishingChance.field")
