@@ -572,6 +572,8 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(original), 1)
                 instrumented = instrumented.replace(original, lease)
+            from fixtures.pack_choice_editor import declaration as choice_editor, worker_instrument as editor_instrument
+            instrumented = editor_instrument(instrumented)
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -603,6 +605,10 @@ class PackRootResolutionTests(unittest.TestCase):
             luck["percent"]["reset"] = None
             luck["pairedAction"] = {"id": "generateLuck", "button": "referencePack.gold", "shortcut": True,
                                     "action": {"command": "generate_luck"}}
+            editor = choice_editor()["editor"]
+            editor["actions"][0]["action"]["command"] = "editor_acquire"
+            editor["actions"][1]["action"]["command"] = "editor_remove"
+            plan["sections"][1]["groups"].append({"kind": "editor", "editor": editor})
             plan["sections"][0]["groups"][0]["columns"] = 5
             plan["sections"][1]["groups"][0]["rows"].append({
                 "id": "confirmFixture", "kind": "action", "title": "referencePack.health", "icon": "shield",
@@ -641,6 +647,7 @@ class PackRootResolutionTests(unittest.TestCase):
             rows = json.loads(commands.read_bytes())
             template = next(row for row in rows if row["name"] == "set_gold")
             rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck"])
+            rows.extend({**template, "name": name} for name in ["editor_acquire", "editor_remove", "editor_advance"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:

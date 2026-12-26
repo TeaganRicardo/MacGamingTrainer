@@ -38,6 +38,7 @@ final class TrainerPackModel: TrainerHostModel {
     var drafts: [String: String] = [:]
     var inputRevisions: [String: UInt64] = [:]
     var adjustedInputs: Set<String> = []
+    var retainedChoiceValues: [String: String] = [:]
     var reviewedAdjustments: Set<String> = []
     /// What the player typed in a panel's search field, by the ID of the input it narrows.
     var searches: [String: Search] = [:]
@@ -488,6 +489,9 @@ final class TrainerPackModel: TrainerHostModel {
         }
         reviewedAdjustments.remove(row.id)
         adjustedInputs.subtract(row.inputs.map(\.id))
+        for input in row.inputs where input.retainChoice {
+            if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.id] = chosen }
+        }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title, reply: reply, failed: failed, completion: completion)
         if !keepingInputs { dropDrafts(of: row.id) }
     }

@@ -104,6 +104,84 @@ struct DeclaredPackJourney {
             fail("The declared page was not rendered")
         }
 
+        // The same mounted editor shares five typed inputs and two commands.
+        // These cases use the installed Worker's exact owner and parameter checks.
+        let choiceEditor = model.workbench.editors.first { $0.id == "editorFixture" }!
+        let acquire = choiceEditor.rows.first { $0.id == "editorAcquire" }!
+        let remove = choiceEditor.rows.first { $0.id == "editorRemove" }!
+        let gradeInput = choiceEditor.inputs.first { $0.id == "editGrade" }!
+        let levelInput = choiceEditor.inputs.first { $0.id == "editLevel" }!
+        let editorTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+            .appendingPathComponent("admission-commands.txt")
+        func editorCalls(_ command: String) -> Int {
+            ((try? String(contentsOf: editorTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == command }.count
+        }
+        wait("five-field choice editor is mounted") {
+            picked("trainer.input.editSource") == "Alpha" && picked("trainer.input.editGrade") == "Rare" &&
+                field("trainer.input.editLevel", in: host)?.stringValue == "2"
+        }
+        let oldLevel = model.inputGeneration(levelInput, in: acquire)
+        type("4", "trainer.input.editLevel")
+        wait("the chosen level remains a local draft") {
+            model.value(of: levelInput, in: acquire) == .integer(4)
+        }
+        let staleRemove = model.actionIntent(remove), staleRemoveGeneration = model.controlGeneration(remove.id)
+        pick("beta", "trainer.input.editSource")
+        pick("b", "trainer.input.editSubject")
+        wait("dependent grade adjusted and unsupported level omitted") {
+            picked("trainer.input.editGrade") == "Common" && popup("trainer.input.editGrade", in: host)?.isEnabled == false
+                && field("trainer.input.editLevel", in: host) == nil && control("trainer.action.editorRemove") == nil
+        }
+        model.type("5", for: levelInput, in: acquire, generation: oldLevel)
+        guard model.drafts[levelInput.id] == nil, editorCalls("editor_acquire") == 0 else { fail("Switching owner wrote or retained a draft") }
+        model.perform(remove, intent: staleRemove, generation: staleRemoveGeneration)
+        guard editorCalls("editor_remove") == 0 else { fail("Old subject button dispatched") }
+        press("trainer.action.editorAcquire")
+        wait("the adjusted grade requires explicit review") { model.actionIntent(acquire).button.key == "referencePack.health" }
+        guard editorCalls("editor_acquire") == 0 else { fail("The adjusted setting was silently dispatched") }
+        press("trainer.action.editorAcquire")
+        wait("the Worker accepted only B's typed fields") { value("editorAcquire") == .integer(1) && editorCalls("editor_acquire") == 1 }
+
+        pick("alpha", "trainer.input.editSource")
+        pick("a", "trainer.input.editSubject")
+        wait("the compatible grade survives and A gets its own level") {
+            model.value(of: gradeInput, in: acquire) == .string("common") &&
+                field("trainer.input.editLevel", in: host)?.stringValue == "2" &&
+                control("trainer.action.editorRemove")?.text == "Remove First"
+        }
+        model.type("9", for: levelInput, in: acquire, generation: model.inputGeneration(levelInput, in: acquire))
+        guard model.unavailableReason(acquire) != nil else { fail("Dynamic upper bound did not refuse a draft") }
+        model.perform(acquire, intent: model.actionIntent(acquire), generation: model.controlGeneration(acquire.id))
+        guard editorCalls("editor_acquire") == 1 else { fail("Out-of-range level reached Worker") }
+        type("3", "trainer.input.editLevel")
+        press("trainer.action.editorAcquire")
+        wait("actual A acquisition carries its new level") { value("editorAcquire") == .integer(2) && editorCalls("editor_acquire") == 2 }
+
+        let expiredIntent = model.actionIntent(acquire), expiredGeneration = model.controlGeneration(acquire.id)
+        model.send("editor_advance", params: [:], operation: "editor owner")
+        wait("the Worker rotated the owner") { model.controlGeneration(acquire.id) != expiredGeneration }
+        model.perform(acquire, intent: expiredIntent, generation: expiredGeneration)
+        guard editorCalls("editor_acquire") == 2 else { fail("Expired binding sent a new action") }
+        var oldOwnerFailure: BackendFailure?
+        context.session.send(commandName: "editor_acquire", connected: false,
+            params: ["source": "alpha", "subject": "a", "grade": "common", "level": 3,
+                     "mode": "normal", "editorEpoch": 1],
+            operation: "retired editor owner", reply: { oldOwnerFailure = $0.failure })
+        wait("Worker independently refuses the captured owner") { oldOwnerFailure?.code == "stale_action" }
+        guard value("editorAcquire") == .integer(2) else { fail("Stale owner mutated the editor") }
+
+        // Ambiguous or undeclared variant fields cannot authorize UI writes.
+        let actualEditorState = model.state!
+        var brokenEditor = actualEditorState
+        brokenEditor.controls["editLevel"]?.variants?["wrongOwner"] = .init(value: .integer(1))
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unknown dependent owner accepted") }
+        brokenEditor = actualEditorState
+        brokenEditor.controls["editGrade"]?.variants?["a"] = .init(omitted: true)
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Required dependent field omitted") }
+        brokenEditor = actualEditorState
+        brokenEditor.controls["editorAcquire"]?.allowedSubjects = ["unknown"]
+        guard (try? brokenEditor.check(for: model.workbench)) == nil else { fail("Unknown action subject accepted") }
+
         // An action goes to the Worker, and only its report changes the page. The Worker
         // refuses the live request of this switch, so this one was the offline request.
         press("trainer.toggle.enabled")

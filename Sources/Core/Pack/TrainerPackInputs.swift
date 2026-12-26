@@ -163,6 +163,7 @@ extension TrainerPackModel {
         } ?? []
         let was = value(of: input, in: row)
         drafts[input.id] = choice
+        if input.retainChoice { retainedChoiceValues[input.id] = choice }
         adjustedInputs.remove(input.id)
         if let editor { reviewedAdjustments.subtract(editor.rows.map(\.id)) }
         if was != .string(choice) {
@@ -171,14 +172,19 @@ extension TrainerPackModel {
                 drafts[child.id] = nil
                 adjustedInputs.remove(child.id)
                 inputRevisions[child.id, default: 0] &+= 1
-                if child.retainChoice, case .string(let option) = previous {
-                    if choices(child, in: parentRow, applySearch: false).contains(where: { $0.id == option && $0.isEnabled }) {
-                        drafts[child.id] = option
-                    } else if value(of: child, in: parentRow) != nil {
-                        adjustedInputs.insert(child.id)
+                if child.retainChoice {
+                    if retainedChoiceValues[child.id] == nil, case .string(let previous) = previous {
+                        retainedChoiceValues[child.id] = previous
+                    }
+                    if let option = retainedChoiceValues[child.id] {
+                        if choices(child, in: parentRow, applySearch: false).contains(where: { $0.id == option && $0.isEnabled }) {
+                            drafts[child.id] = option
+                        } else if value(of: child, in: parentRow) != nil {
+                            adjustedInputs.insert(child.id)
+                        }
                     }
                 }
-                if value(of: child, in: parentRow) != previous { changed.insert(child.id) }
+                changed.insert(child.id)
             }
         }
         findChoices()
@@ -202,9 +208,18 @@ extension TrainerPackModel {
             let editorRow = workbench.editors.flatMap(\.rows).first { $0.inputs.contains(where: { $0.id == id }) }
             let entries = editorRow.flatMap { row in row.inputs.first(where: { $0.id == id }).map { choices($0, in: row, applySearch: false) } } ?? choices(id)
             searches[id]!.found = blank ? nil : Set(TrainerWorkbenchSearch.matches(search.text, entries: entries) { choice in
-                (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
+                var terms = (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
                     choice.title.map { search.names.string($0.key, arguments: $0.arguments ?? [], language: language) }
                 }
+                if editorRow != nil {
+                    terms += [choice.id] + Array(choice.help?.values ?? [:].values) + Array(choice.sectionNames?.values ?? [:].values)
+                    if let title = choice.section {
+                        terms += TrainerPresentationLanguage.allCases.map {
+                            search.names.string(title.key, arguments: title.arguments ?? [], language: $0)
+                        }
+                    }
+                }
+                return terms
             }.map(\.id))
         }
         dropMissingChoices()
