@@ -49,6 +49,7 @@
     "hades.saveEditor.recoverableBackup": "Recoverable Pre-write Backup",
     "hades.saveEditor.hot": "Disk replacement is verified. The running game has not reloaded this data; a later game save may overwrite it.",
     "hades.saveEditor.loadInGame": "Load the target save in the game to use these changes.",
+    "hades.saveEditor.domain.all": "All Content",
     "hades.saveEditor.domain.resources": "Permanent Resources",
     "hades.saveEditor.domain.progression": "Player Progression",
     "hades.saveEditor.domain.equipment": "Weapons & Equipment",

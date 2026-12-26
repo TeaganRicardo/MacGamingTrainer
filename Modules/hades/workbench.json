@@ -27,7 +27,19 @@
     "diagnostics": {
       "help": "hades.diagnostics.explanation"
     },
-    "saveEditor": {}
+    "saveEditor": {
+      "icons": {
+        "all": "bolt",
+        "resources": "box",
+        "progression": "layers",
+        "equipment": "armor",
+        "relationships": "people",
+        "narrative": "book",
+        "statistics": "chart",
+        "history": "history",
+        "advanced": "layers"
+      }
+    }
   },
   "sections": [
     {
