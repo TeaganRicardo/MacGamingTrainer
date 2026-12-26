@@ -98,6 +98,8 @@ final class DeadCellsLiveController {
         route.close()
     }
 
+    func runs(_ pid: Int32) -> Bool { route.runs(pid) }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String? = nil,
                   preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         errorState = nil

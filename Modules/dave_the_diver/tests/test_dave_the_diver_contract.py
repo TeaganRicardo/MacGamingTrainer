@@ -160,6 +160,27 @@ def check_declared_pack(root, worker, declaration):
     assert report(final)["controls"]["moneyMultiplierRate"]["value"] == 2
     assert report(final)["controls"]["keepMenuPortions"]["value"] is False
 
+    # The page names unreadable settings for as long as they are unreadable.
+    settings, = home.rglob("dave-settings.json")
+    readable = settings.read_bytes()
+    for content, expected in ((b"{unreadable", [{"id": "daveTheDiver.settingsUnavailable",
+                                                "text": {"key": "daveTheDiver.status.settings", "arguments": []}}]), (readable, [])):
+        settings.write_bytes(content)
+        page = report(worker_exchange(binary, manifest, home, [dict(id="settings", command="status")])[0])
+        assert page["currentIssues"] == expected, page["currentIssues"]
+        assert (page["controls"]["oxygen"].get("issue", {}).get("key") == "daveTheDiver.status.settings") == bool(expected), page["controls"]["oxygen"]
+        assert settings.read_bytes() == content
+
+    # Every switch and action on the page names its own command.
+    rows = [row for section in json.loads((pack / "workbench.json").read_bytes())["sections"]
+            for group in section["groups"] for row in group.get("rows", [])]
+    toggles = {row["id"]: row["action"] for row in rows if row["kind"] == "toggle"}
+    assert {"perfectServiceResult", "fishFarmIgnoreDensity"} <= toggles.keys()
+    assert all(action == {"command": "set_feature", "params": {"feature": id}, "valueParam": "enabled"}
+               for id, action in toggles.items() if "Multiplier" not in id), toggles
+    actions = {row["id"]: row["action"]["command"] for row in rows if row["id"] in ("waterCrops", "ripenCrops", "breedFish")}
+    assert actions == {"waterCrops": "water_crops", "ripenCrops": "ripen_crops", "breedFish": "breed_fish"}, actions
+
     # RuntimePackJSON uses the validated schema marker even under a different
     # filename. Moving the exact manifest must not silently select legacy.
     alternate = pack / "verified.json"

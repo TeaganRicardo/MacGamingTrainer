@@ -258,6 +258,7 @@ def configure_readiness_fixture(source: Path) -> None:
         ("    private var enabled = false", """    private var fixtureMode = WorkbenchState.ConnectionMode.offlineOnly
     private var fixtureHideLock = false
     private var fixtureConnected = false
+    private var fixtureScene: WorkbenchState.Scene?
     private var fixtureBlocker = true
     private var fixtureNotice: WorkbenchState.ReceiptNotice?
     private var fixtureLifecycle: FixtureReadyLifecycle?
@@ -280,7 +281,7 @@ def configure_readiness_fixture(source: Path) -> None:
          '''settings: ["opaque": .object(Self.opaque), "enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
             connectionMode: fixtureMode, sessionIssues: fixtureSessionIssues,
             currentIssues: fixtureBlocker ? [.init(id: "reference.ready", text: .init("referencePack.error.notRunning"), title: .init("referencePack.health"))] : [],
-            notice: fixtureNotice
+            notice: fixtureNotice, scene: fixtureScene
 '''),
         ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
         ("        case .diagnostics:\n", """        case .fixtureObserve:
@@ -294,6 +295,7 @@ def configure_readiness_fixture(source: Path) -> None:
             fixtureMode = state
             fixtureHideLock = hide
             if case .bool(let connected)? = params["connected"] { fixtureConnected = connected }
+            fixtureScene = try params["scene"].map { try JSONDecoder().decode(WorkbenchState.Scene.self, from: JSONEncoder().encode($0)) }
             fixtureBlocker = false
             if state == .attachable {
                 fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
@@ -723,6 +725,11 @@ class PackRootResolutionTests(unittest.TestCase):
             live = !wanted
         case .disconnect:
             if exists("refuse") {{ throw WorkerFailure("busy", "referencePack.error.changed") }}
+            if exists("lost") {{ exit(3) }}
+            if exists("unsure") {{
+                live = false
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            }}
             // This game goes on loading without the App.
             wanted = exists("loading")
             live = false

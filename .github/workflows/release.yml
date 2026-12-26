@@ -26,6 +26,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The owner has not yet decided how game packs are published. Until then an
+      # App without games would leave players without any game, so nothing is released.
+      - name: Refuse an App without games
+        run: |
+          if [ "$(jq '.modules | length' app.json)" -eq 0 ]; then
+            echo "app.json lists no games, and there is no agreed way to publish the game packs. Nothing was released." >&2
+            exit 1
+          fi
+
       - name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
 
@@ -63,8 +72,7 @@ jobs:
           notes="$RUNNER_TEMP/release-notes.md"
           {
             jq -r '"Requires macOS \(.minimumMacOS) or later (\(.architectures | join(", "))).\n"' app.json
-            echo "Included games:"
-            for module in $(jq -r '.modules[]' app.json); do jq -r '"- \(.displayName)"' "Modules/$module/module.json"; done
+            echo "This App contains no games. Each game is a separate pack that you add to the running App."
             printf '\nSource: %s\n\nFull changelog: %s\n' "$GITHUB_SHA" \
               "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag"
           } > "$notes"

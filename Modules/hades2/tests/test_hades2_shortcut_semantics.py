@@ -2,6 +2,7 @@
 """Hades II portable shortcut, migration and workbench navigation contracts."""
 
 
+from hades2_test_resources import localization_file
 import json
 import re
 import sys
@@ -24,7 +25,7 @@ def navigation_inputs(directory):
     assert "resultsPresented" not in trainer_host
     labels = {}
     for language in ("zh-CN", "en"):
-        path = ROOT / f"Modules/hades2/frontend/Presentation/Localization/hades2.{language}.json"
+        path = localization_file(language)
         entries = json.loads(path.read_text())["entries"]
         for key, value in entries.items():
             labels.setdefault(key, []).append(value)
@@ -35,9 +36,6 @@ def navigation_inputs(directory):
     input_path = directory / "navigation-labels.json"
     input_path.write_text(json.dumps(labels, ensure_ascii=False), encoding="utf-8")
 
-    workbench_view = (ROOT / "Modules/hades2/frontend/Views/Hades2RoomsSection.swift").read_text()
-    assert "specialSearch" not in workbench_view
-    assert "inline: true" in workbench_view
     return input_path
 
 
@@ -48,31 +46,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-portable-controls-") as temp
     labels = navigation_inputs(directory)
     # Foundation-only product code for the Linux lane.
     run_offline_xctest("hades2_shortcut_semantics",
-        modules=[
-            SwiftModule(SWIFT_CORE_MODULE, [
-                ROOT / "Sources/Core/Input/HotkeyChord.swift",
-                ROOT / "Sources/Core/Input/TrainerShortcutStore.swift",
-                ROOT / "Sources/Core/UI/TrainerSemanticIcon.swift",
-                ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
-                ROOT / "Sources/Core/UI/TrainerWorkbenchSearch.swift",
-            ]),
-            SwiftModule("Hades2", [
-                ROOT / "Modules/hades2/frontend/Generated/Hades2Feature.generated.swift",
-                ROOT / "Modules/hades2/frontend/Hades2Types.swift",
-                ROOT / "Modules/hades2/frontend/Hades2Cheats.swift",
-                ROOT / "Modules/hades2/frontend/Services/Hades2WorkbenchNavigation.swift",
-                ROOT / "Modules/hades2/frontend/Services/Hades2ShortcutStore.swift",
-            ], (SWIFT_CORE_MODULE,)),
-        ],
+        modules=[SwiftModule(SWIFT_CORE_MODULE, (*portable_runtime_core_module(ROOT).sources,
+            ROOT / "Sources/Core/Input/HotkeyChord.swift",
+            ROOT / "Sources/Core/Input/TrainerShortcutStore.swift",
+            ROOT / "Sources/Core/UI/TrainerWorkbenchSearch.swift",
+            ROOT / "Sources/Core/Pack/TrainerPackShortcuts.swift",
+            ROOT / "Sources/Core/Pack/TrainerPackSearchEntry.swift",
+        ))],
         test_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+            ROOT / "Sources/ProductMigrations.swift",
+            FIXTURES / "DeclaredHades2Shortcuts.swift",
             FIXTURES / "ShortcutSemantics.swift",
             FIXTURES / "InvincibilityShortcutMigration.swift",
             FIXTURES / "WorkbenchNavigation.swift",
             main,
         ],
         methods=["testShortcuts", "testInvincibilityMigration", "testNavigation"],
-        inputs={"LABELS": labels}, cwd=ROOT,
+        inputs={"LABELS": labels, "WORKBENCH": ROOT / "Modules/hades2/workbench.json", "COMMANDS": ROOT / "Modules/hades2/commands.json"}, cwd=ROOT,
     )
 
     # The installed pack's own store, behind the App's start-up preparation.

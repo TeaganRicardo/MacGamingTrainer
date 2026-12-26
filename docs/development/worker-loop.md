@@ -14,9 +14,9 @@ bash Tools/build_swift_worker.sh <id> --typecheck --output /tmp/unused
 bash Tools/build_swift_worker.sh <id> --development --output /tmp/dev-worker
 ```
 
-The standalone command uses the same release compiler as App packaging and module-only exports. `--development` selects per-file incremental compilation. The test adapter `fixture_worker_build.py` calls the same incremental compiler. Development builds publish per-module objects under `.build/swift-worker/<id>`; a stable output can skip both compilation and linking. `--clean` resets Worker objects, while the shared BuildSupport executable is content- and toolchain-keyed under `.build/build-support-tool`. Its cached bootstrap also serves `build.sh`.
+The standalone command uses the same native Worker compiler as pack packaging and module-only exports. `--development` selects per-file incremental compilation. The test adapter `fixture_worker_build.py` calls the same incremental compiler. Development builds publish per-module objects under `.build/swift-worker/<id>`; a stable output can skip both compilation and linking. `--clean` resets Worker objects, while the shared BuildSupport executable is content- and toolchain-keyed under `.build/build-support-tool`. Its cached bootstrap also serves `build.sh`.
 
-On macOS, build the opt-in Host with `./build.sh --development-worker <id>`. Start its executable with `MGT_DEVELOPMENT_CHECKOUT` pointing to the absolute checkout. **Rebuild Selected Worker** uses the same standalone native command with `--snapshot-runtime`, generating a private executable and manifest/resources for each candidate rather than overwriting the current or rollback artifact. The menu is absent from the ordinary Host.
+For an installed pack, rebuild with the [pack builder](game-pack-workbench.md#try-a-pack), verify it and drop it on the Core App again. A changed fingerprint at the same local pack version is handled by the ordinary Core replacement, hold, greeting and rollback rules. Release tags remain immutable. The standalone incremental Worker command remains useful for isolated compile/test iteration; it is not a sealed installable pack. The older opt-in development Host hot-replacement path remains only for the legacy fixture until equivalent mounted development acceptance is verified; it explicitly refuses installed standalone packs.
 
 No App or Worker build invokes Python. The legacy incremental builder was removed. The remaining Python tools are intentionally outside the supported build entry points:
 
@@ -24,7 +24,7 @@ No App or Worker build invokes Python. The legacy incremental builder was remove
 - Test-specific compiler instrumentation and parity (`build_swift_worker.py`, `swift_worker_sources.py`).
 - Offline scenario/measurement drivers, supported-build metadata maintenance, and the CI/contract test suite.
 
-Run the opt-in restart/rollback fixture with `python3 tests/dev/check_development_worker_restart.py`. It starts the actual DevelopmentWorker/Host session against disposable Reference workers, including the independent peer and runtime snapshot; the Worker build subprocesses run with Python command execution denied. This is not an additional routine CI entry.
+The retained opt-in Reference restart/rollback fixture remains `python3 tests/dev/check_development_worker_restart.py`. Standard same-version standalone pack replacement and rollback are exercised by the existing native [pack lifecycle journey](../../tests/test_pack_root_resolution_macos.py).
 
 
 ## December 19 checkpoint (before source deletion)
@@ -149,10 +149,10 @@ prevent these offline starts and exits. They remain differences, not evidence
 of live-game, Developer ID, notarization or byte-for-byte equivalence.
 
 The separate [historical hosted App receipt](https://github.com/TeaganRicardo/MacGamingTrainer/actions/runs/50695905811/job/156433714030)
-verified only a four-module **direct** ZIP on SDK 27.2. The macOS CI App job
-verifies fresh extractions with a
-Worker hello/exit check for the unified App and every planned diagnostic. A
-`build.sh` pull request plans all four diagnostics with the unified App.
+verified only a four-module **direct** ZIP on SDK 27.2. Until #2077 the macOS
+CI App job verified fresh extractions with a Worker hello/exit check for the
+unified App and every planned diagnostic. The App now holds no Worker; the
+`packs` job verifies each independent pack.
 [Issue #1744](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1744)
 has closed. The remaining duplicate development-build paths are tracked in
 [#2132](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2132).

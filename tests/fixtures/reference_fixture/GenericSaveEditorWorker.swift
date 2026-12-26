@@ -266,6 +266,8 @@ final class GenericSaveEditorWorker: WorkerAdapter {
         // The production structural codec decides which rows are continuous.
         // This fixture selects one prior intent for the model's receipt fence;
         // the actual flat Save service still applies the real disk write.
+        if command == "save_editor_stage", faults.flag("old-review") { output["baselineGeneration"] = "earlier" }
+        if apply, faults.flag("unverified-receipt") { output["verified"] = false }
         if continuityTest && command == "save_editor_open" { output["retainsDrafts"] = true }
         if continuityTest && apply {
             output["continuousDraftEntryIds"] = (sentDrafts ?? []).filter { $0 == "player.heroName" }

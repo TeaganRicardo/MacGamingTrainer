@@ -732,6 +732,34 @@ func readCommands(at url: URL) -> [[String: Any]] {
               "baseline rotation did not preserve only certified drafts")
         let applyParams = readCommands(at: commandLog).last { $0["command"] as? String == "save_editor_apply" }?["params"] as? [String: Any]
         check(Set(applyParams?["draftEntryIds"] as? [String] ?? []) == Set([hero.id, difficulty.id]), "draft IDs never reached the Worker")
+        // A review of an earlier baseline is not this one's: nothing is staged and the typed text stays.
+        let oldReview = fixtureDir.appendingPathComponent("old-review")
+        try Data().write(to: oldReview)
+        func stageHero() {
+            model5.stage(currentHero.id, operation: "set", value: "Unsubmitted hero", workspace: model5.workspaceID, baseline: currentHero.baselineGeneration)
+        }
+        stageHero()
+        wait("earlier review refused") { !model5.busy && model5.failures[hero.id]?.key == "host.saveEditor.invalidResponse" }
+        check(model5.review.count == 0 && !model5.canApply && model5.hasFailedDraft(currentHero) && model5.textDraft(currentHero) == "Unsubmitted hero",
+              "an earlier review was accepted or dropped the draft")
+        try FileManager.default.removeItem(at: oldReview)
+        stageHero()
+        wait("hero staged against its own baseline") { !model5.busy && !model5.queryLoading && model5.review.count == 1 && model5.canApply }
+
+        // An Apply that its receipt does not verify may have been written. It is reported, not repeated, and other drafts stay.
+        let unverified = fixtureDir.appendingPathComponent("unverified-receipt")
+        try Data().write(to: unverified)
+        model5.updateTextDraft("Still typing", row: currentDifficulty, workspace: model5.workspaceID)
+        func applies() -> Int { readCommands(at: commandLog).filter { $0["command"] as? String == "save_editor_apply" }.count }
+        let appliesBefore = applies()
+        model5.apply(baseline: model5.baselineGeneration)
+        wait("unverified Apply reported") { !model5.busy && model5.failures["apply"]?.key == "host.save.error.applyUnconfirmed" }
+        check(model5.receipt == nil && !model5.canApply && !model5.canEditRows && model5.review.count == 1
+              && model5.textDraft(currentDifficulty) == "Still typing", "an unverified Apply passed as done or lost a draft")
+        model5.apply(baseline: model5.baselineGeneration)
+        pump(0.05)
+        check(applies() == appliesBefore + 1, "an unverified Apply was sent again")
+        try FileManager.default.removeItem(at: unverified)
         model5.close(); session5.stop(); pump()
         try FileManager.default.removeItem(at: draftFlag)
         print("core_generic_save_editor_macos_ok")

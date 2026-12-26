@@ -26,7 +26,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
 from headless_worker import stage_worker_localizations
-from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack, has_legacy_frontend
+from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack
 
 
 def compile_dummy_target(output, *, debug_entitlements=False, identifier="com.example.mgt-fixture"):
@@ -100,7 +100,22 @@ def check_plugin(worker, root):
         return worker_exchange(worker, manifest, home,
                                [dict(command=name, id=str(i)) for i, name in enumerate(commands)])
 
+    # What the pack's page offers in each setup state.
+    for library in declaration["nativeLibraries"]:
+        shutil.copy2(MODULE / library["source"], module / library["source"])
+    pack_manifest, pack_worker = seal_fixture_pack(module, declaration, worker, name="SetupPack")
+    launchable, conflicting, newer = ("daveTheDiver.status.launchable", "daveTheDiver.status.conflict",
+                                      "daveTheDiver.status.newerBackupRecord")
+
+    def offers(prepare, restore, *issues, launch="launchOwned"):
+        reply, = worker_exchange(pack_worker, pack_manifest, home, [dict(command="status", id="page")])
+        page = reply["result"]["workbench"]
+        found = [page["controls"][id].get("issue", {}).get("key") for id in ("prepare", "restore")]
+        assert (found, [row["text"]["key"] for row in page["currentIssues"]]) == ([prepare, restore], list(issues)), page
+        assert page["connectionMode"] == launch and "launch" not in page["sessionIssues"], page
+
     # 1. Stock executable: prepare debug signature without touching Unity settings or installing a plug-in.
+    offers(None, launchable)
     before, = run("status")
     assert before["result"]["preparation"] == "stock" and before["result"]["canLaunch"], before
     assert not before["result"]["liveAvailable"] and not before["result"]["connected"], before
@@ -109,6 +124,7 @@ def check_plugin(worker, root):
     assert setup["ok"] and again["ok"], (setup, again)
     assert setup["result"]["preparation"] == "prepared" and setup["result"]["canLaunch"], setup
     assert again["result"]["preparation"] == "prepared", again
+    offers(launchable, None)
     assert not plugin.exists() and settings.read_bytes() == original
     assert executable.read_bytes() != stock_bytes
     ent_out = subprocess.run(
@@ -167,6 +183,7 @@ def check_plugin(worker, root):
     legacy_backup.write_bytes(original)
     settings.write_bytes(prepared_settings)
     plugin.write_bytes(b"plugin-1")
+    offers("host.preparation.error.newerRecord", "host.preparation.error.newerRecord", newer)
     newer_status, *refused = run("status", "prepare", "restore")
     assert newer_status["result"]["preparation"] == "newer", newer_status
     assert all(not reply["ok"] and reply["error"]["presentation"] == "host.preparation.error.newerRecord"
@@ -372,6 +389,7 @@ def check_plugin(worker, root):
     foreign_bytes = executable.read_bytes()
     conflict_status, = run("status")
     assert conflict_status["result"]["preparation"] == "conflict", conflict_status
+    offers(conflicting, conflicting, conflicting)
     prepare, restore = run("prepare", "restore")
     assert prepare["error"]["presentation"] == "host.preparation.error.noMatchingBackup", prepare
     assert restore["error"]["presentation"] == "host.preparation.error.noOriginalBackup", restore
@@ -387,6 +405,7 @@ def check_plugin(worker, root):
     plugin.write_bytes(b"plugin-1")
     legacy_status, = run("status")
     assert legacy_status["result"]["preparation"] == "repair", legacy_status
+    offers(None, None, conflicting)
     legacy_restore, = run("restore")
     assert legacy_restore["ok"] and legacy_restore["result"]["preparation"] == "stock", legacy_restore
     assert settings.read_bytes() == original and not plugin.exists()
@@ -664,7 +683,8 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         # determine the toggle/notice; no optimistic frontend success.
         enabled = report(ask("set_feature", feature="oxygen", enabled=True))
         assert enabled["controls"]["oxygen"]["active"] is True and enabled["shortcutFeedback"] == "completed"
-        assert report(ask("set_feature", feature="oxygen", enabled=False))["controls"]["oxygen"]["active"] is False
+        released = report(ask("set_feature", feature="oxygen", enabled=False))
+        assert released["controls"]["oxygen"]["active"] is False and released["shortcutFeedback"] == "completed"
         frozen = report(ask("set_feature", feature="freezeFish", enabled=True))
         assert frozen["controls"]["freezeFish"]["active"] is True
         assert ask("status")["ok"] and ask("status")["ok"]
@@ -1125,11 +1145,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     for file, data in originals.items():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
-    legacy_home = directory / "legacy-home" if has_legacy_frontend() else None
-    if legacy_home:
-        # A native journey intentionally changes its Save and settings. Each
-        # representation owns an independent identical initial HOME.
-        shutil.copytree(home, legacy_home)
 
     manifest = directory / "module.json"
     declaration = json.loads((MODULE / "module.json").read_text())
@@ -1149,70 +1164,42 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     binary = directory / "DaveHost"
-    build_pack_host(directory, binary, "dave_the_diver_pack_model", legacy_mode="model")
+    build_pack_host(directory, binary, "dave_the_diver_pack_model")
     live_target = declare_fixture_identity(directory, declaration, binary)
     build_fixture_mailbox(directory, declaration, cold=False)
-    # The external Save byte and refusal checks are the same for both
-    # mounted contexts. Never let their saves/preferences leak into each other.
-    def verify_offline_results(fixture_home):
-        inventory, = worker_exchange(worker, manifest, fixture_home, [dict(command="core.save.list", id="list")])
-        snapshot = next(row for row in inventory["result"]["snapshots"] if row["origin"] == "manual")
-        stored = Path(snapshot["path"]) / "files/local/10001/GameSave_00_GD.sav"
-        assert stored.read_bytes() == originals[changed]
-        request = dict(command="core.save.restore", id="restore", params={"snapshotId": snapshot["id"]})
-        stopped = manifest.read_text()
-        manifest.write_text(json.dumps(dict(declaration, targetApplication=running_target)))
-        try:
-            busy, = worker_exchange(worker, manifest, fixture_home, [request])
-            assert busy["error"]["code"] == "staged_unavailable", busy
-        finally:
-            manifest.write_text(stopped)
-        stored.write_bytes(b"damaged")
-        invalid, listing = worker_exchange(worker, manifest, fixture_home, [request, dict(command="core.save.list", id="list")])
-        assert invalid["error"]["code"] == "snapshot_invalid", invalid
-        assert listing["result"]["pendingRestore"] is None
-        assert (fixture_home / changed.relative_to(home)).read_bytes() == bytes([7, 5, 3])
-        assert not (fixture_home / removed.relative_to(home)).exists()
-        for file in files + ignored:
-            if file not in (changed, removed):
-                assert (fixture_home / file.relative_to(home)).read_bytes() == originals[file], file
-
-    if legacy_home:
-        launch_fixture(
-            [str(binary), str(manifest), FixtureWorker(str(worker)), str(legacy_home / "dave.log"),
-             str(legacy_home / changed.relative_to(home)), str(legacy_home / removed.relative_to(home))],
-            env=dict(os.environ, HOME=str(legacy_home), CFFIXED_USER_HOME=str(legacy_home), MGT_DAVE_FIXTURE_MODE="legacy-model"), check=True,
-            journey="dave_the_diver.offline_saves.legacy", budgets={"dave_the_diver.offline_saves.legacy": 45.0},
-        )
-        verify_offline_results(legacy_home)
-        print("dave_the_diver_legacy_offline_saves_ok")
-
     offline_manifest, offline_worker = seal_fixture_pack(directory, declaration, worker, name="OfflineDavePack")
     launch_fixture(
         [str(binary), str(offline_manifest), FixtureWorker(str(offline_worker)), str(home / "dave.log"), str(changed), str(removed)],
-        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_DAVE_FIXTURE_MODE="pack"), check=True,
+        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)), check=True,
         journey="dave_the_diver.offline_saves", budgets={"dave_the_diver.offline_saves": 45.0},
     )
-    verify_offline_results(home)
-    print("dave_the_diver_offline_saves_ok")
-
-    declaration["targetApplication"] = live_target
+    inventory, = worker_exchange(worker, manifest, home, [dict(command="core.save.list", id="list")])
+    snapshot = next(row for row in inventory["result"]["snapshots"] if row["origin"] == "manual")
+    stored = Path(snapshot["path"]) / "files/local/10001/GameSave_00_GD.sav"
+    assert stored.read_bytes() == originals[changed]
+    request = dict(command="core.save.restore", id="restore", params={"snapshotId": snapshot["id"]})
+    stopped = manifest.read_text()
+    declaration["targetApplication"] = running_target
     manifest.write_text(json.dumps(declaration))
-    if legacy_home:
-        with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
-            launch_fixture(
-                [str(binary), str(manifest), FixtureWorker(str(worker)), str(legacy_home / "live.log")],
-                env=dict(os.environ, HOME=str(legacy_home), CFFIXED_USER_HOME=str(legacy_home),
-                         MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous, MGT_DAVE_FIXTURE_MODE="legacy-model"), check=True,
-                journey="dave_the_diver.live.legacy", budgets={"dave_the_diver.live.legacy": 45.0},
-            )
-        print("dave_the_diver_legacy_live_ok")
+    busy, = worker_exchange(worker, manifest, home, [request])
+    assert busy["error"]["code"] == "staged_unavailable", busy
+    manifest.write_text(stopped)
+    stored.write_bytes(b"damaged")
+    invalid, listing = worker_exchange(worker, manifest, home, [request, dict(command="core.save.list", id="list")])
+    assert invalid["error"]["code"] == "snapshot_invalid", invalid
+    assert listing["result"]["pendingRestore"] is None
+    assert changed.read_bytes() == bytes([7, 5, 3]) and not removed.exists()
+    for file in files + ignored:
+        if file not in (changed, removed):
+            assert file.read_bytes() == originals[file], file
+    print("dave_the_diver_offline_saves_ok")
+    declaration["targetApplication"] = live_target
     live_manifest, live_worker = seal_fixture_pack(directory, declaration, worker, name="LiveDavePack")
     with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
         launch_fixture(
             [str(binary), str(live_manifest), FixtureWorker(str(live_worker)), str(home / "live.log")],
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
-                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous, MGT_DAVE_FIXTURE_MODE="pack"), check=True,
+                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous), check=True,
             journey="dave_the_diver.live", budgets={"dave_the_diver.live": 45.0},
         )
     print("dave_the_diver_live_ok")

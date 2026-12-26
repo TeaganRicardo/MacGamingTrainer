@@ -99,6 +99,7 @@ enum SaveCoreEditorJourney {
         },"the actual standalone module presentation could not register")
         let session = try session()
         let written = try editAndApply(session)
+        try editExactValues(session)
         try editBackupAndRefuseMovedTarget(session, snapshot: written)
         try recoverDamagedSlot(session)
         try loseWorkerWithDraft(session)
@@ -209,6 +210,77 @@ enum SaveCoreEditorJourney {
         window.performClose(nil)
         until("the workspace was not released") { model.workspaceID == nil && !session.currentStatus.busy }
         return receipt.previousSnapshotId!
+    }
+
+    /// The save header, the extra Lua values and numbers that JSON cannot hold, each through the mounted sheet.
+    private static func editExactValues(_ session: TrainerBackendSession) throws {
+        let source = try Data(contentsOf: first)
+        let model = TrainerSaveEditorModel(session: session)
+        let windows = TrainerToolWindowStore()
+        let window = windows.open(id: "exact", title: "Exact values", localization: localization, theme: .standard) { model.windowContent() }
+        until("live save did not open: \(model.failures)") { model.workspaceID != nil && settled(model) && !model.rows.isEmpty }
+        model.selectTarget("main/Profile2.sav", baseline: model.baselineGeneration)
+        until("target was not selected") { settled(model) && model.selectedTargetID == "main/Profile2.sav" }
+        func open(_ path: [String]) {
+            if model.selectedDomainID != "advanced" { model.selectDomain("advanced") }
+            else if model.breadcrumbs.count > 1 {
+                model.browse(model.breadcrumbs.first!, workspace: model.workspaceID, baseline: model.baselineGeneration)
+            }
+            until("the save's top level did not open: \(model.failures)") { settled(model) && model.canBrowse && model.breadcrumbs.count == 1 }
+            for name in path {
+                guard let row = model.rows.first(where: { $0.name == name && $0.navigation != nil }) else {
+                    fatalError("no table \(name) in \(model.rows.map(\.name))")
+                }
+                model.browse(row, workspace: model.workspaceID)
+                until("\(name) did not open: \(model.failures)") { settled(model) && model.canBrowse && model.breadcrumbs.last?.title == name }
+            }
+        }
+        func edit(_ name: String, from shown: String? = nil, _ change: (String) -> String) {
+            guard let row = model.rows.first(where: { $0.name == name && $0.typedText }) else {
+                fatalError("no value \(name) in \(model.rows.map(\.name))")
+            }
+            model.detail(row.id)
+            until("\(name) did not open its sheet: \(model.failures)") {
+                window.attachedSheet?.contentView.map { view in views(NSTextView.self, in: view).contains { $0.identifier?.rawValue == name } } == true
+            }
+            let sheet = window.attachedSheet!.contentView!
+            let input = views(NSTextView.self, in: sheet).first { $0.identifier?.rawValue == name }!
+            require(shown == nil || input.string == shown, "\(name) shows \(input.string)")
+            let text = change(input.string)
+            require(text != input.string && input.window!.makeFirstResponder(input), "\(name) cannot be edited")
+            input.selectAll(nil); input.insertText(text, replacementRange: input.selectedRange())
+            until("Done is not available for \(name)") {
+                sheet.layoutSubtreeIfNeeded()
+                return namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))?.enabled == true
+            }
+            require(namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))!.press(), "Done did not press")
+            until("\(name) was not accepted: \(model.failures)") {
+                settled(model) && window.attachedSheet == nil && model.review.actions.contains { $0.id == row.id }
+            }
+        }
+        func number(_ value: String) -> String { #"{"luaType":"number","value":\#(value)}"# }
+        func string(_ value: String) -> String { #"{"luaType":"string","value":"\#(value)"}"# }
+        open(["Save container header"])
+        edit("Timestamp · uint64 decimal", from: string("18446744073709551615")) { _ in string("18446744073709551614") }
+        edit("Completed runs") { _ in number("4294967295") }
+        open(["Extra Lua payloads"])
+        edit("1", from: number("12.5")) { _ in number("-5.25") }
+        edit("3") { _ in #"{"luaType":"number","encoding":"nonfinite","value":"-inf"}"# }
+        open(["Extra Lua payloads", "4", "inf"])
+        edit("Nested", from: string("original")) { _ in string("infinite edited") }
+        open(["GameState", "AdvancedFixture"])
+        edit("LargeScalar", from: number("1267650600228229401496703205376")) { _ in number("2535301200456458802993406410752") }
+        edit("Binary") { _ in #"{"luaType":"string","encoding":"base64","value":"AP4="}"# }
+        edit("Precision") { $0.replacingOccurrences(of: "original", with: "changed") }
+        edit("Members") { $0.replacingOccurrences(of: "binary key", with: "binary changed") }
+        require(model.review.count == 9 && model.canApply, "exact edits are missing: \(model.review.actions.map(\.name))")
+        model.apply(baseline: model.baselineGeneration)
+        until("exact values did not apply: \(model.failures)") { settled(model) && model.receipt != nil }
+        let unchanged = try Data(contentsOf: first)
+        require(model.receipt!.verified && unchanged == source, "exact values changed the source")
+        try Data(contentsOf: second).write(to: base.appendingPathComponent("after-exact.sav"))
+        window.performClose(nil)
+        until("the workspace was not released") { model.workspaceID == nil && !session.currentStatus.busy }
     }
 
     /// A backup is a read-only source without a default target, and a target that disappears keeps the draft.

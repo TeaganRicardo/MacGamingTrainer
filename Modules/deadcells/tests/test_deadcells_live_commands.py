@@ -192,13 +192,18 @@ class Overlay:
         self.post = {}
         self.no_game = False
         self.waiting_for_profile = False
+        self.refusal = None
 
     def handle(self, call):
         if call["call"] == "launch":
             return {}
+        if call["call"] == "runs":
+            return {"running": not self.no_game}
         if call["call"] == "observe":
             if self.no_game:
                 return {"phase": "stopped"}
+            if self.refusal:
+                return {"failure": self.refusal}
             if self.waiting_for_profile:
                 return {"phase": "waiting"}
             self.spawned = ["-", "0"]

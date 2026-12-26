@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import TrainerCore
 
-/// Actual standalone Hades II Worker; no live game is invented.
+/// Actual standalone Hades II Worker, detached. `Hades2PackLiveJourney` mounts it on a scripted game.
 @MainActor
 enum Hades2PackParity: MountedPackParityOwner {
     static func prepareDefaults(_ defaults: UserDefaults) {
@@ -117,6 +117,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         settled("final detached reset") { value("invincibility") == .bool(false) && value("gameSpeed")?.number == 1 }
         journey.press("trainer.toggle.invincibility")
         settled("nondefault intent before global quit") { value("invincibility") == .bool(true) }
+        try Hades2PackLiveJourney.run(journey, signed: context)
     }
 
     private static func numeric(_ journey: MountedPackParity, model: TrainerPackModel,

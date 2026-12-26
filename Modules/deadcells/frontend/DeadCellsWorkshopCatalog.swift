@@ -1,4 +1,0 @@
-import TrainerCore
-
-typealias DeadCellsWorkshopCatalog = TrainerFileTransformCatalog
-typealias DeadCellsWorkshopDraft = TrainerFileTransformDraft
