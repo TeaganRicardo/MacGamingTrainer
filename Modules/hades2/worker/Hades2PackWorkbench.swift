@@ -322,8 +322,9 @@ enum Hades2PackWorkbench {
                 return "completed"
             }
             guard case .bool(let enabled) = requested, object(state["desiredFeatures"])[feature] == requested else { return nil }
+            if !enabled { return "disabled" }
             if !ready || object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
-            if object(state["activeFeatures"])[feature] == requested { return enabled ? "enabled" : "disabled" }
+            if object(state["activeFeatures"])[feature] == requested { return "enabled" }
             return "unconfirmed"
         case "reset_desired": return connected ? "unconfirmed" : "deferred"
         case "disable_all":

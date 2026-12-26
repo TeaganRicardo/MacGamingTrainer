@@ -197,6 +197,10 @@ extension FixtureContracts {
         state["connected"] = .bool(false)
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"deferred")
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"deferred")
+        let off = WorkerInvocation(id:"off",command:"set_desired",params:["feature":.string("invincibility"),"value":.bool(false)])
+        XCTAssertNil(Hades2PackWorkbench.shortcutFeedback(off,state:state))
+        state["desiredFeatures"] = .object(["invincibility":.bool(false)])
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(off,state:state),"disabled")
         var previous: BackendValue?
         var receipt: BackendFields = ["requestId":.string("modal"),"command":.string("open_sell_traits"),"outcome":.string("accepted")]
         XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.receipt.accepted")
