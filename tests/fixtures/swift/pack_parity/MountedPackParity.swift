@@ -191,6 +191,7 @@ struct FourPackParityJourney {
             ("deadcells", DeadCellsPackParity.run), ("dave_the_diver", DavePackParity.run),
         ]
         let expected = Set(cases.map(\.0))
+        HadesPackParity.prepareDefaults(journey.defaults)
         DeadCellsPackParity.prepareDefaults(journey.defaults)
         journey.start(expected: expected)
         for (id, run) in cases {
