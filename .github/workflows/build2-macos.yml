@@ -143,7 +143,6 @@ jobs:
           trap 'rm -f "$verifier"; echo "App build(s), verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/BuildSupport/compile.sh "$verifier"
           source Tools/build_app_products.sh
-          export MGT_PARALLEL_SWIFT_WORKERS=1
           build_and_verify() {
             local selection="$1" archive="$2" build_log="$RUNNER_TEMP/app-build-$1.log"
             if [ "$selection" = all ]; then
