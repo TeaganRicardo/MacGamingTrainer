@@ -192,7 +192,8 @@ struct DeclaredPackJourney {
         pick("beta", "trainer.input.leaseChoice")
         type("7", "trainer.input.leaseAmount")
         wait("the chosen target and amount") {
-            model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta")
+            picked("trainer.input.leaseChoice") == "Beta"
+                && model.value(of: leaseRow.inputs[0], in: leaseRow) == .string("beta")
                 && model.value(of: leaseRow.inputs[1], in: leaseRow) == .integer(7)
         }
         guard leaseCalls() == beforeLease, !model.actionIntent(leaseRow).latched, model.unavailableReason(leaseRow) == nil,
