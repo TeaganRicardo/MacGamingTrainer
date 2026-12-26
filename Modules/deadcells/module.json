@@ -43,7 +43,8 @@
     "recoversLostOutcomes": true,
     "quitResetSettingsPaths": [],
     "presentationKeyPrefix": "deadcells.",
-    "sidebarIconResource": "SidebarIcon.icns"
+    "sidebarIconResource": "SidebarIcon.icns",
+    "workbench": "workbench.json"
   },
   "saveManagement": {
     "roots": [
@@ -71,6 +72,10 @@
     "stagedRestore": true
   },
   "appResources": [
+    {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
     {
       "source": "data/editor/labels.json",
       "destination": "data/editor/labels.json"

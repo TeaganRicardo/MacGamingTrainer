@@ -1,6 +1,11 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "deadcells.pack.equipmentLevel": "{0}",
+    "deadcells.pack.quality.1": "+",
+    "deadcells.pack.quality.2": "++",
+    "deadcells.pack.quality.3": "S",
+    "deadcells.pack.collectorProgress": "{0}/{1}",
     "deadcells.multiplierReceipt.waiting": "等待确认{0}：{1}",
     "deadcells.multiplierReceipt.saved": "{0}目标已保存：{1}",
     "deadcells.multiplierReceipt.applied": "{0}已应用：{1}",
