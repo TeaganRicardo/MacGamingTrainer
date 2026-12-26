@@ -52,7 +52,7 @@ struct DeclaredPackJourney {
         guard let context = application.context(id: "reference_pack")?.typed(as: TrainerPackGame.self) else { fail("No pack context") }
         let model = context.model
         let host = NSHostingView(rootView: TrainerGamePages(application: application)
-            .trainerTheme(.standard).environmentObject(localization))
+            .trainerTheme(.standard).environmentObject(localization).trainerDismissTextEditingOnClickAway())
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -1530,12 +1530,64 @@ struct DeclaredPackJourney {
         wait("explicit zero chance") { value("luck") == .integer(0) && control("host.percent.restoreNative")?.enabled == true }
         type("", "trainer.percent.luck.field")
         wait("blank restores native chance") { value("luck") == .null }
-        guard let probability = field("trainer.percent.luck.field", in: host), window.makeFirstResponder(probability),
-              let probabilityEditor = probability.currentEditor() as? NSTextView else { fail("No paired probability field") }
-        probabilityEditor.insertText("12", replacementRange: NSRange(location: 0, length: probabilityEditor.string.utf16.count))
+        // Port the old Hades II native pointer, validation and IME checks here:
+        // the independently built reference Worker owns the actual setter and
+        // generation trace, and the same shared native row handles the gesture.
+        let probability = field("trainer.percent.luck.field", in: host)!
+        probability.scrollToVisible(probability.bounds)
+        func enterProbability(_ text: String) -> NSTextView {
+            guard window.makeFirstResponder(probability),
+                  let editor = probability.currentEditor() as? NSTextView else { fail("No paired probability field") }
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            guard editor.string == text else { fail("The native paired draft was not retained") }
+            return editor
+        }
+        var pairedEventNumber = 0
+        func clickProbability(releaseOutside: Bool = false) {
+            host.layoutSubtreeIfNeeded()
+            guard let button = control("trainer.percent.luck.action"), button.enabled, !button.frame.isEmpty else {
+                fail("Generate missing from the native Pack row")
+            }
+            pairedEventNumber += 1
+            let start = window.convertPoint(fromScreen: NSPoint(x: button.frame.midX, y: button.frame.midY))
+            let now = ProcessInfo.processInfo.systemUptime
+            func send(_ type: NSEvent.EventType, _ point: CGPoint) {
+                NSApp.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: now,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: pairedEventNumber, clickCount: 1, pressure: 1)!)
+            }
+            send(.leftMouseDown, start)
+            let end = releaseOutside ? NSPoint(x: 2, y: 2) : start
+            if releaseOutside { send(.leftMouseDragged, end) }
+            send(.leftMouseUp, end)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        let beforeProbability = sent("set_value"), beforeGeneration = sent("generate_luck")
+        _ = enterProbability("101")
+        clickProbability()
+        guard !context.session.currentStatus.busy, sent("set_value") == beforeProbability,
+              sent("generate_luck") == beforeGeneration,
+              probability.toolTip == localization.localized("host.percent.range", arguments: ["0", "100"]) else {
+            fail("Invalid paired input dispatched or lost validation")
+        }
+        let cancelled = enterProbability("27")
+        clickProbability(releaseOutside: true)
+        guard !context.session.currentStatus.busy, sent("set_value") == beforeProbability,
+              sent("generate_luck") == beforeGeneration, cancelled.string == "27",
+              probability.currentEditor() === cancelled else { fail("Cancelled Generate lost or submitted its draft") }
+        cancelled.setMarkedText("28", selectedRange: NSRange(location: 2, length: 0),
+            replacementRange: NSRange(location: 0, length: cancelled.string.utf16.count))
+        guard cancelled.hasMarkedText() else { fail("Could not begin native composition") }
+        clickProbability()
+        guard !context.session.currentStatus.busy, sent("set_value") == beforeProbability,
+              sent("generate_luck") == beforeGeneration, cancelled.hasMarkedText() else {
+            fail("Generate interrupted or submitted native composition")
+        }
+        cancelled.unmarkText()
+        _ = enterProbability("12")
         guard value("luck") == .null, value("generateLuck") == .integer(0) else { fail("A paired draft reached the Worker early") }
-        press("trainer.percent.luck.action")
+        clickProbability()
         wait("the successful paired action") { value("luck") == .integer(12) && value("generateLuck") == .integer(1) && !context.session.currentStatus.busy }
+        guard sent("set_value") == beforeProbability + 1, sent("generate_luck") == beforeGeneration + 1 else { fail("One click did not set and generate exactly once") }
         let probabilityRow = row("luck"), pair = probabilityRow.pairedAction!
         let otherPair = row("luckOther").pairedAction!
         let pairTitles = model.shortcuts.entries.filter { [pair.id, otherPair.id].contains($0.action.rawValue) }.map(\.title)
