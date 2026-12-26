@@ -6,8 +6,15 @@ struct SaveJourneysMain {
     @MainActor
     static func session(descriptor: GameModuleDescriptor) throws -> TrainerBackendSession {
         let contents = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_CONTENTS"]!)
-        let session = TrainerBackendSession(bundledFor: descriptor, contentsURL: contents)
-        try session.start(descriptor: descriptor,
+        // Fixture bindings describe a scripted peer; this session starts the packaged Worker.
+        let packaged = GameModuleDescriptor(
+            id: descriptor.id, displayName: descriptor.displayName,
+            targetProcessName: descriptor.targetProcessName, targetBundleIdentifier: descriptor.targetBundleIdentifier,
+            expectedHostProtocolRange: descriptor.expectedHostProtocolRange,
+            expectedModuleProtocolVersion: descriptor.requiredModuleProtocolVersion,
+            swiftWorker: true, supportsSaveManagement: true)
+        let session = TrainerBackendSession(bundledFor: packaged, contentsURL: contents)
+        try session.start(descriptor: packaged,
                           applyPayload: { _ in }, resetGameState: {}, log: { _ in })
         return session
     }

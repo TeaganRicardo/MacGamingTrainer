@@ -103,6 +103,17 @@ private final class RecordedReads: Hades2ResidentSource {
         }
     }
 
+    /// The event names the features the saved settings turn on.
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+        let enabled = calls.filter { $0.command == "set_feature" && $0.params["value"] as? Bool == true }
+            .compactMap { $0.params["feature"] as? String }.sorted().joined(separator: ",")
+        return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
+            read("replay:\(generation):\(acknowledgedRevision ?? 0):\(enabled)")
+        }
+    }
+
     func acknowledge(_ receipt: [String: Any]?) throws {
         func release() throws {
             let detail = read("ack")
