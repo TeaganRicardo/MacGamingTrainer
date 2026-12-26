@@ -4,7 +4,7 @@ import TrainerCore
 
 /// Actual standalone Hades II Worker; no live game is invented.
 @MainActor
-enum Hades2PackParity {
+enum Hades2PackParity: MountedPackParityOwner {
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("hades2"), model = context.model
         let workbench = model.workbench
