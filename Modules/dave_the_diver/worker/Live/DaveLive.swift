@@ -478,7 +478,8 @@ final class DaveLive {
         do {
             let asked = session.observed
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
-            // The counts name no save. They are the observed save's only if it is still the one that is loaded.
+            // The counts name no save, but the game observed the loaded one with them. A status that
+            // still has the same token and generation shows that they are the observed save's.
             let latest = try exchange(Packet())
             try session.observe(latest, for: owner, verifiedReady: true)
             try saveSettings(session.desired.forSave(latest.saveToken))

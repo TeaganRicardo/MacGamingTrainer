@@ -739,6 +739,23 @@ private struct DavePackHost {
         let itemRequestsAfter = try requestCount(log, "set_item_count")
         precondition(itemRequestsAfter == itemRequestsBefore, "retired item draft dispatched")
 
+        // A save that opens while the items are read gets one read of its own, without another command.
+        _ = step(28)
+        model.refreshFromHost()
+        waitForPack("no ore left") { field(prefix + ".amount")?.stringValue == "0" && probe.ready }
+        let replaced = log.deletingLastPathComponent().appendingPathComponent("save.replaced")
+        setenv("MGT_DAVE_FIXTURE_REPLACED", replaced.path, 1)
+        precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
+        let readsBeforeReplacement = try requestCount(log, "observe_items")
+        model.refreshFromHost()
+        waitForPack("the new save's own items") {
+            field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.isEnabled == true && probe.ready
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let readsAfterReplacement = try requestCount(log, "observe_items")
+        precondition(!FileManager.default.fileExists(atPath: replaced.path) && readsAfterReplacement == readsBeforeReplacement + 2,
+                     "\(readsAfterReplacement - readsBeforeReplacement) item reads for a replaced save")
+
         // The configuration is separate from measured speed while a game
         // script owns the clock, then the native keep plan reapplies it.
         enter("150", in: "trainer.speed.gameSpeed.field")

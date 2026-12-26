@@ -945,17 +945,24 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func refreshResources() {
-        for editor in workbench.resourceEditors {
-            guard state?.controls[editor.id]?.resource?.refreshNeeded == true, resourceRefreshes[editor.id] == nil,
-                  let refresh = editor.refresh, issue(refresh) == nil else { continue }
-            let token = UUID()
-            resourceRefreshes[editor.id] = token
-            let request = refresh.request(connected: connected)
-            send(request.command, params: request.params.mapValues(\.foundation), operation: editor.title,
-                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)", completion: { [weak self] _ in
-                if self?.resourceRefreshes[editor.id] == token { self?.resourceRefreshes[editor.id] = nil }
-            })
-        }
+        for editor in workbench.resourceEditors { refreshResource(editor) }
+    }
+
+    private func refreshResource(_ editor: GamePackWorkbench.ResourceEditor, forNewOwner: Bool = false) {
+        guard state?.controls[editor.id]?.resource?.refreshNeeded == true, resourceRefreshes[editor.id] == nil,
+              let refresh = editor.refresh, issue(refresh) == nil else { return }
+        let token = UUID(), owner = state?.controls[editor.id]?.binding
+        resourceRefreshes[editor.id] = token
+        let request = refresh.request(connected: connected)
+        send(request.command, params: request.params.mapValues(\.foundation), operation: editor.title,
+             interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)", completion: { [weak self] success in
+            guard let self, self.resourceRefreshes[editor.id] == token else { return }
+            self.resourceRefreshes[editor.id] = nil
+            // Another owner can arrive while its predecessor is read. It gets one read of its own.
+            if success, !forNewOwner, !WorkbenchState.Control.sameBinding(owner, self.state?.controls[editor.id]?.binding) {
+                self.refreshResource(editor, forNewOwner: true)
+            }
+        })
     }
 
     // MARK: Controls

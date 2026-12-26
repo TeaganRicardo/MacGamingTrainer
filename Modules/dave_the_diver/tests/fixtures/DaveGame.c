@@ -32,8 +32,13 @@ static DaveFrame readFrame(DaveFlags locks) {
     f.actions = DAVE_STORAGE | DAVE_CROPS;
     return f;
 }
+// While this file exists, another save is loaded between two status reads and for one count only.
+static bool visiting(void) {
+    const char *path = getenv("MGT_DAVE_FIXTURE_VISITED");
+    return path && access(path, F_OK) == 0;
+}
 static DaveFrame readSave(void) {
-    return (DaveFrame){.profile = frame.profile, .saveObject = frame.saveObject, .saveUnloaded = frame.saveUnloaded};
+    return (DaveFrame){.profile = frame.profile, .saveObject = frame.saveObject + (visiting() ? 1 : 0), .saveUnloaded = frame.saveUnloaded};
 }
 static int switches, valueEdits;
 static bool refuseProtection;
@@ -120,8 +125,10 @@ static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
     unsigned n = 0;
     loseReader();
     replaceSave();
+    int32_t loaded = visiting() ? 55 : ore;
+    if (visiting()) unlink(getenv("MGT_DAVE_FIXTURE_VISITED"));
     out[n++] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
-    if (ore) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, ore};
+    if (loaded) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, loaded};
     while (n < capacity) {
         out[n] = (DaveStock){STORE_JUNGLE_ITEMS, 410000000 + (int32_t)n, 9999};
         ++n;
