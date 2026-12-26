@@ -1064,8 +1064,7 @@ def check_health_preference_restore(binary, work):
         harness.close()
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
-    work = Path(path)
+def build_live_commands_fixture(work):
     main = work / "main.swift"
     main.write_text((Path(__file__).with_name("fixtures") / "LiveCommands/main.swift").read_text())
     binary = work / "commands"
@@ -1082,7 +1081,66 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     ]
     build_offline_fixture("deadcells_scripted_commands", modules=[], flags=(),
                           harness_sources=[main, *sources], output=binary)
+    return binary
 
+
+def check_pack_host_peer(binary, work):
+    """The native Host bridge must not fabricate readbacks or scope evidence."""
+    import io
+    from PackLivePeer import serve
+    fixture = work / "host-peer"
+    fixture.mkdir()
+    (fixture / "config.json").write_text(json.dumps({"binary": str(binary), "protocol": 3}))
+    running = {"running": True, "run": 12}
+    refused = {**running, "refusePreferences": True}
+    next_run = {**running, "run": 13}
+    steps = [
+        ({"running": False}, "hello", {}),
+        ({"running": False}, "pack_status", {}),
+        ({"running": False}, "pack_set_desired", {"control": "infiniteHealth", "value": True}),
+        ({**running, "waiting": True}, "pack_connect", {}),
+        (refused, "pack_connect", {}),
+        (refused, "pack_status", {}),
+        (refused, "pack_action", {"control": "gold", "value": 607, "pid": 1234, "runId": 12}),
+        (next_run, "pack_action", {"control": "gold", "value": 608, "pid": 1234, "runId": 12}),
+        (next_run, "pack_action", {"control": "gold", "value": 609, "pid": 1234, "runId": 13}),
+        (next_run, "pack_connect", {}),
+        (next_run, "pack_disconnect", {}),
+        (next_run, "shutdown", {}),
+    ]
+    def requests():
+        for index, (target, command, params) in enumerate(steps):
+            (fixture / "target.json").write_text(json.dumps(target))
+            yield json.dumps({"id": str(index), "command": command, "params": params})
+    stdout = io.StringIO()
+    serve(fixture, requests(), stdout)
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    trace = [json.loads(line) for line in (fixture / "requests.jsonl").read_text().splitlines()]
+    assert [reply["id"] for reply in replies] == [str(i) for i in range(len(steps))]
+    assert replies[2]["targetScope"] == {"kind": "independent"}
+    assert replies[3]["result"]["workbench"]["waiting"] and not replies[3]["result"]["workbench"]["connected"]
+    rejected = replies[4]
+    assert rejected["ok"] is False and rejected["error"]["code"] == "blocked"
+    assert rejected["targetScope"] == {"kind": "process", "pid": 1234}
+    page = rejected["state"]["workbench"]
+    assert page["connected"] and page["waiting"] and page["controls"]["gold"]["value"] == 606
+    assert [call["call"] for call in trace[5]["calls"]] == ["observe"], trace[5]
+    assert replies[6]["result"]["workbench"]["controls"]["gold"]["value"] == 607
+    assert replies[7]["ok"] is False and replies[7]["error"]["code"] == "stale_run"
+    stale = replies[7]["state"]["workbench"]["controls"]["gold"]
+    assert stale["value"] == 607 and stale["binding"]["runId"] == 13
+    assert trace[7]["money"] == 607 and trace[8]["money"] == 609
+    assert replies[8]["result"]["workbench"]["controls"]["gold"]["value"] == 609
+    applied = replies[9]["result"]["workbench"]
+    assert applied["controls"]["infiniteHealth"]["active"] and not applied.get("waiting", False)
+    detached = replies[10]["result"]["workbench"]
+    assert not detached["connected"] and detached["settings"]["infiniteHealth"]
+    assert sum(call.get("operation") == 142 for row in trace for call in row["calls"]) == 2
+    print("deadcells_pack_host_peer_actual_receipts_ok")
+
+
+def check_commands(binary, work):
+    check_pack_host_peer(binary, work)
     lifecycle = subprocess.run([binary, "--runtime-ready-lifecycle"], check=True, capture_output=True,
                                text=True, timeout=20)
     assert "deadcells_ready_lifecycle_scoping_ok" in lifecycle.stdout, lifecycle
@@ -1563,4 +1621,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     assert values(after["result"]["live"])["money"] == 51
     harness.close()
 
-print("Dead Cells live commands: all command families, ownership and readback vectors passed")
+    print("Dead Cells live commands: all command families, ownership and readback vectors passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
+        work = Path(path)
+        check_commands(build_live_commands_fixture(work), work)
