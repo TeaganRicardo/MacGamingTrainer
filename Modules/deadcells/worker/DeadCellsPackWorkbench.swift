@@ -295,7 +295,8 @@ struct DeadCellsPackWorkbench {
         }
         controls["acquireEquipment"] = owned(sceneOwner, issue: spawn.isEmpty ? "deadcells.feature.acquireEquipment.empty" : nil)
         controls["spawnLevel"] = ["selected": 1]
-        controls["spawnQuality"] = optionControl(Self.qualityChoices, selected: "0")
+        if spawn.isEmpty { controls["spawnLevel"]?["issue"] = Self.text(unavailable) }
+        controls["spawnQuality"] = optionControl(Self.qualityChoices, selected: "0", issue: spawn.isEmpty ? unavailable : nil)
         controls["spawnChoice"] = optionControl(spawn)
         for (id, key) in [("wearOutfit", "outfitSelection"), ("wearHead", "headSelection")] {
             let selection = live?[key] as? Fields
