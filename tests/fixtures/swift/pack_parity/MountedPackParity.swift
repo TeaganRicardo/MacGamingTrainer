@@ -179,6 +179,29 @@ final class MountedPackParity {
     }
 }
 
+/// Owner assertions stay in their source modules. The fixture driver provides
+/// a registry of the actual checked-out pack owners to this executable only.
+@MainActor protocol MountedPackParityOwner {
+    static func prepareDefaults(_ defaults: UserDefaults)
+    static func run(_ journey: MountedPackParity) throws
+}
+
+extension MountedPackParityOwner {
+    static func prepareDefaults(_ defaults: UserDefaults) {}
+}
+
+struct MountedPackParityCase {
+    let id: String
+    let prepare: @MainActor (UserDefaults) -> Void
+    let run: @MainActor (MountedPackParity) throws -> Void
+
+    @MainActor init<Owner: MountedPackParityOwner>(_ id: String, owner: Owner.Type) {
+        self.id = id
+        prepare = Owner.prepareDefaults
+        run = Owner.run
+    }
+}
+
 @main
 struct FourPackParityJourney {
     @MainActor static func main() throws {
@@ -186,22 +209,18 @@ struct FourPackParityJourney {
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
         let journey = MountedPackParity(home: URL(fileURLWithPath: CommandLine.arguments[1]))
-        let allCases: [(String, @MainActor (MountedPackParity) throws -> Void)] = [
-            ("hades", HadesPackParity.run), ("hades2", Hades2PackParity.run),
-            ("deadcells", DeadCellsPackParity.run), ("dave_the_diver", DavePackParity.run),
-        ]
+        let allCases = MountedPackParityRegistry.cases
         let scope = CommandLine.arguments[2]
-        let cases = scope == "all" ? allCases : allCases.filter { $0.0 == scope }
+        let cases = scope == "all" ? allCases : allCases.filter { $0.id == scope }
         guard !cases.isEmpty else { journey.fail("unknown parity scope: " + scope) }
-        let expected = Set(cases.map(\.0))
-        if expected.contains("hades") { HadesPackParity.prepareDefaults(journey.defaults) }
-        if expected.contains("deadcells") { DeadCellsPackParity.prepareDefaults(journey.defaults) }
+        let expected = Set(cases.map(\.id))
+        for entry in cases { entry.prepare(journey.defaults) }
         journey.start(expected: expected)
-        for (id, run) in cases {
+        for entry in cases {
             journey.changeLanguage(.en)
-            journey.select(id)
-            try run(journey)
-            print("stage5_pack_parity_ok \(id)")
+            journey.select(entry.id)
+            try entry.run(journey)
+            print("stage5_pack_parity_ok \(entry.id)")
         }
         journey.finish(expected: expected)
         print("stage5_pack_parity_scope_ok \(scope)")
