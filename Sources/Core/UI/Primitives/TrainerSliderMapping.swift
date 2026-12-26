@@ -12,6 +12,17 @@ package struct TrainerSliderMapping: Sendable {
 
     package static let gameSpeed = anchoredLogarithmic(
         values: [0.1, 0.5, 1, 2, 5], step: 0.1, detents: [0.5, 1, 2])
+    static func gameSpeed(within range: ClosedRange<Double>) -> Self {
+        let standard = Self.gameSpeed
+        var low = max(range.lowerBound, standard.range.lowerBound), high = min(range.upperBound, standard.range.upperBound)
+        if low >= high {
+            high = range.upperBound
+            low = range.lowerBound > 0 ? range.lowerBound : high / 10
+        }
+        let anchors = [low] + standard.anchors.filter { low < $0 && $0 < high } + [high]
+        return anchoredLogarithmic(values: anchors, step: min(standard.step, high - low), detents: standard.detents)
+    }
+
     package static let wholeGameSpeed = anchoredLogarithmic(
         values: [0.25, 0.5, 1, 2, 3], step: 0.05, detents: [0.5, 1, 2])
 

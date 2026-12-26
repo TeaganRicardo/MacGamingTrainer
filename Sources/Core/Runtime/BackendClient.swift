@@ -635,7 +635,9 @@ final class BackendClient {
                 ? (try? JSONDecoder().decode(BackendHello.Read.self, from: received.payload))?.result : nil,
             save: success && TrainerSaveRequest.Command(rawValue: request.command) != nil
                 ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil,
-            managementPayload: success && BackendManagementCommand(rawValue: request.command) != nil
+            managementPayload: success && (BackendManagementCommand(rawValue: request.command) != nil
+                || received.result?["diagnostics"] != nil
+                || received.deferredBody?.hasMember("diagnostics", in: "result") == true)
                 ? received.payload : nil
         )
 
