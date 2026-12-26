@@ -486,7 +486,7 @@ private func launch(_ app: Journey, game: String) throws {
     app.wait("the stopped game's work") { model.unavailableReason(work) == nil }
 
     // A second click before the game appears starts nothing.
-    model.ask(work)
+    model.ask(work, generation: model.controlGeneration(work.id))
     guard model.management.confirming != nil else { fail("The work on the stopped game does not ask") }
     let click = model.launchActionFromHost!
     click()

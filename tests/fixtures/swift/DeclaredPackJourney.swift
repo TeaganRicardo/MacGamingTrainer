@@ -872,8 +872,26 @@ struct DeclaredPackJourney {
         wait("the retired question") { window.attachedSheet == nil }
         model.perform(asked.entry, generation: asked.generation)
         idle("A retired question")
+        // Replacing only the owner of a maintenance command retires its question
+        // and any menu item that was drawn for the previous owner.
+        let oldMenu = context.resolvedManagementCatalog(localization: localization)!.additionalMaintenance
+            .first { $0.id == "maintenance." + forget.id }!
+        let originalOwner = model.state!
+        var newOwner = originalOwner
+        newOwner.controls[forget.id]?.binding = ["slot": .string("other")]
         press(forgetID)
-        wait("the third question") { alertButton("Forget Skills") != nil }
+        wait("a question for the old slot") { alertButton("Forget Skills") != nil }
+        let oldQuestion = model.management.confirming!
+        apply(newOwner)
+        guard model.management.confirming == nil else { fail("The old slot's question remained open") }
+        apply(originalOwner)
+        wait("the retired slot's sheet") { window.attachedSheet == nil }
+        oldMenu.perform()
+        model.perform(oldQuestion.entry, generation: oldQuestion.generation)
+        guard model.management.confirming == nil, knows("block") else { fail("An old maintenance action revived") }
+        idle("An old maintenance action")
+        press(forgetID)
+        wait("the current question") { alertButton("Forget Skills") != nil }
         answer("Forget Skills")
         wait("the forgotten skills") { !knows("block") && window.attachedSheet == nil && control(forgetID)?.enabled == false }
         guard model.unavailableReason(forget)?.key == "referencePack.issue.noSkills" else { fail("Nothing to do is not explained") }

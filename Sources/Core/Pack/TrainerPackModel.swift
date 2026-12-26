@@ -271,6 +271,10 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                 }
             }
+            if let question = management.confirming,
+               question.generation != controlGeneration(question.entry.id) || next.controls[question.entry.id]?.issue != nil {
+                cancelMaintenance()
+            }
             if next.waiting == true, !waiting { following.connects = true }
             settings = next.settings ?? settings
             if state != next {

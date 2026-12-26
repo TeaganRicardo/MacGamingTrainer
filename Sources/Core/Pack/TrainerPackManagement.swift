@@ -59,8 +59,8 @@ extension TrainerPackModel {
         return unavailableReason(entry.id, entry.action, hasReading: true)
     }
 
-    func ask(_ entry: GamePackWorkbench.Management.Maintenance) {
-        let generation = controlGeneration(entry.id)
+    func ask(_ entry: GamePackWorkbench.Management.Maintenance, generation: UInt64) {
+        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
         if entry.confirm == nil { perform(entry, generation: generation) } else { management.confirming = (entry, generation) }
     }
 
