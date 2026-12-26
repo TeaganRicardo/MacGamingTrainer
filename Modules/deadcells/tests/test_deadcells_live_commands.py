@@ -513,9 +513,9 @@ class Overlay:
 
 
 class Harness:
-    def __init__(self, binary, work, overlay=None):
+    def __init__(self, binary, work, overlay=None, catalog_rows=None):
         catalog = work / "catalog.json"
-        catalog.write_text(json.dumps({"rows": rows, "names": names}))
+        catalog.write_text(json.dumps({"rows": rows if catalog_rows is None else catalog_rows, "names": names}))
         self.overlay = overlay or Overlay()
         self.process = subprocess.Popen([binary, str(catalog)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -937,6 +937,63 @@ def check_pack_workbench(binary, work):
     print("deadcells_pack_workbench_parity_ok")
 
 
+def check_pack_mutation_group_retention(binary, work):
+    """The old mutation picker retains its group, never an acquired item."""
+    fixture = work / "mutation-retention"
+    fixture.mkdir()
+    catalog = {**rows, "item": rows["item"] + [
+        item("Vengeance", 12, tier1="Brutality"),
+        item("Support", 12, tier1="Tactics"),
+        item("Recovery", 12),
+    ]}
+    h = Harness(binary, fixture, catalog_rows=catalog)
+
+    def report(reply):
+        return reply["result"]["workbench"]["controls"]
+
+    def ids(control):
+        return [choice["id"] for choice in control["choices"]]
+
+    try:
+        state = report(h.ok("pack_connect"))
+        owner = state["acquireMutation"]["binding"]
+        assert ids(state["mutationGroup"]) == ["brutality", "tactics", "general"]
+        assert state["mutationGroup"]["selected"] == "brutality"
+        assert "selected" not in state["mutationChoice"]
+        assert {choice["id"]: choice["group"] for choice in state["mutationChoice"]["choices"]} == {
+            "Vengeance": "brutality", "Support": "tactics", "Frenzy": "general", "Recovery": "general",
+        }
+        # The user selected a nondefault group. Acknowledging Frenzy leaves
+        # Recovery in that group, with exactly the same run owner. There is no
+        # arbitrary Worker-supplied mutation to select or submit next.
+        added = h.ok("pack_action", control="acquireMutation", group="general", id="Frenzy", **owner)
+        packet(added, 102, payload=b"Frenzy".hex())
+        state = report(added)
+        assert state["acquireMutation"]["binding"] == owner and "general" in ids(state["mutationGroup"])
+        assert "Frenzy" not in ids(state["mutationChoice"]) and "Recovery" in ids(state["mutationChoice"])
+        assert "selected" not in state["mutationChoice"]
+        assert not h.fail("pack_action", "action_unavailable", control="acquireMutation", group="general", id="Frenzy", **owner)["calls"]
+        assert not h.fail("pack_action", "invalid_value", control="acquireMutation", group="tactics", id="Recovery", **owner)["calls"]
+        # With the final candidate gone, the old group is no longer valid.
+        # Core can use the explicit group default, but never select a mutation
+        # merely because it became the first option in a different group.
+        added = h.ok("pack_action", control="acquireMutation", group="general", id="Recovery", **owner)
+        packet(added, 102, payload=b"Recovery".hex())
+        state = report(added)
+        assert state["acquireMutation"]["binding"] == owner
+        assert ids(state["mutationGroup"]) == ["brutality", "tactics"]
+        assert state["mutationGroup"]["selected"] == "brutality"
+        assert "selected" not in state["mutationChoice"]
+        # A retained draft is never allowed to cross a new native run.
+        h.overlay.run_id = 13
+        next_state = report(h.ok("pack_status"))
+        assert next_state["acquireMutation"]["binding"]["runId"] == 13
+        assert not h.fail("pack_action", "stale_run", control="acquireMutation", group="tactics", id="Support", **owner)["calls"]
+    finally:
+        h.close()
+    print("deadcells_pack_mutation_group_retention_receipts_ok")
+
+
 def check_health_preference_restore(binary, work):
     harness = Harness(binary, work)
     try:
@@ -980,6 +1037,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     check_workbench_percent_writes(binary, work)
     check_health_preference_restore(binary, work)
     check_pack_workbench(binary, work)
+    check_pack_mutation_group_retention(binary, work)
 
     # --- Only a plain live_state may connect ----------------------------------
     harness = Harness(binary, work)
