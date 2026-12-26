@@ -156,23 +156,39 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
     /// The percentages an editor accepts, as the player reads them.
     public struct Percent: Decodable, Hashable, Sendable {
+        public enum Meaning: String, Decodable, Hashable, Sendable {
+            case relativeScale, cappedScale, coefficientOverride, absoluteProbability, addedPoints
+            var fieldMeaning: TrainerPercentField.Meaning {
+                switch self {
+                case .relativeScale: .relativeScale
+                case .cappedScale: .cappedScale
+                case .coefficientOverride: .coefficientOverride
+                case .absoluteProbability: .absoluteProbability
+                case .addedPoints: .addedPoints
+                }
+            }
+        }
+        public let meaning: Meaning
         public let minimum: Double
         public let maximum: Double
-        public let step: Double
+        public let step: Double?
         /// The command and the state carry 1.5 for 150%, not 150.
         public let factor: Bool
         /// What an emptied field sends, in the unit of the command.
         public let reset: Double?
+        public let resetsToNative: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case minimum, maximum, step, factor, reset }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case minimum, maximum, step, factor, reset, meaning }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            meaning = try fields.decodeStrictOptional(Meaning.self, forKey: .meaning) ?? .relativeScale
             minimum = try fields.decode(Double.self, forKey: .minimum)
             maximum = try fields.decode(Double.self, forKey: .maximum)
-            step = try fields.decodeStrictOptional(Double.self, forKey: .step) ?? 1
+            step = fields.contains(.step) ? try fields.decodeIfPresent(Double.self, forKey: .step) : 1
             factor = try fields.decodeStrictOptional(Bool.self, forKey: .factor) ?? false
-            reset = try fields.decodeStrictOptional(Double.self, forKey: .reset)
+            reset = try fields.decodeIfPresent(Double.self, forKey: .reset)
+            resetsToNative = fields.contains(.reset) && reset == nil
         }
 
         /// The percentage editor of every game page. It computes in Decimal, so it
@@ -181,10 +197,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             func exact(_ value: Double) -> Decimal? {
                 Decimal(string: String(value), locale: Locale(identifier: "en_US_POSIX")).flatMap { Double("\($0)") == value ? $0 : nil }
             }
-            guard let lowest = exact(minimum), let highest = exact(maximum), let step = exact(step),
-                  lowest <= highest, step > 0 else { return nil }
-            return TrainerPercentField(.relativeScale, encodedAs: factor ? .factor : .percentage, basis: "declared by the pack",
-                                       percent: lowest ... highest, step: step)
+            let increment = step.flatMap(exact)
+            guard let lowest = exact(minimum), let highest = exact(maximum), lowest <= highest,
+                  step == nil || increment.map({ $0 > 0 }) == true else { return nil }
+            return TrainerPercentField(meaning.fieldMeaning, encodedAs: factor ? .factor : .percentage, basis: "declared by the pack",
+                                       percent: lowest ... highest, step: increment)
         }
     }
 
@@ -196,6 +213,24 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             case vital
             /// A multiplier, always with an `edit`.
             case percent
+            case stat
+            case clock
+        }
+        public enum Unit: String, Decodable, Hashable, Sendable { case count, seconds, perSecond }
+
+        public struct Relative: Decodable, Hashable, Sendable {
+            public let measurement: String
+            public let resetTitle: String
+            public let clearTitle: String
+            public let clear: Lock
+            private enum CodingKeys: String, CodingKey, CaseIterable { case measurement, resetTitle, clearTitle, clear }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                measurement = try f.decode(String.self, forKey: .measurement)
+                resetTitle = try f.decode(String.self, forKey: .resetTitle)
+                clearTitle = try f.decode(String.self, forKey: .clearTitle)
+                clear = try f.decode(Lock.self, forKey: .clear)
+            }
         }
 
         public struct Edit: Decodable, Hashable, Sendable {
@@ -246,6 +281,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let maximumEdit: MaximumEdit?
         public let lock: Lock?
         public let style: Style
+        public let unit: Unit?
+        public let relative: Relative?
+        public let resetTitle: String?
         public let title: String
         /// Only for the percent style: the lock button of another card has its own help.
         public let help: String?
@@ -255,7 +293,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// The switch this card's lock button repeats.
         public let feature: String?
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature, maximumEdit, lock }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, style, title, help, icon, tint, edit, feature, maximumEdit, lock, unit, relative, resetTitle }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -263,6 +301,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             maximumEdit = try fields.decodeStrictOptional(MaximumEdit.self, forKey: .maximumEdit)
             lock = try fields.decodeStrictOptional(Lock.self, forKey: .lock)
             style = try fields.decodeStrictOptional(Style.self, forKey: .style) ?? .count
+            unit = try fields.decodeStrictOptional(Unit.self, forKey: .unit)
+            relative = try fields.decodeStrictOptional(Relative.self, forKey: .relative)
+            resetTitle = try fields.decodeStrictOptional(String.self, forKey: .resetTitle)
             title = try fields.decode(String.self, forKey: .title)
             help = try fields.decodeStrictOptional(String.self, forKey: .help)
             icon = try fields.decode(String.self, forKey: .icon)
@@ -299,6 +340,49 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
+    public struct Multiplier: Decodable, Hashable, Sendable {
+        public let id: String
+        public let percent: Percent
+        public let preset: Double
+        public let resetTitle: String?
+        public let action: Action
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, percent, preset, resetTitle, action }
+        public init(from decoder: Decoder) throws {
+            let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            id = try f.decode(String.self, forKey: .id)
+            percent = try f.decode(Percent.self, forKey: .percent)
+            preset = try f.decode(Double.self, forKey: .preset)
+            resetTitle = try f.decodeStrictOptional(String.self, forKey: .resetTitle)
+            action = try f.decode(Action.self, forKey: .action)
+        }
+    }
+    public struct Confirmation: Decodable, Hashable, Sendable {
+        public let title: String
+        public let message: String
+        private enum CodingKeys: String, CodingKey, CaseIterable { case title, message }
+        public init(from decoder: Decoder) throws {
+            let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            title = try f.decode(String.self, forKey: .title)
+            message = try f.decode(String.self, forKey: .message)
+        }
+    }
+    public struct PairedAction: Decodable, Hashable, Sendable {
+        public let id: String
+        public let button: String
+        public let action: Action
+        public let help: String?
+        public let shortcut: Bool
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, button, action, help, shortcut }
+        public init(from decoder: Decoder) throws {
+            let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            id = try f.decode(String.self, forKey: .id)
+            button = try f.decode(String.self, forKey: .button)
+            action = try f.decode(Action.self, forKey: .action)
+            help = try f.decodeStrictOptional(String.self, forKey: .help)
+            shortcut = try f.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
+        }
+    }
+
     public struct Row: Decodable, Hashable, Sendable, Identifiable {
         public enum Kind: Hashable, Sendable {
             case toggle
@@ -320,9 +404,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let action: Action
         /// Core assigns a global shortcut, which the player can change.
         public let shortcut: Bool
+        public let speedPercent: Percent?
+        public let multiplier: Multiplier?
+        public let confirmation: Confirmation?
+        public let pairedAction: PairedAction?
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case kind, id, title, help, icon, action, button, inputs, percent, shortcut
+            case kind, id, title, help, icon, action, button, inputs, percent, shortcut, multiplier, confirmation, pairedAction
         }
 
         public init(from decoder: Decoder) throws {
@@ -334,23 +422,27 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             action = try fields.decode(Action.self, forKey: .action)
             shortcut = try fields.decodeStrictOptional(Bool.self, forKey: .shortcut) ?? false
             let name = try fields.decode(String.self, forKey: .kind)
+            speedPercent = name == "speed" ? try fields.decodeStrictOptional(Percent.self, forKey: .percent) : nil
+            multiplier = name == "toggle" ? try fields.decodeStrictOptional(Multiplier.self, forKey: .multiplier) : nil
+            confirmation = name == "action" ? try fields.decodeStrictOptional(Confirmation.self, forKey: .confirmation) : nil
+            pairedAction = name == "percent" ? try fields.decodeStrictOptional(PairedAction.self, forKey: .pairedAction) : nil
             let own: Set<CodingKeys>
             switch name {
             case "toggle":
-                own = [.shortcut]
+                own = [.shortcut, .multiplier]
                 kind = .toggle
             case "action":
-                own = [.button, .inputs, .shortcut]
+                own = [.button, .inputs, .shortcut, .confirmation]
                 kind = .action(button: try fields.decode(String.self, forKey: .button),
                                inputs: try fields.decodeStrictOptional([Input].self, forKey: .inputs) ?? [])
             case "select":
                 own = []
                 kind = .select
             case "percent":
-                own = [.percent]
+                own = [.percent, .pairedAction]
                 kind = .percent(try fields.decode(Percent.self, forKey: .percent))
             case "speed":
-                own = []
+                own = [.percent]
                 kind = .speed
             default: throw unknown("row kind \(name)", in: decoder)
             }
@@ -365,7 +457,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
     public enum Group: Decodable, Hashable, Sendable {
         /// `collapsed` cards appear when the player expands their section.
-        case metrics([Metric], collapsed: Bool)
+        case metrics([Metric], collapsed: Bool, columns: Int)
         case rows([Row])
         /// A panel with a search field for one action. The last input is the
         /// searched item; the inputs before it are settings.
@@ -373,7 +465,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// The Host's own management actions for this game.
         case management
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row, columns }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -381,9 +473,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             let allowed: Set<CodingKeys>
             switch kind {
             case "metrics":
-                allowed = [.kind, .metrics, .collapsed]
+                allowed = [.kind, .metrics, .collapsed, .columns]
                 self = .metrics(try fields.decode([Metric].self, forKey: .metrics),
-                                collapsed: try fields.decodeStrictOptional(Bool.self, forKey: .collapsed) ?? false)
+                                collapsed: try fields.decodeStrictOptional(Bool.self, forKey: .collapsed) ?? false,
+                                columns: try fields.decodeStrictOptional(Int.self, forKey: .columns) ?? 4)
             case "rows":
                 allowed = [.kind, .rows]
                 self = .rows(try fields.decode([Row].self, forKey: .rows))
@@ -421,7 +514,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
 
         public var isExpandable: Bool {
-            groups.contains { if case .metrics(_, true) = $0 { true } else { false } }
+            groups.contains { if case .metrics(_, true, _) = $0 { true } else { false } }
         }
     }
 
@@ -530,6 +623,11 @@ extension GamePackWorkbench {
         // exponent tokens that Codable might round to an integer. Count bounds
         // are deliberately real numbers.
         for case .object(let fields) in index.nodes {
+            if fields["metrics"] != nil, let slot = fields["columns"] {
+                guard case .number(let ordinal) = index.nodes[slot], Int(token(ordinal)) != nil else {
+                    throw GamePackValidationError.invalidField("Pack workbench metric columns must be an integer token.")
+                }
+            }
             if let slot = fields["params"], case .object(let params) = index.nodes[slot] {
                 for case .number(let ordinal) in params.values.map({ index.nodes[$0] }) {
                     guard Int(token(ordinal)) != nil else {
@@ -575,8 +673,9 @@ extension GamePackWorkbench {
         }
         func percent(_ percent: Percent, for id: String) throws {
             try bounds(percent.minimum, percent.maximum, for: id)
-            try require(percent.step.isFinite && percent.step > 0, "\(id) has an invalid step.")
+            try require(percent.step.map { $0.isFinite && $0 > 0 } != false, "\(id) has an invalid step.")
             try require(percent.reset?.isFinite != false, "\(id) has an invalid reset value.")
+            try require(percent.meaning != .addedPoints || !percent.factor, "\(id) added points cannot be encoded as a factor.")
             guard let editor = percent.editor else {
                 throw GamePackValidationError.invalidField("Pack workbench: \(id) has percentages that cannot be edited exactly.")
             }
@@ -628,14 +727,53 @@ extension GamePackWorkbench {
             try icon(row.icon)
             try action(row.action, for: row.id, hasValue: row.kind.sendsValue, inputs: row.inputs)
             if case .action(let button, _) = row.kind { try text(button) }
+            if let confirmation = row.confirmation {
+                try text(confirmation.title); try text(confirmation.message)
+                try require(row.inputs.isEmpty && !row.shortcut, "\(row.id) confirmation requires an ordinary action without inputs or shortcut.")
+            }
+            if let speed = row.speedPercent {
+                try percent(speed, for: row.id)
+                guard let field = speed.editor, let reset = speed.reset else {
+                    throw GamePackValidationError.invalidField("Pack workbench: \(row.id) needs a speed reset.")
+                }
+                try require(speed.factor && speed.meaning == .relativeScale && speed.minimum >= 0 && speed.minimum < speed.maximum,
+                            "\(row.id) needs a nonnegative speed range in factors.")
+                try require((try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset,
+                            "\(row.id) has a speed reset outside its editable range.")
+            }
+            if let multiplier = row.multiplier {
+                try control(multiplier.id)
+                try action(multiplier.action, for: multiplier.id, hasValue: true)
+                try percent(multiplier.percent, for: multiplier.id)
+                try text(multiplier.resetTitle)
+                let field = multiplier.percent.editor!
+                if let reset = multiplier.percent.reset {
+                    try require((try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset,
+                                "\(multiplier.id) has an invalid multiplier reset.")
+                } else {
+                    try require(multiplier.resetTitle == nil, "\(multiplier.id) has a reset title but no reset.")
+                }
+                try require(!multiplier.percent.resetsToNative && multiplier.percent.meaning != .addedPoints &&
+                            (try? field.parse(field.editable(multiplier.preset), locale: Locale(identifier: "en_US_POSIX"))) == multiplier.preset,
+                            "\(multiplier.id) has an invalid multiplier preset.")
+            }
             if case .percent(let declared) = row.kind {
                 try percent(declared, for: row.id)
-                try require(declared.reset != nil, "\(row.id) needs a reset value.")
+                try require(declared.meaning != .addedPoints, "\(row.id) added points need a metric card.")
+                try require(declared.reset != nil || declared.resetsToNative, "\(row.id) needs a reset value.")
             }
             for input in row.inputs {
                 try control(input.id)
                 try text(input.title)
                 if case .number(let count) = input.kind { try bounds(count.minimum, count.maximum, for: input.id) }
+            }
+            if let paired = row.pairedAction {
+                try control(paired.id); try text(paired.button); try text(paired.help)
+                try action(paired.action, for: paired.id, hasValue: false)
+                if paired.shortcut {
+                    shortcuts += 1
+                    try require(ReservedShortcut(rawValue: paired.id) == nil, "\(paired.id) is the name of a shortcut of Core.")
+                }
             }
             if row.shortcut {
                 shortcuts += 1
@@ -651,7 +789,8 @@ extension GamePackWorkbench {
             for group in section.groups {
                 switch group {
                 case .management: management += 1
-                case .metrics(let metrics, _):
+                case .metrics(let metrics, _, let columns):
+                    try require((1...5).contains(columns), "section \(section.id) needs one to five metric columns.")
                     try require(!metrics.isEmpty, "section \(section.id) has an empty group.")
                     for metric in metrics {
                         try control(metric.id)
@@ -675,7 +814,6 @@ extension GamePackWorkbench {
                         if let feature = metric.feature {
                             try require(toggleIDs.contains(feature), "\(metric.id) names the unknown switch \(feature).")
                         }
-                        try require(metric.help == nil || metric.style == .percent, "\(metric.id) has no place for help.")
                         var isPercent = false
                         if let edit = metric.edit {
                             switch edit.bounds {
@@ -683,11 +821,38 @@ extension GamePackWorkbench {
                             case .percent(let declared):
                                 isPercent = true
                                 try percent(declared, for: metric.id)
+                                try require(!declared.resetsToNative, "\(metric.id) cannot clear a numeric card to a missing reading.")
                             }
                             try action(edit.action, for: metric.id, hasValue: true)
                         }
-                        try require(isPercent == (metric.style == .percent),
+                        try require(metric.style == .stat || isPercent == (metric.style == .percent),
                                     "\(metric.id) must use the percent style and percent bounds together.")
+                        try require(metric.unit == nil || metric.style == .stat && !isPercent, "\(metric.id) has an incompatible stat unit.")
+                        if metric.style == .clock {
+                            guard case .count(let count)? = metric.edit?.bounds, count.whole, count.minimum >= 0,
+                                  count.maximum <= 999_999, Int(exactly: count.maximum) != nil else {
+                                throw GamePackValidationError.invalidField("Pack workbench: \(metric.id) needs whole clock seconds.")
+                            }
+                        }
+                        if let resetTitle = metric.resetTitle {
+                            guard metric.style == .percent, metric.lock == nil, metric.feature == nil,
+                                  case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset,
+                                  let field = percent.editor,
+                                  (try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset else {
+                                throw GamePackValidationError.invalidField("Pack workbench: \(metric.id) needs an editable percent reset without a lock.")
+                            }
+                            try text(resetTitle)
+                        }
+                        if let relative = metric.relative {
+                            guard metric.style == .stat, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset,
+                                  let field = percent.editor,
+                                  (try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset else {
+                                throw GamePackValidationError.invalidField("Pack workbench: \(metric.id) needs a resettable percent stat.")
+                            }
+                            try text(relative.measurement); try text(relative.resetTitle); try text(relative.clearTitle)
+                            try control(relative.clear.id)
+                            try action(relative.clear.action, for: relative.clear.id, hasValue: false)
+                        }
                     }
                 case .rows(let rows):
                     try require(!rows.isEmpty, "section \(section.id) has an empty group.")
@@ -713,5 +878,21 @@ extension GamePackWorkbench {
         // Core has 144 key combinations to assign.
         try require(shortcuts <= 100, "declare at most 100 shortcuts.")
         try require(management == 1, "declare the management group once.")
+    }
+}
+
+extension GamePackWorkbench.Row {
+    var speedField: TrainerPercentField { speedPercent.map { $0.editor! } ?? .wholeGameSpeed }
+    func speedGesture(_ coefficient: Double, rounding: Decimal.RoundingMode = .plain) -> Double? {
+        let field = speedField, locale = Locale(identifier: "en_US_POSIX")
+        guard let points = Decimal(string: field.editable(coefficient), locale: locale) else { return nil }
+        let bounded = min(field.bounds.upperBound, max(field.bounds.lowerBound, points))
+        guard let step = field.step else { return try? field.parse(bounded.description, locale: locale) }
+        var ticks = (bounded - field.bounds.lowerBound) / step, integer = Decimal()
+        NSDecimalRound(&integer, &ticks, 0, rounding)
+        if field.bounds.lowerBound + integer * step > field.bounds.upperBound {
+            NSDecimalRound(&integer, &ticks, 0, .down)
+        }
+        return try? field.parse((field.bounds.lowerBound + integer * step).description, locale: locale)
     }
 }

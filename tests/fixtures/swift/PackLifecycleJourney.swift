@@ -129,7 +129,7 @@ private final class Journey {
     func toggleEnabled() { context()!.model.toggle(row(control: "enabled"), generation: generation("enabled")) }
     func setGold(_ amount: Double) {
         let metric = context()!.model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
-            if case .metrics(let metrics, _) = group { metrics } else { [] }
+            if case .metrics(let metrics, _, _) = group { metrics } else { [] }
         }.first { $0.id == "gold" }!
         context()!.model.set(metric, to: amount, generation: generation("gold"))
     }

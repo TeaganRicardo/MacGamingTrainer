@@ -36,9 +36,15 @@ enum TrainerPackGame: TrainerGameWorkbench {
             for section in model.workbench.sections {
                 for group in section.groups {
                     switch group {
-                    case .metrics(let metrics, _):
+                    case .metrics(let metrics, _, _):
                         entries += metrics.map { entry(section, $0.id, $0.title, $0.help, $0.icon, model.unavailableReason($0)) }
-                    case .rows(let rows): entries += rows.map { entry(section, $0) }
+                    case .rows(let rows):
+                        for row in rows {
+                            entries.append(entry(section, row))
+                            if let paired = row.pairedAction {
+                                entries.append(entry(section, paired.id, paired.button, paired.help, row.icon, model.pairedIssue(paired)))
+                            }
+                        }
                     case .acquisition(let row): entries.append(entry(section, row))
                     case .management: break
                     }

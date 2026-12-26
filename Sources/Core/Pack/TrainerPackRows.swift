@@ -5,6 +5,8 @@ struct TrainerPackRow: View {
     let row: GamePackWorkbench.Row
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
+    private struct ConfirmationOwner { let generation: UInt64; let target: TrainerTargetObservation }
+    @State private var confirmationOwner: ConfirmationOwner?
 
     var body: some View {
         let title = localization.string(row.title)
@@ -14,11 +16,16 @@ struct TrainerPackRow: View {
         let generation = model.controlGeneration(row.id)
         switch row.kind {
         case .toggle:
-            TrainerFeatureToggleRow(
-                title: title, icon: .declared(row.icon),
-                state: model.togglePresentation(row).trainerControlState(using: theme, localization: localization),
-                helpText: help, shortcutText: model.shortcutText(row.id), toggleID: row.id
-            ) { model.toggle(row, generation: generation) }
+            if let multiplier = row.multiplier {
+                TrainerPackMultiplierRow(model: model, row: row, multiplier: multiplier)
+                    .id(model.controlGeneration(multiplier.id))
+            } else {
+                TrainerFeatureToggleRow(
+                    title: title, icon: .declared(row.icon),
+                    state: model.togglePresentation(row).trainerControlState(using: theme, localization: localization),
+                    helpText: help, shortcutText: model.shortcutText(row.id), toggleID: row.id
+                ) { model.toggle(row, generation: generation) }
+            }
         case .select:
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
                 TrainerPackPicker(title: title, choices: model.choices(row.id), selected: model.state?.controls[row.id]?.value,
@@ -58,9 +65,28 @@ struct TrainerPackRow: View {
     private func action(_ button: String, enabled: Bool, hint: String) -> some View {
         let generation = model.controlGeneration(row.id)
         return TrainerSecondaryActionButton(title: localization.string(button), enabled: enabled, helpText: hint) {
-            model.perform(row, generation: generation)
+            if row.confirmation == nil { model.perform(row, generation: generation) }
+            else {
+                model.services.refreshTargetPresence()
+                confirmationOwner = .init(generation: generation, target: model.services.targetObservation)
+            }
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
+        .alert(row.confirmation.map { localization.string($0.title) } ?? "", isPresented: Binding(
+            get: { confirmationOwner != nil }, set: { if !$0 { confirmationOwner = nil } }
+        ), presenting: confirmationOwner) { owner in
+            Button(localization.string(button)) {
+                model.perform(row, generation: owner.generation, confirmationTarget: owner.target)
+            }
+            Button(localization.string("host.cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(row.confirmation.map { localization.string($0.message) } ?? "")
+        }
+        .onReceive(model.services.$targetObservation) { latest in
+            if let owner = confirmationOwner, owner.target != latest { confirmationOwner = nil }
+        }
+        .trainerDismissOnPageHidden([]) { confirmationOwner = nil }
+        .onDisappear { confirmationOwner = nil }
     }
 }
 
@@ -151,36 +177,110 @@ private struct TrainerPackPercentRow: View {
     let reason: String?
     let generation: UInt64
     @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerGamePageVisibility) private var visibility
     @State private var draft: String?
     @State private var editing = false
+    @State private var editingActionGeneration: UInt64?
+    @State private var handledPair = false
 
     var body: some View {
         let value = model.reading(row.id)
+        let paired = row.pairedAction
+        let actionGeneration = paired.map { model.controlGeneration($0.id) }
+        let actionIssue = paired.flatMap(model.pairedIssue)
         TrainerPercentageSettingRow(
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
             hasOverride: !reading.isEmpty, enabled: reason == nil,
-            nativeLabel: value == nil ? "—" : localization.localized("host.percent.native"),
+            nativeLabel: value == nil && model.state?.controls[row.id]?.value != .null ? "—" : localization.localized("host.percent.native"),
             resetLabel: localization.localized("host.percent.restoreNative"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
-            onEditingChanged: { editing = $0 },
+            onEditingChanged: { active in
+                editing = active
+                editingActionGeneration = active ? actionGeneration : nil
+            },
             onCommit: { edit in
                 guard !edit.changed || generation == model.controlGeneration(row.id) else { return reading }
+                func submit(_ value: BackendValue) {
+                    if edit.followsPairedAction, let actionGeneration {
+                        handledPair = true
+                        model.commitPairedProbability(row, value: value, generation: generation,
+                                                      actionGeneration: actionGeneration, page: visibility)
+                    } else if value == .null {
+                        model.resetNative(row, generation: generation)
+                    } else if let number = value.number {
+                        model.set(row, to: number, generation: generation)
+                    }
+                }
+                if percent.resetsToNative && edit.changed && edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    submit(.null); return reading
+                }
                 return edit.finished(showing: reading, localization: localization, parse: percent.parse) {
-                    model.set(row, to: $0, generation: generation)
+                    submit(BackendValue(number: $0))
                 }
             },
             onReset: {
                 draft = nil
-                if let reset = percent.reset { model.set(row, to: reset, generation: generation) }
-            }
+                if percent.resetsToNative { model.resetNative(row, generation: generation) }
+                else if let reset = percent.reset { model.set(row, to: reset, generation: generation) }
+            },
+            actionLabel: paired.map { localization.string($0.button) },
+            actionShortcutText: paired.flatMap { model.shortcutText($0.id) },
+            actionHelp: actionIssue.map { localization.string($0) } ?? paired?.help.map { localization.string($0) } ?? "",
+            actionEnabled: paired != nil && actionIssue == nil,
+            onAction: paired.map { action in {
+                if handledPair { handledPair = false; return }
+                if let actionGeneration { model.performPaired(action, generation: actionGeneration) }
+            } },
+            actionEditIsCurrent: paired.map { _ in {
+                generation == model.controlGeneration(row.id) && editingActionGeneration == actionGeneration
+            } }
         )
         .onChange(of: value) { if !editing { draft = nil } }
     }
-
-    /// Empty while the game's own percentage applies.
     private var reading: String {
-        model.number(row.id) == percent.reset ? "" : model.percentage(row)?.text ?? ""
+        if let reset = percent.reset, model.number(row.id) == reset { return "" }
+        return model.percentage(row)?.text ?? ""
+    }
+}
+
+private struct TrainerPackMultiplierRow: View {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    let multiplier: GamePackWorkbench.Multiplier
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var draft: String?
+    @State private var editing = false
+
+    var body: some View {
+        let toggle = model.togglePresentation(row).trainerControlState(using: theme, localization: localization)
+        let issue = model.multiplierIssue(multiplier)
+        let reading = model.reading(multiplier.id)
+        let text = reading.flatMap(multiplier.percent.field.reading)?.text ?? ""
+        let generation = model.controlGeneration(multiplier.id), owner = model.controlGeneration(row.id)
+        let state = TrainerFeatureControlState(isOn: toggle.isOn, isInteractive: toggle.isInteractive,
+                                               canEditValue: issue == nil, opacity: toggle.opacity,
+                                               indicatorColor: toggle.indicatorColor, helpText: toggle.helpText, isWarning: toggle.isWarning)
+        TrainerFeatureMultiplierRow(title: localization.string(row.title), icon: .declared(row.icon), state: state,
+            text: Binding(get: { draft ?? text }, set: { draft = $0 }), valueID: multiplier.id, toggleID: row.id,
+            percentPreset: multiplier.percent.field.editable(multiplier.preset),
+            reset: multiplier.resetTitle.flatMap { label in multiplier.percent.reset.map { reset in
+                (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.number(multiplier.id) != reset, {
+                    model.setMultiplier(multiplier, to: reset, title: row.title, generation: generation)
+                    draft = nil
+                })
+            } }, onCommit: { input in
+                guard generation == model.controlGeneration(multiplier.id) else { return text }
+                return input.finished(showing: text, localization: localization, parse: multiplier.percent.parse) {
+                    model.setMultiplier(multiplier, to: $0, title: row.title, generation: generation)
+                }
+            }, onEditingChanged: { editing = $0 }, shortcutText: model.shortcutText(row.id)) {
+                model.toggle(row, generation: owner)
+            }
+            .environment(\.trainerDraftGeneration, generation)
+            .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+            .onChange(of: reading) { if !editing { draft = nil } }
     }
 }
 
@@ -190,22 +290,25 @@ struct TrainerPackSpeedRow: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        let field = TrainerPercentField.wholeGameSpeed
+        let field = row.speedField
         let owner = { model.controlGeneration(row.id) }, generation = owner()
         let text = { model.percentage(row)?.text ?? "" }
         TrainerTimeWarpRow(
             .init(id: "trainer.speed.\(row.id)", kind: .value, label: .key(row.title), help: row.help.map(TrainerCheatLabel.key),
                   icon: .declared(row.icon), action: .init(command: "")),
-            field: field, mapping: .wholeGameSpeed, owner: owner,
+            field: field, mapping: row.speedPercent == nil ? .wholeGameSpeed : .gameSpeed(within: field.encodedBounds), owner: owner,
             slider: TrainerTimeWarpRow.slider(
                 generation: generation, owner: owner, value: { model.number(row.id) ?? 1 },
-                admitted: { model.unavailableReason(row) == nil }, set: { model.set(row, to: $0, generation: generation) }),
+                admitted: { model.unavailableReason(row) == nil }, set: { value in
+                    if let valid = row.speedGesture(value) { model.set(row, to: valid, generation: generation) }
+                }),
             text: text, issue: { model.unavailableReason(row) },
-            readback: model.number(row.id) == nil ? .unavailable : model.connected ? .coefficient : .setting,
+            readback: model.speedReadback(row),
             decrease: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
             increase: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
             commit: { edit in
                 edit.finished(showing: text(), localization: localization, parse: {
+                    if let percent = row.speedPercent { return try percent.parse($0) }
                     do { return try field.parse($0) } catch let error as TrainerPercentField.InputError {
                         throw TrainerPackRejection(reason: field.rejection(error))
                     }
