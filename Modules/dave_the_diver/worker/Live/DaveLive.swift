@@ -476,7 +476,15 @@ final class DaveLive {
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
         do {
+            let asked = session.observed
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
+            // The counts name no save. They are the observed save's only if it is still the one that is loaded.
+            let latest = try exchange(Packet())
+            try session.observe(latest, for: owner, verifiedReady: true)
+            try saveSettings(session.desired.forSave(latest.saveToken))
+            guard let asked, latest.generation == asked.generation, latest.saveToken == asked.saveToken else {
+                return reply(pid: target.lifetime.pid)
+            }
             return WorkerReply(["items": counts.stores], target: ["kind": "process", "pid": Int(target.lifetime.pid)])
         } catch let idle as DaveDirect.NotStarted {
             if idle.targetLost { throw refused(idle) }

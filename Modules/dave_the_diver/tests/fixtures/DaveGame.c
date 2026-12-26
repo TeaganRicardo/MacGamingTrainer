@@ -108,10 +108,18 @@ static void loseReader(void) {
     for (int attempt = 0; attempt < 500 && kill(reader, 0) == 0; ++attempt) usleep(10000);
 }
 
+int fixtureStep(int step);
+// Once this file exists, another save opens right before the items are counted.
+static void replaceSave(void) {
+    const char *path = getenv("MGT_DAVE_FIXTURE_REPLACED");
+    if (path && unlink(path) == 0) fixtureStep(34);
+}
+
 // A late save with thousands of entries crosses the mailbox in one reply.
 static uint32_t counts(DaveStock *out, unsigned capacity, unsigned *count) {
     unsigned n = 0;
     loseReader();
+    replaceSave();
     out[n++] = (DaveStock){STORE_INGREDIENTS, 1023001, 12};
     if (ore) out[n++] = (DaveStock){STORE_INVENTORY, 1015001, ore};
     while (n < capacity) {

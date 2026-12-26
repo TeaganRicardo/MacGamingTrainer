@@ -678,6 +678,17 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         farm = report(ask("ripen_crops"))
         assert farm["notice"] == {"text": {"key": "daveTheDiver.feature.ripenCrops.result", "arguments": ["6"]},
                                    "tone": "success"}
+        # Another save opens between the last status and the counts, so these counts are not the old save's.
+        earlier = report(ask("observe_items"))["controls"]["ownedItems"]
+        assert earlier["resource"]["items"]["inventory/1015001"]["value"] == 4
+        (root / "save.replaced").touch()
+        replaced = ask("observe_items")
+        owned = report(replaced)["controls"]["ownedItems"]
+        assert not (root / "save.replaced").exists() and "items" not in replaced["result"], replaced["result"].keys()
+        assert owned["binding"] != earlier["binding"] and owned["resource"]["items"] == {}, owned
+        assert owned["resource"]["refreshNeeded"] is True
+        owned = report(ask("observe_items"))["controls"]["ownedItems"]
+        assert owned["resource"]["items"]["inventory/1015001"]["value"] == 9 and owned["resource"]["refreshNeeded"] is False, owned
         # The original disposable fixture keeps its proof owner independent
         # from this packaged Worker after the real quit path.
         assert report(ask("quit"))["connected"] is False
@@ -837,7 +848,7 @@ def check_cold_connect(worker, root):
             prep, = run(dict(command="prepare", id="p1"))
             assert prep["ok"] and prep["result"]["preparation"] == "prepared", prep
 
-            proc1 = subprocess.Popen([str(executable)])
+            proc1 = subprocess.Popen([str(executable)], env=dict(os.environ, MGT_DAVE_FIXTURE_REPLACED=str(root / "save.replaced")))
             try:
                 # Discovery must NOT inject or create a mailbox socket.
                 disc, = run(dict(command="status", id="s2"))

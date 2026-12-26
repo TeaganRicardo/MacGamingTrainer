@@ -720,6 +720,15 @@ private struct DavePackHost {
         precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
         waitForPack("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
         let itemRequestsBefore = try requestCount(log, "set_item_count")
+        // Returning to the trainer reads the same save again. A typed amount stays, whatever the new count is.
+        _ = draft("99", in: prefix + ".amount")
+        let itemReads = try requestCount(log, "observe_items")
+        _ = step(33)
+        model.hostDidBecomeActive()
+        waitForPack("the same save's items again") {
+            (try? requestCount(log, "observe_items")) == itemReads + 1 && probe.ready && field(prefix + ".amount")?.isEnabled == true
+        }
+        precondition(probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && field(prefix + ".amount")?.stringValue == "99", "a new reading dropped the typed amount")
         _ = draft("99", in: prefix + ".amount")
         _ = step(34)
         model.refreshFromHost()

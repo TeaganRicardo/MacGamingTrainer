@@ -678,7 +678,7 @@ final class TrainerPackModel: TrainerHostModel {
                 let old = state?.controls[editor.id]?.resource, new = next.controls[editor.id]?.resource
                 let before = state?.controls[editor.id], after = next.controls[editor.id]
                 if liveResourceCatalogs[editor.id] != catalogs[editor.id] ||
-                    (old == nil) != (new == nil) || old?.refreshNeeded != new?.refreshNeeded ||
+                    (old == nil) != (new == nil) ||
                     before?.issue != after?.issue {
                     bindingRevisions[editor.id, default: 0] &+= 1
                 }
