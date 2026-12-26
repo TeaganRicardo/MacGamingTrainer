@@ -20,6 +20,7 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from fixture_worker_build import build_fixture_worker
+from build_support_fixture import compile_build_tool
 from build_swift_worker import build_worker
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
@@ -587,6 +588,100 @@ def check_unsent_requests(executable, worker, slow_worker, manifest, home, rende
         game.wait(timeout=5)
 
 
+
+def check_live_pack(root, module, home, fixture_worker, declaration):
+    """Reuse the already running real native mailbox fixture through a sealed Pack."""
+    shutil.copy2(MODULE / "commands.json", module / "commands.json")
+    pack = root / "DaveLivePack"
+    pack.mkdir()
+    binary = pack / "worker/dave-worker"
+    binary.parent.mkdir()
+    shutil.copy2(fixture_worker, binary)
+    for resource in declaration["appResources"]:
+        relative = resource["source"]
+        if relative.startswith("@supportedBuild/"):
+            actual = MODULE / declaration["supportedBuild"]["referenceDirectory"] / relative.split("/", 1)[1]
+        else:
+            actual = MODULE / relative
+        destination = pack / resource["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.name == "dave_the_diver.installed_source_hashes.json":
+            actual = module / destination.name
+        shutil.copy2(actual, destination)
+    shutil.copytree(module / "native", pack / "native")
+    # The source files used to build the fixture are not Pack resources.
+    for path in (pack / "native").iterdir():
+        if path.suffix != ".dylib":
+            path.unlink()
+    tool = compile_build_tool(root / "DaveLivePackTool")
+    subprocess.run([str(tool), "emit-pack-manifest", "--manifest", str(module / "module.json"),
+                    "--pack-dir", str(pack), "--worker", "worker/dave-worker"], cwd=ROOT, check=True)
+    data = home / "Library/Application Support/MacGamingTrainer/dave_the_diver"
+    fault = data / "fixture-exchange-mode"
+    journal = data / "runtime-recovery.json"
+
+    def report(row):
+        assert row["ok"], row
+        return row["result"]["workbench"]
+
+    with connected_worker(binary, pack / "pack.json", home) as (_, ask):
+        reading = ask("status")
+        native = reading["result"]
+        state = report(reading)
+        controls = state["controls"]
+        gen = native["generation"]
+        assert state["connected"] and state["connectionMode"] == "attachable", state
+        assert controls["gold"]["value"] == native["values"]["gold"]
+        assert controls["goldLock"]["binding"] == {"generation": gen}
+        assert controls["battery"]["lockVisible"] is True and controls["itemCount"]["lockVisible"] is False
+        assert controls["battery"]["value"] == native["values"]["battery"]
+        assert controls["oxygenLevel"]["ceiling"] == native["values"]["oxygenCapacity"]
+        assert controls["magazine"]["minimum"] == max(native["baseRounds"], native["values"]["rounds"])
+        assert controls["gameSpeed"]["readback"]["value"] == native["values"]["gameSpeed"]
+        assert controls["ownedItems"]["resource"]["refreshNeeded"] is True
+        # The same native Float must not journal/publish a write. Fault injection
+        # at the actual packet publication boundary remains unused, then the
+        # genuinely different Float consumes it and is refused.
+        original = journal.read_bytes() if journal.exists() else None
+        fault.write_text("notSent")
+        equivalent = ask("set_value", field="swimSpeed", value=1.00000001, generation=gen)
+        assert report(equivalent)["controls"]["swimSpeed"]["value"] == 1
+        assert fault.exists() and (journal.read_bytes() if journal.exists() else None) == original
+        different = ask("set_value", field="swimSpeed", value=1.25, generation=gen)
+        assert not different["ok"] and different["error"]["code"] == "runtime_unavailable" and not fault.exists(), different
+        assert ask("connect")["ok"]
+        current = ask("status")
+        gen = current["result"]["generation"]
+        assert report(ask("set_value", field="swimSpeed", value=1.25, generation=gen))["controls"]["swimSpeed"]["value"] == 1.25
+        assert report(ask("set_value", field="swimSpeed", value=1, generation=gen))["controls"]["swimSpeed"]["value"] == 1
+
+        inventory = report(ask("observe_items"))["controls"]["ownedItems"]
+        rows = inventory["resource"]["items"]
+        assert rows["ingredients/1023001"]["value"] == 12
+        assert rows["inventory/1015001"]["value"] == 4
+        assert rows["ingredients/1020201"]["value"] == 0
+        assert inventory["binding"] == {"generation": gen} and inventory["resource"]["refreshNeeded"] is False
+        edited = report(ask("set_item_count", store="inventory", item=1015001, count=5000, generation=gen))
+        assert edited["controls"]["ownedItems"]["resource"]["items"]["inventory/1015001"]["value"] == 99
+        assert report(ask("set_item_count", store="inventory", item=1015001, count=4, generation=gen))[
+            "controls"]["ownedItems"]["resource"]["items"]["inventory/1015001"]["value"] == 4
+        # A valid scene, specific owner and actual native mutation receipt
+        # determine the toggle/notice; no optimistic frontend success.
+        enabled = report(ask("set_feature", feature="oxygen", enabled=True))
+        assert enabled["controls"]["oxygen"]["active"] is True and enabled["shortcutFeedback"] == "completed"
+        assert report(ask("set_feature", feature="oxygen", enabled=False))["controls"]["oxygen"]["active"] is False
+        locked = report(ask("set_lock", field="gold", locked=True, generation=gen))
+        assert locked["controls"]["goldLock"]["active"] is True
+        assert report(ask("set_lock", field="gold", locked=False, generation=gen))["controls"]["goldLock"]["active"] is False
+        farm = report(ask("ripen_crops"))
+        assert farm["notice"] == {"text": {"key": "daveTheDiver.feature.ripenCrops.result", "arguments": ["6"]},
+                                   "tone": "success"}
+        # The original disposable fixture keeps its proof owner independent
+        # from this packaged Worker after the real quit path.
+        assert report(ask("quit"))["connected"] is False
+    print("dave_live_pack_receipts_ok")
+
+
 def check_cold_connect(worker, root):
     """Verify real ARM64 Mach cold bootstrap against running stock and debug-signed processes."""
     home = root / "cold-home"
@@ -819,6 +914,8 @@ def check_cold_connect(worker, root):
                 assert conn_lock["result"]["values"]["gold"] == 777, conn_lock
                 assert cleared_lock["ok"] and cleared_lock["result"]["locks"] == [], cleared_lock
                 assert json.loads(settings.read_bytes())["desiredLocks"] == {}, settings.read_text()
+
+                check_live_pack(root, module, home, refusal_worker, declaration)
 
                 # The same target can immediately recover from faults proven
                 # before publication; the refused setting must not be replayed.

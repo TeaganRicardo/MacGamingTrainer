@@ -32,3 +32,10 @@ def verify(*, home: Path, module: Path, pack: Path) -> None:
     for relative, data in FILES.items():
         assert (home / relative).read_bytes() == data
     assert (home / IGNORED).read_bytes() == b"ignored"
+
+    settings = home / "Library/Application Support/MacGamingTrainer/dave_the_diver/dave-settings.json"
+    if settings.exists():
+        recorded = json.loads(settings.read_bytes())
+        assert recorded["desired"] == [] and recorded["desiredSpeed"] == 1
+        assert recorded["desiredRates"] == {"moneyMultiplier": 2, "itemMultiplier": 2}
+        assert recorded["desiredLocks"] == {}

@@ -396,7 +396,8 @@ final class DaveLive {
         // consumes Float; an equivalent request must not journal/send a
         // native mutation after a verified same-owner reading.
         if let observed = session.observed {
-            if command == .setValue, let field = params["field"] as? String, observed.values[field] == packet.value {
+            if command == .setValue, let field = params["field"] as? String,
+               !observed.readOnly.contains(field), observed.values[field] == packet.value {
                 return reply(pid: target.lifetime.pid)
             }
             if let settings, settings == previous {
