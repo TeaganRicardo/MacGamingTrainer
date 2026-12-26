@@ -298,7 +298,15 @@ static bool commitRuleGroup(unsigned first, unsigned end, bool enable) {
     return true;
 }
 
+static unsigned ruleIndex(uint32_t offset) {
+    for (unsigned i = 0; i < RULE_COUNT; ++i) if (rules[i].offset == offset) return i;
+    fprintf(stderr, "Missing gameplay rule at %x\n", offset);
+    exit(1);
+}
+
 static void catches(Scene *scene) {
+    unsigned crab = ruleIndex(0x1d857a8);
+    unsigned staff = ruleIndex(0x21d7594), kitchen = ruleIndex(0x21d765c);
     DaveFrame f = {.actor = 3, .profile = 1, .region = DIVING};
     assert(!ruleReady(DAVE_CATCH));
     for (unsigned i = 0; i < RULE_COUNT; ++i) {
@@ -325,18 +333,21 @@ static void catches(Scene *scene) {
     // The separate drone record retains its bonus even after a reset.
     assert(simulated[0] == 0x52800053 && simulated[1] == simulated[0]);
     assert(simulated[2] == 0x52800049 && simulated[3] == 0xb9001689 && simulated[4] == 0x52800061);
-    assert(simulated[5] == rules[5].original && simulated[6] == rules[6].original);
+    // CollectCrab has already rolled the species and grade. Only replace
+    // its final grade selection with three, before the grouping key is made.
+    assert(rules[crab].original == 0x1a800108 && simulated[crab] == 0x52800068);
+    assert(simulated[staff] == rules[staff].original && simulated[kitchen] == rules[kitchen].original);
     assert(applyEffects(scene, (DaveFrame){0}, 0));
     for (unsigned i = 0; i < RULE_COUNT; ++i)
         assert(simulated[i] == rules[i].original && !ruleOwned[i]);
     f.region = RESTAURANT;
     f.actor++;
     assert(applyEffects(scene, f, DAVE_WASABI));
-    assert(simulated[5] == 0x4b0103e2 && simulated[6] == simulated[5]);
-    simulated[5] = 0;
+    assert(simulated[staff] == 0x4b0103e2 && simulated[kitchen] == simulated[staff]);
+    simulated[staff] = 0;
     assert(!ruleReady(DAVE_WASABI));
-    assert(applyEffects(scene, f, 0) && simulated[5] == 0 && simulated[6] == rules[6].original);
-    simulated[5] = rules[5].original;
+    assert(applyEffects(scene, f, 0) && simulated[staff] == 0 && simulated[kitchen] == rules[kitchen].original);
+    simulated[staff] = rules[staff].original;
     blockedRules = 0;
     assert(setRule(DAVE_CATCH, true));
     simulated[3] = 0;

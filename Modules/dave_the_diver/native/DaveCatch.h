@@ -1,6 +1,6 @@
 // ARM64 gameplay rules for Steam 27054572. DaveDirect verifies the installed
 // files. Independently check the loaded GameAssembly (not the launcher) and
-// the exact calculations before offering either switch. Never edit game files.
+// the exact calculations before offering each switch. Never edit game files.
 //
 // FishAISystem and CarvingLootBody keep the primary bonus in w19. Both
 // LootBox.Add variants and the popup use that same copy. Use the game's
@@ -23,6 +23,9 @@ static const DaveRule rules[] = {
     {DAVE_CATCH,  0x152e5b8, 0xb9404008, 0x52800049}, // SuccessLiftFishByDrone: net bonus
     {DAVE_CATCH,  0x152e5bc, 0xb9401689, 0xb9001689}, // captured popup bonus
     {DAVE_CATCH,  0x152e5c0, 0x0b080121, 0x52800061}, // card grade
+    // CollectCrab selects a final grade (not a bonus) before grouping
+    // by species and grade. The catch record and deferred loot share it.
+    {DAVE_CATCH,  0x1d857a8, 0x1a800108, 0x52800068}, // csel w8, w8, w0, eq -> mov w8, #3
     {DAVE_WASABI, 0x21d7594, 0x12800002, 0x4b0103e2}, // SushiBarStaff.StartCook
     {DAVE_WASABI, 0x21d765c, 0x12800002, 0x4b0103e2}, // OperationData.UsingWasabiInCooking
     // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
