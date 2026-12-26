@@ -1,0 +1,283 @@
+import Foundation
+
+/// No game-specific state is stored by the generic Host. The module projects
+/// its actual command receipts, settings and verified native owner.
+struct DavePackEvidence {
+    typealias Binding = RuntimeTargetSession<DavePreferences, DaveLive.Snapshot>.Binding
+    let owner: Binding?
+    let snapshot: DaveLive.Snapshot?
+    let desired: DavePreferences
+    let settingsAvailable: Bool
+    let liveRestartRequired: Bool
+    let observedPID: Int32?
+    let directState: String
+}
+
+/// The same shipped address book is used by the sealed Core declaration and
+/// the Worker. The Worker needs only native store/item addresses, not labels.
+struct DavePackCatalog: Decodable {
+    struct Item: Decodable {
+        struct Address: Decodable { let store: String; let item: Int }
+        let id: String
+        let params: Address
+    }
+    let items: [Item]
+}
+
+struct DavePackInventory {
+    struct Scope: Equatable {
+        let owner: DavePackEvidence.Binding
+        let generation: UInt32
+        let saveToken: UInt64
+    }
+    private(set) var scope: Scope?
+    private var counts: [String: [String: Int]]?
+    private var stale = true
+
+    mutating func observe(_ evidence: DavePackEvidence, command: SelectedWorkerCommand?, payload: [String: Any]) {
+        guard let owner = evidence.owner, let snapshot = evidence.snapshot, snapshot.region != 0,
+              snapshot.saveToken != 0, snapshot.available & DaveLive.actions["storage"]! != 0 else {
+            scope = nil
+            counts = nil
+            stale = true
+            return
+        }
+        let next = Scope(owner: owner, generation: snapshot.generation, saveToken: snapshot.saveToken)
+        if scope != next {
+            scope = next
+            counts = nil
+            stale = true
+        }
+        if command == .status || command == .observeScene || command == .connect { stale = true }
+        if let observed = payload["items"] as? [String: [String: Int]] {
+            counts = observed
+            stale = false
+        } else if command == .observeItems {
+            // The game may not start this read; only the next eligible receipt
+            // can request another. Core never retries the resource read itself.
+            stale = true
+        }
+        if let update = payload["itemUpdate"] as? [String: Any],
+           let store = update["store"] as? String, let item = update["item"] as? NSNumber,
+           let count = update["count"] as? NSNumber, counts?[store] != nil {
+            counts?[store]?[String(item.intValue)] = count.intValue
+        }
+    }
+
+    func report(catalog: DavePackCatalog) -> BackendFields {
+        var items = BackendFields()
+        if let counts {
+            for item in catalog.items {
+                guard let store = counts[item.params.store] else { continue }
+                items[item.id] = .object(["value": .integer(Int64(store[String(item.params.item)] ?? 0))])
+            }
+        }
+        // An empty reported store is authoritative zero for its known items.
+        // An absent store has no value, even when all other stores are loaded.
+        return ["items": .object(items), "refreshNeeded": .bool(scope != nil && stale),
+                "missingIssue": DavePackProjection.text("daveTheDiver.status.storage")]
+    }
+}
+
+/// Complete reports are assembled from current native/durable evidence, not
+/// earlier UI values. Status/discovery and item reads remain explicit commands.
+struct DavePackProjection {
+    private let catalog: DavePackCatalog
+    private var inventory = DavePackInventory()
+    private var discovery: [String: Any] = [:]
+
+    init(resource: URL) throws {
+        catalog = try JSONDecoder().decode(DavePackCatalog.self, from: Data(contentsOf: resource))
+    }
+
+    static func text(_ key: String, _ arguments: [String] = []) -> BackendValue {
+        .object(["key": .string(key), "arguments": .array(arguments.map(BackendValue.string))])
+    }
+
+    private static let everywhere: Set<String> = ["moneyMultiplier", "itemMultiplier", "noMaterialConsume", "fishFarmIgnoreDensity"]
+    private static let allFields = DaveLive.lockable.union([
+        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps", "wasabi", "stamina", "battery", "itemCount"
+    ])
+    private static let paired = ["oxygenLevel": "oxygen", "oxygenCapacity": "oxygen", "rounds": "ammo", "magazine": "ammo",
+        "drones": "infiniteDrones", "traps": "infiniteTraps", "wasabi": "infiniteWasabi", "stamina": "infiniteStamina",
+        "battery": "infiniteItems", "itemCount": "infiniteItems"]
+
+    static func number(_ value: Float) -> BackendValue {
+        // Preserve the shortest decimal that round-trips the native Float.
+        // A widened NSNumber's extra binary digits must never become a new edit.
+        BackendValue(number: Double(String(value))!)
+    }
+
+    mutating func workbench(_ evidence: DavePackEvidence, command: SelectedWorkerCommand?,
+                            receipt: WorkerReply, params: BackendFields = [:]) -> BackendFields {
+        let payload = receipt.payload
+        if payload["liveAvailable"] != nil { discovery = payload }
+        inventory.observe(evidence, command: command, payload: payload)
+        let snapshot = evidence.snapshot
+        let connected = snapshot != nil
+        let ready = snapshot.map { $0.region != 0 } == true
+        let available = Set(DaveLive.features.compactMap { name, bit in
+            snapshot.map { $0.available & bit != 0 } == true && (ready || Self.everywhere.contains(name)) ? name : nil
+        })
+        let active = Set(DaveLive.features.compactMap { name, bit in
+            snapshot.map { $0.active & bit != 0 } == true && available.contains(name) ? name : nil
+        })
+        let values = ready ? snapshot!.values : [:]
+        let locks = Set(snapshot?.locked ?? []).subtracting(snapshot?.readOnly ?? [])
+        let readonly = Set(snapshot?.readOnly ?? [])
+        let restart = evidence.liveRestartRequired || discovery["liveRestartRequired"] as? Bool == true
+        let state = evidence.directState
+        let prep = discovery["preparation"] as? String ?? "missing"
+        let targetIssue = (discovery["targetIssue"] as? [String: Any]).flatMap { row in
+            (row["key"] as? String).map { Self.text($0, row["arguments"] as? [String] ?? []) }
+        }
+        let running = evidence.observedPID != nil || state != "absent" || targetIssue != nil
+        let live = connected || evidence.observedPID != nil && (state == "ready" || state == "restart")
+        let canLaunch = !running && discovery["canLaunch"] as? Bool == true
+        let detail: BackendValue = {
+            if restart { return Self.text("host.status.restartRequired") }
+            if connected { return Self.text("host.connected") }
+            if live { return Self.text("daveTheDiver.status.ready") }
+            if let targetIssue { return targetIssue }
+            if !running {
+                switch prep {
+                case "stock", "prepared": return Self.text("daveTheDiver.status.launchable")
+                case "repair", "conflict": return Self.text("daveTheDiver.status.conflict")
+                case "newer": return Self.text("daveTheDiver.status.newerBackupRecord")
+                default: break
+                }
+            } else {
+                switch state {
+                case "unsupported": return Self.text("daveTheDiver.status.unsupported")
+                case "incompatible": return Self.text("daveTheDiver.status.incompatible")
+                case "verified": return Self.text(prep == "prepared" ? "daveTheDiver.status.verified" : "daveTheDiver.status.noSession")
+                default: break
+                }
+            }
+            return Self.text(running ? "daveTheDiver.status.missing" : "daveTheDiver.status.offline")
+        }()
+        let settingsIssue = evidence.settingsAvailable ? nil : Self.text("daveTheDiver.status.settings")
+        let liveIssue = restart ? Self.text("host.status.restartRequired") : nil
+        func issue(_ field: String) -> BackendValue? {
+            if readonly.contains(field) { return Self.text("daveTheDiver.status.currencyReadOnly") }
+            if let liveIssue { return liveIssue }
+            guard connected else { return detail }
+            if values[field] != nil { return nil }
+            switch field {
+            case "itemCount": return Self.text("daveTheDiver.status.items")
+            case "battery": return Self.text("daveTheDiver.status.battery")
+            case "gold", "bei", "chefFlame", "followers", "research", "trust": return Self.text("daveTheDiver.status.profile")
+            case "wasabi", "stamina", "serving", "likes", "charm", "tips", "otherSales": return Self.text("daveTheDiver.status.restaurant")
+            default: return Self.text("daveTheDiver.status.waiting")
+            }
+        }
+        let binding: BackendValue? = snapshot.map { .object(["generation": .integer(Int64($0.generation))]) }
+        var controls = BackendFields()
+        for id in DaveLive.toggles {
+            let chosen = evidence.desired.switches.contains(id)
+            var control: BackendFields = ["value": .bool(chosen), "active": .bool(active.contains(id)),
+                                          "dormant": .bool(chosen && !active.contains(id))]
+            control["issue"] = settingsIssue ?? liveIssue
+            controls[id] = .object(control)
+        }
+        for (name, rate) in evidence.desired.rates {
+            var control: BackendFields = ["value": Self.number(rate)]
+            control["issue"] = settingsIssue ?? liveIssue
+            controls[name + "Rate"] = .object(control)
+        }
+        var speed: BackendFields = ["value": Self.number(evidence.desired.speed)]
+        speed["issue"] = settingsIssue ?? liveIssue
+        var readback: BackendFields = ["kind": .string("configured")]
+        readback["value"] = values["gameSpeed"].map(Self.number)
+        speed["readback"] = .object(readback)
+        controls["gameSpeed"] = .object(speed)
+        for field in Self.allFields {
+            var control = BackendFields()
+            control["binding"] = binding
+            control["value"] = values[field].map(Self.number)
+            control["issue"] = issue(field)
+            // Dynamic bounds use command units; the declared static limits
+            // remain the same as the original editor.
+            if let snapshot {
+                switch field {
+                case "oxygenLevel": control["ceiling"] = Self.number(max(1, values["oxygenCapacity"] ?? 1))
+                case "oxygenCapacity": control["minimum"] = Self.number(min(9999, max(1, values["oxygenLevel"] ?? 1)))
+                case "rounds":
+                    control["minimum"] = .integer(active.contains("ammo") ? 1 : 0)
+                    control["ceiling"] = Self.number(max(1, values["magazine"] ?? 1))
+                case "magazine": control["minimum"] = Self.number(min(999, max(Float(snapshot.baseRounds), values["rounds"] ?? 0)))
+                case "drones", "traps", "wasabi":
+                    control["minimum"] = .integer(Self.paired[field].map(active.contains) == true ? 1 : 0)
+                    if field == "wasabi" { control["ceiling"] = .integer(Int64(max(1, snapshot.maxWasabi))) }
+                case "stamina": control["minimum"] = .real(active.contains("infiniteStamina") ? 0.01 : 0)
+                case "battery": control["minimum"] = .real(active.contains("infiniteItems") ? 0.01 : 0)
+                default: break
+                }
+            }
+            // The combined Unlimited Tools switch belongs to exactly one
+            // card; the uses card is its fallback if no battery is selected.
+            if field == "battery" || field == "itemCount" {
+                control["lockVisible"] = .bool(field == (values["battery"] == nil ? "itemCount" : "battery"))
+            }
+            controls[field] = .object(control)
+            if DaveLive.lockable.contains(field) {
+                var lock: BackendFields = ["binding": binding ?? .object([:])]
+                if values[field] != nil {
+                    lock["value"] = .bool(locks.contains(field))
+                    lock["active"] = .bool(locks.contains(field))
+                }
+                lock["issue"] = settingsIssue ?? issue(field)
+                if snapshot?.saveToken == 0, lock["issue"] == nil { lock["issue"] = Self.text("daveTheDiver.status.profile") }
+                controls[field + "Lock"] = .object(lock)
+            }
+        }
+        var owned: BackendFields = ["resource": .object(inventory.report(catalog: catalog))]
+        owned["binding"] = inventory.scope.map { .object(["generation": .integer(Int64($0.generation))]) }
+        owned["issue"] = liveIssue ?? (connected ? (inventory.scope == nil ? Self.text("daveTheDiver.status.profile") : nil) : detail)
+        controls["ownedItems"] = .object(owned)
+        for (id, code) in [("waterCrops", "crops"), ("ripenCrops", "crops"), ("breedFish", "breeding")] {
+            var control = BackendFields()
+            control["issue"] = liveIssue ?? (!connected ? detail : snapshot.map { $0.available & DaveLive.actions[code]! != 0 } == true
+                ? nil : Self.text(code == "breeding" ? "daveTheDiver.status.fishFarm" : "daveTheDiver.status.farm"))
+            controls[id] = .object(control)
+        }
+        for id in ["prepare", "restore"] {
+            var control = BackendFields()
+            if running { control["issue"] = Self.text("daveTheDiver.status.quitFirst") }
+            else if prep == "newer" { control["issue"] = Self.text("host.preparation.error.newerRecord") }
+            else if prep != "repair" && prep != (id == "prepare" ? "stock" : "prepared") { control["issue"] = detail }
+            controls[id] = .object(control)
+        }
+        var sessionIssues = BackendFields()
+        if !live || !running || restart { sessionIssues["connect"] = detail }
+        if !connected || restart { sessionIssues["disconnect"] = detail }
+        if !canLaunch { sessionIssues["launch"] = running ? Self.text("daveTheDiver.status.quitFirst") : detail }
+        sessionIssues["disableAll"] = liveIssue
+        var issues = [BackendValue]()
+        func current(_ id: String, _ key: String) {
+            issues.append(.object(["id": .string("daveTheDiver." + id), "text": Self.text(key)]))
+        }
+        if restart { current("restartRequired", "host.status.restartRequired") }
+        if !evidence.settingsAvailable { current("settingsUnavailable", "daveTheDiver.status.settings") }
+        if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
+        if prep == "newer" { current("preparation", "daveTheDiver.status.newerBackupRecord") }
+        var report: BackendFields = ["connected": .bool(connected), "status": Self.text(running ? "host.status.running" : "host.status.notRunning"),
+            "detail": detail, "controls": .object(controls), "connectionMode": .string(live ? "attachable" : canLaunch ? "launchOwned" : "offlineOnly"),
+            "sessionIssues": .object(sessionIssues), "currentIssues": .array(issues)]
+        if command == .setFeature, case .string(let id)? = params["feature"], case .bool(let enabled)? = params["enabled"] {
+            let tag = receipt.target["kind"] as? String == "independent" || !available.contains(id) ? "deferred"
+                : active.contains(id) == enabled ? "completed" : "unconfirmed"
+            report["shortcutFeedback"] = .string(tag)
+        } else if command == .setGameSpeed || command == .disableAll {
+            report["shortcutFeedback"] = .string("completed")
+        }
+        if let changed = payload["changed"] as? NSNumber {
+            let names: [SelectedWorkerCommand: String] = [.waterCrops: "waterCrops", .ripenCrops: "ripenCrops", .breedFish: "breedFish"]
+            if let command, let name = names[command] {
+                report["notice"] = .object(["text": Self.text("daveTheDiver.feature." + name + ".result", [changed.stringValue]),
+                                            "tone": .string(changed.intValue > 0 ? "success" : "information")])
+            }
+        }
+        return report
+    }
+}

@@ -6,18 +6,29 @@ final class DaveTheDiverWorker: WorkerAdapter {
     private let diagnosticReport = WorkerDiagnosticsReport()
     private let live: DaveLive
     private let saves: CoreSaveService
+    private var packProjection: DavePackProjection?
 
     init(dataDirectory: URL) throws {
         live = try DaveLive(directory: dataDirectory)
         saves = try CoreSaveService(dataDirectory: dataDirectory, provider: DaveTheDiverSaves())
+        if WorkerConfiguration.manifestURL.lastPathComponent == "pack.json" {
+            let resource = WorkerConfiguration.manifestURL.deletingLastPathComponent().appendingPathComponent("dave_the_diver.item_catalog.json")
+            packProjection = try DavePackProjection(resource: resource)
+        }
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.managementReply(request.command, fields: request.params)
         }
-        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id,
+        var reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id,
                                  connectBy: request.replyDeadline(timeout: SelectedWorkerCommand.connect.timeout))
+        if let report = packProjection?.workbench(live.packEvidence, command: SelectedWorkerCommand(rawValue: request.command),
+                                                   receipt: reply, params: request.params) {
+            var payload = reply.payload
+            payload["workbench"] = report.mapValues(\.foundation)
+            reply = WorkerReply(payload, target: reply.target)
+        }
         if request.command == SelectedWorkerCommand.diagnostics.rawValue {
             return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         }
@@ -40,6 +51,7 @@ final class DaveTheDiverWorker: WorkerAdapter {
             case .connect: return try live.connect(until: deadline)
             case .observeScene: return live.observeScene()
             case .resetDesired: return try live.resetDesired()
+            case .quit: return try live.quit(requestID: requestID)
             case .observeItems: return try live.observeItems()
             case .disconnect, .disableAll, .setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier,
                  .setItemCount, .waterCrops, .ripenCrops, .breedFish:
@@ -61,6 +73,14 @@ final class DaveTheDiverWorker: WorkerAdapter {
             throw WorkerFailure(error.code, error.presentation, diagnostic: error.description,
                                 arguments: error.recoveryPath.map { [$0] } ?? [], recoveryPath: error.recoveryPath)
         }
+    }
+
+    func stateForError() -> WorkerErrorObservation? {
+        guard packProjection != nil else { return nil }
+        let evidence = live.packEvidence
+        let receipt = WorkerReply([:], scope: evidence.observedPID.map { .process(Int($0)) } ?? .observation)
+        guard let report = packProjection?.workbench(evidence, command: nil, receipt: receipt) else { return nil }
+        return WorkerErrorObservation(fields: ["workbench": .object(report)], target: BackendTargetScope(evidence: receipt.target))
     }
 
     func recoverOutcome(requestID: String) throws -> Bool {

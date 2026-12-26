@@ -12,6 +12,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
     case connect = "connect"
     case disconnect = "disconnect"
     case disableAll = "disable_all"
+    case quit = "quit"
     case resetDesired = "reset_desired"
     case setValue = "set_value"
     case setFeature = "set_feature"
@@ -50,7 +51,7 @@ enum DaveTheDiverCommand: String, TrainerCommandContract {
 
     private var baseRequiresTrustedTarget: Bool {
         switch self {
-        case .status, .observeScene, .diagnostics, .launch: return false
+        case .status, .observeScene, .diagnostics, .launch, .quit: return false
         default: return true
         }
     }

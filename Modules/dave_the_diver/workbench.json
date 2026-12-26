@@ -18,7 +18,8 @@
     },
     "quit": {
       "command": "quit"
-    }
+    },
+    "observedReadiness": true
   },
   "management": {
     "diagnostics": {
@@ -57,7 +58,7 @@
       "weightless",
       "stealth",
       "perfectCatch",
-      "infiniteBattery",
+      null,
       "autoHarpoon",
       "freezeFish",
       "infiniteItems",
