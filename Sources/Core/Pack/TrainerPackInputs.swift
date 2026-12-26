@@ -18,24 +18,102 @@ extension TrainerPackModel {
     struct ActionIntent: Equatable {
         let picks: [String: String]
         let button: TrainerTextToken
+        var buttonNames: [String: String]? = nil
         let destructive: Bool
         let latched: Bool
     }
 
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
+    /// The single declared parent owns a dependent input's effective reading.
+    private func inputVariant(_ input: Input, in row: Row) -> WorkbenchState.InputVariant? {
+        guard let parent = input.dependsOn,
+              let leader = row.inputs.first(where: { $0.id == parent }),
+              case .string(let key) = value(of: leader, in: row) else { return nil }
+        return state?.controls[input.id]?.variants?[key]
+    }
+
+    func resolvedInput(_ input: Input, in row: Row) -> WorkbenchState.Control? {
+        guard let control = state?.controls[input.id] else { return nil }
+        guard input.dependsOn != nil else { return control }
+        guard let v = inputVariant(input, in: row), v.omitted != true else { return nil }
+        return .init(value: v.value, issue: v.issue, choices: v.choices ?? v.list.flatMap { state?.lists?[$0] }, selected: v.selected,
+                     minimum: v.minimum, ceiling: v.ceiling, inputEnabled: v.inputEnabled)
+    }
+
+    func inputOmitted(_ input: Input, in row: Row) -> Bool {
+        input.optional && inputVariant(input, in: row)?.omitted == true
+    }
+
+    func inputGeneration(_ input: Input, in row: Row) -> UInt64 {
+        controlGeneration(row.id) &+ (inputRevisions[input.id] ?? 0)
+    }
+
+    func inputOwner(_ input: Input, in row: Row) -> String? {
+        guard let parent = input.dependsOn,
+              let leader = row.inputs.first(where: { $0.id == parent }),
+              case .string(let id) = value(of: leader, in: row) else { return nil }
+        return id
+    }
+
+    private func ownedChoices(_ input: Input, in row: Row) -> [Choice] {
+        guard input.dependsOn != nil else { return choices(input.id) }
+        guard let owner = inputOwner(input, in: row) else { return [] }
+        return (resolvedInput(input, in: row)?.choices ?? []).map {
+            var choice = $0
+            choice.group = owner
+            return choice
+        }
+    }
+
+    /// Search the full editor directory, not only the current source. The
+    /// result carries its actual parent and changes only local selections.
+    private func editorSearchCatalog(_ input: Input, in row: Row) -> [Choice] {
+        guard let parent = input.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }),
+              let variants = state?.controls[input.id]?.variants else { return choices(input.id) }
+        return choices(leader, in: row, applySearch: false).flatMap { choice -> [Choice] in
+            guard let variant = variants[choice.id], variant.omitted != true else { return [] }
+            return (variant.choices ?? variant.list.flatMap { state?.lists?[$0] } ?? []).map {
+                var result = $0
+                result.group = choice.id
+                return result
+            }
+        }
+    }
+
+    func displayedChoices(_ input: Input, in row: Row) -> [Choice] {
+        guard let found = searches[input.id]?.found,
+              workbench.editors.contains(where: { $0.searchInput == input.id }) else { return choices(input, in: row) }
+        return editorSearchCatalog(input, in: row).filter { found.contains($0.identity) }
+    }
+
+    func chooseDisplayed(_ choice: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
+        guard generation == inputGeneration(input, in: row),
+              displayedChoices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
+        if workbench.editors.contains(where: { $0.searchInput == input.id }),
+           let parent = input.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }),
+           let owner = choice.group, inputOwner(input, in: row) != owner {
+            guard choices(leader, in: row).contains(where: { $0.id == owner && $0.isEnabled }) else { return }
+            choose(owner, for: leader, in: row, generation: inputGeneration(leader, in: row))
+            guard inputOwner(input, in: row) == owner else { return }
+        }
+        guard choices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
+        choose(choice, for: input, in: row, generation: inputGeneration(input, in: row))
+    }
+
     /// Resolve the group before search so hiding one marker cannot make another unique.
     private func groupedChoices(_ input: Input, in row: Row) -> [Choice] {
-        let available = choices(input.id)
+        let available = ownedChoices(input, in: row)
         guard available.contains(where: { $0.group != nil }),
-              let leader = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return available }
+              let leader = input.dependsOn.flatMap({ parent in row.inputs.first { $0.id == parent } })
+                ?? row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return available }
         let group = value(of: leader, in: row)
         return available.filter { $0.group == nil || group == .string($0.group!) }
     }
 
-    func choices(_ input: Input, in row: Row) -> [Choice] {
+    func choices(_ input: Input, in row: Row, applySearch: Bool = true) -> [Choice] {
         var shown = groupedChoices(input, in: row)
-        if let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.identity) } }
+        if applySearch, let found = searches[input.id]?.found { shown.removeAll { !found.contains($0.identity) } }
         return shown
     }
 
@@ -47,7 +125,7 @@ extension TrainerPackModel {
     /// What the action would send for an input: the player's pick, else what the Worker reports.
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
-        let control = state?.controls[input.id]
+        let control = resolvedInput(input, in: row)
         let draft = control?.inputEnabled == false ? nil : drafts[input.id]
         switch input.kind {
         case .choice:
@@ -61,6 +139,15 @@ extension TrainerPackModel {
                 guard frozen.count == 1, options.contains(.string(frozen[0].id)) else { return nil }
                 return .string(frozen[0].id)
             }
+            if input.retainChoice, let previous = retainedChoiceValues[input.preferenceKey] {
+                if options.contains(.string(previous)) { return .string(previous) }
+                if let order = state?.controls[input.id]?.choiceOrder {
+                    let legal = options.compactMap { if case .string(let id) = $0 { return id }; return nil }
+                    if let next = TrainerOrderedOptionReconciler.resolve(previous: previous, supported: legal, preferredOrder: order).option {
+                        return .string(next)
+                    }
+                }
+            }
             if let explicit = [draft.map(BackendValue.string), control?.selected, control?.value]
                 .compactMap({ $0 }).first(where: options.contains) { return explicit }
             let defaults = groupMarkers(input, in: row) { $0.selected == true }
@@ -69,10 +156,17 @@ extension TrainerPackModel {
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
             guard let draft else {
-                return (try? count.parse(text, locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
+                return (try? count.parse(text, floor: control?.minimum, ceiling: control?.ceiling,
+                                         locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
             }
-            return (try? count.parse(draft)).map(BackendValue.init(number:))
+            return (try? count.parse(draft, floor: control?.minimum, ceiling: control?.ceiling)).map(BackendValue.init(number:))
         }
+    }
+
+    func selectedSubjectAction(_ row: Row) -> WorkbenchState.SubjectAction? {
+        guard let subject = row.subjectInput, let input = row.inputs.first(where: { $0.id == subject }),
+              case .string(let choice) = value(of: input, in: row) else { return nil }
+        return state?.controls[row.id]?.subjectActions?[choice]
     }
 
     func actionIntent(_ row: Row) -> ActionIntent {
@@ -87,45 +181,55 @@ extension TrainerPackModel {
             // Only one picker can change the button. The last picker owns the plan.
             if last?.decides == true { owner = last }
         }
-        return ActionIntent(picks: picks, button: control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
-                            destructive: row.destructive || owner?.destructive == true,
-                            latched: control?.latched ?? last?.latched ?? false)
+        let reviewButton = reviewedAdjustments.contains(row.id) ? row.confirmAdjustment.map { TrainerTextToken(key: $0) } : nil
+        let subject = selectedSubjectAction(row)
+        return ActionIntent(picks: picks, button: reviewButton ?? subject?.button?.token ?? control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
+                            buttonNames: reviewButton == nil ? subject?.buttonNames : nil,
+                            destructive: subject?.destructive ?? (row.destructive || owner?.destructive == true),
+                            latched: reviewButton != nil || (subject?.latched ?? control?.latched ?? last?.latched ?? false))
     }
 
     /// The number an input starts with, as text.
-    func startText(_ input: Input) -> String { state?.controls[input.id]?.start?.numberText ?? "" }
+    func startText(_ input: Input, in row: Row) -> String { resolvedInput(input, in: row)?.start?.numberText ?? "" }
 
     /// An installed plan can freeze an input without preventing its action
     /// from receiving the reported value, for example to undo that very plan.
-    private func inputEnabled(_ input: Input) -> Bool {
-        guard let control = state?.controls[input.id] else { return false }
+    private func inputEnabled(_ input: Input, in row: Row) -> Bool {
+        guard let control = resolvedInput(input, in: row) else { return false }
         return control.issue == nil && control.inputEnabled != false
     }
 
     func canChoose(_ input: Input, in row: Row) -> Bool {
-        inputEnabled(input) && groupMarkers(input, in: row) { $0.inputEnabled == false }.isEmpty
+        if searches[input.id]?.found != nil, workbench.editors.contains(where: { $0.searchInput == input.id }) {
+            return state?.controls[input.id]?.issue == nil && !displayedChoices(input, in: row).isEmpty
+        }
+        return inputEnabled(input, in: row) && groupMarkers(input, in: row) { $0.inputEnabled == false }.isEmpty
             && !choices(input, in: row).isEmpty
     }
 
     /// Whether the player can change a number. One that the editor would round is only shown.
-    func canEdit(_ input: Input) -> Bool {
-        guard inputEnabled(input), case .number(let count) = input.kind,
-              let start = state?.controls[input.id]?.start else { return false }
-        return count.holds(start)
+    func canEdit(_ input: Input, in row: Row) -> Bool {
+        guard inputEnabled(input, in: row), case .number(let count) = input.kind,
+              let control = resolvedInput(input, in: row), let start = control.start else { return false }
+        return count.holds(start) && count.bounds(capacity: nil, floor: control.minimum, ceiling: control.ceiling) != nil
     }
 
     func missingReason(_ input: Input, in row: Row) -> TrainerTextToken? {
-        guard value(of: input, in: row) == nil else { return nil }
+        guard !inputOmitted(input, in: row), value(of: input, in: row) == nil else { return nil }
         switch input.kind {
         case .choice: return choices(input, in: row).isEmpty ? .nothingToChoose : TrainerTextToken(key: "host.workbench.chooseFirst")
-        case .number(let count): return startText(input).isEmpty ? .notReported : canEdit(input) ? count.rejection() : .precision
+        case .number(let count):
+            let control = resolvedInput(input, in: row)
+            return startText(input, in: row).isEmpty ? .notReported : canEdit(input, in: row) ? count.rejection(floor: control?.minimum, ceiling: control?.ceiling) : .precision
         }
     }
 
     /// Every input would send the reading it already has.
     func changesNothing(_ row: Row) -> Bool {
-        !row.retainsSelection && !actionIntent(row).latched && !row.inputs.isEmpty && row.inputs.allSatisfy { input in
-            guard let reading = state?.controls[input.id]?.value, let value = value(of: input, in: row) else { return false }
+        let edited = row.changedInputs.map { ids in row.inputs.filter { ids.contains($0.id) } } ?? row.inputs
+        let included = edited.filter { !inputOmitted($0, in: row) }
+        return !row.retainsSelection && !actionIntent(row).latched && !included.isEmpty && included.allSatisfy { input in
+            guard let reading = resolvedInput(input, in: row)?.value, let value = value(of: input, in: row) else { return false }
             guard let old = reading.number, let new = value.number else { return reading == value }
             return old.bitPattern == new.bitPattern
         }
@@ -138,32 +242,110 @@ extension TrainerPackModel {
 
     /// A native menu's item belongs to the group that displayed it, even if
     /// another group uses the same command ID.
-    func choose(_ choice: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id), canChoose(input, in: row),
-              choices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
-        drafts[input.id] = choice.id
-        dropMissingChoices()
+    func choose(_ identity: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
+        guard generation == inputGeneration(input, in: row), canChoose(input, in: row),
+              choices(input, in: row).contains(where: { $0.identity == identity && $0.isEnabled }) else { return }
+        let choice = identity.id
+        let editor = workbench.editors.first { $0.inputs.contains(where: { $0.id == input.id }) }
+        let old: [(Input, Row, BackendValue?)] = editor?.inputs.compactMap { child in
+            editor?.rows.first(where: { $0.inputs.contains(child) }).map { parentRow in
+                (child, parentRow, value(of: child, in: parentRow))
+            }
+        } ?? []
+        let was = value(of: input, in: row)
+        drafts[input.id] = choice
+        if input.retainChoice {
+            retainedChoiceValues[input.preferenceKey] = choice
+            for other in workbench.editors where other.inputs.contains(where: { $0.preferenceKey == input.preferenceKey }) {
+                for dependent in other.inputs where dependent.preferenceKey == input.preferenceKey {
+                    drafts[dependent.id] = nil
+                    adjustedInputs.remove(dependent.id)
+                }
+                reviewedAdjustments.subtract(other.rows.map(\.id))
+            }
+            drafts[input.id] = choice
+        }
+        adjustedInputs.remove(input.id)
+        if let editor { reviewedAdjustments.subtract(editor.rows.map(\.id)) }
+        if was != .string(choice) {
+            var changed = Set([input.id])
+            for (child, parentRow, previous) in old where child.dependsOn.map(changed.contains) == true {
+                drafts[child.id] = nil
+                adjustedInputs.remove(child.id)
+                inputRevisions[child.id, default: 0] &+= 1
+                if child.retainChoice {
+                    if retainedChoiceValues[child.preferenceKey] == nil, case .string(let previous) = previous {
+                        retainedChoiceValues[child.preferenceKey] = previous
+                    }
+                    if let option = retainedChoiceValues[child.preferenceKey] {
+                        if choices(child, in: parentRow, applySearch: false).contains(where: { $0.id == option && $0.isEnabled }) {
+                            drafts[child.id] = option
+                        } else if value(of: child, in: parentRow) != nil {
+                            adjustedInputs.insert(child.id)
+                        }
+                    }
+                }
+                changed.insert(child.id)
+            }
+        }
+        findChoices()
     }
 
     func type(_ text: String, for input: Input, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id), canEdit(input) else { return }
-        drafts[input.id] = text == startText(input) ? nil : text
+        guard generation == inputGeneration(input, in: row), canEdit(input, in: row) else { return }
+        drafts[input.id] = text == startText(input, in: row) ? nil : text
+        if let editor = workbench.editors.first(where: { $0.inputs.contains(input) }) {
+            reviewedAdjustments.subtract(editor.rows.map(\.id))
+        }
+    }
+
+    func needsAdjustmentReview(_ row: Row) -> Bool {
+        row.inputs.contains { input in
+            if adjustedInputs.contains(input.id) { return true }
+            guard input.retainChoice, !inputOmitted(input, in: row),
+                  let preferred = retainedChoiceValues[input.preferenceKey],
+                  let actual = value(of: input, in: row) else { return false }
+            return actual != .string(preferred)
+        }
     }
 
     /// Narrow the items of a panel by their names in either language. A hidden item cannot be taken by accident.
     func search(_ text: String, for input: Input, names: TrainerLocalizationStore) {
+        let scopes = editorInputScopes()
         searches[input.id] = Search(text: text, names: names)
         findChoices()
+        retireChangedEditorScopes(scopes)
     }
 
     /// The Worker's list or the search changed.
     func findChoices() {
         for (id, search) in searches {
             let blank = search.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            searches[id]!.found = blank ? nil : Set(TrainerWorkbenchSearch.matches(search.text, entries: choices(id)) { choice in
-                (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
+            let editorRow = workbench.editors.flatMap(\.rows).first { $0.inputs.contains(where: { $0.id == id }) }
+            let entries = editorRow.flatMap { row in row.inputs.first(where: { $0.id == id }).map { editorSearchCatalog($0, in: row) } } ?? choices(id)
+            searches[id]!.found = blank ? nil : Set(TrainerWorkbenchSearch.matches(search.text, entries: entries) { choice in
+                var terms = (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
                     choice.title.map { search.names.string($0.key, arguments: $0.arguments ?? [], language: language) }
                 }
+                if editorRow != nil {
+                    terms += [choice.id] + Array(choice.help?.values ?? [:].values) + Array(choice.sectionNames?.values ?? [:].values)
+                    if let group = choice.group, let row = editorRow,
+                       let parent = row.inputs.first(where: { $0.id == id })?.dependsOn,
+                       let source = choices(parent).first(where: { $0.id == group }) {
+                        terms += [group] + Array(source.names?.values ?? [:].values)
+                        if let title = source.title {
+                            terms += TrainerPresentationLanguage.allCases.map {
+                                search.names.string(title.key, arguments: title.arguments ?? [], language: $0)
+                            }
+                        }
+                    }
+                    if let title = choice.section {
+                        terms += TrainerPresentationLanguage.allCases.map {
+                            search.names.string(title.key, arguments: title.arguments ?? [], language: $0)
+                        }
+                    }
+                }
+                return terms
             }.map(\.identity))
         }
         dropMissingChoices()
@@ -174,6 +356,66 @@ extension TrainerPackModel {
         for id in [id] + (workbench.rows.first { $0.id == id }?.inputs.map(\.id) ?? []) {
             drafts[id] = nil
             searches[id] = nil
+            adjustedInputs.remove(id)
+            reviewedAdjustments.remove(id)
+        }
+    }
+
+    struct EditorInputScope: Equatable {
+        let effective: BackendValue?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.owner == rhs.owner && lhs.choices == rhs.choices && lhs.floor == rhs.floor && lhs.ceiling == rhs.ceiling
+                && lhs.enabled == rhs.enabled && lhs.issue == rhs.issue && lhs.omitted == rhs.omitted
+        }
+        let owner: BackendValue?
+        let choices: [Choice]?
+        let floor: BackendValue?
+        let ceiling: BackendValue?
+        let enabled: Bool?
+        let issue: WorkbenchState.Text?
+        let omitted: Bool
+    }
+
+    func editorInputScopes() -> [String: EditorInputScope] {
+        guard state != nil else { return [:] }
+        var scopes: [String: EditorInputScope] = [:]
+        for editor in workbench.editors {
+            for input in editor.inputs where input.dependsOn != nil {
+                let row = editor.rows.first { $0.inputs.contains(input) }!
+                let owner = row.inputs.first { $0.id == input.dependsOn }!
+                let variant = inputVariant(input, in: row)
+                scopes[input.id] = .init(effective: value(of: input, in: row), owner: value(of: owner, in: row), choices: resolvedInput(input, in: row)?.choices,
+                    floor: variant?.minimum, ceiling: variant?.ceiling, enabled: variant?.inputEnabled,
+                    issue: variant?.issue, omitted: variant?.omitted == true)
+            }
+        }
+        return scopes
+    }
+
+    func retireEditorDrafts() {
+        adjustedInputs = []
+        reviewedAdjustments = []
+        retainedChoiceValues = [:]
+        // Input revisions are monotonic across owner retirement. Resetting
+        // one would alias a captured callback after the global epoch advances.
+    }
+
+    func retireChangedEditorScopes(_ previous: [String: EditorInputScope], excluding retiredEditors: Set<String> = []) {
+        let now = editorInputScopes()
+        for editor in workbench.editors where !retiredEditors.contains(editor.id) {
+            for input in editor.inputs {
+                guard let old = previous[input.id], let scope = now[input.id], old != scope else { continue }
+                drafts[input.id] = nil
+                adjustedInputs.remove(input.id)
+                inputRevisions[input.id, default: 0] &+= 1
+                reviewedAdjustments.subtract(editor.rows.map(\.id))
+                guard input.retainChoice, case .string(let prior) = old.effective else { continue }
+                if retainedChoiceValues[input.preferenceKey] == nil { retainedChoiceValues[input.preferenceKey] = prior }
+                let row = editor.rows.first { $0.inputs.contains(input) }!
+                if let resolved = value(of: input, in: row), resolved != .string(prior) {
+                    adjustedInputs.insert(input.id)
+                }
+            }
         }
     }
 
@@ -200,6 +442,23 @@ extension WorkbenchState {
     /// Refuse what the page could only show or send wrongly.
     func check(for workbench: GamePackWorkbench) throws {
         func fail(_ message: String) -> DecodingError { .dataCorrupted(.init(codingPath: [], debugDescription: message)) }
+        let session = workbench.session
+        if session.observedReadiness {
+            guard let connectionMode else { throw fail("missing observed connection readiness") }
+            if connected && connectionMode != .attachable { throw fail("connected but not attachable") }
+            if connectionMode == .launchOwned && (session.launch == nil || connected) { throw fail("no owned launch") }
+            let offered: [String: Bool] = ["refresh": true, "connect": session.connect != nil,
+                "disconnect": session.disconnect != nil, "launch": session.launch != nil, "disableAll": session.disableAll != nil]
+            for name in sessionIssues?.keys.map({ $0 }) ?? [] {
+                guard offered[name] == true else { throw fail("unknown session issue role \(name)") }
+            }
+        } else if connectionMode != nil || sessionIssues != nil {
+            throw fail("undeclared observed connection readiness")
+        }
+        if let currentIssues {
+            let ids = currentIssues.map(\.id)
+            guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw fail("duplicate or empty current issue ID") }
+        }
         for (id, control) in controls {
             // It would look like nothing to choose.
             if let list = control.list, lists?[list] == nil { throw fail("\(id) names the missing list \(list)") }
@@ -214,6 +473,7 @@ extension WorkbenchState {
             }.map(\.id)
         })
         func checkIDs(_ choices: [Choice], grouped: Bool) throws {
+            try checkSectionNames(choices)
             for options in Dictionary(grouping: choices, by: \.id).values where options.count > 1 {
                 if !grouped || options.contains(where: { $0.group == nil }) || Set(options.map(\.identity)).count != options.count {
                     throw fail("two choices with the same ID in \(choices.map(\.id))")
@@ -230,6 +490,60 @@ extension WorkbenchState {
         for row in workbench.rows {
             // Only the row's binding is sent, so an input's own would be lost without a word.
             for input in row.inputs where controls[input.id]?.binding != nil { throw fail("the input \(input.id) has a binding") }
+        }
+        func checkSectionNames(_ choices: [Choice]) throws {
+            for item in choices {
+                if let names = item.sectionNames,
+                   item.section != nil || Set(names.keys) != ["en", "zh-CN"] || names.values.contains(where: { $0.isEmpty }) {
+                    throw fail("invalid localized choice section")
+                }
+            }
+        }
+        let scoped = Dictionary(uniqueKeysWithValues: workbench.editors.flatMap(\.inputs).map { ($0.id, $0) })
+        let editorActions = Dictionary(uniqueKeysWithValues: workbench.editors.flatMap(\.rows).map { ($0.id, $0) })
+        func allChoices(_ id: String) -> [Choice] {
+            choices(id) + (controls[id]?.variants?.values.flatMap { variant in
+                variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []
+            } ?? [])
+        }
+        for (id, control) in controls {
+            if let variants = control.variants {
+                guard let input = scoped[id], let parent = input.dependsOn else { throw fail("unscoped variants for \(id)") }
+                guard Set(variants.keys).isSubset(of: Set(allChoices(parent).map(\.id))) else { throw fail("unknown variant owner for \(id)") }
+                for (owner, variant) in variants {
+                    if variant.omitted == true, !input.optional || variant.value != nil || variant.selected != nil || variant.choices != nil || variant.list != nil {
+                        throw fail("invalid omitted input \(id)")
+                    }
+                    if let list = variant.list, lists?[list] == nil || variant.choices != nil { throw fail("invalid variant list for \(id)") }
+                    let options = variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []
+                    if options.contains(where: { $0.group != nil && $0.group != owner }) { throw fail("variant choice belongs to another owner") }
+                    try checkSectionNames(options)
+                    if Set(options.map(\.id)).count != options.count { throw fail("duplicate variant choices for \(id)") }
+                    if let minimum = variant.minimum, minimum.numberText == nil { throw fail("invalid variant floor for \(id)") }
+                    if let ceiling = variant.ceiling, ceiling.numberText == nil { throw fail("invalid variant ceiling for \(id)") }
+                    if case .number = input.kind, variant.choices != nil || variant.list != nil { throw fail("numeric variant has choices for \(id)") }
+                }
+            }
+            if let input = scoped[id], input.dependsOn != nil, control.variants == nil,
+               control.value != nil || control.selected != nil || control.choices != nil || control.list != nil {
+                throw fail("dependent input \(id) has no scoped reading")
+            }
+            if control.choiceOrder != nil, scoped[id]?.retainChoice != true { throw fail("choice order has no retained input") }
+            if control.allowedSubjects != nil || control.subjectActions != nil {
+                guard let subject = editorActions[id]?.subjectInput else { throw fail("unexpected subject permissions for \(id)") }
+                let known = Set(allChoices(subject).map(\.id)), allowed = control.allowedSubjects ?? []
+                guard Set(allowed).count == allowed.count, Set(allowed).isSubset(of: known),
+                      Set(control.subjectActions?.keys.map { $0 } ?? []).isSubset(of: known) else {
+                    throw fail("unknown action subject for \(id)")
+                }
+                if !allowed.isEmpty, control.binding?.isEmpty != false { throw fail("action \(id) is missing its owner binding") }
+                for presentation in control.subjectActions?.values ?? [:].values {
+                    if let names = presentation.buttonNames,
+                       presentation.button != nil || Set(names.keys) != ["en", "zh-CN"] || names.values.contains(where: { $0.isEmpty }) {
+                        throw fail("invalid localized action name")
+                    }
+                }
+            }
         }
         // An action in `rows` shows its subject if it has no inputs. Otherwise one of its pickers can say what its button does.
         let actions = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Row] in

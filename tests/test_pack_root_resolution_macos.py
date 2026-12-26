@@ -68,8 +68,17 @@ def configure_resource_fixture(source: Path) -> None:
     private var dynamicCount: Int64 = 3
     private var failDynamicRead = false
     private var resourceCollision = false
+    private var resourceSaveOwner = "fixture"
+    private var emitResourceRefusal = false
 
-    private var resourceOwner: BackendFields { ["save": .string("fixture"), "revision": .integer(resourceVersion)] }
+    private var resourceOwner: BackendFields { ["save": .string(resourceSaveOwner), "revision": .integer(resourceVersion)] }
+
+    func stateForError() -> WorkerErrorObservation? {
+        guard emitResourceRefusal else { return nil }
+        emitResourceRefusal = false
+        let value = try! JSONDecoder().decode(BackendFields.self, from: JSONEncoder().encode(workbench))
+        return WorkerErrorObservation(fields: ["workbench": .object(value)], target: .observation)
+    }
 
     private var resourceControls: [String: WorkbenchState.Control] {
         let observed = staticReady ? resourceCounts.mapValues {
@@ -108,6 +117,7 @@ def configure_resource_fixture(source: Path) -> None:
         case .readDynamic:
             if failDynamicRead {
                 failDynamicRead = false
+                emitResourceRefusal = true
                 throw WorkerFailure.invalid("resource read failed")
             }
             dynamicReady = true
@@ -134,7 +144,18 @@ def configure_resource_fixture(source: Path) -> None:
                 if command == .lockResource {
                     guard case .bool(let locked)? = params["locked"] else { throw WorkerFailure.invalid("lock must be boolean") }
                     if locked { resourceLocks.insert(address) } else { resourceLocks.remove(address) }
-                } else { resourceCounts[address] = try integer(params["value"], in: 0...9999) }
+                } else {
+                    let requested = try integer(params["value"], in: 0...9999)
+                    if requested == 13 {
+                        resourceSaveOwner = "replacement"
+                        resourceCounts[address] = 17
+                        staticReady = false
+                        dynamicReady = false
+                        emitResourceRefusal = true
+                        throw WorkerFailure("resource_refused", "referencePack.error.changed")
+                    }
+                    resourceCounts[address] = requested
+                }
             }
         case .setEnabled:
 """),
@@ -143,6 +164,140 @@ def configure_resource_fixture(source: Path) -> None:
             raise AssertionError(f"resource fixture anchor not unique: {old}")
         code = code.replace(old, new)
     worker_path.write_text(code, encoding="utf-8")
+
+
+def configure_readiness_fixture(source: Path) -> None:
+    """Actual offline Worker reports when its declared session may be invoked."""
+    declaration = source / "workbench.json"
+    plan = json.loads(declaration.read_bytes())
+    plan["session"].update(observedReadiness=True,
+                           connect={"command": "fixture_connect"}, disconnect={"command": "fixture_disconnect"},
+                           launch={"command": "fixture_launch"}, reacquire={"command": "fixture_reacquire"})
+    plan["session"]["deferAutomaticConnectUntilReady"] = True
+    plan["session"]["refreshAfterSaveRestore"] = True
+    plan["session"]["passiveRefresh"] = {"command": "fixture_observe"}
+    plan["management"]["diagnostics"]["passive"] = {"command": "fixture_observe", "params": {"diagnostics": True}}
+    declaration.write_text(json.dumps(plan), encoding="utf-8")
+    commands = source / "commands.json"
+    rows = json.loads(commands.read_bytes())
+    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness", "fixture_reacquire", "fixture_observe", "fixture_lifecycle_signal"]:
+        rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
+        if name == "fixture_reacquire":
+            rows[-1]["requiresTargetOwnership"] = True
+        if name == "fixture_observe":
+            rows[-1].update(requiresTargetOwnership=False, requiresTrustedTarget=False)
+
+    commands.write_text(json.dumps(rows), encoding="utf-8")
+    for language, label in [("en", "The observed game is ready."), ("zh-CN", "游戏状态已就绪。")]:
+        table = source / f"reference_pack.{language}.json"
+        strings = json.loads(table.read_bytes())
+        strings["entries"]["referencePack.readinessChanged"] = label
+        table.write_text(json.dumps(strings), encoding="utf-8")
+    worker = source / "worker/ReferencePackWorker.swift"
+    code = worker.read_text(encoding="utf-8")
+    for old, new in [
+        ("    private var enabled = false", """    private var fixtureMode = WorkbenchState.ConnectionMode.offlineOnly
+    private var fixtureHideLock = false
+    private var fixtureBlocker = true
+    private var fixtureNotice: WorkbenchState.ReceiptNotice?
+    private var fixtureLifecycle: FixtureReadyLifecycle?
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        let observer = FixtureReadyLifecycle(emit: emit)
+        fixtureLifecycle = observer
+        return observer
+    }
+    private var fixtureSessionIssues: [String: WorkbenchState.Text] {
+        let refusal = WorkbenchState.Text("referencePack.error.notRunning")
+        var result = ["disconnect": refusal]
+        if fixtureMode != .attachable { result["connect"] = refusal }
+        if fixtureMode != .launchOwned { result["launch"] = refusal }
+        return result
+    }
+    private var enabled = false"""),
+        ("        return WorkbenchState(\n", '        controls["gold"]?.lockVisible = !fixtureHideLock\n        return WorkbenchState(\n'),
+        ('settings: ["opaque": .object(Self.opaque), "enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]\n',
+         '''settings: ["opaque": .object(Self.opaque), "enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
+            connectionMode: fixtureMode, sessionIssues: fixtureSessionIssues,
+            currentIssues: fixtureBlocker ? [.init(id: "reference.ready", text: .init("referencePack.error.notRunning"))] : [],
+            notice: fixtureNotice
+'''),
+        ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
+        ("        case .diagnostics:\n", """        case .fixtureObserve:
+            guard params["diagnostics"] == .bool(true) else { break }
+            fallthrough
+        case .diagnostics:
+"""),
+        ("        case .status: break", """        case .fixtureReadiness:
+            guard case .string(let mode)? = params["mode"], let state = WorkbenchState.ConnectionMode(rawValue: mode),
+                  case .bool(let hide)? = params["hide"] else { throw WorkerFailure.invalid("readiness") }
+            fixtureMode = state
+            fixtureHideLock = hide
+            fixtureBlocker = false
+            if state == .attachable {
+                fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
+            }
+        case .fixtureReacquire:
+            fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
+        case .fixtureLifecycleSignal:
+            guard case .string(let name)? = params["signal"], let signal = BackendLifecycleSignal(rawValue: name),
+                  let fixtureLifecycle else { throw WorkerFailure.invalid("lifecycle") }
+            fixtureLifecycle.signal(signal)
+        case .fixtureConnect:
+            guard fixtureMode == .attachable else { throw WorkerFailure.invalid("unexpected connect") }
+        case .fixtureDisconnect:
+            throw WorkerFailure.invalid("unexpected disconnect")
+        case .fixtureLaunch:
+            // Prove actual admission, without launching any real game.
+            guard fixtureMode == .launchOwned else { throw WorkerFailure.invalid("unexpected launch") }
+            throw WorkerFailure("fixture_launch_refused", "referencePack.error.notRunning")
+        case .status: break"""),
+    ]:
+        if code.count(old) != 1:
+            raise AssertionError(f"session fixture anchor not unique: {old}")
+        code = code.replace(old, new)
+    code += """
+private final class FixtureReadyLifecycle: WorkerLifecycleObserver {
+    private let lock = NSLock()
+    private let emit: (UUID, UInt64, BackendLifecycleSignal) -> Void
+    private var subscription: BackendLifecycleRequest?
+    private var sequence: UInt64 = 0
+    private var available = true
+
+    init(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) { self.emit = emit }
+
+    func observe(_ request: BackendLifecycleRequest) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard subscription != request else { return available }
+        subscription = request
+        sequence = 0
+        publish(available ? .observationAvailable : .observationUnavailable)
+        if request.running, available { publish(.initialLoading) }
+        return available
+    }
+
+    func signal(_ value: BackendLifecycleSignal) {
+        lock.lock()
+        defer { lock.unlock() }
+        if value == .observationUnavailable { available = false }
+        if value == .observationAvailable { available = true }
+        publish(value)
+    }
+
+    private func publish(_ value: BackendLifecycleSignal) {
+        guard let subscription, subscription.running || value == .observationAvailable || value == .observationUnavailable else { return }
+        sequence &+= 1
+        emit(subscription.subscription, sequence, value)
+    }
+
+    func stop() {
+        lock.lock()
+        subscription = nil
+        lock.unlock()
+    }
+}
+"""
+    worker.write_text(code, encoding="utf-8")
 
 
 HARNESS_SWIFT = r'''
@@ -592,6 +747,14 @@ class PackRootResolutionTests(unittest.TestCase):
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [
+                ("private var enabled = false", 'private var enabled = false\n    private var optionFlags = ["rarityEnabled": false, "forceOne": false, "forceTwo": false]\n    private var rarity = "plain"'),
+                ('        controls["health"]?.maximum =', '        for (id, value) in optionFlags { controls[id] = .init(value: .bool(value), active: value) }\n        controls["rarityChoice"] = .init(value: .string(rarity), list: "qualities")\n        controls["health"]?.maximum ='),
+                ('        case .setEnabled:\n', '        case .setInline:\n'
+                 '            guard case .string(let field)? = params["field"] else { throw WorkerFailure.invalid("missing option") }\n'
+                 '            if field == "rarityChoice" { rarity = try option(params["value"], of: Self.qualities) }\n'
+                 '            else if optionFlags[field] != nil, case .bool(let value)? = params["value"] { optionFlags[field] = value }\n'
+                 '            else { throw WorkerFailure.invalid("unknown option") }\n'
+                 '        case .setEnabled:\n'),
                 ('"speed": 0.25...3', '"speed": 0...10, "gain": 1...100, "clock": 0...999999, "relative": 0...1000, "luckOther": 0...100'),
                 ('"luck": nativeLuck]', '"luck": nativeLuck, "gain": 2, "clock": 65.25, "relative": 100, "luckOther": 20]'),
                 ('        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }',
@@ -735,6 +898,27 @@ class PackRootResolutionTests(unittest.TestCase):
             ]:
                 self.assertEqual(instrumented.count(original), 1)
                 instrumented = instrumented.replace(original, lease)
+            from fixtures.pack_choice_editor import declaration as choice_editor, worker_instrument as editor_instrument
+            instrumented = editor_instrument(instrumented)
+            # Profiles can commit their durable settings and shortcuts before
+            # the game's resident replay fails. Exercise the actual failed receipt.
+            profile_anchor = "    func close() { saves.editor.close() }"
+            self.assertEqual(instrumented.count(profile_anchor), 1)
+            instrumented = instrumented.replace(profile_anchor, profile_anchor + """
+    private var committedProfileFailure: WorkerErrorObservation?
+    func stateForError() -> WorkerErrorObservation? {
+        defer { committedProfileFailure = nil }
+        return committedProfileFailure
+    }""")
+            profile_anchor = "            guard command == .loadProfile else { return WorkerReply(result).wireResponse }"
+            self.assertEqual(instrumented.count(profile_anchor), 1)
+            instrumented = instrumented.replace(profile_anchor, profile_anchor + """
+            if params["name"] == .string("Partial") {
+                let report = WorkbenchReport(workbench: workbench, shortcuts: try result["shortcuts"].map(BackendValue.init))
+                let fields = try JSONDecoder().decode(BackendFields.self, from: JSONEncoder().encode(report))
+                committedProfileFailure = WorkerErrorObservation(fields: fields, target: .independent)
+                throw WorkerFailure("fixture_profile_replay_failed", "referencePack.error.notRunning")
+            }""")
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
@@ -766,7 +950,8 @@ class PackRootResolutionTests(unittest.TestCase):
 
             toggle, = (row for section in plan["sections"] for group in section["groups"]
                        for row in group.get("rows", []) if row["id"] == "enabled")
-            toggle["multiplier"] = {"id": "gain", "preset": 2,
+            toggle["multiplier"] = {"id": "gain", "preset": 2, "title": "referencePack.power",
+                "searchTerms": ["referencePack.gifts"], "help": "referencePack.power.help",
                 "percent": {"minimum": 100, "maximum": 10000, "factor": True, "step": None},
                 "action": {"command": "set_value", "params": {"field": "gain"}, "valueParam": "value"}}
             luck, = (row for section in plan["sections"] for group in section["groups"]
@@ -782,7 +967,21 @@ class PackRootResolutionTests(unittest.TestCase):
                 "pairedAction": {"id": "generateOther", "button": "referencePack.gold", "shortcut": True,
                                  "shortcutTitle": "referencePack.power", "action": {"command": "clear_relative"}},
             })
+            editor = choice_editor()["editor"]
+            editor["actions"][0]["action"]["command"] = "editor_acquire"
+            editor["actions"][1]["action"]["command"] = "editor_remove"
+            plan["sections"][1]["groups"].append({"kind": "editor", "editor": editor})
             plan["sections"][0]["groups"][0]["columns"] = 5
+            def inline_control(identity, kind, title):
+                return {"id": identity, "kind": kind, "title": title, "icon": "chart",
+                        "action": {"command": "set_inline", "params": {"field": identity}, "valueParam": "value"}}
+            common = next(section for section in plan["sections"] if section["id"] == "common")
+            common["groups"][0]["rows"].append({
+                **inline_control("rarityEnabled", "toggle", "referencePack.enabled"), "shortcut": True,
+                "options": [inline_control("forceOne", "toggle", "referencePack.health"),
+                            inline_control("forceTwo", "toggle", "referencePack.arrows"),
+                            inline_control("rarityChoice", "select", "referencePack.quality")],
+            })
             plan["sections"][1]["groups"][0]["rows"].append({
                 "id": "confirmFixture", "kind": "action", "title": "referencePack.health", "icon": "shield",
                 "button": "referencePack.gold", "action": {"command": "clear_relative"},
@@ -802,7 +1001,8 @@ class PackRootResolutionTests(unittest.TestCase):
             next(card for card in metrics if card["id"] == "power")["feature"] = "enabled"
             metrics.append({
                 "id": "itemVital", "style": "vital", "title": "referencePack.slot", "icon": "heart",
-                "maximumEdit": {"id": "itemMaximum", "count": {"minimum": 0, "maximum": 100.9},
+                "maximumEdit": {"id": "itemMaximum", "title": "referencePack.health",
+                                "searchTerms": ["referencePack.arrows"], "count": {"minimum": 0, "maximum": 100.9},
                                 "action": {"command": "set_item_maximum", "valueParam": "value"}},
                 "lock": {"id": "itemLock", "action": {"command": "set_item_lock", "valueParam": "value"}},
             })
@@ -820,7 +1020,8 @@ class PackRootResolutionTests(unittest.TestCase):
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             template = next(row for row in rows if row["name"] == "set_gold")
-            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck", "repeat_target"])
+            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck", "repeat_target", "set_inline"])
+            rows.extend({**template, "name": name} for name in ["editor_acquire", "editor_remove", "editor_advance", "editor_narrow"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
@@ -858,6 +1059,7 @@ class PackRootResolutionTests(unittest.TestCase):
                                "kind": "integer", "minimum": 0, "maximum": 100, "value": value]]]).wireResponse
         case .status: break"""), encoding="utf-8")
             configure_resource_fixture(source)
+            configure_readiness_fixture(source)
             # Exercise the actual independently built and extracted candidate
             # rather than a second compilation just to verify delivery.
             candidates = tmp / "candidates"

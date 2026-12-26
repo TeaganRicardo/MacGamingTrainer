@@ -46,6 +46,19 @@ struct WorkbenchState: Codable, Equatable {
     }
 
 
+    enum ConnectionMode: String, Codable { case attachable, launchOwned, offlineOnly }
+    enum SessionRole: String, CaseIterable { case refresh, connect, disconnect, launch, disableAll }
+
+    struct CurrentIssue: Codable, Equatable {
+        var id: String
+        var text: Text
+    }
+    struct ReceiptNotice: Codable, Equatable {
+        enum Tone: String, Codable { case success, information }
+        var text: Text
+        var tone: Tone
+    }
+
     /// A key of the pack's string tables, or one the Host owns.
     struct Text: Codable, Equatable {
         var key: String
@@ -77,6 +90,7 @@ struct WorkbenchState: Codable, Equatable {
         var help: [String: String]?
         /// The heading this choice stands under. Choices with the same one stand together.
         var section: Text?
+        var sectionNames: [String: String]?
         /// How many of it there are. Core shows it from two on.
         var count: Int?
         /// The title of the action's button while this choice is picked.
@@ -93,7 +107,7 @@ struct WorkbenchState: Codable, Equatable {
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
-             section: Text? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
+             section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
              selected: Bool? = nil, inputEnabled: Bool? = nil) {
             self.id = id
             self.names = names
@@ -103,6 +117,7 @@ struct WorkbenchState: Codable, Equatable {
             self.enabled = enabled
             self.help = help
             self.section = section
+            self.sectionNames = sectionNames
             self.count = count
             self.button = button
             self.destructive = destructive
@@ -135,6 +150,33 @@ struct WorkbenchState: Codable, Equatable {
         enum Kind: String, Codable { case setting, coefficient, previous, unavailable, configured }
         var kind: Kind
         var value: BackendValue? = nil
+    }
+
+    struct InputVariant: Codable, Equatable {
+        var value: BackendValue?
+        var selected: BackendValue?
+        var choices: [Choice]?
+        var list: String?
+        var minimum: BackendValue?
+        var ceiling: BackendValue?
+        var inputEnabled: Bool?
+        var omitted: Bool?
+        var issue: Text?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            Control.sameValue(lhs.value, rhs.value) && Control.sameValue(lhs.selected, rhs.selected)
+                && lhs.choices == rhs.choices && lhs.list == rhs.list && Control.sameValue(lhs.minimum, rhs.minimum)
+                && Control.sameValue(lhs.ceiling, rhs.ceiling) && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.omitted == rhs.omitted && lhs.issue == rhs.issue
+        }
+    }
+
+    struct SubjectAction: Codable, Equatable {
+        var button: Text?
+        var buttonNames: [String: String]?
+        var latched: Bool?
+        var destructive: Bool?
+        var hidden: Bool?
+        var issue: Text?
     }
 
     struct Control: Codable, Equatable {
@@ -172,12 +214,21 @@ struct WorkbenchState: Codable, Equatable {
         /// An input may be frozen while its reported selection remains valid
         /// for the row's action (for example, cancelling an installed plan).
         var inputEnabled: Bool?
+        var variants: [String: InputVariant]?
+        /// Which physical subjects this action can currently operate on.
+        var allowedSubjects: [String]?
+        var subjectActions: [String: SubjectAction]?
+        var choiceOrder: [String]?
+
+        /// The Worker may place one linked lock on the currently observed metric.
+        var lockVisible: Bool?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
-             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil, resource: ResourceObservation? = nil) {
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
@@ -197,6 +248,11 @@ struct WorkbenchState: Codable, Equatable {
             self.latched = latched
             self.inputEnabled = inputEnabled
             self.resource = resource
+            self.variants = variants
+            self.allowedSubjects = allowedSubjects
+            self.subjectActions = subjectActions
+            self.choiceOrder = choiceOrder
+            self.lockVisible = lockVisible
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -226,11 +282,19 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
-                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled && lhs.resource == rhs.resource
+                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions && lhs.choiceOrder == rhs.choiceOrder && lhs.resource == rhs.resource && lhs.lockVisible == rhs.lockVisible
         }
     }
 
     var connected: Bool
+    /// Module-reported identity for the existing current game-session record.
+    var gameVersion: String?
+    var runtimeRevision: String?
+    var connectionMode: ConnectionMode?
+    var sessionIssues: [String: Text]?
+    var currentIssues: [CurrentIssue]?
+    var notice: ReceiptNotice?
     /// The Worker is not done connecting: the game is not ready, or settings wait
     /// to be applied to it. Core sends `session.connect` again when that may have changed.
     var waiting: Bool?
@@ -244,14 +308,33 @@ struct WorkbenchState: Codable, Equatable {
     var settings: BackendFields?
 
     init(connected: Bool, waiting: Bool? = nil, status: Text? = nil, detail: Text? = nil, controls: [String: Control],
-         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil) {
+         lists: [String: [Choice]]? = nil, settings: BackendFields? = nil,
+         connectionMode: ConnectionMode? = nil, sessionIssues: [String: Text]? = nil,
+         currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil,
+         gameVersion: String? = nil, runtimeRevision: String? = nil) {
         self.connected = connected
+        self.gameVersion = gameVersion
+        self.runtimeRevision = runtimeRevision
+        self.connectionMode = connectionMode
+        self.sessionIssues = sessionIssues
+        self.currentIssues = currentIssues
+        self.notice = notice
         self.waiting = waiting
         self.status = status
         self.detail = detail
         self.controls = controls
         self.lists = lists
         self.settings = settings
+    }
+
+    /// Metadata is a single bounded version identifier, not paths or free-form logs.
+    static func identityToken(_ value: String?) -> String? {
+        guard let value, (1...128).contains(value.utf8.count),
+              value.utf8.allSatisfy({ byte in
+                  (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+                    || [45, 46, 95, 43, 58].contains(byte)
+              }) else { return nil }
+        return value
     }
 
     func choices(_ id: String) -> [Choice] {
