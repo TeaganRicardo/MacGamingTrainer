@@ -59,6 +59,10 @@
   ],
   "appResources": [
     {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
+    {
       "source": "runtime/hades.lua",
       "destination": "backend/runtime/hades.lua"
     },
@@ -96,6 +100,7 @@
     "bundleIdentifier": "com.supergiantgames.macos.hades2"
   },
   "hostCapabilities": {
+    "workbench": "workbench.json",
     "recoversLostOutcomes": true,
     "quitResetSettingsPaths": [
       "hades2/desired-state.json",

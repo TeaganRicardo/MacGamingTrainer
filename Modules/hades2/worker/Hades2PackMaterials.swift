@@ -9,33 +9,37 @@ struct Hades2PackMaterials {
     private var catalogVersion: String?
     private var directory: BackendValue?
     private var generation: String?
+    private var owner: String?
     private var currentItems: Set<String> = []
 
-    mutating func observe(_ state: BackendFields, forceCatalog: Bool = false) -> Observation {
+    mutating func observe(_ state: BackendFields, ownerToken: String?, forceCatalog: Bool = false) -> Observation {
         let version = Hades2PackWorkbench.string(state["version"])
         if let version, !version.isEmpty, gameVersion != version {
             gameVersion = version
             directory = nil
             generation = nil
+            owner = nil
             catalogVersion = UUID().uuidString
         }
         let live = state["connected"] == .bool(true) &&
             state["hasCurrentRuntimeObservations"] != .bool(false)
         let nextGeneration = live ? Hades2PackWorkbench.string(state["catalogGeneration"]) : nil
-        let validOwner = nextGeneration != nil && state["status"] != .string("restart_required")
+        let validOwner = ownerToken != nil && nextGeneration != nil && state["status"] != .string("restart_required")
         let canEdit = validOwner &&
             Hades2PackWorkbench.object(state["capabilities"])["setResource"] == .bool(true)
         let rows = live ? Hades2PackWorkbench.rows(state["resources"]).filter {
             Hades2PackWorkbench.string($0["id"]) != "Money" && Hades2PackWorkbench.number($0["count"]) != nil
         } : []
         let newDirectory = Self.catalog(rows)
-        let ownerChanged = generation != nextGeneration
+        let ownerChanged = generation.map { Data($0.utf8) } != nextGeneration.map { Data($0.utf8) }
+            || owner.map { Data($0.utf8) } != ownerToken.map { Data($0.utf8) }
         let directoryChanged = newDirectory != nil && newDirectory != directory
         if let newDirectory, directoryChanged || ownerChanged || catalogVersion == nil {
             directory = newDirectory
             catalogVersion = UUID().uuidString
         }
         generation = validOwner && newDirectory != nil ? nextGeneration : nil
+        owner = generation != nil ? ownerToken : nil
         currentItems = []
         var items: [String: Item] = [:]
         if let generation, let catalogVersion, newDirectory != nil {
@@ -60,8 +64,9 @@ struct Hades2PackMaterials {
 
     /// A captured edit cannot apply against a different directory, even when
     /// the resident's scene/catalog generation did not change.
-    func admits(_ resource: String, version: String?) -> Bool {
-        guard generation != nil, let version, let catalogVersion else { return false }
+    func admits(_ resource: String, version: String?, ownerToken: String?) -> Bool {
+        guard generation != nil, let owner, let ownerToken, owner.utf8.elementsEqual(ownerToken.utf8),
+              let version, let catalogVersion else { return false }
         return version.utf8.elementsEqual(catalogVersion.utf8) && currentItems.contains(resource)
     }
 
