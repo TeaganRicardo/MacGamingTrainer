@@ -851,6 +851,32 @@ struct DeclaredPackJourney {
         wait("the paired shortcut") { value("generateLuck") == .integer(2) && !context.session.currentStatus.busy }
         model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
         wait("the restored native chance") { value("luck") == .null }
+        // Native compact option row: each subcontrol retains its own receipt and availability.
+        let rarity = row("rarityEnabled"), forceOne = row("forceOne"), forceTwo = row("forceTwo")
+        let selector = row("rarityChoice")
+        guard rarity.options?.map(\.id) == [forceOne.id, forceTwo.id, selector.id],
+              value(rarity.id) == .bool(false), value(forceOne.id) == .bool(false) else { fail("Missing compact option row") }
+        press("trainer.option.forceOne")
+        wait("the independent first option") { value(forceOne.id) == .bool(true) && value(rarity.id) == .bool(false) && !context.session.currentStatus.busy }
+        press("trainer.option.forceTwo")
+        wait("the independent second option") { value(forceTwo.id) == .bool(true) && !context.session.currentStatus.busy }
+        pick("fine", "trainer.select.rarityChoice")
+        wait("the compact picker receipt") { value(selector.id) == .string("fine") && !context.session.currentStatus.busy }
+        model.performShortcut(rarity.id)
+        wait("the main feature's shortcut") { value(rarity.id) == .bool(true) && !context.session.currentStatus.busy }
+        guard value(forceOne.id) == .bool(true), value(forceTwo.id) == .bool(true), value(selector.id) == .string("fine") else {
+            fail("The main switch changed an independent option")
+        }
+        let optionReport = model.state!
+        var refusedOption = optionReport
+        refusedOption.controls[forceOne.id]?.issue = .init("referencePack.error.choice")
+        apply(refusedOption)
+        model.toggle(forceOne, generation: model.controlGeneration(forceOne.id))
+        idle("A refused option")
+        guard value(forceOne.id) == .bool(true), model.unavailableReason(forceOne) != nil,
+              model.unavailableReason(forceTwo) == nil, model.unavailableReason(selector) == nil else { fail("An option's admission changed its neighbor") }
+        apply(optionReport)
+
         let priorGainToggle = value("enabled")
         type("250.125", "gain")
         wait("the independent multiplier") { value("gain") == .real(2.50125) && value("enabled") == priorGainToggle }

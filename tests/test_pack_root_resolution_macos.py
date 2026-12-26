@@ -466,6 +466,14 @@ class PackRootResolutionTests(unittest.TestCase):
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [
+                ("private var enabled = false", 'private var enabled = false\n    private var optionFlags = ["rarityEnabled": false, "forceOne": false, "forceTwo": false]\n    private var rarity = "plain"'),
+                ('        controls["health"]?.maximum =', '        for (id, value) in optionFlags { controls[id] = .init(value: .bool(value), active: value) }\n        controls["rarityChoice"] = .init(value: .string(rarity), list: "qualities")\n        controls["health"]?.maximum ='),
+                ('        case .setEnabled:\n', '        case .setInline:\n'
+                 '            guard case .string(let field)? = params["field"] else { throw WorkerFailure.invalid("missing option") }\n'
+                 '            if field == "rarityChoice" { rarity = try option(params["value"], of: Self.qualities) }\n'
+                 '            else if optionFlags[field] != nil, case .bool(let value)? = params["value"] { optionFlags[field] = value }\n'
+                 '            else { throw WorkerFailure.invalid("unknown option") }\n'
+                 '        case .setEnabled:\n'),
                 ('"speed": 0.25...3', '"speed": 0...10, "gain": 1...100, "clock": 0...999999, "relative": 0...1000, "luckOther": 0...100'),
                 ('"luck": nativeLuck]', '"luck": nativeLuck, "gain": 2, "clock": 65.25, "relative": 100, "luckOther": 20]'),
                 ('        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }',
@@ -617,6 +625,16 @@ class PackRootResolutionTests(unittest.TestCase):
                                  "shortcutTitle": "referencePack.power", "action": {"command": "clear_relative"}},
             })
             plan["sections"][0]["groups"][0]["columns"] = 5
+            def inline_control(identity, kind, title):
+                return {"id": identity, "kind": kind, "title": title, "icon": "chart",
+                        "action": {"command": "set_inline", "params": {"field": identity}, "valueParam": "value"}}
+            common = next(section for section in plan["sections"] if section["id"] == "common")
+            common["groups"][0]["rows"].append({
+                **inline_control("rarityEnabled", "toggle", "referencePack.enabled"), "shortcut": True,
+                "options": [inline_control("forceOne", "toggle", "referencePack.health"),
+                            inline_control("forceTwo", "toggle", "referencePack.arrows"),
+                            inline_control("rarityChoice", "select", "referencePack.quality")],
+            })
             plan["sections"][1]["groups"][0]["rows"].append({
                 "id": "confirmFixture", "kind": "action", "title": "referencePack.health", "icon": "shield",
                 "button": "referencePack.gold", "action": {"command": "clear_relative"},
@@ -653,7 +671,7 @@ class PackRootResolutionTests(unittest.TestCase):
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
             template = next(row for row in rows if row["name"] == "set_gold")
-            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck"])
+            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock", "change_lease", "clear_relative", "generate_luck", "set_inline"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
