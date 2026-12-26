@@ -94,10 +94,35 @@ enum DeadCellsPackLiveJourney {
         }
         precondition(operations(142) == 0)
 
+        // The real Worker launch opens Steam and returns without observing or
+        // attaching. Exercise the Host's bounded process-discovery path, not
+        // the retired synthetic launch reply that already claimed a native PID.
+        func card() -> TrainerConnectionStatusCard {
+            context.connectionStatusCard(onLaunch: model.launchActionFromHost)
+        }
+        precondition(card().primaryActionEnabled && card().primaryActionTitleKey == "host.launchGame")
+        card().performPrimaryAction()
+        wait("the actual independent launch receipt") {
+            !session.currentStatus.busy && context.services.launch.isPending
+                && !context.services.launch.isSending && commands("pack_launch").count == 1
+        }
+        precondition(!model.connected && !monitor.isRunning && number("gold") == nil
+                     && !card().primaryActionEnabled && commands("pack_connect").isEmpty)
+        let launchCalls = commands("pack_launch").last!["calls"] as! [[String: Any]]
+        precondition(launchCalls.map { $0["call"] as! String } == ["launch"])
+        card().performPrimaryAction()
+        model.launchActionFromHost?()
+        precondition(commands("pack_launch").count == 1 && !session.currentStatus.busy)
+
         try install(["running": true, "waiting": true, "run": 12])
-        monitor.refresh()
-        wait("new target observation settled") { !session.currentStatus.busy }
-        model.connectFromHost(reason: .manual)
+        // Deliberately do not refresh the process monitor here: the pending
+        // launch's bounded local discovery must observe the bare process.
+        wait("launch discovery retires pending Launch and enables explicit Connect") {
+            monitor.isRunning && !context.services.launch.isPending && !session.currentStatus.busy
+                && card().primaryActionEnabled && card().primaryActionTitleKey == "host.connectGame"
+        }
+        precondition(!model.connected && commands("pack_connect").isEmpty && operations(142) == 0)
+        card().performPrimaryAction()
         wait("actual title/profile wait receipt") {
             !session.currentStatus.busy && model.state?.waiting == true && !model.connected
         }

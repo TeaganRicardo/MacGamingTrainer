@@ -1149,6 +1149,41 @@ def check_pack_host_peer(binary, work):
     print("deadcells_pack_host_peer_actual_receipts_ok")
 
 
+def check_pack_launch_readiness(binary, work):
+    """The actual Worker launch receipt has no native target or connection."""
+    fixture = work / "pack-launch-readiness"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.overlay.no_game = True
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        launch = h.ok("pack_launch")
+        page = launch["result"]["workbench"]
+        assert launch["target"] == {"kind": "independent"}
+        assert not page["connected"] and not page.get("waiting", False)
+        assert page["status"] == {"key": "deadcells.status.launching"}
+        assert "value" not in page["controls"]["gold"]
+        assert [call["call"] for call in launch["calls"]] == ["launch"], launch
+        h.overlay.no_game = False
+        h.overlay.waiting_for_profile = True
+        waiting = h.ok("pack_connect")
+        page = waiting["result"]["workbench"]
+        assert waiting["target"] == {"kind": "observation"}
+        assert not page["connected"] and page["waiting"]
+        assert [call["call"] for call in waiting["calls"]] == ["observe"]
+        assert "value" not in page["controls"]["gold"]
+        h.overlay.waiting_for_profile = False
+        connected = h.ok("pack_connect")
+        page = connected["result"]["workbench"]
+        assert page["connected"] and page["controls"]["gold"]["binding"] == {"pid": 1234, "runId": 12}
+        assert page["controls"]["infiniteHealth"]["active"]
+        assert [call["call"] for call in connected["calls"]] == ["observe", "perform"]
+        assert connected["calls"][1]["operation"] == 142
+    finally:
+        h.close()
+    print("deadcells_actual_pack_launch_and_readiness_ok")
+
+
 def check_pack_preference_owner_after_passive(binary, work):
     """A passive read cannot consume a replacement game's preference apply."""
     fixture = work / "preference-owner-after-passive"
@@ -1194,6 +1229,7 @@ def check_pack_preference_owner_after_passive(binary, work):
 
 def check_commands(binary, work):
     check_pack_host_peer(binary, work)
+    check_pack_launch_readiness(binary, work)
     check_pack_preference_owner_after_passive(binary, work)
     lifecycle = subprocess.run([binary, "--runtime-ready-lifecycle"], check=True, capture_output=True,
                                text=True, timeout=20)
