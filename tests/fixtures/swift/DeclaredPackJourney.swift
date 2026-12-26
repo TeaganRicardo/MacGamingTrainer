@@ -64,7 +64,7 @@ struct DeclaredPackJourney {
             wait("a click on \(id)") { control(id).map { $0.enabled && $0.press() } == true }
         }
         func field(_ id: String, in view: NSView) -> NSTextField? {
-            // The shared search field has only its placeholder.
+            // Some native controls identify their field by the displayed title.
             if let field = view as? NSTextField, field.accessibilityIdentifier() == id || field.placeholderString == id { return field }
             return view.subviews.lazy.compactMap { field(id, in: $0) }.first
         }
@@ -88,6 +88,31 @@ struct DeclaredPackJourney {
             editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             guard window.makeFirstResponder(nil) else { fail("Could not leave \(id)") }
         }
+        func typeSearch(_ query: String, _ id: String) {
+            func fields(in view: NSView) -> [NSTextField] {
+                (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields(in:))
+            }
+            func input() -> NSTextField? {
+                guard let node = control(id), node.role == "AXTextField", node.enabled else { return nil }
+                if let text = field(id, in: host) ?? node.object as? NSTextField { return text }
+                // SwiftUI can expose a logical AX node instead of its native
+                // NSTextField. Match that specific on-screen control, never
+                // the other resource panel's identical localized placeholder.
+                let center = NSPoint(x: node.frame.midX, y: node.frame.midY)
+                let matching = fields(in: host).filter {
+                    !$0.isHiddenOrHasHiddenAncestor && $0.isEditable && $0.isEnabled &&
+                        !node.frame.isEmpty && $0.accessibilityFrame().contains(center)
+                }
+                return matching.count == 1 ? matching[0] : nil
+            }
+            wait("the identified native resource search \(id)") { input()?.isEnabled == true }
+            let target = input()!
+            guard window.makeFirstResponder(target), let editor = target.currentEditor() as? NSTextView else {
+                fail("Could not edit native resource search \(id)")
+            }
+            editor.insertText(query, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            guard window.makeFirstResponder(nil) else { fail("Could not leave \(id)") }
+        }
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func reason(_ id: String) -> String? {
             TrainerPackGame.workbenchSearch(model: model)!.search("", localization).first { $0.id == "control." + id }?.unavailableReason
@@ -98,6 +123,122 @@ struct DeclaredPackJourney {
         func text(_ key: String) -> Bool {
             nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == key }
         }
+
+        // These reads and edits use the actual installed fixture Worker.
+        let resource = model.workbench.resourceEditors.first { $0.id == "resources" }!
+        let dynamic = model.workbench.resourceEditors.first { $0.id == "dynamicResources" }!
+        let resourceTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+            .appendingPathComponent("admission-commands.txt")
+        func resourceCommands(_ command: String) -> Int {
+            ((try? String(contentsOf: resourceTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == command }.count
+        }
+        let picker = "trainer.resource.resources.item", amount = "trainer.resource.resources.amount"
+        let lock = "trainer.resource.resources.lock", dynamicAmount = "trainer.resource.dynamicResources.amount"
+        wait("both catalog observations, each once") {
+            field(amount, in: host)?.stringValue == "7" && field(dynamicAmount, in: host)?.stringValue == "3" &&
+            !context.session.currentStatus.busy
+        }
+        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 1,
+              options(picker).count == 3, options(picker).contains(where: { $0.title.contains("Shell") }) else {
+            fail("Resource directories did not open, or were read more than once")
+        }
+        pick("other/202", picker)
+        wait("absent resource stays blank and disabled") {
+            field(amount, in: host)?.stringValue == "" && field(amount, in: host)?.isEnabled == false
+        }
+        pick("other/201", picker)
+        wait("explicit zero is editable") {
+            field(amount, in: host)?.stringValue == "0" && field(amount, in: host)?.isEnabled == true
+        }
+        guard resourceCommands("set_resource") == 0 else { fail("Selecting a resource wrote a value") }
+        type("12", amount)
+        wait("the exact typed static item receipt") { field(amount, in: host)?.stringValue == "12" && resourceCommands("set_resource") == 1 }
+        press(lock)
+        wait("selected item locked") { model.resourceReading(resource, item: "other/201")?.locked == true && resourceCommands("lock_resource") == 1 }
+        press(lock)
+        wait("selected item unlocked") { model.resourceReading(resource, item: "other/201")?.locked == false && resourceCommands("lock_resource") == 2 }
+        let searchID = "trainer.resource.resources.search"
+        wait("the two distinct resource search fields") {
+            control(searchID)?.role == "AXTextField" &&
+                control("trainer.resource.dynamicResources.search")?.role == "AXTextField"
+        }
+        typeSearch("贝壳 Shell 201", searchID)
+        wait("bilingual tokenized resource search") { options(picker).compactMap { $0.representedObject as? String } == ["other/201"] }
+        typeSearch("", searchID)
+        wait("resource search cleared") { options(picker).count == 3 }
+
+        let oldDynamicGeneration = model.resourceGeneration(dynamic, item: "runtime")
+        let oldStaticGeneration = model.resourceGeneration(resource, item: "other/201")
+        model.send("advance_resource", params: ["mode": "normal"], operation: "resource fixture")
+        wait("new version of the same display item") {
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v2" &&
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(302) &&
+            field(dynamicAmount, in: host)?.isEnabled == true && !context.session.currentStatus.busy
+        }
+        let writes = resourceCommands("set_resource")
+        model.setResource(dynamic, item: "runtime", to: 100, generation: oldDynamicGeneration)
+        model.setResource(resource, item: "other/201", to: 100, generation: oldStaticGeneration)
+        guard resourceCommands("set_resource") == writes else { fail("Retired resource bindings dispatched") }
+        type("8", dynamicAmount)
+        wait("new native address received only after catalog refresh") {
+            model.resourceReading(dynamic, item: "runtime")?.value == .integer(8) && resourceCommands("set_resource") == writes + 1
+        }
+
+        model.send("advance_resource", params: ["mode": "collision"], operation: "resource fixture")
+        wait("colliding parameter rejects the selected item") {
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v3" &&
+            model.resourceIssue(resource, item: "other/201")?.key == "host.workbench.unreadable" && !context.session.currentStatus.busy
+        }
+        model.setResource(resource, item: "other/201", to: 50, generation: model.resourceGeneration(resource, item: "other/201"))
+        guard resourceCommands("set_resource") == writes + 1 else { fail("Binding replaced a native item parameter") }
+
+        let observations = resourceCommands("read_dynamic")
+        model.send("advance_resource", params: ["mode": "fail"], operation: "resource fixture")
+        wait("one explicit catalog read failed") {
+            resourceCommands("read_dynamic") == observations + 1 && !context.session.currentStatus.busy && field(dynamicAmount, in: host)?.isEnabled == false
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        guard resourceCommands("read_dynamic") == observations + 1 else { fail("A failed resource read polled") }
+        model.refreshFromHost()
+        wait("next eligible status can recover the directory") {
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(304) &&
+            field(dynamicAmount, in: host)?.stringValue == "3" && resourceCommands("read_dynamic") == observations + 2
+        }
+
+
+        // A different Worker deliberately repeats the old version string and
+        // immediately reports a reading, but has a different native address.
+        // Last-known names may stay visible; its first version-only receipt
+        // cannot authorize a write from the old catalog.
+        let replacement = resourceTrace.deletingLastPathComponent().appendingPathComponent("resource-replacement")
+        try! "4".write(to: replacement, atomically: true, encoding: .utf8)
+        let beforeReplacement = resourceCommands("read_dynamic")
+        let beforeReplacementEdits = resourceCommands("set_resource")
+        wait("Worker can restart") { context.backendRestartAllowed }
+        context.restartBackend()
+        wait("same-version replacement requires the directory; first read failed") {
+            resourceCommands("read_dynamic") == beforeReplacement + 1 &&
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v4" &&
+            model.resourceReading(dynamic, item: "runtime") == nil &&
+            field(dynamicAmount, in: host)?.isEnabled == false && !context.session.currentStatus.busy
+        }
+        guard model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(304) else {
+            fail("Detached display directory unexpectedly vanished")
+        }
+        model.setResource(dynamic, item: "runtime", to: 100, generation: model.resourceGeneration(dynamic, item: "runtime"))
+        guard resourceCommands("set_resource") == beforeReplacementEdits else { fail("Unverified old native address dispatched") }
+        model.refreshFromHost()
+        wait("replacement directory and reading verified") {
+            resourceCommands("read_dynamic") == beforeReplacement + 2 &&
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(1304) &&
+            field(dynamicAmount, in: host)?.isEnabled == true
+        }
+        type("18", dynamicAmount)
+        wait("replacement command uses the new native address") {
+            model.resourceReading(dynamic, item: "runtime")?.value == .integer(18) &&
+            resourceCommands("set_resource") == beforeReplacementEdits + 1
+        }
+        try! FileManager.default.removeItem(at: replacement)
 
         wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
         guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
@@ -377,6 +518,182 @@ struct DeclaredPackJourney {
         guard !model.actionIntent(leaseRow).latched, leaseCalls() == beforeLease + 5 else { fail("An unrelated option took the plan's latch") }
         model.drafts = [:]
         apply(observed)
+
+        // Different groups have different Worker-owned defaults. A group
+        // may also report its actual installed choice, not a suggestion.
+        let repeatRow = model.workbench.rows.first { $0.id == "repeatTarget" }!
+        func repeatCalls() -> Int { sent("repeat_target") }
+        let beforeRepeat = repeatCalls()
+        guard repeatRow.retainsSelection, model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("a1") else {
+            fail("The initial group default was not honored")
+        }
+        pick("beta", "trainer.input.repeatGroup")
+        wait("the explicit default for Beta") {
+            picked("trainer.input.repeatChoice") == "Beta 2"
+                && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("b2")
+        }
+        guard repeatCalls() == beforeRepeat else { fail("Changing a group wrote to the Worker") }
+        pick("b1", "trainer.input.repeatChoice")
+        let repeatGeneration = model.controlGeneration(repeatRow.id)
+        for count in 1...2 {
+            press("trainer.action.repeatTarget")
+            wait("the repeated target receipt") {
+                value("repeatTarget") == .integer(Int64(count)) && value("repeatChoice") == .string("b1")
+                    && value("repeatGroup") == .string("beta") && !context.session.currentStatus.busy
+            }
+            guard model.controlGeneration(repeatRow.id) == repeatGeneration,
+                  model.drafts["repeatGroup"] == "beta", model.drafts["repeatChoice"] == "b1",
+                  repeatCalls() == beforeRepeat + count else { fail("A valid repeat selection was lost or replayed") }
+        }
+        // The exact same target ID can appear under two doors. Its display
+        // and action follow the selected group; only same-group duplicates
+        // or an ambiguous flat list are invalid.
+        pick("alpha", "trainer.input.repeatGroup")
+        wait("the same target under Alpha") { picked("trainer.input.repeatChoice") == "Alpha Shared" }
+        let alphaShared = model.choices(repeatRow.inputs[1], in: repeatRow).first { $0.id == "b1" }!.identity
+        pick("beta", "trainer.input.repeatGroup")
+        wait("the same target under Beta") { picked("trainer.input.repeatChoice") == "Beta 1" }
+        pick("b2", "trainer.input.repeatChoice")
+        wait("the current Beta choice") { picked("trainer.input.repeatChoice") == "Beta 2" }
+        model.choose(alphaShared, for: repeatRow.inputs[1], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        guard model.drafts["repeatChoice"] == "b2" else { fail("A stale target menu crossed its displayed group") }
+        model.search("Alpha Shared", for: repeatRow.inputs[1], names: localization)
+        guard model.choices(repeatRow.inputs[1], in: repeatRow).isEmpty else { fail("A search match escaped its group") }
+        model.search("", for: repeatRow.inputs[1], names: localization)
+        wait("the restored Beta catalog") { options("trainer.input.repeatChoice").contains { $0.representedObject as? String == "b1" } }
+        pick("b1", "trainer.input.repeatChoice")
+        let retained = model.state!
+        do { try retained.check(for: model.workbench) } catch { fail("A shared group ID was refused: " + String(describing: error)) }
+        var duplicate = retained
+        let sharedChoices = retained.controls["repeatChoice"]!.choices!
+        let betaShared = sharedChoices.first { $0.id == "b1" && $0.group == "beta" }!
+        duplicate.controls["repeatChoice"]?.choices?.append(betaShared)
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A duplicate within one group was admitted") }
+        duplicate = retained
+        duplicate.controls["repeatChoice"]?.choices?.append(.init(id: "b1", title: .init("referencePack.gold")))
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A grouped/flat duplicate was admitted") }
+        duplicate = retained
+        duplicate.controls["repeatGroup"]?.choices?.append(.init(id: "alpha", title: .init("referencePack.gold"), group: "other"))
+        guard (try? duplicate.check(for: model.workbench)) == nil else { fail("A duplicate leader was admitted") }
+        var shared = retained
+        shared.lists = (shared.lists ?? [:]).merging(["targets": sharedChoices]) { $1 }
+        shared.controls["repeatChoice"]?.choices = nil
+        shared.controls["repeatChoice"]?.list = "targets"
+        do { try shared.check(for: model.workbench) } catch { fail("A shared list dropped the group identity") }
+        shared.controls["repeatGroup"]?.choices = nil
+        shared.controls["repeatGroup"]?.list = "targets"
+        guard (try? shared.check(for: model.workbench)) == nil else { fail("A flat consumer admitted ambiguous IDs from a shared list") }
+        guard repeatCalls() == beforeRepeat + 2 else { fail("Group navigation sent an action") }
+        let previousRepeat = model.actionIntent(repeatRow)
+        var staleRepeat: BackendFailure?
+        context.session.send(commandName: "repeat_target", connected: false,
+                             params: ["owner": 41, "group": "beta", "target": "b1"], operation: "stale repeat",
+                             reply: { staleRepeat = $0.failure })
+        wait("the old repeat owner was rejected") { staleRepeat != nil && !context.session.currentStatus.busy }
+        guard staleRepeat?.code == "stale_action", value("repeatTarget") == .integer(2),
+              repeatCalls() == beforeRepeat + 3 else { fail("A repeated action crossed its owner") }
+
+        // Only the installed group is frozen. Its explicit default would
+        // be Locked 1, and must never replace confirmed Locked 2.
+        pick("locked", "trainer.input.repeatGroup")
+        wait("the installed group freezes only its dependent picker") {
+            picked("trainer.input.repeatChoice") == "Locked 2"
+                && model.value(of: repeatRow.inputs[1], in: repeatRow) == .string("c2")
+                && popup("trainer.input.repeatGroup", in: host)?.isEnabled == true
+                && popup("trainer.input.repeatChoice", in: host)?.isEnabled == false
+                && control("trainer.action.repeatTarget")?.text == "Cancel plan"
+                && control("trainer.action.repeatTarget")?.enabled == true
+        }
+        let beforeThaw = model.controlGeneration(repeatRow.id)
+        let installedIntent = model.actionIntent(repeatRow)
+        model.choose("c1", for: repeatRow.inputs[1], in: repeatRow, generation: beforeThaw)
+        guard model.drafts["repeatChoice"] == nil, repeatCalls() == beforeRepeat + 3 else {
+            fail("A frozen group accepted a draft")
+        }
+        pick("alpha", "trainer.input.repeatGroup")
+        wait("another group remains independent") {
+            popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
+                && picked("trainer.input.repeatChoice") == "Alpha Shared"
+                && control("trainer.action.repeatTarget")?.text == "Generate"
+        }
+        pick("locked", "trainer.input.repeatGroup")
+        wait("the group cancellation is drawn again") {
+            picked("trainer.input.repeatChoice") == "Locked 2" && control("trainer.action.repeatTarget")?.text == "Cancel plan"
+        }
+        press("trainer.action.repeatTarget")
+        wait("the real Worker cancels the installed choice") {
+            value("repeatTarget") == .integer(3) && value("repeatChoice") == .string("c2")
+                && !model.actionIntent(repeatRow).latched && !context.session.currentStatus.busy
+                && popup("trainer.input.repeatChoice", in: host)?.isEnabled == true
+        }
+        guard repeatCalls() == beforeRepeat + 4, model.drafts["repeatGroup"] == "locked",
+              model.controlGeneration(repeatRow.id) != beforeThaw else {
+            fail("Group thaw lost the selected leader or did not retire its generation")
+        }
+        model.choose("c1", for: repeatRow.inputs[1], in: repeatRow, generation: beforeThaw)
+        model.perform(repeatRow, intent: installedIntent, generation: beforeThaw)
+        guard model.drafts["repeatChoice"] == nil, repeatCalls() == beforeRepeat + 4 else {
+            fail("An earlier frozen callback survived thaw")
+        }
+
+        // Retention belongs to the exact row owner. A changed owner drops
+        // the group and item; it may not revive old callbacks after returning.
+        let repeated = model.state!
+        var changedRepeat = repeated
+        changedRepeat.controls["repeatTarget"]?.binding?["owner"] = .integer(43)
+        apply(changedRepeat)
+        apply(repeated)
+        guard model.drafts.isEmpty, model.controlGeneration(repeatRow.id) != repeatGeneration else {
+            fail("A retained selection crossed a changed owner")
+        }
+        model.perform(repeatRow, intent: previousRepeat, generation: repeatGeneration)
+        guard repeatCalls() == beforeRepeat + 4 else { fail("The stale retained action was sent") }
+
+        // No default, multiple defaults, and a disabled default must leave
+        // Beta without a submitted choice. Do not silently choose its first item.
+        var missingDefault = repeated
+        missingDefault.controls["repeatChoice"]?.value = nil
+        let beta1 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b1" && $0.group == "beta" }!
+        let beta2 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b2" }!
+        let beta3 = missingDefault.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "b3" }!
+        for selection in [[], [beta1, beta2], [beta3]] {
+            var invalid = missingDefault
+            for index in [beta1, beta2, beta3] {
+                invalid.controls["repeatChoice"]?.choices?[index].selected = selection.contains(index)
+            }
+            apply(invalid)
+            model.choose("beta", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+            guard model.value(of: repeatRow.inputs[1], in: repeatRow) == nil,
+                  model.unavailableReason(repeatRow) != nil else { fail("An invalid group acquired a default") }
+            model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+            guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group default reached the Worker") }
+        }
+        // Search cannot make a different default unique or replace a hidden
+        // confirmed choice. Ambiguous and disabled confirmations cannot send.
+        apply(missingDefault)
+        model.choose("beta", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+        model.search("Beta 1", for: repeatRow.inputs[1], names: localization)
+        guard model.value(of: repeatRow.inputs[1], in: repeatRow) == nil else { fail("Search replaced a hidden default") }
+        model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+        model.searches["repeatChoice"] = nil
+        var malformedFrozen = retained
+        let locked1 = malformedFrozen.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "c1" }!
+        let locked2 = malformedFrozen.controls["repeatChoice"]!.choices!.firstIndex { $0.id == "c2" }!
+        for mode in ["ambiguous", "disabled", "hidden"] {
+            malformedFrozen = retained
+            if mode == "ambiguous" { malformedFrozen.controls["repeatChoice"]?.choices?[locked1].inputEnabled = false }
+            if mode == "disabled" { malformedFrozen.controls["repeatChoice"]?.choices?[locked2].enabled = false }
+            apply(malformedFrozen)
+            model.choose("locked", for: repeatRow.inputs[0], in: repeatRow, generation: model.controlGeneration(repeatRow.id))
+            if mode == "hidden" { model.search("Locked 1", for: repeatRow.inputs[1], names: localization) }
+            guard !model.canChoose(repeatRow.inputs[1], in: repeatRow), model.value(of: repeatRow.inputs[1], in: repeatRow) == nil,
+                  model.unavailableReason(repeatRow) != nil else { fail("An invalid confirmed group was accepted: " + mode) }
+            model.perform(repeatRow, intent: model.actionIntent(repeatRow), generation: model.controlGeneration(repeatRow.id))
+            model.searches["repeatChoice"] = nil
+        }
+        guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group marker was sent") }
+        model.drafts = [:]
+        apply(repeated)
 
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }

@@ -38,13 +38,14 @@ private final class Journey {
     private let defaults = InMemoryDefaults()
     var log: [String] = []
     var logged: ((String) -> Void)?
-    var readManifest: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
+    var readManifest: @Sendable (URL) throws -> Data
     var localization = TrainerLocalizationStore(defaultLanguage: .en)
     var application: TrainerApplicationCoordinator!
     var library: TrainerPackLibrary!
 
-    init(packs: URL) {
+    init(packs: URL, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.packs = packs
+        self.readManifest = readManifest
         open()
     }
 
@@ -178,6 +179,45 @@ private func edit(in window: NSWindow) {
     guard window.makeFirstResponder(field), (window.firstResponder as? NSTextView)?.isFieldEditor == true else {
         fail("The field is not being edited")
     }
+}
+
+/// The first trial schedules a check on the main queue. Give it a turn
+/// during the next install, as a target probe can do while opening a page.
+@MainActor
+private func coldStart(_ packs: URL) throws {
+    let store = TrainerPackStore()
+    for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
+    let app = Journey(packs: packs) { url in
+        if url.path.contains("/.active/\(Journey.game)/") {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return try Data(contentsOf: url)
+    }
+    func checkBoth(since start: Int) {
+        app.wait("two installed games at launch") {
+            app.status() == .installed && app.status(Journey.other) == .installed
+        }
+        let ids = [Journey.game, Journey.other]
+        let log = app.log[start...]
+        guard app.application.contexts.map(\.id).sorted() == ids.sorted(),
+              log.filter({ $0.contains("opened:") }).count == ids.count,
+              !log.contains(where: { $0.contains("not opened") || $0.contains("refused") }) else {
+            fail("Reentered the same installation: \(log)")
+        }
+        for id in ids {
+            app.application.selectedGameID = id
+            app.wait("a working \(id) page") { app.context(id)?.model.state != nil }
+            guard store.lastActive(id: id)?.onTrial == false else { fail("Unsettled trial for \(id)") }
+        }
+    }
+    checkBoth(since: 0)
+    // Resume a first pack still on trial while opening the other recorded copy.
+    let start = app.log.count
+    guard let other = store.lastActive(id: Journey.other) else { fail("Missing installed pack") }
+    try store.recordTrial(other.version, previous: nil)
+    _ = app.restart()
+    checkBoth(since: start)
+    app.quit()
 }
 
 /// Every reason to wait, one after another, and only for the game's own page.
@@ -882,20 +922,25 @@ struct PackLifecycleJourney {
     @MainActor
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
-        let app = Journey(packs: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
-        switch CommandLine.arguments[1] {
-        case "changes": try changes(app, game: CommandLine.arguments[3])
-        case "recovery": try recovery(app)
-        case "launch":
-            try launch(app, game: CommandLine.arguments[3])
-            try loading(app, game: CommandLine.arguments[3])
-            try ending(app, gameEnds: false)
-            app.open()
-            try ending(app, gameEnds: true)
-            app.open()
-        case let name: fail("unknown journey \(name)")
+        let packs = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+        if CommandLine.arguments[1] == "startup" {
+            try coldStart(packs)
+        } else {
+            let app = Journey(packs: packs)
+            switch CommandLine.arguments[1] {
+            case "changes": try changes(app, game: CommandLine.arguments[3])
+            case "recovery": try recovery(app)
+            case "launch":
+                try launch(app, game: CommandLine.arguments[3])
+                try loading(app, game: CommandLine.arguments[3])
+                try ending(app, gameEnds: false)
+                app.open()
+                try ending(app, gameEnds: true)
+                app.open()
+            case let name: fail("unknown journey \(name)")
+            }
+            app.quit()
         }
-        app.quit()
         print("pack_\(CommandLine.arguments[1])_journey_ok")
     }
 }

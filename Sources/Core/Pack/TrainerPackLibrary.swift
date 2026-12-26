@@ -56,6 +56,8 @@ package final class TrainerPackLibrary: ObservableObject {
     }
     private var trials: [String: Trial] = [:]
     private var changing = false
+    private var reconciling = false
+    private var reconcileAgain = false
     private var scanning = false
     private var scanAgain = false
     private var recheck = false
@@ -78,8 +80,7 @@ package final class TrainerPackLibrary: ObservableObject {
     /// Open the installed packs, then follow the folder.
     package func start() {
         items = store.items()
-        openAtLaunch()
-        reconcile()
+        reconcile(atLaunch: true)
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
             self.reconcile()
@@ -185,7 +186,19 @@ package final class TrainerPackLibrary: ObservableObject {
         }
     }
 
-    private func reconcile() {
+    private func reconcile(atLaunch: Bool = false) {
+        // A target probe can run the main loop while a context is opening.
+        // A previous Worker's greeting must not install that same pack again.
+        guard !reconciling else { reconcileAgain = true; return }
+        reconciling = true
+        defer {
+            reconciling = false
+            if reconcileAgain {
+                reconcileAgain = false
+                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+            }
+        }
+        if atLaunch { openAtLaunch() }
         settleTrials()
         guard !changing, !application.terminationRequested else { publish(); return }
         let candidates = candidates

@@ -110,7 +110,10 @@ extension TrainerPackModel {
                 following.disconnected = .init(process: observation.processIdentifier)
             }
         }
-        if previous != observation { retireMaintenance() }
+        if previous != observation {
+            retireResourceCatalogAuthority()
+            retireMaintenance()
+        }
         lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
         if connected {
             retire()
