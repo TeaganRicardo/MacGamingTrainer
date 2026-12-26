@@ -129,7 +129,7 @@ extension TrainerPackModel {
     func connectIfNewlyWaiting() {
         guard following.connects else { return }
         following.connects = false
-        connectAgain()
+        connectAgain(applying: workbench.session.deferAutomaticConnectUntilReady == nil)
     }
 
     /// Only the actual readiness signal may spend the new-launch attach intent.
@@ -149,10 +149,11 @@ extension TrainerPackModel {
 
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
-    func connectAgain() -> Bool {
+    func connectAgain(applying settings: Bool = false) -> Bool {
         // An attached page can still be waiting for an uncommitted or
-        // refused setting. Refreshing that report must not replay its write.
-        guard following.runtimeReadiness == nil, !connected,
+        // refused setting. Refreshing that report must not replay its write:
+        // only the report that is the first to say so applies it, once.
+        guard following.runtimeReadiness == nil, settings || !connected,
               waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return false }

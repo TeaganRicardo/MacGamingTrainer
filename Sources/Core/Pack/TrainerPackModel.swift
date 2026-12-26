@@ -57,6 +57,7 @@ final class TrainerPackModel: TrainerHostModel {
     private(set) var resourceReveals: [String: ResourceReveal] = [:]
 
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
+    private var pendingSpeed: TrainerDesiredIntents<Double>?
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
     var inputRevisions: [String: UInt64] = [:]
@@ -433,6 +434,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// What the player has not sent, a captured action and a held shortcut belong to the readings they started from.
     func retireEdits() {
         pendingToggles = [:]
+        pendingSpeed = nil
         resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
@@ -661,6 +663,7 @@ final class TrainerPackModel: TrainerHostModel {
                             let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                             bindingRevisions[owner, default: 0] &+= 1
                             pendingToggles[owner] = nil
+                            if owner == workbench.speed?.id { pendingSpeed = nil }
                             dropDrafts(of: owner)
                         }
                     } else if previous.frozenChoices(id) != next.frozenChoices(id),
@@ -1021,6 +1024,8 @@ final class TrainerPackModel: TrainerHostModel {
         switch row.kind {
         case .toggle: return nil
         case .percent(let percent) where percent.resetsToNative && state?.controls[row.id]?.value == .null: return nil
+        // A declared reset is the game's own rate, also when it lies outside the range the player can type.
+        case .percent(let percent) where percent.reset != nil && number(row.id) == percent.reset: return nil
         case .percent, .speed: return percentage(row)?.isEditable == true ? nil : .precision
         case .select: return choices(row.id).isEmpty ? .nothingToChoose : nil
         case .action(_, let inputs):
@@ -1326,9 +1331,23 @@ final class TrainerPackModel: TrainerHostModel {
         if row.kind == .speed, (try? row.speedField.parse(row.speedField.editable(value), locale: Locale(identifier: "en_US_POSIX"))) != value {
             completion?(false); return
         }
+        guard row.kind == .speed, let acknowledged = number(row.id) else {
+            set(row.id, row.action, to: value, operation: row.title, reply: reply, failed: failed, completion: completion)
+            return
+        }
+        guard newestSpeed(row) != value else { completion?(false); return }
+        let request = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledged)
         // The slider already shows the outcome of each step.
-        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, reply: reply, failed: failed, completion: completion)
+        send(row.action, with: binding(row.id), value: BackendValue(number: value).foundation, operation: row.title,
+             interaction: .queuedEdit, announceSuccess: false, reply: reply, failed: failed, completion: { [weak self] success in
+            // The reply has been applied; only this request's entry retires.
+            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingSpeed) }
+            completion?(success)
+        })
     }
+
+    /// The speed the next step starts from: the newest one asked for, else the reported one. The page shows only the reported one.
+    func newestSpeed(_ row: Row) -> Double? { pendingSpeed?.visible ?? number(row.id) }
 
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
                      announceSuccess: Bool = true, canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
