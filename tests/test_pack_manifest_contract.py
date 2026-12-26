@@ -122,11 +122,13 @@ class PackManifestContractTests(unittest.TestCase):
 set -euo pipefail
 case "$1" in
     build-pack)
+        [[ "$6" == --sdk && "$7" == "$MGT_TEST_SDK" ]]
         mkdir -p "$5"
         printf '%s' '{"id":"reference_pack","packVersion":"1.0.0"}' > "$5/pack.json"
         ;;
     verify-pack)
         while [[ "$1" != --archive ]]; do shift; done
+        [[ "$3" == --linked-sdk && "$4" == "27.2" ]] || { echo "fixture linked SDK mismatch" >&2; exit 2; }
         printf '%s' verified-candidate > "$2"
         [[ "${MGT_TEST_VERIFY_FAIL:-}" != yes ]]
         ;;
@@ -134,6 +136,21 @@ case "$1" in
 esac
 ''')
             tool.chmod(0o755)
+            # Stub only SDK selection; the real verifier journey below
+            # still checks the signed binary's physical SDK and minimum.
+            xcrun = base / "xcrun"
+            xcrun.write_text(r'''#!/bin/bash
+set -euo pipefail
+[[ "$1" == --sdk ]]
+if [[ "$2" == macosx && "$3" == --show-sdk-path ]]; then
+    printf '%s\n' "$MGT_TEST_SDK"
+elif [[ "$2" == "$MGT_TEST_SDK" && "$3" == --show-sdk-version ]]; then
+    printf '27.2\n'
+else
+    exit 3
+fi
+''')
+            xcrun.chmod(0o755)
             if sys.platform != "darwin":
                 # Only the shell transaction is under test; the platform and
                 # verifier spies do not represent a valid signed artifact.
@@ -146,7 +163,9 @@ esac
             archive = output / f"MacGamingTrainer-reference_pack-1.0.0-{revision}.zip"
             checksum = Path(str(archive) + ".sha256")
             command = ["bash", str(ROOT / "Tools/prepare_release_artifact.sh"), "pack", str(MODULE_DIRS["reference_pack"]), str(output)]
-            env = {**os.environ, "MGT_BUILD_TOOL": str(tool), "MGT_PACKAGING_SDK": "27.2", "PATH": str(base) + os.pathsep + os.environ["PATH"]}
+            env = {**os.environ, "MGT_BUILD_TOOL": str(tool), "MGT_PACKAGING_SDK": "27.2",
+                   "MGT_TEST_SDK": str(base / "selected-sdk"), "SDKROOT": str(base / "other-sdk"),
+                   "PATH": str(base) + os.pathsep + os.environ["PATH"]}
             archive.write_bytes(b"prior-archive")
             checksum.mkdir()
             refusal = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True)
@@ -160,11 +179,54 @@ esac
             self.assertNotEqual(refusal.returncode, 0)
             self.assertEqual(archive.read_bytes(), b"prior-archive")
             self.assertEqual(checksum.read_bytes(), b"prior-checksum")
+            # The pinned expected SDK cannot be silently replaced with the
+            # selected SDK's version to get a successful artifact receipt.
+            refusal = subprocess.run(command, env={**env, "MGT_PACKAGING_SDK": "27.1"},
+                                     cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertIn("fixture linked SDK mismatch", refusal.stderr)
+            self.assertEqual(archive.read_bytes(), b"prior-archive")
+            self.assertEqual(checksum.read_bytes(), b"prior-checksum")
             passed = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True, check=True)
             self.assertIn("MGT_ARTIFACT_RESULT ", passed.stdout)
             self.assertEqual(archive.read_bytes(), b"verified-candidate")
             self.assertEqual(checksum.read_text(), hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name + "\n")
             self.assertEqual(set(output.iterdir()), {archive, checksum})
+            # Without a CI pin, query the version of that exact selected SDK.
+            env.pop("MGT_PACKAGING_SDK")
+            unpinned = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True, check=True)
+            self.assertIn("MGT_ARTIFACT_RESULT ", unpinned.stdout)
+            self.assertEqual(set(output.iterdir()), {archive, checksum})
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS compiler SDK environment contract")
+    def test_pack_compiler_sdk_matches_linker_environment(self) -> None:
+        # No native compile or signing: use the real pack compiler route with
+        # a spy, so a stale inherited SDKROOT cannot shadow explicit --sdk.
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-sdk-route-") as td:
+            root = Path(td)
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            compiler = root / "compiler"
+            compiler.write_text(r'''#!/bin/sh
+printf '%s\n' "$@" > "$MGT_TEST_ARGS"
+printf '%s\n' "${SDKROOT:-}" > "$MGT_TEST_ENV"
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then shift; printf 'inert compiler fixture' > "$1"; fi
+    shift
+done
+''')
+            compiler.chmod(0o755)
+            args, environment = root / "args", root / "sdkroot"
+            invocation = [str(self.build_tool), "build-pack", "--module-dir", str(MODULE_DIRS["reference_pack"]),
+                          "--output", str(root / "pack"), "--compiler", str(compiler), "--sdk", sdk, "--skip-sign"]
+            env = {**os.environ, "SDKROOT": str(root / "incorrect-sdk"),
+                   "MGT_TEST_ARGS": str(args), "MGT_TEST_ENV": str(environment)}
+            result = subprocess.run(invocation, cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            flags = args.read_text().splitlines()
+            self.assertEqual(flags[flags.index("-sdk") + 1], sdk)
+            self.assertEqual(environment.read_text().strip(), sdk)
+            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.0")
+            self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
 
     @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")
     def test_independent_pack_source_and_hello_contract(self) -> None:

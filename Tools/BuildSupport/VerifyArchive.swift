@@ -129,7 +129,9 @@ enum BuildVerify {
         for arch in arches {
             let text = String(decoding: try runTool(["xcrun", "vtool", "-arch", arch, "-show-build", file.path]).0, as: UTF8.self)
             guard let m = try matches(text, #"(?m)^\s*cmd LC_BUILD_VERSION\s*\n\s*cmdsize \d+\s*\n\s*platform MACOS\s*\n\s*minos ([\d.]+)\s*\n\s*sdk ([\d.]+)\s*$"#).first else { throw Failure(description: "Missing macOS build version: \(file.path)") }
-            try check(version(group(m, 1, text)) == version(minimum) && version(group(m, 2, text)) == version(sdk), "Linked SDK/minimum mismatch: \(file.path) (\(arch))")
+            let actualMinimum = group(m, 1, text), actualSDK = group(m, 2, text)
+            try check(version(actualMinimum) == version(minimum) && version(actualSDK) == version(sdk),
+                      "Linked SDK/minimum mismatch: \(file.path) (\(arch)); observed minimum \(actualMinimum), SDK \(actualSDK); expected minimum \(minimum), SDK \(sdk)")
         }
     }
     static func plist(_ path: URL) throws -> NSDictionary { try dictionary(PropertyListSerialization.propertyList(from: Data(contentsOf: path), format: nil)) as NSDictionary }

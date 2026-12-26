@@ -8,12 +8,12 @@ typedef struct {
     int32_t includeInactive;
     Field *remaining, *uses;
     const Method *focusedTool, *usesBattery, *duration, *toolType, *inventory, *currentTool, *refreshTools;
-    int32_t consumables[5];
+    int32_t consumables[6];
     unsigned consumableCount;
     Class *balance, *place, *analytics, *today;
     const Method *room, *changing, *save, *playerInfo, *sns, *sushi, *hash, *toInt, *fromInt;
     const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions, *tutorialDone;
-    const Method *limitOffset, *setOffset, *refresh, *threshold, *player;
+    const Method *limitOffset, *setOffset, *refresh, *threshold, *overweight, *player;
     const Method *findAll, *length, *at, *waitFood, *waitDrink, *waitSpeed, *setWaitSpeed, *customerPlace, *staffPlace;
     const Method *get[METRIC_COUNT], *set[METRIC_COUNT];
     int32_t lobby, restaurant, title, main, camouflage;
@@ -98,6 +98,16 @@ static void property(DaveMetric key, Class *owner, Class *type, const char *get,
 static void bindCombat(const Image *game, const Image *core, Class *object);
 static void bindRestaurant(const Image *game, const Image *core, Class *object);
 
+static void bindConsumables(Class *toolType) {
+    Activity *a = &gameAPI;
+    a->consumableCount = 0;
+    const char *names[] = {"OxygenCapsule", "Ammo", "GunUpgradeKit", "SubO2Tank", "CamouflagePowder", "InstallDevice"};
+    _Static_assert(sizeof(names) / sizeof(*names) == sizeof(a->consumables) / sizeof(*a->consumables),
+                   "consumable list changed");
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
+        if (enumValue(toolType, names[i], &a->consumables[a->consumableCount])) ++a->consumableCount;
+}
+
 static void bindActivities(const Image *game, const Image *core, Class *object, Class *type) {
     Activity *a = &gameAPI;
     a->integer = engine.class_from_name(core, "System", "Int32");
@@ -148,6 +158,7 @@ static void bindActivities(const Image *game, const Image *core, Class *object, 
     a->limitOffset = method(a->loot, "get_WeightParameter", false, a->single, NULL);
     a->setOffset = method(a->loot, "set_WeightParameter", false, a->empty, a->single);
     a->refresh = method(a->loot, "RefreshOverweight", false, a->empty, NULL);
+    a->overweight = method(a->loot, "get_isOverweightState", false, a->boolean, NULL);
     a->threshold = method(a->loot, "get_overloadedThreshold", false, a->single, NULL);
     a->tool = engine.class_from_name(game, "", "SubHelperSpecData");
     a->toolSlot = engine.class_from_name(game, "", "SubHelperSlotData");
@@ -162,11 +173,7 @@ static void bindActivities(const Image *game, const Image *core, Class *object, 
     a->inventory = method(dive.player, "get_CurrentSubHelperItemInventory", false, inventory, NULL);
     a->currentTool = method(inventory, "get_currentSlot", false, a->toolSlot, NULL);
     a->refreshTools = method(inventory, "RefreshUIData", false, a->empty, NULL);
-    const char *names[] = {"OxygenCapsule", "Ammo", "GunUpgradeKit", "SubO2Tank", "CamouflagePowder"};
-    _Static_assert(sizeof(names) / sizeof(*names) == sizeof(a->consumables) / sizeof(*a->consumables),
-                   "consumable list changed");
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-        if (enumValue(toolType, names[i], &a->consumables[a->consumableCount])) ++a->consumableCount;
+    bindConsumables(toolType);
     a->manager = engine.class_from_name(game, "", "InGameManager");
     a->player = method(a->manager, "get_playerCharacter", false, dive.player, NULL);
     a->signal = engine.class_from_name(game, "DR.AI", "InGameSignal");

@@ -497,6 +497,9 @@ class PackRootResolutionTests(unittest.TestCase):
             # rather than a second compilation just to verify delivery.
             candidates = tmp / "candidates"
             env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
+            # The standalone route, unlike build.sh, cannot assume its
+            # caller has exported the correct linker SDK environment.
+            env.pop("SDKROOT", None)
             prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
                                        "pack", str(source), str(candidates)], cwd=ROOT, env=env,
                                       check=False, capture_output=True, text=True)
@@ -518,6 +521,21 @@ class PackRootResolutionTests(unittest.TestCase):
             pack.parent.mkdir(parents=True)
             (extracted / "reference_pack.pack").rename(pack)
 
+            # Reuse the signed extracted Worker, without another compile or
+            # archive, to prove both exact linked version checks fail closed.
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
+            for options, expected in [
+                (["--linked-sdk", "1.0"], "expected minimum 26.0, SDK 1.0"),
+                (["--linked-sdk", sdk, "--minimum-macos", "99.0"], f"expected minimum 99.0, SDK {sdk}"),
+            ]:
+                with self.subTest(incorrect_build_version=expected):
+                    refused = subprocess.run([str(build_tool), "verify-pack", str(pack), "--module-dir", str(source),
+                                              *options], cwd=ROOT, capture_output=True, text=True)
+                    self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                    self.assertIn("Linked SDK/minimum mismatch", refused.stderr)
+                    self.assertIn("observed minimum", refused.stderr)
+                    self.assertIn(expected, refused.stderr)
+
             # A hash-consistent but unsigned Worker is not a deliverable pack.
             # Re-seal its file inventory, then demand that extracted ZIP
             # verification reject it without replacing the known-good archive.
@@ -531,7 +549,6 @@ class PackRootResolutionTests(unittest.TestCase):
             for arch in manifest["worker"]["architectures"]:
                 emit += ["--arch", arch]
             subprocess.run(emit, cwd=ROOT, check=True, capture_output=True)
-            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
             refused = subprocess.run([str(build_tool), "verify-pack", str(unsigned), "--module-dir", str(source),
                                       "--archive", str(archive), "--linked-sdk", sdk, "--probe-local-worker"],
                                      cwd=ROOT, capture_output=True, text=True)

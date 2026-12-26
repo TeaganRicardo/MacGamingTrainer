@@ -126,13 +126,26 @@ enum BuildPackBuilder {
             try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dstURL.path)
         }
 
+        #if os(macOS)
+        // Use one SDK for native libraries and the Swift worker. Inherited
+        // CommandLineTools SDKROOT is not the selected Xcode toolchain.
+        let configuredSDK = ProcessInfo.processInfo.environment["SDKROOT"] ?? ""
+        let resolvedSDK: String
+        if let sdk, !sdk.isEmpty {
+            resolvedSDK = sdk
+        } else if !configuredSDK.isEmpty && !configuredSDK.hasPrefix("/Library/Developer/CommandLineTools/") {
+            resolvedSDK = configuredSDK
+        } else {
+            resolvedSDK = try BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        #endif
+
         // 2. Compile native libraries into stageDir/native/ when requested.
         var nativeBinaryPaths: [String] = []
         if needsTimeWarp || !nativeLibs.isEmpty {
             #if os(macOS)
             let resolvedClang = try clang ?? BuildIO.run(["xcrun", "--find", "clang"], capture: true)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedSDK = try sdk ?? BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let nativeStage = tempRoot.appendingPathComponent("native-stage", isDirectory: true)
             try fm.createDirectory(at: nativeStage, withIntermediateDirectories: true)
@@ -183,9 +196,6 @@ enum BuildPackBuilder {
         let workerURL = stageDir.appendingPathComponent(workerRel, isDirectory: false)
         try fm.createDirectory(at: workerURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         #if os(macOS)
-        let resolvedSDK = try sdk ?? ProcessInfo.processInfo.environment["SDKROOT"]
-            ?? BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
         var slices: [URL] = []
         let sliceDir = tempRoot.appendingPathComponent("worker-slices", isDirectory: true)
         try fm.createDirectory(at: sliceDir, withIntermediateDirectories: true)

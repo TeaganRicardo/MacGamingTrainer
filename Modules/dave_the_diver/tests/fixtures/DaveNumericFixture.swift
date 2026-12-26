@@ -33,7 +33,7 @@ enum DaveNumericFixture {
                 let half = try field.parse("50%")
                 precondition(zero == 0 && half == (key == .battery ? 50 : 0.5))
                 precondition((try? field.parse("150%")) == nil)
-                let armed = DaveWorkbenchPercent.field(key, active: ["infiniteBattery", "infiniteStamina"])!
+                let armed = DaveWorkbenchPercent.field(key, active: ["infiniteItems", "infiniteStamina"])!
                 precondition((try? armed.parse("0%")) == nil)
                 let min = try armed.parse(key == .battery ? "0.01%" : "1%")
                 precondition(min == 0.01)
