@@ -755,10 +755,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             self.repairTargets = inventory.recoveryTargets ?? []
             self.sources = inventory.sources
             self.targets = inventory.targets
+            // Explicit null means the provider has no authoritative default.
+            // Only older inventories that omit the field retain first-file fallback.
+            let fallback = result.keys.contains("defaultSource") ? nil : inventory.sources.first.map {
+                TrainerSaveEditorFileIdentity(rootId: $0.rootId, relativePath: $0.relativePath)
+            }
             if openDefault, self.workspaceID == nil,
-               let selected = inventory.defaultSource ?? inventory.sources.first.map({
-                   TrainerSaveEditorFileIdentity(rootId: $0.rootId, relativePath: $0.relativePath)
-               }) {
+               let selected = inventory.defaultSource ?? fallback {
                 self.selectedSourceID = selected.id
                 DispatchQueue.main.async { [weak self] in self?.openSelection() }
             }
