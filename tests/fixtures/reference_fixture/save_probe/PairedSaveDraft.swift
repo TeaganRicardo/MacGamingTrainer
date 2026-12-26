@@ -33,6 +33,18 @@ private struct PairedSaveCodec: SaveEditorCodec {
 }
 
 func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
+    // Canonically equal owner spellings are different physical owners. Each
+    // owner still receives its complete page, in first-seen order.
+    let physicalRows: [SaveObject] = [
+        ["id": "first", "ownerId": "\u{00E9}"],
+        ["id": "second", "ownerId": "e\u{0301}"],
+        ["id": "third", "ownerId": "\u{00E9}"],
+    ]
+    let first = try SaveEditorQuery(["offset": 0, "limit": 1], domains: []).page(physicalRows)
+    let second = try SaveEditorQuery(["offset": first["nextOffset"]!, "limit": 1], domains: []).page(physicalRows)
+    try SaveTransactionJourney.require((first["rows"] as! [SaveObject]).map { $0["id"] as! String } == ["first", "third"] &&
+        first["limit"] as? Int == 2 && first["total"] as? Int == 3 && second["offset"] as? Int == 2 &&
+        (second["rows"] as! [SaveObject]).map { $0["id"] as! String } == ["second"], "canonical owners merged or split a page")
     let editor = CoreSaveEditor(service: service, codec: PairedSaveCodec())
     let doc = try editor.dispatch("save_editor_open", params: [:])
     let identity = doc.filter { ["workspaceId", "baselineGeneration"].contains($0.key) }

@@ -91,6 +91,7 @@ static void readRestaurant(Scene *s, DaveFrame *f) {
     if (!staffID || !readValue(a->staffPlace, staff, &location, sizeof(location)) || location != a->main ||
         !unpack(call(a->hash, NULL, (void *[]){operation}), a->integer, &serviceID, sizeof(serviceID)) || !serviceID) return;
     f->actor = ((uint64_t)serviceID << 32) | staffID;
+    if (a->places && ruleReady(DAVE_MENU)) f->supported |= DAVE_MENU;
     if (dive.instance && a->customer && a->findAll && a->at && a->length && a->waitFood && a->waitDrink &&
         a->customerPlace && a->waitSpeed && a->setWaitSpeed) f->supported |= DAVE_PATIENCE;
     if (s->locks && !(s->locks & (DAVE_WASABI | DAVE_STAMINA))) return;

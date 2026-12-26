@@ -48,6 +48,7 @@
       "hades/preferences.json"
     ],
     "presentationKeyPrefix": "hades.",
+    "residentResources": ["backend/runtime.lua", "data/world_catalog.json"],
     "sidebarIconResource": "SidebarIcon.icns"
   },
   "saveManagement": {

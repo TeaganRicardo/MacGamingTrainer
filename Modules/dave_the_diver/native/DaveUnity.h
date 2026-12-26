@@ -234,7 +234,7 @@ static DaveFrame sampleRoom(Scene *scene, DaveRegion room) {
         if (ready(frame)) {
             readBalances(scene, &frame);
             if (!scene->locks || (scene->locks & (DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH))) readCargo(scene, &frame);
-            if (!scene->locks || (scene->locks & (DAVE_BATTERY | DAVE_ITEMS))) readAccessory(scene, &frame);
+            if (!scene->locks || (scene->locks & DAVE_TOOLS)) readAccessory(scene, &frame);
             readCombat(scene, &frame);
             if (effects.actor == frame.actor && effects.profile == frame.profile) {
                 frame.removedStops = removedStops;

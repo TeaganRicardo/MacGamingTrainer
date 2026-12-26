@@ -24,10 +24,14 @@ from module_contract_helpers import (  # noqa: E402
     verify_command_swift_flags,
 )
 from fixture_worker_build import stage_worker_runtime  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
 check_module_layout("hades", expected_swift_module="Hades", expected_lua=("backend/runtime.lua",))
+# The resident script and its reward definitions must agree with the next Worker.
+resident = load_manifest("hades").runtime.host_capabilities.resident_resources
+assert {"backend/runtime.lua", "data/world_catalog.json"}.issubset(resident)
 
 # 2. Supported-build governance (contentBuildInfo, catalog.json, generated UUID header).
 hades_supported = check_supported_build_contract("hades", c_sources=("CommandMailbox.c",))

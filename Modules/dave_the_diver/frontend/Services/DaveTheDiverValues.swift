@@ -33,7 +33,7 @@ extension DaveTheDiverModel {
         case .drones: (active.contains("infiniteDrones") ? 1 : 0)...99
         case .swimSpeed, .gameSpeed, .damageMultiplier, .breathTime, .lootPrice, .cargoPrice, .battery, .stamina:
             DaveWorkbenchPercent.encodedBounds(key, active: active)
-        case .itemCount: (active.contains("infiniteItems") ? 2 : 1)...99
+        case .itemCount: 1...99
         case .depthBonus: 0...1000
         case .hitGrace: 0...60
         case .carryCapacity: 1...9999
@@ -50,9 +50,6 @@ extension DaveTheDiverModel {
         if readOnly.contains(key) { return .init(key: "daveTheDiver.status.currencyReadOnly") }
         if let issue = unavailableReason(.setValue) { return issue }
         guard connected else { return connectionDetailText }
-        if key == .carryCapacity && active.contains("weightless") {
-            return .init(key: "daveTheDiver.status.capacityLocked")
-        }
         if values[key] != nil { return nil }
         switch key {
         case .itemCount: return .init(key: "daveTheDiver.status.items")

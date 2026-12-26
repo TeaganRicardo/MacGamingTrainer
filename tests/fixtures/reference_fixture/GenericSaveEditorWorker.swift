@@ -215,9 +215,17 @@ final class GenericSaveEditorWorker: WorkerAdapter {
     }
 
     private func dispatch(_ request: WorkerInvocation) throws -> WorkerReply {
-        let command = request.command, params = request.moduleParameters()
-        try log.write(contentsOf: JSONSerialization.data(withJSONObject: [
-            "command": command, "params": request.params.mapValues(\.foundation)]) + Data([10]))
+        let command = request.command
+        var params = request.moduleParameters()
+        var recorded: [String: Any] = ["command": command, "params": request.params.mapValues(\.foundation)]
+        if faults.flag("advanced-navigation"), command == "save_editor_stage",
+           case .object(let pair)? = request.params["value"], case .object(let item)? = pair["value"], item["wide"] != nil {
+            // Inspect actual inbound token kinds before the Foundation bridge.
+            if case .real(let key)? = pair["key"], case .real(let zero)? = item["zero"], case .unsigned(let wide)? = item["wide"] {
+                recorded["appendDefaultKindsExact"] = key == 1.0 && zero.bitPattern == (-0.0 as Double).bitPattern && wide == UInt64.max
+            } else { recorded["appendDefaultKindsExact"] = false }
+        }
+        try log.write(contentsOf: JSONSerialization.data(withJSONObject: recorded) + Data([10]))
         if command == "status" { return WorkerReply(["connected": false]) }
         if command == "save_editor_open", faults.flag("fail-open") {
             throw WorkerFailure.invalid("Synthetic save_editor_open failure.")
@@ -226,7 +234,26 @@ final class GenericSaveEditorWorker: WorkerAdapter {
             let deadline = Date().addingTimeInterval(5)
             while faults.flag("hold-stage"), Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
         }
+        // Optional protocol-only fixture: actual flat Save service still owns
+        // workspace/baseline/target and disk behavior. Test an opaque route
+        // that cannot be represented by a rounded Double or normalized String.
+        let navigationTest = faults.flag("advanced-navigation") && command == "save_editor_query"
+        let navigation = navigationTest ? params.removeValue(forKey: "navigation") as? [String: Any] : nil
+        let token: [String: Any] = ["ordinal": UInt64.max, "path": ["e\u{0301}", "\u{00E9}"], "opaque": ["enabled": true]]
+        if navigationTest, let navigation {
+            guard (navigation["ordinal"] as? NSNumber)?.uint64Value == UInt64.max,
+                  let strings = navigation["path"] as? [String], strings.count == 2,
+                  strings[0].utf8.elementsEqual("e\u{0301}".utf8), strings[1].utf8.elementsEqual("\u{00E9}".utf8),
+                  (navigation["opaque"] as? [String: Bool])?["enabled"] == true else {
+                throw WorkerFailure.invalid("Navigation token changed on its way through Core.")
+            }
+            if faults.flag("reject-navigation") { throw WorkerFailure.invalid("Synthetic rejected route.") }
+            let deadline = Date().addingTimeInterval(5)
+            while faults.flag("hold-navigation"), Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        }
         let apply = command == "save_editor_apply"
+        let continuityTest = faults.flag("draft-continuity")
+        let sentDrafts = continuityTest && apply ? params.removeValue(forKey: "draftEntryIds") as? [String] : nil
         if apply, faults.flag("fail-rollback-empty") {
             throw WorkerFailure("rollback_failed", "host.save.error.rollbackFailed", diagnostic: "Synthetic rollback without path.")
         }
@@ -236,6 +263,40 @@ final class GenericSaveEditorWorker: WorkerAdapter {
             faults.installed = false
         }
         var output = try saves.dispatch(command, params: params)
+        // The production structural codec decides which rows are continuous.
+        // This fixture selects one prior intent for the model's receipt fence;
+        // the actual flat Save service still applies the real disk write.
+        if continuityTest && command == "save_editor_open" { output["retainsDrafts"] = true }
+        if continuityTest && apply {
+            output["continuousDraftEntryIds"] = (sentDrafts ?? []).filter { $0 == "player.heroName" }
+        }
+        if navigationTest, var rows = output["rows"] as? [SaveObject] {
+            var crumbs: [SaveObject] = [["title": "All"]]
+            if navigation != nil {
+                crumbs.append(["title": "Nested", "navigation": token])
+                if let i = rows.firstIndex(where: { $0["id"] as? String == "player.hardcore" }) {
+                    rows[i]["rowAction"] = ["title": "Admit Sample", "operation": "set", "value": true]
+                }
+            } else if !rows.isEmpty {
+                rows[0]["navigation"] = token
+                rows[0]["operations"] = ["set", "append"]
+                rows[0]["appendDefaults"] = ["key": "", "value": ""]
+                if let i = rows.firstIndex(where: { $0["id"] as? String == "player.hardcore" }) {
+                    rows[i]["editable"] = false
+                    rows[i]["operations"] = [String]()
+                    rows[i]["hasDetail"] = true
+                }
+            }
+            output["rows"] = rows
+            if !faults.flag("omit-navigation-breadcrumbs") { output["breadcrumbs"] = crumbs }
+        }
+        if faults.flag("advanced-navigation") && command == "save_editor_detail" && params["entryId"] as? String == "player.hardcore", var row = output["row"] as? SaveObject {
+            row["editable"] = false
+            row["operations"] = [String]()
+            row["hasDetail"] = true
+            row["content"] = [["speaker": "Evidence", "text": "Worker-owned condition"]]
+            output["row"] = row
+        }
         // The fixture-specific localization message binds an argument in the Host.
         func withValidationArgument(_ review: SaveObject) -> SaveObject {
             guard var notice = review["validationError"] as? SaveObject,
