@@ -336,6 +336,10 @@ struct DeclaredPackJourney {
             resourceCommands("set_resource") == beforeReplacementEdits + 1
         }
         try! FileManager.default.removeItem(at: replacement)
+        // The replacement Worker starts from the fixture's first readiness again.
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
+        wait("the replacement Worker's offline sample") { model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
 
         // An action goes to the Worker, and only its report changes the page. The Worker
         // refuses the live request of this switch, so this one was the offline request.
