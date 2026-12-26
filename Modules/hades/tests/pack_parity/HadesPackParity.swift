@@ -141,9 +141,35 @@ enum HadesPackParity: MountedPackParityOwner {
                         model.state?.choices("chaosCurse").count == 13 &&
                         model.state?.choices("currentTrait").isEmpty == true,
                         "detached Chaos/current-effect choices changed")
+        let search = TrainerPackGame.workbenchSearch(model: model)!
+        let picker = "trainer.resource.permanentResources.item"
+        let directory = model.resourceCatalog(resources)!
+        let keys = directory.items.first { $0.id == "LockKeys" }!
+        let gems = directory.items.first { $0.id == "Gems" }!
+        let query = keys.names["zh-CN"]!
+        search.query.wrappedValue = query
+        let keyDestination = search.search(query, journey.localization).first { $0.title == keys.names["en"] }
+        journey.require(keyDestination?.canNavigate == true && keyDestination?.isAvailable == false,
+                        "individual detached resource missing from opposite-language global search")
+        var section: String?
+        search.reveal(keyDestination!) { section = $0 }
+        journey.wait("global search reveals the actual detached Hades item") {
+            journey.options(picker).contains { $0.state == .on && $0.representedObject as? String == keys.id }
+                && journey.field("trainer.resource.permanentResources.amount")?.isEnabled == false
+        }
+        journey.require(section == "resources" && search.query.wrappedValue.isEmpty && settled(),
+                        "a resource reveal acted instead of navigating")
         journey.changeLanguage(.zhCN)
         journey.wait("localized real resource catalog") {
-            journey.options("trainer.resource.permanentResources.item").contains { $0.title.contains("钥匙") }
+            journey.options(picker).contains { $0.title.contains("钥匙") }
+        }
+        let reverseQuery = gems.names["en"]!
+        let gemDestination = search.search(reverseQuery, journey.localization).first { $0.title == gems.names["zh-CN"] }
+        journey.require(gemDestination?.canNavigate == true && gemDestination?.isAvailable == false,
+                        "individual Hades resource missing in reverse-language search")
+        search.reveal(gemDestination!) { section = $0 }
+        journey.wait("reverse-language global reveal selects the actual Gems entry") {
+            journey.options(picker).contains { $0.state == .on && $0.representedObject as? String == gems.id } && settled()
         }
         journey.changeLanguage(.en)
 

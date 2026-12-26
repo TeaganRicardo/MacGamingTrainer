@@ -182,7 +182,10 @@ enum HadesPackReadings {
             let originalReward = door["reward"] as? String ?? ""
             let actualRoom = door["roomKind"] as? String ?? ""
             let doorNames = Dictionary(uniqueKeysWithValues: languages.map { language in
-                var metadata = [BackendFiles.localizedText("hades.worldActions.exitNumber", language, [String(index + 1)])]
+                (language, BackendFiles.localizedText("hades.worldActions.exitNumber", language, [String(index + 1)]))
+            })
+            let doorMetadata = Dictionary(uniqueKeysWithValues: languages.map { language in
+                var metadata: [String] = []
                 if !actualRoom.isEmpty { metadata.append(roomName(actualRoom, language)) }
                 else if let room = door["roomName"] as? String, !room.isEmpty { metadata.append(roomName(room, language)) }
                 else { metadata.append(text("hades.worldActions.unknownTarget", language)) }
@@ -191,24 +194,27 @@ enum HadesPackReadings {
                             && !(originalReward == "Shop" && actualRoom == "shop") {
                     metadata.append(rewardName(originalReward, language))
                 }
-                return (language, metadata.joined(separator: " · "))
+                return (language, metadata)
             })
-            doors.append(["id": token, "names": doorNames])
+            doors.append(["id": token, "names": doorNames, "detailNames": doorMetadata])
             let rows = door["targets"] as? [Fields] ?? []
             let rooms = rows.filter { $0["kind"] as? String == "roomCategory" }
             let offeredRewards = rows.filter { $0["kind"] as? String == "reward" }
-            func name(_ room: String, _ reward: String?, acceptsReward: Bool) -> [String: String] {
+            func names(_ room: String) -> [String: String] {
+                Dictionary(uniqueKeysWithValues: languages.map { ($0, roomName(room, $0)) })
+            }
+            func metadata(_ reward: String?, acceptsReward: Bool) -> [String: [String]] {
                 Dictionary(uniqueKeysWithValues: languages.map { language in
                     let suffix = reward.map { rewardName($0, language) } ??
                         (acceptsReward ? text("hades.worldActions.anyReward", language) : nil)
-                    return (language, roomName(room, language) + (suffix.map { " · " + $0 } ?? ""))
+                    return (language, suffix.map { [$0] } ?? [])
                 })
             }
             if let lease = door["activeLease"] as? Fields, let leaseToken = lease["leaseToken"] as? String,
                let room = lease["room"] as? String {
                 let reward = lease["reward"] as? String
                 let accepts = rooms.first { $0["id"] as? String == room }?["acceptsReward"] as? Bool == true
-                targets.append(["id": "cancel:" + leaseToken, "group": token, "names": name(room, reward, acceptsReward: accepts),
+                targets.append(["id": "cancel:" + leaseToken, "group": token, "names": names(room), "detailNames": metadata(reward, acceptsReward: accepts),
                                "selected": true, "latched": true, "inputEnabled": false,
                                "button": ["key": "hades.worldActions.undo"]])
                 continue
@@ -221,7 +227,7 @@ enum HadesPackReadings {
                 let accepts = room["acceptsReward"] as? Bool == true
                 let id = rewardID.map { roomID + ">" + $0 } ?? roomID
                 let enabled = room["enabled"] as? Bool != false && reward?["enabled"] as? Bool != false
-                var choice: Fields = ["id": id, "group": token, "names": name(roomID, rewardID, acceptsReward: accepts),
+                var choice: Fields = ["id": id, "group": token, "names": names(roomID), "detailNames": metadata(rewardID, acceptsReward: accepts),
                                       "enabled": enabled]
                 if let reason = (reward?["reason"] ?? room["reason"] ?? reward?["warning"] ?? room["warning"]) as? String {
                     choice["detail"] = [["key": "hades.worldActions.unavailable." + reason]]
