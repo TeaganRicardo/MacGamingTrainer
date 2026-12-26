@@ -1038,6 +1038,16 @@ private func launch(_ app: Journey, game: String) throws {
     guard next !== context, next.connectionStatusCard(onLaunch: next.model.launchActionFromHost).primaryActionTitleKey == "host.connectGame",
           commands().filter({ $0 == "launch_game" }).count == 3 else { fail("The game was started twice: \(commands())") }
 
+    // The same game still runs without a connection. Once the App is in front, the new version connects to it, once.
+    let connects = commands().filter { $0 == "connect" }.count
+    JourneyApplication.inFront = true
+    app.becomeActive()
+    app.wait("the new version's own connection") { commands().filter { $0 == "connect" }.count == connects + 1 && !next.backendStatus.busy }
+    app.becomeActive()
+    app.settle(0.5)
+    JourneyApplication.inFront = false
+    guard running(), commands().filter({ $0 == "connect" }).count == connects + 1 else { fail("Wrong connects after the update: \(commands())") }
+
     // A game that never appears holds the change only until it can be launched again.
     process.terminate()
     process.waitUntilExit()
@@ -1359,11 +1369,17 @@ private func ending(_ app: Journey, gameEnds: Bool) throws {
     files.set("unapplied", false)
 }
 
+/// Can be in front for Core without taking the keyboard from the person at the Mac.
+private final class JourneyApplication: NSApplication {
+    static var inFront = false
+    override var isActive: Bool { Self.inFront }
+}
+
 @main
 struct PackLifecycleJourney {
     @MainActor
     static func main() throws {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        JourneyApplication.shared.setActivationPolicy(.accessory)
         let packs = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         if CommandLine.arguments[1] == "startup" {
             try coldStart(packs)
