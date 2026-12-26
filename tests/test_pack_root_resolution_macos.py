@@ -285,6 +285,12 @@ def configure_readiness_fixture(source: Path) -> None:
         ("        switch command {\n", "        fixtureNotice = nil\n        switch command {\n"),
         ("        case .diagnostics:\n", """        case .fixtureObserve:
             guard params["diagnostics"] == .bool(true) else { break }
+            let hold = commandTrace.deletingLastPathComponent().appendingPathComponent("hold-passive-diagnostics")
+            let deadline = Date().addingTimeInterval(5)
+            while FileManager.default.fileExists(atPath: hold.path) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            guard !FileManager.default.fileExists(atPath: hold.path) else { throw WorkerFailure.invalid("held passive diagnostics") }
             fallthrough
         case .diagnostics:
 """),
@@ -325,7 +331,13 @@ def configure_readiness_fixture(source: Path) -> None:
             // Prove actual admission, without launching any real game.
             guard fixtureMode == .launchOwned else { throw WorkerFailure.invalid("unexpected launch") }
             throw WorkerFailure("fixture_launch_refused", "referencePack.error.notRunning")
-        case .status: break"""),
+        case .status:
+            let wrong = commandTrace.deletingLastPathComponent().appendingPathComponent("wrong-profile-shortcuts.json")
+            if FileManager.default.fileExists(atPath: wrong.path) {
+                let shortcuts = try JSONDecoder().decode(BackendValue.self, from: Data(contentsOf: wrong))
+                return TypedWorkerReply(body: WorkbenchReport(workbench: workbench, shortcuts: shortcuts), target: .independent)
+            }
+            break"""),
     ]:
         if code.count(old) != 1:
             raise AssertionError(f"session fixture anchor not unique: {old}")
@@ -1012,7 +1024,13 @@ class PackRootResolutionTests(unittest.TestCase):
                 let fields = try JSONDecoder().decode(BackendFields.self, from: JSONEncoder().encode(report))
                 committedProfileFailure = WorkerErrorObservation(fields: fields, target: .independent)
                 throw WorkerFailure("fixture_profile_replay_failed", "referencePack.error.notRunning")
-            }""")
+            }
+            let hold = commandTrace.deletingLastPathComponent().appendingPathComponent("hold-profile-receipt")
+            let deadline = Date().addingTimeInterval(5)
+            while FileManager.default.fileExists(atPath: hold.path) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            guard !FileManager.default.fileExists(atPath: hold.path) else { throw WorkerFailure.invalid("held profile receipt") }""")
             worker.write_text(instrumented, encoding="utf-8")
             declared_workbench = source / "workbench.json"
             plan = json.loads(declared_workbench.read_bytes())
