@@ -45,6 +45,25 @@ struct WorkbenchState: Codable, Equatable {
         }
     }
 
+    struct ResourceItem: Codable, Equatable {
+        var value: BackendValue?
+        var locked: Bool?
+        var issue: Text?
+        var binding: BackendFields?
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            Control.sameValue(lhs.value, rhs.value) && lhs.locked == rhs.locked && lhs.issue == rhs.issue
+                && (lhs.binding == nil) == (rhs.binding == nil) && Control.sameBinding(lhs.binding, rhs.binding)
+        }
+    }
+
+    struct ResourceObservation: Codable, Equatable {
+        var catalogVersion: String?
+        var catalog: BackendValue?
+        var items: [String: ResourceItem]
+        var refreshNeeded: Bool?
+        var missingIssue: Text?
+    }
+
     struct Control: Codable, Equatable {
         /// The value the game or the Worker last confirmed, never a requested one.
         var value: BackendValue?
@@ -64,10 +83,11 @@ struct WorkbenchState: Codable, Equatable {
         var maximum: BackendValue?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
+        var resource: ResourceObservation?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, capacity: Int? = nil) {
+             maximum: BackendValue? = nil, capacity: Int? = nil, resource: ResourceObservation? = nil) {
             self.value = value
             self.active = active
             self.issue = issue
@@ -77,6 +97,7 @@ struct WorkbenchState: Codable, Equatable {
             self.selected = selected
             self.maximum = maximum
             self.capacity = capacity
+            self.resource = resource
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -89,7 +110,7 @@ struct WorkbenchState: Codable, Equatable {
             lhs.count == rhs.count && lhs.allSatisfy { key, value in sameValue(value, rhs[key]) }
         }
 
-        private static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
+        fileprivate static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
             guard let lhs, let rhs else { return lhs == nil && rhs == nil }
             switch (lhs, rhs) {
             case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
@@ -104,7 +125,7 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
-                && sameValue(lhs.maximum, rhs.maximum) && lhs.capacity == rhs.capacity
+                && sameValue(lhs.maximum, rhs.maximum) && lhs.capacity == rhs.capacity && lhs.resource == rhs.resource
         }
     }
 

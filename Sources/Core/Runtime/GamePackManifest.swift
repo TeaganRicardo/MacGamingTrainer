@@ -547,7 +547,7 @@ public enum GamePackValidator {
         supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
         supportedCoreCapabilities: Set<String> = defaultCoreCapabilities,
         readManifest: (URL) throws -> Data = { try Data(contentsOf: $0) }
-    ) throws -> (manifest: GamePackManifest, digest: String) {
+    ) throws -> (manifest: GamePackManifest, digest: String, workbench: GamePackWorkbench?) {
         let rootPath = directory.standardizedFileURL.path
         guard let rootType = lstatFileType(rootPath) else {
             throw GamePackValidationError.unreadableManifest("Pack directory does not exist: \(rootPath)")
@@ -609,11 +609,17 @@ public enum GamePackValidator {
                 )
             }
         }
-        _ = try GamePackWorkbench.load(for: manifest) { path in
-            guard let file = discovered[path] else { throw GamePackValidationError.missingFile(path) }
-            return try Data(contentsOf: file.url)
+        let workbench = try GamePackWorkbench.load(for: manifest) { path in
+            guard let file = discovered[path] else {
+                throw GamePackValidationError.invalidField("Pack workbench resource \(path) is missing.")
+            }
+            let data = try Data(contentsOf: file.url)
+            guard try sha256Hex(of: data) == declaredByPath[path]?.sha256 else {
+                throw GamePackValidationError.invalidField("Pack workbench resource \(path) changed during verification.")
+            }
+            return data
         }
-        return (manifest, try sha256Hex(of: manifestData))
+        return (manifest, try sha256Hex(of: manifestData), workbench)
     }
 
     private static func safeRelativePath(_ path: String, field: String) throws -> String {

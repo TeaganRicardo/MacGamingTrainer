@@ -11,10 +11,15 @@ package struct GamePackLocation: Hashable, Sendable {
     }
 
     private let layout: Layout
+    let workbench: GamePackWorkbench?
 
-    private init(layout: Layout) {
+    private init(layout: Layout, workbench: GamePackWorkbench? = nil) {
         self.layout = layout
+        self.workbench = workbench
     }
+
+    package static func == (lhs: Self, rhs: Self) -> Bool { lhs.layout == rhs.layout }
+    package func hash(into hasher: inout Hasher) { hasher.combine(layout) }
 
     /// Validates an on-disk standalone game pack before trusting its manifest,
     /// Worker binary path, or declared resources.
@@ -23,13 +28,13 @@ package struct GamePackLocation: Hashable, Sendable {
         supportedHostRange: GamePackManifest.ProtocolRange = GamePackValidator.defaultCoreHostRange,
         supportedCoreCapabilities: Set<String> = GamePackValidator.defaultCoreCapabilities
     ) throws -> GamePackLocation {
-        let manifest = try GamePackValidator.validatePack(
+        let checked = try GamePackValidator.identifyPack(
             at: directory,
             supportedHostRange: supportedHostRange,
             supportedCoreCapabilities: supportedCoreCapabilities
         )
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
-        return GamePackLocation(layout: .standalonePack(root: root, manifest: manifest))
+        return GamePackLocation(layout: .standalonePack(root: root, manifest: checked.manifest), workbench: checked.workbench)
     }
 
     /// Resolves the legacy in-bundle layout (`Contents/Helpers/<id>-worker` and

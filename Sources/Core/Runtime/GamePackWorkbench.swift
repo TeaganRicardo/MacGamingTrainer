@@ -380,6 +380,123 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public var inputs: [Input] { if case .action(_, let inputs) = kind { inputs } else { [] } }
     }
 
+    /// A catalog lies outside the complete state reports: it is either a
+    /// sealed pack resource or the current version of a Worker-owned catalog.
+    public struct ResourceCatalog: Decodable, Hashable, Sendable {
+        public struct Category: Decodable, Hashable, Sendable {
+            public let id: String
+            public let names: [String: String]
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, names }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                names = try f.decode([String: String].self, forKey: .names)
+            }
+        }
+        public struct Item: Decodable, Hashable, Sendable, Identifiable {
+            public let id: String
+            public let group: String
+            public let names: [String: String]
+            public let descriptions: [String: String]?
+            public let icon: String?
+            public let params: [String: Constant]
+            private enum CodingKeys: String, CodingKey, CaseIterable { case id, group, names, descriptions, icon, params }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                id = try f.decode(String.self, forKey: .id)
+                group = try f.decode(String.self, forKey: .group)
+                names = try f.decode([String: String].self, forKey: .names)
+                descriptions = try f.decodeStrictOptional([String: String].self, forKey: .descriptions)
+                icon = try f.decodeStrictOptional(String.self, forKey: .icon)
+                params = try f.decode([String: Constant].self, forKey: .params)
+            }
+        }
+        public let groups: [Category]
+        public let items: [Item]
+        private enum CodingKeys: String, CodingKey, CaseIterable { case groups, items }
+        public init(from decoder: Decoder) throws {
+            let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            groups = try f.decode([Category].self, forKey: .groups)
+            items = try f.decode([Item].self, forKey: .items)
+        }
+        static func validated(_ data: Data, editor: ResourceEditor) throws -> Self {
+            func require(_ valid: Bool, _ detail: String) throws {
+                if !valid { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id): \(detail).") }
+            }
+            let index: TrainerJSON.NumberIndex, ranges: [Range<Int>]
+            do {
+                _ = try JSONSerialization.jsonObject(with: data)
+                (index, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+            } catch { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id) is malformed: \(error).") }
+            for case .object(let fields) in index.nodes {
+                if let slot = fields["params"], case .object(let params) = index.nodes[slot] {
+                    for case .number(let ordinal) in params.values.map({ index.nodes[$0] }) {
+                        let range = ranges[ordinal]
+                        try require(Int(String(decoding: data.dropFirst(range.lowerBound).prefix(range.count), as: UTF8.self)) != nil,
+                                    "parameters must use exact integer tokens")
+                    }
+                }
+            }
+            let catalog: Self
+            do { catalog = try JSONDecoder().decode(Self.self, from: data) }
+            catch { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id) is malformed: \(error).") }
+            func names(_ values: [String: String]) -> Bool {
+                Set(values.keys) == ["en", "zh-CN"] && values.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            }
+            let groups = Set(catalog.groups.map(\.id)), items = Set(catalog.items.map(\.id))
+            try require(!catalog.items.isEmpty && !catalog.groups.isEmpty, "no items or groups")
+            try require(groups.count == catalog.groups.count && catalog.groups.allSatisfy { !$0.id.isEmpty && names($0.names) }, "invalid or duplicate group IDs")
+            try require(items.count == catalog.items.count && catalog.items.allSatisfy { !$0.id.isEmpty }, "duplicate or empty item IDs")
+            try require(Set(catalog.items.map(\.group)) == groups, "unknown or unused group")
+            try require(catalog.items.allSatisfy { names($0.names) && ($0.descriptions.map(names) ?? true) }, "item display text needs both languages")
+            try require(catalog.items.allSatisfy { $0.icon.map { TrainerSemanticIcon(rawValue: $0) != nil } ?? true }, "unknown item icon")
+            try require(Set(catalog.items.map(\.params)).count == catalog.items.count, "duplicate native item addresses")
+            for item in catalog.items {
+                try require(!item.params.isEmpty && item.params.keys.allSatisfy { !$0.isEmpty }, "invalid native item parameters")
+                for action in [editor.action, editor.lock].compactMap({ $0 }) {
+                    for request in [action.live, action.offline].compactMap({ $0 }) {
+                        let occupied = Set(request.params.keys).union([request.valueParam].compactMap { $0 })
+                        try require(occupied.isDisjoint(with: item.params.keys), "item parameters overlap the action")
+                    }
+                }
+            }
+            if let initial = editor.initialItem, editor.catalog != nil { try require(items.contains(initial), "unknown initial item") }
+            return catalog
+        }
+    }
+
+    public struct ResourceEditor: Decodable, Hashable, Sendable {
+        public let id: String
+        public let title: String
+        public let icon: String
+        /// Omitted for a versioned catalog reported by the Worker.
+        public let catalog: String?
+        public let initialItem: String?
+        public let count: Count
+        public let action: Action
+        public let lock: Action?
+        public let refresh: Action?
+        public let preferReported: Bool
+        public let lockedText: String?
+        private enum CodingKeys: String, CodingKey, CaseIterable {
+            case id, title, icon, catalog, initialItem, count, action, lock, refresh, preferReported, lockedText
+        }
+        public init(from decoder: Decoder) throws {
+            let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            id = try f.decode(String.self, forKey: .id)
+            title = try f.decode(String.self, forKey: .title)
+            icon = try f.decode(String.self, forKey: .icon)
+            catalog = try f.decodeStrictOptional(String.self, forKey: .catalog)
+            initialItem = try f.decodeStrictOptional(String.self, forKey: .initialItem)
+            count = try f.decode(Count.self, forKey: .count)
+            action = try f.decode(Action.self, forKey: .action)
+            lock = try f.decodeStrictOptional(Action.self, forKey: .lock)
+            refresh = try f.decodeStrictOptional(Action.self, forKey: .refresh)
+            preferReported = try f.decodeStrictOptional(Bool.self, forKey: .preferReported) ?? false
+            lockedText = try f.decodeStrictOptional(String.self, forKey: .lockedText)
+        }
+    }
+
     public enum Group: Decodable, Hashable, Sendable {
         /// `collapsed` cards appear when the player expands their section.
         case metrics([Metric], collapsed: Bool)
@@ -387,10 +504,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// A panel with a search field for one action. The last input is the
         /// searched item; the inputs before it are settings.
         case acquisition(Row)
+        case resourceEditor(ResourceEditor)
         /// The Host's own management actions for this game.
         case management
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case kind, metrics, collapsed, rows, row, editor }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -407,6 +525,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             case "acquisition":
                 allowed = [.kind, .row]
                 self = .acquisition(try fields.decode(Row.self, forKey: .row))
+            case "resourceEditor":
+                allowed = [.kind, .editor]
+                self = .resourceEditor(try fields.decode(ResourceEditor.self, forKey: .editor))
             case "management":
                 allowed = [.kind]
                 self = .management
@@ -446,6 +567,12 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public let session: Session
     public let management: Management?
     public let sections: [Section]
+    private var catalogs: [String: ResourceCatalog] = [:]
+
+    public func catalog(for editor: ResourceEditor) -> ResourceCatalog? { catalogs[editor.id] }
+    public var resourceEditors: [ResourceEditor] {
+        sections.flatMap(\.groups).compactMap { if case .resourceEditor(let editor) = $0 { editor } else { nil } }
+    }
 
     private enum CodingKeys: String, CodingKey, CaseIterable { case workbenchVersion, session, management, sections }
 
@@ -463,7 +590,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             switch group {
             case .rows(let rows): rows
             case .acquisition(let row): [row]
-            case .metrics, .management: []
+            case .metrics, .management, .resourceEditor: []
             }
         }
     }
@@ -509,7 +636,7 @@ extension GamePackWorkbench {
             }
             texts = texts.map { $0.intersection(strings.keys) } ?? Set(strings.keys)
         }
-        let workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
+        var workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
                                       prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
         // The Host starts a Worker on quit for these paths, and only `quit` tells it why.
         guard manifest.capabilities.quitResetSettingsPaths.isEmpty || workbench.session.quit != nil else {
@@ -517,6 +644,13 @@ extension GamePackWorkbench {
         }
         guard workbench.management?.saveEditor == nil || manifest.saveManagement != nil else {
             throw GamePackValidationError.invalidField("Pack workbench: management.saveEditor needs saveManagement.")
+        }
+        for editor in workbench.resourceEditors {
+            guard let catalog = editor.catalog else { continue }
+            guard manifest.resources.contains(catalog) else {
+                throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id) is not declared.")
+            }
+            workbench.catalogs[editor.id] = try ResourceCatalog.validated(resource(catalog), editor: editor)
         }
         return workbench
     }
@@ -717,6 +851,23 @@ extension GamePackWorkbench {
                             speeds += 1
                             try require(rows.count == 1, "\(entry.id) needs a group of its own.")
                         }
+                    }
+                case .resourceEditor(let editor):
+                    try control(editor.id)
+                    try text(editor.title); try icon(editor.icon); try text(editor.lockedText)
+                    try bounds(editor.count.minimum, editor.count.maximum, for: editor.id)
+                    try action(editor.action, for: editor.id, hasValue: true)
+                    if let lock = editor.lock { try action(lock, for: editor.id, hasValue: true) }
+                    try require(editor.lockedText == nil || editor.lock != nil, "\(editor.id) has locked text but no lock.")
+                    try require(editor.catalog != nil || editor.refresh != nil, "\(editor.id) needs a resource catalog or a refresh command.")
+                    if let refresh = editor.refresh {
+                        try action(refresh, for: editor.id, hasValue: false)
+                        let other = [session.refresh, session.connect, session.disconnect, session.launch, session.disableAll, session.quit,
+                                     editor.action, editor.lock].compactMap { $0 }
+                        let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))
+                        let others = Set((other + rows.map(\.action) + resourceEditors.filter { $0.id != editor.id }.compactMap(\.refresh))
+                            .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
+                        try require(refreshCommands.isDisjoint(with: others), "\(editor.id) needs a distinct resource refresh command.")
                     }
                 case .acquisition(let entry):
                     try row(entry)

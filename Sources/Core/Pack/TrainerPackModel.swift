@@ -27,6 +27,13 @@ final class TrainerPackModel: TrainerHostModel {
     /// A run/item/profile binding changes a control's identity independently
     /// of the Worker lifetime and the other controls on the page.
     private var bindingRevisions: [String: UInt64] = [:]
+    private struct LiveResourceCatalog: Equatable {
+        let version: String
+        let catalog: GamePackWorkbench.ResourceCatalog?
+    }
+    private var liveResourceCatalogs: [String: LiveResourceCatalog] = [:]
+    private var resourceRevisions: [String: [String: UInt64]] = [:]
+    private var resourceRefreshes: [String: UUID] = [:]
 
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
@@ -164,6 +171,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// What the player has not sent, a captured action and a held shortcut belong to the readings they started from.
     func retireEdits() {
         pendingToggles = [:]
+        resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
         generation &+= 1
@@ -172,6 +180,18 @@ final class TrainerPackModel: TrainerHostModel {
     /// Profiles and diagnostics arrive beside the state, which is applied as usual.
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         applyManagementReply(reply)
+        let refreshCommands = Set(workbench.resourceEditors.compactMap(\.refresh)
+            .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
+        if reply.result?[WorkbenchState.payloadKey] != nil, !refreshCommands.contains(reply.command),
+           services.session.canFollowUpObservation(after: reply) {
+            let owner = services.targetObservation
+            // The session applies the full observation immediately after this callback.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, owner == self.services.targetObservation,
+                      self.services.session.canFollowUpObservation(after: reply) else { return }
+                self.refreshResources()
+            }
+        }
         return false
     }
 
@@ -204,6 +224,29 @@ final class TrainerPackModel: TrainerHostModel {
                 }
             }
             try next.checkChoices()
+            var catalogs = liveResourceCatalogs
+            for editor in workbench.resourceEditors {
+                guard var report = next.controls[editor.id]?.resource else { continue }
+                let raw = controls[editor.id]!["resource"] as! [String: Any]
+                let rawItems = raw["items"] as! [String: [String: Any]]
+                for (id, values) in rawItems {
+                    if let rawValue = values["value"], report.items[id]!.value != nil {
+                        report.items[id]!.value = try BackendValue(rawValue)
+                    }
+                    if let binding = values["binding"] as? [String: Any] {
+                        report.items[id]!.binding = try binding.mapValues(BackendValue.init)
+                    }
+                }
+                let catalog = try reconcileResourceCatalog(editor, report: &report, raw: raw, catalogs: &catalogs)
+                if let catalog, !Set(report.items.keys).isSubset(of: Set(catalog.items.map(\.id))) {
+                    if editor.catalog != nil { throw resourceError(editor, "unknown item ID") }
+                    // A cache miss must not turn a stale address into a write.
+                    if let version = report.catalogVersion { catalogs[editor.id] = .init(version: version, catalog: nil) }
+                    report.items = [:]
+                    report.refreshNeeded = true
+                }
+                next.controls[editor.id]!.resource = report
+            }
             for row in workbench.rows {
                 for input in row.inputs {
                     // Only the row's binding is sent, so an input's own would be lost without a word.
@@ -229,6 +272,24 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                 }
             }
+            for editor in workbench.resourceEditors {
+                let old = state?.controls[editor.id]?.resource, new = next.controls[editor.id]?.resource
+                let before = state?.controls[editor.id], after = next.controls[editor.id]
+                if liveResourceCatalogs[editor.id] != catalogs[editor.id] ||
+                    (old == nil) != (new == nil) || old?.refreshNeeded != new?.refreshNeeded ||
+                    before?.issue != after?.issue {
+                    bindingRevisions[editor.id, default: 0] &+= 1
+                }
+                for item in Set(old?.items.keys.map { $0 } ?? []).union(new?.items.keys.map { $0 } ?? []) {
+                    let previous = old?.items[item], current = new?.items[item]
+                    if (previous == nil) != (current == nil) || previous?.issue != current?.issue ||
+                        !WorkbenchState.Control.sameBinding(previous?.binding, current?.binding) ||
+                        (previous?.value == nil) != (current?.value == nil) {
+                        resourceRevisions[editor.id, default: [:]][item, default: 0] &+= 1
+                    }
+                }
+            }
+            liveResourceCatalogs = catalogs
             if state != next {
                 state = next
                 findChoices()
@@ -258,6 +319,145 @@ final class TrainerPackModel: TrainerHostModel {
     func prepareForTermination(completion: @escaping () -> Void) {
         guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
         send(quit, operation: "host.disableAll", announceSuccess: false) { _ in completion() }
+    }
+
+    // MARK: Resource editors
+
+    private func resourceError(_ editor: GamePackWorkbench.ResourceEditor, _ detail: String) -> DecodingError {
+        .dataCorrupted(.init(codingPath: [], debugDescription: "Resource \(editor.id): \(detail)"))
+    }
+
+    private func reconcileResourceCatalog(_ editor: GamePackWorkbench.ResourceEditor,
+                                          report: inout WorkbenchState.ResourceObservation, raw: [String: Any],
+                                          catalogs: inout [String: LiveResourceCatalog]) throws -> GamePackWorkbench.ResourceCatalog? {
+        if let staticCatalog = workbench.catalog(for: editor) {
+            guard report.catalog == nil, report.catalogVersion == nil else { throw resourceError(editor, "unexpected dynamic catalog") }
+            return staticCatalog
+        }
+        if let version = report.catalogVersion {
+            guard !version.isEmpty else { throw resourceError(editor, "empty catalog version") }
+            if report.catalog != nil {
+                // Preserve the original parameter kinds; JSONSerialization by itself
+                // can erase the distinction between an integer and an integral real.
+                guard case .object(let catalog) = try BackendValue(raw["catalog"]!),
+                      case .array(let items)? = catalog["items"] else { throw resourceError(editor, "invalid catalog") }
+                for item in items {
+                    guard case .object(let item) = item, case .object(let params)? = item["params"],
+                          params.values.allSatisfy({ value in
+                              switch value {
+                              case .bool, .string, .integer: true
+                              case .unsigned(let value): Int(exactly: value) != nil
+                              default: false
+                              }
+                          }) else { throw resourceError(editor, "invalid catalog parameter") }
+                }
+                let data = try JSONSerialization.data(withJSONObject: raw["catalog"]!)
+                catalogs[editor.id] = .init(version: version, catalog: try GamePackWorkbench.ResourceCatalog.validated(data, editor: editor))
+                report.catalog = nil // Subsequent readings do not need to retain the directory.
+            } else if catalogs[editor.id]?.version != version {
+                catalogs[editor.id] = .init(version: version, catalog: nil)
+            }
+            if catalogs[editor.id]?.catalog == nil {
+                report.items = [:]
+                report.refreshNeeded = true
+            }
+            return catalogs[editor.id]?.catalog
+        }
+        guard report.catalog == nil else { throw resourceError(editor, "unversioned catalog") }
+        if !report.items.isEmpty {
+            report.items = [:]
+            report.refreshNeeded = true
+        }
+        // Keep names while detached. Without a version and current readings no
+        // address from this cache can be used as authority for an edit.
+        return catalogs[editor.id]?.catalog
+    }
+
+    func resourceCatalog(_ editor: GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog? {
+        workbench.catalog(for: editor) ?? liveResourceCatalogs[editor.id]?.catalog
+    }
+
+    func resourceGeneration(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> UInt64 {
+        controlGeneration(editor.id) &+ (resourceRevisions[editor.id]?[item] ?? 0)
+    }
+
+    func resourceReading(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> WorkbenchState.ResourceItem? {
+        state?.controls[editor.id]?.resource?.items[item]
+    }
+
+    func resourcePanelIssue(_ editor: GamePackWorkbench.ResourceEditor) -> TrainerTextToken? {
+        if let reason = issue(editor.action, afterBarrier: true) { return reason }
+        guard let control = state?.controls[editor.id], let readings = control.resource else { return .notReported }
+        if let reason = control.issue { return reason.token }
+        if readings.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
+        return resourceCatalog(editor)?.items.contains { resourceIssue(editor, item: $0.id) == nil } == true
+            ? nil : readings.missingIssue?.token ?? .notReported
+    }
+
+    private func resourceParameters(_ editor: GamePackWorkbench.ResourceEditor, item: String, action: Action) -> [String: Any]? {
+        guard let entry = resourceCatalog(editor)?.items.first(where: { $0.id == item }),
+              let panel = state?.controls[editor.id], let observed = panel.resource?.items[item] else { return nil }
+        let request = action.request(connected: connected)
+        var params: [String: Any] = request.params.mapValues(\.foundation)
+        for (key, value) in entry.params {
+            guard params[key] == nil, key != request.valueParam else { return nil }
+            params[key] = value.foundation
+        }
+        for binding in [panel.binding, observed.binding].compactMap({ $0 }) {
+            for (key, value) in binding {
+                guard params[key] == nil, key != request.valueParam else { return nil }
+                params[key] = value.foundation
+            }
+        }
+        return params
+    }
+
+    func resourceIssue(_ editor: GamePackWorkbench.ResourceEditor, item: String, lock: Bool = false) -> TrainerTextToken? {
+        let action = lock ? editor.lock : editor.action
+        guard let action else { return .notReported }
+        if let issue = issue(action, afterBarrier: true) { return issue }
+        guard let panel = state?.controls[editor.id], let observation = panel.resource else { return .notReported }
+        if let issue = panel.issue { return issue.token }
+        if observation.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
+        guard let reading = observation.items[item] else { return observation.missingIssue?.token ?? .notReported }
+        if let issue = reading.issue { return issue.token }
+        guard let value = reading.value, editor.count.holds(value), !lock || reading.locked != nil else { return .notReported }
+        guard resourceParameters(editor, item: item, action: action) != nil else { return .init(key: "host.workbench.unreadable") }
+        return nil
+    }
+
+    func setResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, to value: Double, generation: UInt64) {
+        guard generation == resourceGeneration(editor, item: item), resourceIssue(editor, item: item) == nil,
+              editor.count.bounds(capacity: nil)?.contains(value) == true,
+              !editor.count.whole || value.rounded() == value,
+              resourceReading(editor, item: item)?.value?.number?.bitPattern != value.bitPattern,
+              var params = resourceParameters(editor, item: item, action: editor.action) else { return }
+        let request = editor.action.request(connected: connected)
+        params[request.valueParam!] = BackendValue(number: value).foundation
+        send(request.command, params: params, operation: editor.title, interaction: .queuedEdit)
+    }
+
+    func toggleResourceLock(_ editor: GamePackWorkbench.ResourceEditor, item: String, generation: UInt64) {
+        guard generation == resourceGeneration(editor, item: item), resourceIssue(editor, item: item, lock: true) == nil,
+              let action = editor.lock, let locked = resourceReading(editor, item: item)?.locked,
+              var params = resourceParameters(editor, item: item, action: action) else { return }
+        let request = action.request(connected: connected)
+        params[request.valueParam!] = !locked
+        send(request.command, params: params, operation: editor.title)
+    }
+
+    private func refreshResources() {
+        for editor in workbench.resourceEditors {
+            guard state?.controls[editor.id]?.resource?.refreshNeeded == true, resourceRefreshes[editor.id] == nil,
+                  let refresh = editor.refresh, issue(refresh) == nil else { continue }
+            let token = UUID()
+            resourceRefreshes[editor.id] = token
+            let request = refresh.request(connected: connected)
+            send(request.command, params: request.params.mapValues(\.foundation), operation: editor.title,
+                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)") { [weak self] _ in
+                if self?.resourceRefreshes[editor.id] == token { self?.resourceRefreshes[editor.id] = nil }
+            }
+        }
     }
 
     // MARK: Controls
@@ -431,11 +631,11 @@ final class TrainerPackModel: TrainerHostModel {
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil
+        announceSuccess: Bool = true, coalesceKey: String? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
-            interaction: interaction, announceSuccess: announceSuccess,
+            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
             reply: { [weak self] reply in
                 // This callback runs even when a successful reply has no result.
                 // Other session replies (hello, management, failures) are not
