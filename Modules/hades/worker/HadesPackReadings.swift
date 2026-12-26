@@ -40,7 +40,13 @@ enum HadesPackReadings {
         case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits":
             return "completed"
         case "disable_all":
-            return connected ? "disabled" : "deferred"
+            guard connected else { return "deferred" }
+            guard let settings = receipt["features"] as? Fields,
+                  let active = receipt["activeFeatures"] as? [String: Bool],
+                  HadesPreferences.toggles.allSatisfy({ settings[$0] as? Bool == false && active[$0] != true }) else {
+                return "unconfirmed"
+            }
+            return "disabled"
         case "set_feature":
             guard let feature = params["feature"] as? String, let features = receipt["features"] as? Fields else { return nil }
             if feature == "gameSpeed" {
@@ -62,7 +68,7 @@ enum HadesPackReadings {
         }
     }
 
-    static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:], gainChoices: [Fields] = []) -> [String: Fields] {
+    static func controls(_ receipt: Fields, rewards: [String: [Fields]] = [:], gainChoices: [Fields] = [], chamberObjects: [Fields] = []) -> [String: Fields] {
         let connected = receipt["connected"] as? Bool == true
         let ready = connected && receipt["heroReady"] as? Bool == true
         let features = receipt["features"] as? Fields ?? [:]
@@ -144,8 +150,30 @@ enum HadesPackReadings {
                 result[id] = ["issue": ["key": prefix + (world[reasonKey] as? String ?? fallback)]]
             }
         }
+        if let world, ownsHero, let target, let roomID = world["roomId"] as? String, !roomID.isEmpty {
+            let available = Set(world["objects"] as? [String] ?? [])
+            let blocked = world["objectReasons"] as? [String: String] ?? [:]
+            let choices = chamberObjects.compactMap { original -> Fields? in
+                let id = original["id"] as! String
+                guard available.contains(id) || blocked[id] != nil else { return nil }
+                var choice = original
+                if let issue = blocked[id] {
+                    choice["enabled"] = false
+                    choice["detail"] = [["key": issue]]
+                }
+                return choice
+            }
+            var input: Fields = ["choices": choices]
+            if let first = choices.first(where: { $0["enabled"] as? Bool != false }) { input["selected"] = first["id"] }
+            result["chamberObjectChoice"] = input
+            if available.isEmpty { result["generateChamberObject"] = ["issue": ["key": "hades.chamberObject.empty"]] }
+            else { result["generateChamberObject"] = ["binding": ["target": target, "roomId": roomID] as Fields] }
+        } else {
+            result["chamberObjectChoice"] = ["choices": [Fields]()]
+            result["generateChamberObject"] = ["issue": unavailable]
+        }
         result["gainResourceChoice"] = ["choices": gainChoices, "selected": "MetaPoints"]
-        result["gainAmount"] = ["start": 100]
+        result["gainAmount"] = ["value": 100]
         if ownsHero, let target {
             result["gainResource"] = ["binding": ["target": target]]
         } else {
@@ -170,7 +198,7 @@ enum HadesPackReadings {
         return result
     }
 
-    static func report(_ receipt: Fields, rewards: [String: [Fields]], gainChoices: [Fields] = []) -> Fields? {
+    static func report(_ receipt: Fields, rewards: [String: [Fields]], gainChoices: [Fields] = [], chamberObjects: [Fields] = []) -> Fields? {
         guard let connected = receipt["connected"] as? Bool else { return nil }
         let scene = receipt["scene"] as? String
         let status: String
@@ -194,6 +222,6 @@ enum HadesPackReadings {
         case "incompatible": status = "host.status.incompatible"
         default: status = connected ? "host.connected" : "host.disconnected"
         }
-        return ["connected": connected, "status": ["key": status], "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices)]
+        return ["connected": connected, "status": ["key": status], "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
     }
 }

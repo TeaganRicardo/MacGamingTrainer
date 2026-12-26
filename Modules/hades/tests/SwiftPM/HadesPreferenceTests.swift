@@ -46,15 +46,22 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["status"] = "ready"
         receipt["scene"] = "run"
         receipt["target"] = ["heroId": "one"]
-        receipt["world"] = ["roomId": "room-A", "canFish": true, "canChaos": false, "chaosReason": "occupied"] as [String: Any]
+        receipt["world"] = ["roomId": "room-A", "canFish": true, "canChaos": false, "chaosReason": "occupied", "objects": ["well"],
+            "objectReasons": ["trove": "hades.chamberObject.empty"]] as [String: Any]
         let rewards: [String: [[String: Any]]] = ["olympian": [
             ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
         ]]
         let gains: [[String: Any]] = [["id": "Money", "title": ["key": "hades.money"]], ["id": "MetaPoints"]]
-        let report = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: rewards, gainChoices: gains))
+        let objects: [[String: Any]] = [["id": "trove"], ["id": "well"], ["id": "purge"]]
+        let report = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: rewards, gainChoices: gains, chamberObjects: objects))
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
         let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
-        XCTAssertEqual(controls["gainAmount"]?["start"] as? Int, 100)
+        XCTAssertEqual(controls["chamberObjectChoice"]?["selected"] as? String, "well")
+        let offered = controls["chamberObjectChoice"]?["choices"] as? [[String: Any]]
+        XCTAssertEqual(offered?.compactMap { $0["id"] as? String }, ["trove", "well"])
+        XCTAssertEqual(offered?.first?["enabled"] as? Bool, false)
+        XCTAssertEqual((controls["generateChamberObject"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
+        XCTAssertEqual(controls["gainAmount"]?["value"] as? Int, 100)
         XCTAssertEqual(controls["gainResourceChoice"]?["selected"] as? String, "MetaPoints")
         XCTAssertEqual(controls["gainResource"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "one"]])
         XCTAssertEqual((controls["generateFishing"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
