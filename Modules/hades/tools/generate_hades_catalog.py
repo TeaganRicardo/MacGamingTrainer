@@ -321,7 +321,7 @@ def main():
     icons = {"MetaPoints": "shard", "Gems": "crystals", "LockKeys": "key", "GiftPoints": "bottle",
              "SuperGems": "gem", "SuperGiftPoints": "amphora", "SuperLockKeys": "vial"}
     currencies = {"MetaPoints", "Gems", "LockKeys", "GiftPoints"}
-    localization = Path(__file__).resolve().parents[1] / "frontend/Presentation/Localization"
+    localization = Path(__file__).resolve().parents[1] / "presentation/Localization"
     groups = [{"id": group, "names": {
         language: json.loads((localization / f"hades.{language}.json").read_text())["entries"]["hades.resource.group." + group]
         for language in ("en", "zh-CN")}} for group in ("currencies", "bounties")]

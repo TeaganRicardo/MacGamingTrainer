@@ -7,30 +7,13 @@
   "commandContract": {
     "metadata": "commands.json",
     "portableNumericTest": "test_hades_workbench_percent.py",
-    "sharedNumericEditorInventory": {
-      "HadesBoonLifecycle.swift": {"TrainerNumberField": 1},
-      "Sections/HadesHeroValues.swift": {"TrainerPercentField": 1},
-      "Sections/HadesShortcutActions.swift": {"TrainerPercentField": 5},
-      "Sections/HadesWorkbenchPercent.swift": {"TrainerPercentField": 3},
-      "Views/HadesBoonAcquisitionPanel.swift": {"TrainerNumberField": 2},
-      "Views/HadesCommonControlsSection.swift": {"TrainerTimeWarpRow": 2},
-      "Views/HadesCurrentEffectsPanel.swift": {"TrainerNumberField": 1},
-      "Views/HadesResourcesSection.swift": {"TrainerCheatMultiplierRow": 1},
-      "Views/HadesRoomsPanel.swift": {"TrainerNumberField": 1, "TrainerPercentageSettingRow": 2},
-      "Views/HadesValuesSection.swift": {"TrainerAmountMetricCard": 2, "TrainerCheatMultiplierCard": 1, "TrainerCounterMetricCard": 2, "TrainerVitalMetricCard": 1}
-    },
     "enumName": "HadesCommand",
     "defaultTimeoutSeconds": 30
-  },
-  "frontend": {
-    "sourceDirectory": "frontend",
-    "moduleType": "HadesGameModule",
-    "minimumMacOS": "26.0",
-    "swiftModule": "Hades"
   },
   "steamAppId": "1145360",
   "buildRequirements": {
     "swiftWorker": true,
+    "minimumMacOS": "26.0",
     "debuggerEntitlement": true,
     "entitlements": "signing/trainer-entitlements.plist",
     "luaScripts": [
@@ -122,15 +105,15 @@
       "destination": "data/SAVE_FORMAT_NOTICE.md"
     },
     {
-      "source": "frontend/Presentation/Localization/hades.zh-CN.json",
+      "source": "presentation/Localization/hades.zh-CN.json",
       "destination": "hades.zh-CN.json"
     },
     {
-      "source": "frontend/Presentation/Localization/hades.en.json",
+      "source": "presentation/Localization/hades.en.json",
       "destination": "hades.en.json"
     },
     {
-      "source": "frontend/Presentation/SidebarIcon.icns",
+      "source": "presentation/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
     }
   ]

@@ -23,7 +23,7 @@ enum HadesSavePack {
             return HadesLuaValue.number(bits: exact.bitPattern).typed
         }
         // Validate the authored pair tree, raw bytes or IEEE-754 bits with the game's codec.
-        return try HadesLuaValue.tree(value).typed
+        return try HadesLuaValue.tree(value, requireSizes: true).typed
     }
 
     static func request(_ command: String, _ params: SaveObject) throws -> SaveObject {
