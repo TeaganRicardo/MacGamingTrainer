@@ -192,6 +192,13 @@ final class TrainerPackModel: TrainerHostModel {
                 if next.controls[id]!.selected != nil {
                     next.controls[id]!.selected = try BackendValue(raw["selected"]!)
                 }
+                if next.controls[id]!.minimum != nil {
+                    let floor = try BackendValue(raw["minimum"]!)
+                    guard floor.numberText != nil else {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the minimum of \(id) is not a number"))
+                    }
+                    next.controls[id]!.minimum = floor
+                }
                 if next.controls[id]!.maximum != nil {
                     let maximum = try BackendValue(raw["maximum"]!)
                     guard maximum.numberText != nil else {
@@ -299,7 +306,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
         let hasReading = switch row.kind {
-        case .toggle: chosen(row) != nil
+        case .toggle: chosen(row.id) != nil
         case .percent, .speed: reading(row.id) != nil
         case .action, .select: true // These need a control report, not a scalar value.
         }
@@ -318,34 +325,47 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil without a reading that a `Double` holds exactly. That is neither zero nor a default.
     func number(_ id: String) -> Double? { state?.controls[id]?.value?.number }
 
-    private func chosen(_ row: Row) -> Bool? {
-        if case .bool(let value)? = state?.controls[row.id]?.value { value } else { nil }
+    private func chosen(_ id: String) -> Bool? {
+        if case .bool(let value)? = state?.controls[id]?.value { value } else { nil }
     }
 
     func togglePresentation(_ row: Row) -> TrainerFeaturePresentation {
-        let chosen = chosen(row)
+        togglePresentation(id: row.id, reason: unavailableReason(row))
+    }
+
+    func lockPresentation(_ lock: Metric.Lock) -> TrainerFeaturePresentation {
+        togglePresentation(id: lock.id, reason: lockIssue(lock))
+    }
+
+    private func lockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
+        unavailableReason(lock.id, lock.action, hasReading: chosen(lock.id) != nil)
+    }
+
+    private func togglePresentation(id: String, reason: TrainerTextToken?) -> TrainerFeaturePresentation {
+        let chosen = chosen(id)
         return TrainerFeaturePresentation(
-            acknowledged: chosen ?? false,
-            pending: pendingToggles[row.id],
-            // Without a reading the switch is dimmed, not shown as off.
-            supported: chosen != nil,
-            connected: connected,
-            observedActive: state?.controls[row.id]?.active == true,
-            canActivate: connected,
-            unavailableReason: unavailableReason(row)
+            acknowledged: chosen ?? false, pending: pendingToggles[id], supported: chosen != nil,
+            connected: connected, observedActive: state?.controls[id]?.active == true,
+            canActivate: connected, unavailableReason: reason
         )
     }
 
     func toggle(_ row: Row, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(row.id), let chosen = chosen(row), unavailableReason(row) == nil else {
-            completion?(false)
-            return
-        }
-        let next = !(pendingToggles[row.id]?.visible ?? chosen)
-        let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[row.id], acknowledged: chosen)
-        send(row.action, control: row.id, value: next, operation: row.title, interaction: .queuedEdit) { [weak self] success in
-            // The reply has been applied; only this request's entry retires.
-            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[row.id]) }
+        toggle(row.id, action: row.action, title: row.title, generation: generation,
+               reason: unavailableReason(row), completion: completion)
+    }
+
+    func toggle(_ lock: Metric.Lock, title: String, generation: UInt64) {
+        toggle(lock.id, action: lock.action, title: title, generation: generation, reason: lockIssue(lock))
+    }
+
+    private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
+                        reason: TrainerTextToken?, completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
+        let next = !(pendingToggles[id]?.visible ?? chosen)
+        let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
+        send(action, control: id, value: next, operation: title, interaction: .queuedEdit) { [weak self] success in
+            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
         }
     }
@@ -382,8 +402,9 @@ final class TrainerPackModel: TrainerHostModel {
         switch edit.bounds {
         case .count(let count):
             if !count.holds(value) { return .precision }
-            return count.bounds(capacity: state?.controls[metric.id]?.capacity) == nil ? .capacityTooLow : nil
-        case .percent(let percent): return percent.field.reading(value)?.isEditable == true ? nil : .precision
+            return count.bounds(capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) == nil ? .capacityTooLow : nil
+        case .percent(let percent): return percent.field.reading(value)?.isEditable == true
+            ? percent.floorIssue(state?.controls[metric.id]?.minimum) : .precision
         }
     }
 
@@ -396,8 +417,23 @@ final class TrainerPackModel: TrainerHostModel {
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
         guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
         if case .count(let count) = edit.bounds,
-           count.bounds(capacity: state?.controls[metric.id]?.capacity)?.contains(value) != true { return }
+           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) { return }
+        if case .percent(let percent) = edit.bounds, !percent.accepts(value, floor: state?.controls[metric.id]?.minimum) { return }
         set(metric.id, edit.action, to: value, operation: metric.title)
+    }
+
+    func maximumIssue(_ maximum: Metric.MaximumEdit) -> TrainerTextToken? {
+        let control = state?.controls[maximum.id]
+        if let issue = unavailableReason(maximum.id, maximum.action, hasReading: reading(maximum.id) != nil) { return issue }
+        guard let value = reading(maximum.id), maximum.count.holds(value) else { return .precision }
+        return maximum.count.bounds(capacity: control?.capacity, floor: control?.minimum) == nil ? .capacityTooLow : nil
+    }
+
+    func set(_ maximum: Metric.MaximumEdit, to value: Double, title: String, generation: UInt64) {
+        let control = state?.controls[maximum.id]
+        guard generation == controlGeneration(maximum.id), maximumIssue(maximum) == nil,
+              maximum.count.accepts(value, capacity: control?.capacity, floor: control?.minimum) else { return }
+        set(maximum.id, maximum.action, to: value, operation: title)
     }
 
     func set(_ row: Row, to value: Double, generation: UInt64, completion: ((Bool) -> Void)? = nil) {

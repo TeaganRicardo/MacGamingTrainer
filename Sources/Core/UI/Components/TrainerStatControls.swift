@@ -41,13 +41,15 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let editable: Bool
     let maximumEditable: Bool
     let maximumFieldEnabled: Bool
+    let maximumGeneration: UInt64?
+    let maximumIssue: String?
     let lockEditable: Bool
     let feature: TrainerMetricFeatureLock?
     let currentObserved: Bool?
     let maximumObserved: Bool?
     let onLock: (() -> Void)?
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool = false, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, lockEditable: Bool? = nil, feature: TrainerMetricFeatureLock? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: (() -> Void)? = nil) {
+    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool = false, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, maximumGeneration: UInt64? = nil, maximumIssue: String? = nil, lockEditable: Bool? = nil, feature: TrainerMetricFeatureLock? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: (() -> Void)? = nil) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -61,6 +63,8 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.locked = locked
         self.editable = editable
         self.maximumEditable = maximumEditable
+        self.maximumGeneration = maximumGeneration
+        self.maximumIssue = maximumIssue
         self.maximumFieldEnabled = maximumFieldEnabled ?? editable
         self.lockEditable = lockEditable ?? editable
         self.feature = feature
@@ -89,6 +93,8 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     TrainerTextField(title: "—", text: maximumObserved == false ? .constant("") : $maximum, accessibilityIdentifier: title + ".maximum", onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
                         .frame(width: 54)
                         .disabled(!maximumFieldEnabled)
+                        .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
+                        .transformEnvironment(\.trainerUnavailableFieldHelp) { if maximumGeneration != nil { $0 = maximumIssue } }
                         .id(maximumObserved)
                 } else {
                     Text(maximum.isEmpty ? "—" : maximum)
@@ -305,8 +311,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 }
 
 /// Numeric multiplier metric. Same card geometry, typography and suffix
-/// treatment as `TrainerStatMetricCard`, without the lock accessory: a
-/// multiplier carries no lock, so the header row is the label alone.
+/// treatment as `TrainerStatMetricCard`. A declared lock or reset uses the header slot.
 struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -321,11 +326,12 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let editable: Bool
     let placeholder: String
     let fieldHelp: String?
+    let feature: TrainerMetricFeatureLock?
     let reset: (label: String, enabled: Bool, action: () -> Void)?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, meaning: TrainerPercentField.Meaning, accessibilityIdentifier: String, editable: Bool,
-         placeholder: String, fieldHelp: String?, reset: (label: String, enabled: Bool, action: () -> Void)?,
+         placeholder: String, fieldHelp: String?, feature: TrainerMetricFeatureLock? = nil, reset: (label: String, enabled: Bool, action: () -> Void)?,
          onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
         self.title = title
         self.icon = icon
@@ -338,6 +344,7 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self.editable = editable
         self.placeholder = placeholder
         self.fieldHelp = fieldHelp
+        self.feature = feature
         self.reset = reset
         self.onCommit = onCommit
     }
@@ -350,7 +357,9 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     var body: some View {
         let suffix = self.suffix
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
-            if let reset {
+            if let feature {
+                feature
+            } else if let reset {
                 TrainerResetButton(title: reset.label, enabled: editable && reset.enabled, action: reset.action)
             } else {
                 TrainerLockSlot()
