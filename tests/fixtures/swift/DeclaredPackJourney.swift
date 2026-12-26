@@ -117,6 +117,8 @@ struct DeclaredPackJourney {
         guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
             fail("An occupied startup used the ordinary live status route")
         }
+        // Startup still applies a staged save; a request refused as busy is never sent.
+        wait("the startup requests are done") { !context.session.currentStatus.busy }
         let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
         model.runDiagnostics()
         wait("passive diagnostics during real ownership conflict") {
@@ -500,6 +502,8 @@ struct DeclaredPackJourney {
         }
         guard repeatCalls() == beforeRepeat else { fail("Changing a group wrote to the Worker") }
         pick("b1", "trainer.input.repeatChoice")
+        // A click acts for the page as drawn, so the pick must be on it first.
+        wait("the pick on the page") { picked("trainer.input.repeatChoice") == "Beta 1" }
         let repeatGeneration = model.controlGeneration(repeatRow.id)
         for count in 1...2 {
             press("trainer.action.repeatTarget")
