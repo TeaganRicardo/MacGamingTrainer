@@ -275,8 +275,16 @@ private func coldStart(_ packs: URL) throws {
     let saved = store.directory.appendingPathComponent("saved.zip")
     try FileManager.default.moveItem(at: zip, to: saved)
     app.wait("the ZIP in the folder") { app.status("saved.zip") == app.refused("archive", "saved.zip") }
+    // Something else takes its name in the moment that the player removes it.
+    try FileManager.default.removeItem(at: saved)
+    try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: false)
     app.library.remove(app.row("saved.zip")!)
-    app.wait("the removed ZIP") { app.row("saved.zip") == nil && !FileManager.default.fileExists(atPath: saved.path) }
+    app.wait("the folder that took the ZIP's name") {
+        app.library.notice?.key == "host.modules.removeFailed" && app.status("saved.zip") == app.refused("damaged", "saved.zip")
+    }
+    guard FileManager.default.fileExists(atPath: saved.path) else { fail("The removal took something else") }
+    app.library.remove(app.row("saved.zip")!)
+    app.wait("the removed item") { app.row("saved.zip") == nil && !FileManager.default.fileExists(atPath: saved.path) }
     // The player removes version 1 in the moment that version 2 takes its place.
     try FileManager.default.removeItem(at: item)
     try FileManager.default.copyItem(at: packs.appendingPathComponent("v2"), to: item)
@@ -284,6 +292,20 @@ private func coldStart(_ packs: URL) throws {
     app.wait("the refused removal") { app.library.notice?.key == "host.modules.removeFailed" }
     app.wait("the version that took its place") { app.version() == "2.0.0" && app.status() == .installed }
     guard FileManager.default.fileExists(atPath: item.path) else { fail("The removal took another version") }
+    // Another game's pack has the name of this game's now. Removing this game leaves it alone.
+    let kept = app.context()!.toolWindows.open(id: "note", title: "Note", localization: app.localization, theme: .standard) {
+        TrainerToolWindowContent { Text("note") }
+    }
+    try FileManager.default.removeItem(at: item)
+    try FileManager.default.moveItem(at: store.directory.appendingPathComponent("other_pack.mgtpack"), to: item)
+    app.wait("the game without its pack") {
+        app.status() == .removing(hold: .toolWindow) && app.status(Journey.other) == .installed
+    }
+    app.remove()
+    app.settle(0.5)
+    guard FileManager.default.fileExists(atPath: item.path) else { fail("Removing one game deleted another one's pack") }
+    kept.close()
+    app.wait("only the other game") { app.application.contexts.map(\.id) == [Journey.other] && app.status(Journey.other) == .installed }
     app.quit()
 }
 
