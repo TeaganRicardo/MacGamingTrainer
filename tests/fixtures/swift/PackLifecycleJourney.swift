@@ -29,6 +29,37 @@ private final class PassingChange: @unchecked Sendable {
     }
 }
 
+/// Pause removal at its final identity read while a second store copy stages an update.
+private final class ConcurrentItemChange: @unchecked Sendable {
+    let removalReading = DispatchSemaphore(value: 0)
+    let releaseRemoval = DispatchSemaphore(value: 0)
+    let updateStaged = DispatchSemaphore(value: 0)
+    let concurrentOwnerRead = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var armed = false
+    private var targetReads = 0
+
+    func arm() { lock.withLock { armed = true } }
+
+    func read(_ url: URL) throws -> Data {
+        let folder = url.deletingLastPathComponent().lastPathComponent
+        let targetRead = lock.withLock { () -> Int? in
+            guard armed else { return nil }
+            if folder.hasPrefix(".incoming-") { updateStaged.signal() }
+            guard folder == Journey.game + ".mgtpack" else { return nil }
+            targetReads += 1
+            return targetReads
+        }
+        if targetRead == 1 {
+            removalReading.signal()
+            guard releaseRemoval.wait(timeout: .now() + 12) == .success else { fail("The held removal was not released") }
+        } else if targetRead != nil {
+            concurrentOwnerRead.signal()
+        }
+        return try Data(contentsOf: url)
+    }
+}
+
 /// One Core that installs, updates and removes packs while it runs.
 @MainActor
 private final class Journey {
@@ -192,10 +223,38 @@ private func contents(_ folder: URL) throws -> [String: Data] {
     return found
 }
 
+/// App-originated updates cannot replace an item between removal's identity check and deletion.
+private func concurrentInstallAndRemove(_ packs: URL) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pack-items-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let change = ConcurrentItemChange()
+    let store = TrainerPackStore(directory: directory, readManifest: change.read)
+    try store.install(from: packs.appendingPathComponent("v1"))
+    let listed = try store.items().first!
+    change.arm()
+    let completed = DispatchGroup()
+    DispatchQueue.global().async(group: completed) {
+        do { try store.remove(listed) } catch { fail("The held removal failed: \(error)") }
+    }
+    guard change.removalReading.wait(timeout: .now() + 12) == .success else { fail("Removal did not read its listed item") }
+    let copy = store
+    DispatchQueue.global().async(group: completed) {
+        do { try copy.install(from: packs.appendingPathComponent("v2")) } catch { fail("The concurrent update failed: \(error)") }
+    }
+    guard change.updateStaged.wait(timeout: .now() + 12) == .success else { fail("The update did not stage") }
+    let overlapped = change.concurrentOwnerRead.wait(timeout: .now() + 2) == .success
+    change.releaseRemoval.signal()
+    guard completed.wait(timeout: .now() + 12) == .success else { fail("Player item transactions did not finish") }
+    guard !overlapped else { fail("An update read the destination owner during the removal transaction") }
+    let installed = try store.items().map { try $0.result.get().manifest.packVersion }
+    guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
+}
+
 /// The first trial schedules a check on the main queue. Give it a turn
 /// during the next install, as a target probe can do while opening a page.
 @MainActor
 private func coldStart(_ packs: URL) throws {
+    try concurrentInstallAndRemove(packs)
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
     let app = Journey(packs: packs) { url in
