@@ -67,12 +67,25 @@ enum Hades2PackParity: MountedPackParityOwner {
         settled("independent rarity picker") { value("boonMinimumRarity") == .string("Epic") }
         journey.require(value("boonForceLegendary") == .bool(true) && value("boonForceDuo") == .bool(false),
                         "rarity selection overwrote a separate option")
-        journey.require(value("gatheringFlora") == .null, "native gathering sentinel was lost")
-        journey.type("0", in:"trainer.percent.gatheringFlora.field")
-        settled("explicit zero probability") { value("gatheringFlora")?.number == 0 }
-        model.resetNative(row("gatheringFlora"),generation:model.controlGeneration("gatheringFlora"))
-        settled("native probability restored") { value("gatheringFlora") == .null }
-        journey.require(model.pairedIssue(row("gatheringFlora").pairedAction!) != nil, "gathering generated without a scope")
+        let chances = ["gatheringFlora","gatheringMining","gatheringDigging","gatheringShades","gatheringFishing","chaosGateProbability"]
+        for (offset,id) in chances.enumerated() {
+            journey.require(value(id) == .null, "native probability sentinel lost: " + id)
+            journey.type(String(offset * 10), in:"trainer.percent." + id + ".field")
+            settled("independent probability " + id) { value(id)?.number == Double(offset * 10) }
+            journey.require(model.pairedIssue(row(id).pairedAction!) != nil, "detached generation became available")
+        }
+        journey.type("101", in:"trainer.percent.gatheringFlora.field")
+        journey.require(value("gatheringFlora")?.number == 0 && !context.session.currentStatus.busy,
+                        "invalid probability reached Worker")
+        for id in chances {
+            model.resetNative(row(id),generation:model.controlGeneration(id))
+            settled("native probability restored: " + id) { value(id) == .null }
+        }
+        journey.press("trainer.toggle.forceEnableRerolls")
+        settled("independent force-enable-rerolls intent") { value("forceEnableRerolls") == .bool(true) }
+        journey.require(value("infiniteRerolls") == .bool(false) && model.state?.controls["forceEnableRerolls"]?.active == false,
+                        "force rerolls changed infinite rerolls or invented a live effect")
+        try numeric(journey,model:model,settled:settled)
         let materials = workbench.resourceEditors.first { $0.id == "materials" }!
         journey.require(model.resourceCatalog(materials) == nil && model.resourceReading(materials,item:"MetaCurrency") == nil,
                         "unobserved material has a fabricated directory or count")
@@ -83,6 +96,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         journey.wait("localized Hades II rarity selector") {
             journey.picked("trainer.select.boonMinimumRarity")?.contains("史诗") == true
         }
+        journey.require(journey.localization.string(row("chaosGateProbability").title) != row("chaosGateProbability").title, "localized Chaos Gate title missing")
         journey.changeLanguage(.en)
         var saved: Bool?
         model.saveProfile("Mounted Hades II") { saved = $0 }
@@ -90,7 +104,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         model.disableAll()
         settled("offline reset") { value("invincibility") == .bool(false) && value("gameSpeed")?.number == 1 }
         model.loadProfile("Mounted Hades II")
-        settled("actual profile replay") { value("invincibility") == .bool(true) && value("gameSpeed")?.number == 1.125 }
+        settled("actual profile replay") { value("invincibility") == .bool(true) && value("gameSpeed")?.number == 1.125 && value("forceEnableRerolls") == .bool(true) }
         let generation = model.generation
         context.restartBackend()
         settled("durable preferences after Worker replacement") {
@@ -101,6 +115,54 @@ enum Hades2PackParity: MountedPackParityOwner {
         settled("final detached reset") { value("invincibility") == .bool(false) && value("gameSpeed")?.number == 1 }
         journey.press("trainer.toggle.invincibility")
         settled("nondefault intent before global quit") { value("invincibility") == .bool(true) }
+    }
+
+    private static func numeric(_ journey: MountedPackParity, model: TrainerPackModel,
+                                settled: (String, () -> Bool) -> Void) throws {
+        let previous = journey.window.contentView!.frame.size
+        journey.window.setContentSize(NSSize(width:760,height:previous.height))
+        defer { journey.window.setContentSize(previous) }
+        for language in [TrainerPresentationLanguage.en,.zhCN] {
+            journey.changeLanguage(language)
+            let ids = ["hades2.vital.health","hades2.vital.mana","hades2.vital.armor","hades2.vital.runGold"].enumerated().map {
+                journey.localization.string($0.element) + ($0.offset < 2 ? ".current" : "")
+            }
+            journey.wait("four mounted metrics at 760 points") {
+                let fields = ids.compactMap { journey.field($0) }
+                guard fields.count == 4 else { return false }
+                let frames = fields.map { $0.convert($0.bounds,to:journey.host) }
+                return zip(frames,frames.dropFirst()).allSatisfy { abs($0.0.midY - $0.1.midY) < 8 && $0.0.maxX < $0.1.maxX }
+            }
+        }
+        journey.changeLanguage(.en)
+        func reading(_ id: String) -> Double? { model.state?.controls[id]?.value?.number }
+        for (id, other) in [("moneyMultiplier","resourceMultiplier"),("resourceMultiplier","moneyMultiplier")] {
+            journey.wait("gain preset " + id) { journey.field(id)?.placeholderString == "200" }
+            let unchanged = reading(other)
+            journey.type("100",in:id)
+            settled("gain lower bound") { reading(id) == 1 }
+            journey.type("10000",in:id)
+            settled("gain upper bound") { reading(id) == 100 }
+            journey.type("10000.01",in:id)
+            journey.require(reading(id) == 100 && reading(other) == unchanged, "invalid gain or neighboring gain changed")
+            journey.type("1.5×",in:id)
+            journey.require(reading(id) == 100, "legacy multiplier syntax was accepted")
+            journey.type("200",in:id)
+            settled("gain restored") { reading(id) == 2 }
+        }
+        journey.type("800",in:"trainer.speed.gameSpeed.field")
+        settled("wide desired speed") { reading("gameSpeed") == 8 }
+        let speed = journey.field("trainer.speed.gameSpeed.field")!
+        journey.require(journey.window.makeFirstResponder(speed), "native speed did not focus")
+        let draft = speed.currentEditor() as! NSTextView
+        draft.insertText("1000",replacementRange:NSRange(location:0,length:draft.string.utf16.count))
+        journey.require(draft.string == "1000" && reading("gameSpeed") == 8, "four-digit speed draft did not remain local")
+        draft.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
+        journey.require(reading("gameSpeed") == 8, "cancelled speed dispatched")
+        journey.type("２３６％",in:"trainer.speed.gameSpeed.field")
+        settled("full-width precise speed") { reading("gameSpeed") == 2.36 }
+        journey.type("112.5",in:"trainer.speed.gameSpeed.field")
+        settled("precise speed restored") { reading("gameSpeed") == 1.125 }
     }
 
     private static func save(_ journey: MountedPackParity, model: TrainerPackModel) throws {
@@ -121,8 +183,22 @@ enum Hades2PackParity: MountedPackParityOwner {
         journey.wait("actual separate destination") { editor.selectedTargetID == "main/Profile2.sav" && !editor.busy && !editor.queryLoading }
         editor.selectDomain("advanced")
         journey.wait("physical typed table navigation") { !editor.queryLoading && editor.rows.contains { $0.navigation != nil } && editor.canBrowse }
-        editor.browse(editor.rows.first { $0.navigation != nil }!,workspace:editor.workspaceID)
-        journey.wait("actual nested table breadcrumb") { !editor.queryLoading && editor.breadcrumbs.count > 1 }
+        for name in ["GameState","AdvancedFixture"] {
+            journey.wait("physical table " + name) { !editor.queryLoading && editor.rows.contains { $0.name == name && $0.navigation != nil } }
+            editor.browse(editor.rows.first { $0.name == name && $0.navigation != nil }!,workspace:editor.workspaceID)
+            journey.wait("actual nested breadcrumb " + name) { !editor.queryLoading && editor.breadcrumbs.last?.title == name }
+        }
+        let members = editor.rows.first { $0.name == "Members" }!
+        journey.require(members.value == nil,"query leaked raw typed text")
+        editor.detail(members.id,baseline:members.baselineGeneration)
+        journey.wait("actual typed table detail") { editor.editingRow?.id == members.id && editor.editingRow?.operations.contains("append") == true }
+        editor.stage(members.id,operation:"append",value:["key":["luaType":"string","value":"mounted-append"],"value":["luaType":"number","value":7]],
+                     workspace:editor.workspaceID,baseline:members.baselineGeneration)
+        journey.wait("actual mixed-key append draft") { !editor.busy && editor.review.count == 1 && editor.canApply }
+        for language in [TrainerPresentationLanguage.zhCN,.en] {
+            editor.setLanguage(language)
+            journey.wait("bilingual draft survived") { !editor.busy && !editor.queryLoading && editor.language == language && editor.review.count == 1 }
+        }
         editor.browse(editor.breadcrumbs.first!,workspace:editor.workspaceID,baseline:editor.baselineGeneration)
         journey.wait("root breadcrumb restored") { !editor.queryLoading && editor.breadcrumbs.count == 1 }
         editor.selectDomain("resources")
@@ -131,7 +207,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         }
         let row = editor.rows.first { $0.id == "resource:MetaCurrency" }!
         editor.stage(row.id,operation:"set",value:123,workspace:editor.workspaceID,baseline:row.baselineGeneration)
-        journey.wait("actual validated native draft") { editor.review.count == 1 && editor.canApply }
+        journey.wait("actual validated native draft") { editor.review.count == 2 && editor.canApply }
         editor.apply(baseline:editor.baselineGeneration)
         journey.wait("native verified separate destination",timeout:20) { editor.receipt?.verified == true && !editor.applying && !editor.busy }
         let afterSource = try Data(contentsOf:source), afterTarget = try Data(contentsOf:target)

@@ -23,6 +23,14 @@ def verify(home: Path, module: Path, pack: Path) -> None:
         root = home / "Library/Application Support/Supergiant Games/Hades II"
         assert (root / "Profile1.sav").read_bytes() == document(12, "mounted-source")
         target = read_save(root / "Profile2.sav").roots[0]
-        assert target["GameState"]["Resources"]["MetaCurrency"] == 123
+        game = target["GameState"]
+        assert game["Resources"]["MetaCurrency"] == 123
+        assert game["UnknownFutureField"]["Marker"] == "mounted-source"
+        members = game["AdvancedFixture"]["Members"]
+        assert members[True] == "boolean key"
+        assert members[1.0] == "numeric key"
+        assert members["1"] == "string key"
+        assert members["\udcff"] == "binary key"
+        assert members["mounted-append"] == 7
     finally:
         sys.path.pop(0)
