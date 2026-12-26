@@ -423,6 +423,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             func require(_ valid: Bool, _ detail: String) throws {
                 if !valid { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id): \(detail).") }
             }
+            try require(!data.contains(0) && String(data: data, encoding: .utf8) != nil, "must be UTF-8 JSON")
             let index: TrainerJSON.NumberIndex, ranges: [Range<Int>]
             do {
                 _ = try JSONSerialization.jsonObject(with: data)
@@ -865,7 +866,12 @@ extension GamePackWorkbench {
                         let other = [session.refresh, session.connect, session.disconnect, session.launch, session.disableAll, session.quit,
                                      editor.action, editor.lock].compactMap { $0 }
                         let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))
-                        let others = Set((other + rows.map(\.action) + resourceEditors.filter { $0.id != editor.id }.compactMap(\.refresh))
+                        let otherResources = resourceEditors.filter { $0.id != editor.id }.flatMap { [$0.action, $0.lock, $0.refresh].compactMap { $0 } }
+                        let metricActions = sections.flatMap(\.groups).flatMap { group -> [Action] in
+                            if case .metrics(let metrics, _) = group { return metrics.compactMap { $0.edit?.action } }
+                            return []
+                        }
+                        let others = Set((other + rows.map(\.action) + otherResources + metricActions)
                             .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
                         try require(refreshCommands.isDisjoint(with: others), "\(editor.id) needs a distinct resource refresh command.")
                     }

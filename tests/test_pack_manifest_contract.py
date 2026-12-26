@@ -488,6 +488,88 @@ class PackManifestContractTests(unittest.TestCase):
                 self.assertIn("colliding on-disk paths", refused.stderr)
                 self.assertEqual(collision_manifest.read_bytes(), before)
 
+    def test_declared_resource_catalog(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-resource-contract-") as td:
+            base = Path(td)
+            module = base / "reference_pack"
+            shutil.copytree(MODULE_DIRS["reference_pack"], module)
+            module_json = module / "module.json"
+            raw = json.loads(module_json.read_bytes())
+            raw["appResources"].append({"source": "resources.json", "destination": "resources.json"})
+            module_json.write_text(json.dumps(raw), encoding="utf-8")
+            directory = {
+                "groups": [{"id": "currency", "names": {"en": "Currency", "zh-CN": "货币"}},
+                           {"id": "other", "names": {"en": "Other", "zh-CN": "其他"}}],
+                "items": [{"id": "currency/101", "group": "currency", "names": {"en": "Coins", "zh-CN": "金币"},
+                           "params": {"store": "currency", "item": 101}, "icon": "coin"},
+                          {"id": "other/201", "group": "other", "names": {"en": "Shell", "zh-CN": "贝壳"},
+                           "params": {"store": "other", "item": 201},
+                           "descriptions": {"en": "A shell", "zh-CN": "一个贝壳"}}],
+            }
+            (module / "resources.json").write_text(json.dumps(directory), encoding="utf-8")
+            commands = module / "commands.json"
+            rows = json.loads(commands.read_bytes())
+            rows.append({**next(row for row in rows if row["name"] == "status"), "name": "read_resources"})
+            commands.write_text(json.dumps(rows), encoding="utf-8")
+            path = module / "workbench.json"
+            plan = json.loads(path.read_bytes())
+            editor = {"id": "resources", "title": "referencePack.gold", "icon": "chest", "catalog": "resources.json",
+                      "initialItem": "currency/101", "count": {"minimum": 0, "maximum": 9999},
+                      "action": {"command": "set_gold", "valueParam": "value"},
+                      "lock": {"command": "set_enabled", "valueParam": "locked"},
+                      "refresh": {"command": "read_resources"}}
+            plan["sections"][0]["groups"].append({"kind": "resourceEditor", "editor": editor})
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            pack = base / "pack"
+            manifest = self.stage_pack_tree("reference_pack", module, pack)
+            self.run_tool("verify-pack", pack)
+
+            def reseal(file: str, text: str) -> None:
+                p = pack / file
+                p.write_text(text, encoding="utf-8")
+                data = json.loads(manifest.read_bytes())
+                next(entry for entry in data["files"] if entry["path"] == file).update(
+                    sha256=hashlib.sha256(p.read_bytes()).hexdigest(), bytes=p.stat().st_size)
+                manifest.write_text(json.dumps(data), encoding="utf-8")
+
+            def refused(fragment: str) -> None:
+                result = self.run_tool("verify-pack", pack, check=False)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(fragment, result.stderr)
+
+            for fragment, change in [
+                ("duplicate or empty item IDs", lambda d: d["items"][1].update(id="currency/101")),
+                ("duplicate native item addresses", lambda d: d["items"][1].update(params=d["items"][0]["params"])),
+                ("unknown or unused group", lambda d: d["items"][1].update(group="missing")),
+                ("both languages", lambda d: d["items"][0]["names"].pop("zh-CN")),
+                ("item parameters overlap", lambda d: d["items"][0]["params"].update(value=1)),
+                ("exact integer tokens", lambda d: d["items"][0]["params"].update(item=101.0)),
+                ("unknown item icon", lambda d: d["items"][0].update(icon="unknown")),
+            ]:
+                with self.subTest(fragment=fragment):
+                    altered = json.loads(json.dumps(directory))
+                    change(altered)
+                    reseal("resources.json", json.dumps(altered))
+                    refused(fragment)
+            reseal("resources.json", json.dumps(directory).replace('"item": 101', '"item": 101, "item": 102'))
+            refused("Duplicate JSON key")
+            reseal("resources.json", json.dumps(directory))
+            for fragment, change in [
+                ("not declared", lambda e: e.update(catalog="missing.json")),
+                ("unknown initial item", lambda e: e.update(initialItem="missing")),
+                ("distinct resource refresh command", lambda e: e["refresh"].update(command="status")),
+                ("needs a resource catalog or a refresh command", lambda e: (e.pop("catalog"), e.pop("refresh"))),
+            ]:
+                with self.subTest(fragment=fragment):
+                    altered = json.loads(json.dumps(plan))
+                    change(altered["sections"][0]["groups"][-1]["editor"])
+                    reseal("workbench.json", json.dumps(altered))
+                    refused(fragment)
+            dynamic = json.loads(json.dumps(plan))
+            dynamic["sections"][0]["groups"][-1]["editor"].pop("catalog")
+            reseal("workbench.json", json.dumps(dynamic))
+            self.run_tool("verify-pack", pack)
+
     def test_declared_workbench_refusals(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-workbench-") as td:
             pack = Path(td) / "pack"

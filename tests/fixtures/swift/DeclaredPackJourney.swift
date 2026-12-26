@@ -99,6 +99,82 @@ struct DeclaredPackJourney {
             nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == key }
         }
 
+        // These reads and edits use the actual installed fixture Worker.
+        let resource = model.workbench.resourceEditors.first { $0.id == "resources" }!
+        let dynamic = model.workbench.resourceEditors.first { $0.id == "dynamicResources" }!
+        let resourceTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+            .appendingPathComponent("admission-commands.txt")
+        func resourceCommands(_ command: String) -> Int {
+            ((try? String(contentsOf: resourceTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == command }.count
+        }
+        let picker = "trainer.resource.resources.item", amount = "trainer.resource.resources.amount"
+        let lock = "trainer.resource.resources.lock", dynamicAmount = "trainer.resource.dynamicResources.amount"
+        wait("both catalog observations, each once") {
+            field(amount, in: host)?.stringValue == "7" && field(dynamicAmount, in: host)?.stringValue == "3" &&
+            !context.session.currentStatus.busy
+        }
+        guard resourceCommands("read_static") == 1, resourceCommands("read_dynamic") == 1,
+              options(picker).count == 3, options(picker).contains(where: { $0.title.contains("Shell") }) else {
+            fail("Resource directories did not open, or were read more than once")
+        }
+        pick("other/202", picker)
+        wait("absent resource stays blank and disabled") {
+            field(amount, in: host)?.stringValue == "" && field(amount, in: host)?.isEnabled == false
+        }
+        pick("other/201", picker)
+        wait("explicit zero is editable") {
+            field(amount, in: host)?.stringValue == "0" && field(amount, in: host)?.isEnabled == true
+        }
+        guard resourceCommands("set_resource") == 0 else { fail("Selecting a resource wrote a value") }
+        type("12", amount)
+        wait("the exact typed static item receipt") { field(amount, in: host)?.stringValue == "12" && resourceCommands("set_resource") == 1 }
+        press(lock)
+        wait("selected item locked") { model.resourceReading(resource, item: "other/201")?.locked == true && resourceCommands("lock_resource") == 1 }
+        press(lock)
+        wait("selected item unlocked") { model.resourceReading(resource, item: "other/201")?.locked == false && resourceCommands("lock_resource") == 2 }
+        type("贝壳", "Search name or resource ID")
+        wait("bilingual resource search") { options(picker).compactMap { $0.representedObject as? String } == ["other/201"] }
+        type("", "Search name or resource ID")
+        wait("resource search cleared") { options(picker).count == 3 }
+
+        let oldDynamicGeneration = model.resourceGeneration(dynamic, item: "runtime")
+        let oldStaticGeneration = model.resourceGeneration(resource, item: "other/201")
+        model.send("advance_resource", params: ["mode": "normal"], operation: "resource fixture")
+        wait("new version of the same display item") {
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v2" &&
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(302) &&
+            field(dynamicAmount, in: host)?.isEnabled == true && !context.session.currentStatus.busy
+        }
+        let writes = resourceCommands("set_resource")
+        model.setResource(dynamic, item: "runtime", to: 100, generation: oldDynamicGeneration)
+        model.setResource(resource, item: "other/201", to: 100, generation: oldStaticGeneration)
+        guard resourceCommands("set_resource") == writes else { fail("Retired resource bindings dispatched") }
+        type("8", dynamicAmount)
+        wait("new native address received only after catalog refresh") {
+            model.resourceReading(dynamic, item: "runtime")?.value == .integer(8) && resourceCommands("set_resource") == writes + 1
+        }
+
+        model.send("advance_resource", params: ["mode": "collision"], operation: "resource fixture")
+        wait("colliding parameter rejects the selected item") {
+            model.state?.controls[dynamic.id]?.resource?.catalogVersion == "v3" &&
+            model.resourceIssue(resource, item: "other/201")?.key == "host.workbench.unreadable" && !context.session.currentStatus.busy
+        }
+        model.setResource(resource, item: "other/201", to: 50, generation: model.resourceGeneration(resource, item: "other/201"))
+        guard resourceCommands("set_resource") == writes + 1 else { fail("Binding replaced a native item parameter") }
+
+        let observations = resourceCommands("read_dynamic")
+        model.send("advance_resource", params: ["mode": "fail"], operation: "resource fixture")
+        wait("one explicit catalog read failed") {
+            resourceCommands("read_dynamic") == observations + 1 && !context.session.currentStatus.busy && field(dynamicAmount, in: host)?.isEnabled == false
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        guard resourceCommands("read_dynamic") == observations + 1 else { fail("A failed resource read polled") }
+        model.refreshFromHost()
+        wait("next eligible status can recover the directory") {
+            model.resourceCatalog(dynamic)?.items.first?.params["item"] == .integer(304) &&
+            field(dynamicAmount, in: host)?.stringValue == "3" && resourceCommands("read_dynamic") == observations + 2
+        }
+
         wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
         guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The declared page was not rendered")

@@ -48,10 +48,10 @@ struct TrainerPackResourceEditor: View {
     }
 
     private func repairSelection(_ visible: [String]) {
-        guard !visible.contains(selection) else { return }
-        selection = editor.initialItem.flatMap { visible.contains($0) ? $0 : nil }
-            ?? (editor.preferReported ? visible.first { model.resourceReading(editor, item: $0)?.value != nil } : nil)
-            ?? visible.first ?? ""
+        let reported = visible.filter { model.resourceReading(editor, item: $0)?.value != nil }
+        if visible.contains(selection) && (!editor.preferReported || reported.isEmpty || reported.contains(selection)) { return }
+        if editor.preferReported, let first = reported.first { selection = first; return }
+        selection = editor.initialItem.flatMap { visible.contains($0) ? $0 : nil } ?? visible.first ?? ""
     }
 
     var body: some View {
@@ -87,6 +87,9 @@ struct TrainerPackResourceEditor: View {
         .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, reason.map { localization.string($0) })
         .onChange(of: matching.map(\.id), initial: true) { _, visible in repairSelection(visible) }
+        .onChange(of: editor.preferReported ? matching.filter { model.resourceReading(editor, item: $0.id)?.value != nil }.map(\.id) : []) { _, _ in
+            repairSelection(matching.map(\.id))
+        }
         .onChange(of: selection) { _, _ in focused = nil }
         .trainerObservedDrafts($drafts, observed: readings, releasingLostFocus: $focused)
         .trainerResetDrafts($drafts, focus: $focused, on: generation, to: readings)

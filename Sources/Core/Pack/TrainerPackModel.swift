@@ -182,13 +182,13 @@ final class TrainerPackModel: TrainerHostModel {
         applyManagementReply(reply)
         let refreshCommands = Set(workbench.resourceEditors.compactMap(\.refresh)
             .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
-        if reply.result?[WorkbenchState.payloadKey] != nil, !refreshCommands.contains(reply.command),
-           services.session.canFollowUpObservation(after: reply) {
-            let owner = services.targetObservation
+        if reply.success, reply.result?[WorkbenchState.payloadKey] != nil, !refreshCommands.contains(reply.command),
+           services.session.acceptsCurrentReply(reply), services.session.canFollowUpObservation(admittedObservation: reply.admittedObservation) {
+            let owner = services.targetObservation, admission = reply.admittedObservation
             // The session applies the full observation immediately after this callback.
             DispatchQueue.main.async { [weak self] in
                 guard let self, owner == self.services.targetObservation,
-                      self.services.session.canFollowUpObservation(after: reply) else { return }
+                      self.services.session.canFollowUpObservation(admittedObservation: admission) else { return }
                 self.refreshResources()
             }
         }
@@ -239,7 +239,7 @@ final class TrainerPackModel: TrainerHostModel {
                 }
                 let catalog = try reconcileResourceCatalog(editor, report: &report, raw: raw, catalogs: &catalogs)
                 if let catalog, !Set(report.items.keys).isSubset(of: Set(catalog.items.map(\.id))) {
-                    if editor.catalog != nil { throw resourceError(editor, "unknown item ID") }
+                    if editor.catalog != nil || raw["catalog"] != nil { throw resourceError(editor, "unknown item ID") }
                     // A cache miss must not turn a stale address into a write.
                     if let version = report.catalogVersion { catalogs[editor.id] = .init(version: version, catalog: nil) }
                     report.items = [:]
@@ -421,7 +421,8 @@ final class TrainerPackModel: TrainerHostModel {
         if observation.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
         guard let reading = observation.items[item] else { return observation.missingIssue?.token ?? .notReported }
         if let issue = reading.issue { return issue.token }
-        guard let value = reading.value, editor.count.holds(value), !lock || reading.locked != nil else { return .notReported }
+        guard let value = reading.value, !lock || reading.locked != nil else { return .notReported }
+        guard editor.count.holds(value) else { return .precision }
         guard resourceParameters(editor, item: item, action: action) != nil else { return .init(key: "host.workbench.unreadable") }
         return nil
     }
