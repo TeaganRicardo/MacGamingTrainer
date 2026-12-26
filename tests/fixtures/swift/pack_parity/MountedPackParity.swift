@@ -182,17 +182,20 @@ final class MountedPackParity {
 @main
 struct FourPackParityJourney {
     @MainActor static func main() throws {
-        guard CommandLine.arguments.count == 2 else { throw CocoaError(.fileReadUnknown) }
+        guard CommandLine.arguments.count == 3 else { throw CocoaError(.fileReadUnknown) }
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
         let journey = MountedPackParity(home: URL(fileURLWithPath: CommandLine.arguments[1]))
-        let cases: [(String, @MainActor (MountedPackParity) throws -> Void)] = [
+        let allCases: [(String, @MainActor (MountedPackParity) throws -> Void)] = [
             ("hades", HadesPackParity.run), ("hades2", Hades2PackParity.run),
             ("deadcells", DeadCellsPackParity.run), ("dave_the_diver", DavePackParity.run),
         ]
+        let scope = CommandLine.arguments[2]
+        let cases = scope == "all" ? allCases : allCases.filter { $0.0 == scope }
+        guard !cases.isEmpty else { journey.fail("unknown parity scope: " + scope) }
         let expected = Set(cases.map(\.0))
-        HadesPackParity.prepareDefaults(journey.defaults)
-        DeadCellsPackParity.prepareDefaults(journey.defaults)
+        if expected.contains("hades") { HadesPackParity.prepareDefaults(journey.defaults) }
+        if expected.contains("deadcells") { DeadCellsPackParity.prepareDefaults(journey.defaults) }
         journey.start(expected: expected)
         for (id, run) in cases {
             journey.changeLanguage(.en)
@@ -201,6 +204,6 @@ struct FourPackParityJourney {
             print("stage5_pack_parity_ok \(id)")
         }
         journey.finish(expected: expected)
-        print("stage5_four_pack_parity_ok")
+        print("stage5_pack_parity_scope_ok \(scope)")
     }
 }

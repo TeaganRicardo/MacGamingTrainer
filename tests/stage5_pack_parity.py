@@ -64,34 +64,23 @@ def run_stage5_pack_parity() -> None:
     inputs = owner_inputs()
     with tempfile.TemporaryDirectory(prefix="mgt-stage5-pack-parity-") as temporary:
         base = Path(temporary)
-        home = base / "home"
-        home.mkdir(mode=0o700)
-        installed = home / "Library/Application Support/MacGamingTrainer/Modules"
-        installed.mkdir(parents=True)
-        env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(base)}
-        # A legacy source resource path must not repair an incomplete pack.
-        for key in ("MGT_MODULE_RESOURCES_ROOT", "MGT_WORKER_LOCALIZATION_FILES", "MGT_SWIFTPM_MODULES"):
-            env.pop(key, None)
+        artifacts = base / "verified-packs"
+        artifacts.mkdir()
         verifier = compile_build_tool(base / "mgt-build-tool")
         build_env = {**os.environ, "MGT_BUILD_ROOT": str(ROOT)}
-        # One real native Worker build per independent pack, not a bundled
-        # helper extracted from a unified App; no parallel compiler oversubscription.
-        for game, (module, source) in inputs.items():
-            pack = installed / f"{game}.pack"
+        fingerprints = {}
+        # Build each actual independent Worker and native pack exactly once.
+        # Every isolated installation below uses copies of these exact files.
+        for game, (module, _) in inputs.items():
+            pack = artifacts / f"{game}.pack"
             subprocess.run([str(verifier), "build-pack", "--module-dir", str(module), "--output", str(pack)],
                            cwd=ROOT, env=build_env, check=True)
-            fingerprint = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
-            preparation = source.parent / "prepare.py"
-            if preparation.is_file():
-                # An owner prepares actual Save/catalog fixtures in private HOME.
-                owner_hook(preparation, "prepare", home=home, module=module, pack=pack, cwd=base, env=env)
-            receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
-            if receipt["id"] != game or hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprint:
-                raise AssertionError(f"{game}: fixture preparation changed actual pack identity")
+            fingerprints[game] = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
 
         fixtures = ROOT / "tests/fixtures/swift"
         executable = base / "MountedPackParity"
-        # Compile Core only once; no game frontend code is present in this target.
+        # One Core build, even for the four single-pack installations and the
+        # combined installation. No legacy SwiftUI game module is compiled.
         build_offline_fixture(
             "stage5_four_pack_mounted_parity",
             modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
@@ -101,22 +90,48 @@ def run_stage5_pack_parity() -> None:
                              *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
             output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
         )
-        # One native process keeps every visited page mounted. Use the existing
-        # provisional watchdog; establish the actual hosted budget at activation.
-        run = launch_fixture([str(executable), str(home)], journey="native.stage5_four_pack_parity",
-                             provisional=True, environ=env, cwd=base, env=env, text=True, capture_output=True)
-        print(run.stdout, end="")
-        if run.returncode or "stage5_four_pack_parity_ok" not in run.stdout.splitlines():
-            raise RuntimeError(f"Mounted four-pack parity failed ({run.returncode}):\n{run.stderr}")
-        for game in OWNERS:
-            if f"stage5_pack_parity_ok {game}" not in run.stdout.splitlines():
-                raise AssertionError(f"Missing actual mounted parity receipt: {game}")
-        # Keep independent Save/data byte oracles after the actual native
-        # receipt and quit; an owner rejection fails this same CI entry.
-        for game, (module, source) in inputs.items():
-            preparation = source.parent / "prepare.py"
-            if preparation.is_file():
-                owner_hook(preparation, "verify", home=home, module=module, pack=installed / f"{game}.pack", cwd=base, env=env)
+        for scope in (*OWNERS, "all"):
+            games = tuple(OWNERS) if scope == "all" else (scope,)
+            scenario = base / scope
+            home = scenario / "home"
+            home.mkdir(parents=True, mode=0o700)
+            installed = home / "Library/Application Support/MacGamingTrainer/Modules"
+            installed.mkdir(parents=True)
+            env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(scenario)}
+            # A legacy source resource path must not repair an incomplete pack.
+            for key in ("MGT_MODULE_RESOURCES_ROOT", "MGT_WORKER_LOCALIZATION_FILES", "MGT_SWIFTPM_MODULES"):
+                env.pop(key, None)
+            for game in games:
+                module, source = inputs[game]
+                pack = installed / f"{game}.pack"
+                shutil.copytree(artifacts / pack.name, pack)
+                preparation = source.parent / "prepare.py"
+                if preparation.is_file():
+                    # An owner prepares actual Save/catalog fixtures in private
+                    # HOME and cannot mutate the original staged artifact.
+                    owner_hook(preparation, "prepare", home=home, module=module, pack=pack, cwd=scenario, env=env)
+                receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
+                if receipt["id"] != game or hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[game]:
+                    raise AssertionError(f"{scope}/{game}: fixture preparation changed actual pack identity")
+            # Each launch is separately observable under the existing
+            # provisional watchdog; these are not separate CI entrypoints.
+            run = launch_fixture([str(executable), str(home), scope], journey=f"native.stage5_pack_parity.{scope}",
+                                 provisional=True, environ=env, cwd=scenario, env=env, text=True, capture_output=True)
+            print(run.stdout, end="")
+            lines = run.stdout.splitlines()
+            if run.returncode or f"stage5_pack_parity_scope_ok {scope}" not in lines:
+                raise RuntimeError(f"Mounted pack parity failed for {scope} ({run.returncode}):\n{run.stderr}")
+            actual = [line.removeprefix("stage5_pack_parity_ok ") for line in lines if line.startswith("stage5_pack_parity_ok ")]
+            if actual != list(games):
+                raise AssertionError(f"{scope}: expected mounted owner receipts {games}, got {actual}")
+            # Same independent Save/data byte oracles in both scenarios.
+            for game in games:
+                module, source = inputs[game]
+                preparation = source.parent / "prepare.py"
+                if preparation.is_file():
+                    owner_hook(preparation, "verify", home=home, module=module, pack=installed / f"{game}.pack",
+                               cwd=scenario, env=env)
+        print("stage5_four_pack_parity_ok")
 
 
 if __name__ == "__main__":
