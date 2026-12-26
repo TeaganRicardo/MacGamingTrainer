@@ -2,8 +2,8 @@ import Foundation
 import TrainerCore
 
 @MainActor
-enum DeadCellsPackParity {
-    static func prepareDefaults(_ defaults: InMemoryDefaults) {
+enum DeadCellsPackParity: MountedPackParityOwner {
+    static func prepareDefaults(_ defaults: UserDefaults) {
         DeadCellsPackAssertions.prepareDefaults(defaults)
     }
 

@@ -11,7 +11,7 @@ enum DeadCellsPackAssertions {
     private static let layoutKey = "deadcells.shortcut.layoutVersion"
     private static let legacySpeed = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.commandModifier, keyLabel: "F3")
 
-    static func prepareDefaults(_ defaults: InMemoryDefaults) {
+    static func prepareDefaults(_ defaults: UserDefaults) {
         defaults.set(legacySpeed.payload, forKey: speedKey)
     }
 
@@ -30,7 +30,7 @@ enum DeadCellsPackAssertions {
     }
 
     static func run(home: URL, context: TrainerGameContext<TrainerPackGame>,
-                    localization: TrainerLocalizationStore, defaults: InMemoryDefaults,
+                    localization: TrainerLocalizationStore, defaults: UserDefaults,
                     control: (String) -> NativeAccessibilityControl?, text: (String) -> Bool) throws {
         let model = context.model
         let save = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/save/user_0.dat")
