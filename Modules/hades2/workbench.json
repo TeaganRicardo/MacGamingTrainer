@@ -1631,7 +1631,8 @@
                 "kind": "choice",
                 "id": "currentRunTrait",
                 "title": "hades2.traits.manager",
-                "param": "subject"
+                "param": "subject",
+                "sorted": true
               },
               {
                 "kind": "number",

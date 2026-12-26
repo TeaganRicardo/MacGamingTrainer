@@ -258,12 +258,15 @@ enum Hades2PackScenes {
             }
             if count > 1 { detail.append(.init("hades2.traits.instances",arguments:[String(count)])) }
             let group = fields(row["sourceGroup"])
+            let systems = ["arcana","keepsake","familiar","weaponAspect","biomeState","temporary","hammer","hex","hexTalent","chaos"]
             let headers = names { language in
-                text(group[language == "en" ? "englishTitle":"title"])
-                    ?? BackendFiles.localizedTextIfPresent("hades2.traits.family." + family, language)
-                    ?? localized("hades2.traits.family.other", language)
+                if let label = text(group[language == "en" ? "englishTitle":"title"]) { return label }
+                if systems.contains(family), let label = BackendFiles.localizedTextIfPresent("hades2.traits.family." + family, language) { return label }
+                if text(row["sourceId"]) != nil, let en = text(row["sourceEnglishName"]), let zh = text(row["sourceName"]) { return language == "en" ? en : zh }
+                return labels[language]!
             }
-            subjects.append(.init(id:id,names:labels,detail:detail,help:description(row),sectionNames:headers))
+            let terms = ["name","linkedTrait","linkedDisplayName","linkedEnglishName","sourceName","sourceEnglishName"].compactMap { text(row[$0]) }
+            subjects.append(.init(id:id,names:labels,detail:detail,help:description(row),sectionNames:headers,searchTerms:terms))
 
             var args:BackendFields = ["generationId":.string(g),"runId":.string(r),"instanceId":.string(instance),
                 "trait":.string(name),"family":.string(family),"expectedLevel":.integer(level),
