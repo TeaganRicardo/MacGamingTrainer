@@ -3414,29 +3414,57 @@ struct DeclaredPackJourney {
                 if case .metrics(let metrics, _, _) = group { return metrics.first { $0.id == "gold" } }
                 return nil
             }).first else { fail("Missing Gold metric") }
+            // The replacement's full report schedules resource reads asynchronously. They
+            // also carry Gold, so let the old owner's replacement reads settle before editing.
+            wait("the current resource reports and their requests settled") {
+                context.session.hasNothingPending && !context.session.currentStatus.busy &&
+                    !model.following.asking && !model.following.signalled &&
+                    model.resourceIssue(sameOwnerStatic, item: "currency/101") == nil &&
+                    model.resourceIssue(sameOwnerDynamic, item: "runtime") == nil
+            }
+            guard let baseline = applied("gold"), model.unavailableReason(gold) == nil,
+                  !context.session.currentStatus.requiresTargetRestart else { fail("Missing trusted Gold baseline") }
+            let changedGold: Int64 = baseline == .integer(737) ? 738 : 737
+            let changedReading = BackendValue.integer(changedGold)
             let lost = folder.appendingPathComponent("hostsession-unknown-gold")
             try Data().write(to: lost)
             let edits = commands("set_gold"), connects = commands("fixture_connect")
-            model.set(gold, to: 737, generation: model.controlGeneration(gold.id))
+            // The first published trust lock belongs to the failed reply, after its payload
+            // was applied and before another admitted observation can report the actual Gold.
+            var failedReceipt: (reading: BackendValue?, code: String?, mutations: Int)?
+            let lossObserver = context.session.observeStatus { previous, current in
+                if !previous.requiresTargetRestart && current.requiresTargetRestart {
+                    failedReceipt = (applied("gold"), current.errorCode, commands("set_gold"))
+                }
+            }
+            model.set(gold, to: Double(changedGold), generation: model.controlGeneration(gold.id))
             wait("the real Gold write has an unknown outcome") {
-                context.session.currentStatus.requiresTargetRestart && !context.session.currentStatus.busy
+                failedReceipt != nil && context.session.currentStatus.requiresTargetRestart &&
+                    !context.session.currentStatus.busy && context.session.hasNothingPending
             }
+            context.session.removeStatusObserver(lossObserver)
             try FileManager.default.removeItem(at: lost)
-            guard applied("gold") != .integer(737), commands("set_gold") == edits + 1 else { fail("A lost Gold write became a reading") }
-            let reads = commands("fixture_observe")
-            context.connectionStatusCard(onLaunch: nil).onRefresh()
-            wait("read-only Gold after the lost outcome") {
-                applied("gold") == .integer(737) && !context.session.currentStatus.busy
+            guard let failedReceipt, failedReceipt.reading != changedReading, failedReceipt.code == "outcome_unknown",
+                  failedReceipt.mutations == edits + 1, commands("set_gold") == edits + 1 else {
+                fail("A lost Gold write did not settle once without a new reading: baseline=\(baseline), actual=\(String(describing: failedReceipt)), commands=\(commands("set_gold")) expected=\(edits + 1)")
             }
-            guard commands("fixture_observe") == reads + 1, commands("fixture_connect") == connects,
-                  context.session.currentStatus.requiresTargetRestart,
+            let reads = commands("fixture_observe")
+            let refreshCard = context.connectionStatusCard(onLaunch: nil)
+            guard refreshCard.refreshEnabled, model.sessionIssue(.refresh) == nil else { fail("The target lock refused a passive read") }
+            refreshCard.onRefresh()
+            wait("read-only Gold after the lost outcome") {
+                commands("fixture_observe") == reads + 1 && applied("gold") == changedReading &&
+                    !context.session.currentStatus.busy && context.session.hasNothingPending
+            }
+            guard commands("fixture_connect") == connects, model.connected,
+                  context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown",
                   model.unavailableReason(gold)?.key == "host.backend.admission.targetRestartRequired" else {
                 fail("Passive readback cleared the target lock or reconnected")
             }
             func requireRefusedWrite() {
                 var accepted: Bool?
                 context.session.send(commandName: "set_gold", using: pack.commands, connected: true,
-                                     params: ["value": 740, "expectedGold": 737], operation: "blocked Gold",
+                                     params: ["value": 740, "expectedGold": changedGold], operation: "blocked Gold",
                                      completion: { accepted = $0 })
                 guard accepted == false, !context.session.currentStatus.busy, commands("set_gold") == edits + 1 else {
                     fail("Another write reached the locked target")
@@ -3447,22 +3475,27 @@ struct DeclaredPackJourney {
             wait("read-only diagnostics preserve the unknown outcome") {
                 model.management.checks.count == 2 && !context.session.currentStatus.busy
             }
-            guard context.session.currentStatus.requiresTargetRestart, applied("gold") == .integer(737) else {
+            guard context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown",
+                  applied("gold") == changedReading else {
                 fail("Diagnostics cleared the unknown outcome")
             }
             let lifecycle = context.session.lifecycleID
             context.restartBackend()
             wait("the replacement Worker retains target trust") {
-                context.session.lifecycleID != lifecycle && context.session.currentStatus.backendAvailable && !context.session.currentStatus.busy
+                context.session.lifecycleID != lifecycle && context.session.currentStatus.backendAvailable &&
+                    model.state != nil && context.session.hasNothingPending && !context.session.currentStatus.busy
             }
-            guard context.session.currentStatus.requiresTargetRestart else { fail("Restarting the Worker unlocked the game") }
+            guard context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown" else {
+                fail("Restarting the Worker unlocked the game")
+            }
             let replacementReads = commands("fixture_observe")
             context.connectionStatusCard(onLaunch: nil).onRefresh()
             wait("the new Worker answers only a read") {
-                commands("fixture_observe") == replacementReads + 1 && !context.session.currentStatus.busy
+                commands("fixture_observe") == replacementReads + 1 && !context.session.currentStatus.busy && context.session.hasNothingPending
             }
             requireRefusedWrite()
-            guard commands("fixture_connect") == connects, context.session.currentStatus.requiresTargetRestart else {
+            guard commands("fixture_connect") == connects, !model.connected,
+                  context.session.currentStatus.requiresTargetRestart, context.session.currentStatus.errorCode == "outcome_unknown" else {
                 fail("The replacement Worker reconnected or restored trust")
             }
         }
