@@ -88,6 +88,15 @@ final class HadesPreferenceTests: XCTestCase {
         let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
         XCTAssertEqual(current["one"]?["value"] as? Int, 4)
         XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)
+        catalog.addPackTraits(to: &report, receipt: receipt, selectedTraitID: "two")
+        let preferred = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual(preferred["currentTrait"]?["selected"] as? String, "two")
+        receipt["traits"] = [a, a]
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        let malformed = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual((malformed["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual(malformed["setTraitLevel"]?["allowedSubjects"] as? [String], [])
+        receipt["traits"] = [a, b]
         let levelChange = try HadesPackReadings.traitComponentRequest(
             ["instanceId": "one", "level": 5, "rarity": "Legendary"], traits: [a, b], levelEdit: true)
         XCTAssertEqual(levelChange["rarity"] as? String, "Common")
@@ -124,9 +133,12 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual((stopped["detail"] as? [String: Any])?["key"] as? String, "host.status.awaitingDetect")
         receipt["version"] = "38284"
         receipt["pid"] = 123
+        receipt["runtimeRevision"] = "rev:12"
         let detected = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
         XCTAssertEqual((detected["detail"] as? [String: Any])?["key"] as? String, "host.status.buildDetailWithPID")
         XCTAssertEqual((detected["detail"] as? [String: Any])?["arguments"] as? [String], ["38284", "123"])
+        XCTAssertEqual(detected["gameVersion"] as? String, "38284")
+        XCTAssertEqual(detected["runtimeRevision"] as? String, "rev:12")
     }
 
     func testPackRoomAndBoonControlsReturnExistingActionArguments() throws {
