@@ -55,7 +55,13 @@ enum HadesSavePack {
             // The physical browser emits typedValue directly, semantic codecs emit value.
             let value = field.removeValue(forKey: "typedValue") ?? field["value"]
             if let value {
-                let presented = toEditor(value)
+                let presented: Any
+                if field["operation"] as? String == "append", let pair = value as? SaveObject,
+                   let key = pair["key"], let item = pair["value"] {
+                    presented = ["key": toEditor(key), "value": toEditor(item)] as SaveObject
+                } else {
+                    presented = toEditor(value)
+                }
                 field["value"] = presented
                 if presented is SaveObject { field["valueType"] = "object" }
             }
