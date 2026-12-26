@@ -1834,7 +1834,53 @@ struct DeclaredPackJourney {
         model.refreshFromHost()
         wait("an actual complete observation re-establishes the state") { value("generateLuck") == .integer(4) && !context.session.currentStatus.busy }
         model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
-        wait("the restored native chance") { value("luck") == .null }
+        wait("the restored native chance") { value("luck") == .null && !context.session.currentStatus.busy }
+        // The no-setter fast path must be just as strict as the verified
+        // setter-follow path. A still-displayed Native / numeric probability
+        // cannot authorize a Generate behind another admitted probability edit.
+        let equalBeforeSetter = sent("set_value"), equalBeforeGenerate = sent("generate_luck")
+        func submitUnchangedPaired(_ reported: BackendValue) {
+            model.commitPairedProbability(probabilityRow, value: reported,
+                generation: model.controlGeneration(probabilityRow.id),
+                actionGeneration: model.controlGeneration(pair.id), page: nil)
+        }
+        model.set(probabilityRow, to:20, generation:model.controlGeneration(probabilityRow.id))
+        model.set(probabilityRow, to:22, generation:model.controlGeneration(probabilityRow.id))
+        guard context.session.currentStatus.busy, value("luck") == .null, model.pairedIssue(pair) == nil else {
+            fail("Pending native probability did not retain its previously confirmed Native display")
+        }
+        submitUnchangedPaired(.null)
+        wait("both queued probability setters") { value("luck") == .integer(22) && !context.session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        guard sent("set_value") == equalBeforeSetter + 2, sent("generate_luck") == equalBeforeGenerate else {
+            fail("Native no-setter Generate ran behind a pending probability setter")
+        }
+        model.set(probabilityRow, to:23, generation:model.controlGeneration(probabilityRow.id))
+        guard context.session.currentStatus.busy, value("luck") == .integer(22), model.pairedIssue(pair) == nil else {
+            fail("Pending numeric probability did not retain its previously confirmed selection")
+        }
+        submitUnchangedPaired(.integer(22))
+        wait("the replacement probability") { value("luck") == .integer(23) && !context.session.currentStatus.busy }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        guard sent("set_value") == equalBeforeSetter + 3, sent("generate_luck") == equalBeforeGenerate else {
+            fail("Equal numeric no-setter Generate ran with a different probability")
+        }
+        submitUnchangedPaired(.integer(23))
+        wait("idle equal probability generated once") {
+            sent("generate_luck") == equalBeforeGenerate + 1 && !context.session.currentStatus.busy
+        }
+        guard sent("set_value") == equalBeforeSetter + 3, value("luck") == .integer(23) else {
+            fail("Idle equal probability sent an unnecessary setting write")
+        }
+        model.resetNative(probabilityRow, generation:model.controlGeneration(probabilityRow.id))
+        wait("restored Native probability before idle Generate") { value("luck") == .null && !context.session.currentStatus.busy }
+        submitUnchangedPaired(.null)
+        wait("idle Native probability generated once") {
+            sent("generate_luck") == equalBeforeGenerate + 2 && !context.session.currentStatus.busy
+        }
+        guard sent("set_value") == equalBeforeSetter + 4, value("luck") == .null else {
+            fail("Idle Native probability sent an unnecessary setting write")
+        }
         // Native compact option row: each subcontrol retains its own receipt and availability.
         let rarity = row("rarityEnabled"), forceOne = row("forceOne"), forceTwo = row("forceTwo")
         let selector = row("rarityChoice")

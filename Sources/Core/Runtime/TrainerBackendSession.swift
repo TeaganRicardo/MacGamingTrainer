@@ -388,11 +388,16 @@ package final class TrainerBackendSession {
         !terminationRequested && admittedObservation == targetObservationID
     }
 
+    /// An action based on an already confirmed reading may not follow a
+    /// pending request that could change that reading or retire its owner.
+    var canCommitEditImmediately: Bool {
+        !terminationRequested && !client.hasInFlightRequest && client.queuedRequestCount == 0
+    }
+
     /// During a reply callback, busy is already false. Do not queue a live
     /// edit behind another request that could change the just-verified owner.
     func canCommitEdit(after reply: BackendReply) -> Bool {
-        !terminationRequested && reply.success && acceptsCurrentReply(reply)
-            && !client.hasInFlightRequest && client.queuedRequestCount == 0
+        canCommitEditImmediately && reply.success && acceptsCurrentReply(reply)
     }
 
     /// `restart()` needs the configuration recorded by a `start()` that got

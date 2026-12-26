@@ -1193,7 +1193,8 @@ final class TrainerPackModel: TrainerHostModel {
         return unavailableReason(paired.id, paired.action, hasReading: true)
     }
     func performPaired(_ paired: GamePackWorkbench.PairedAction, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil else { completion?(false); return }
+        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil,
+              services.session.canCommitEditImmediately else { completion?(false); return }
         send(paired.action, with: binding(paired.id), operation: paired.button, reply: reply, failed: failed, completion: completion)
     }
     func commitPairedProbability(_ row: Row, value: BackendValue, generation: UInt64,
