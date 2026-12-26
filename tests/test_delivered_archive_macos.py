@@ -3,6 +3,7 @@
 
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -123,7 +124,20 @@ def verify_real_core_only_build(root, build_tool):
     env = dict(os.environ, MGT_BUILD_ROOT=str(source), MGT_BUILD_TOOL=str(build_tool),
                MGT_BUILD_OUTPUT_DIR=str(dist),
                PYTHONDONTWRITEBYTECODE="1")
-    subprocess.run(["bash", "./build.sh", "--core-only"], cwd=source, env=env, check=True)
+    candidates = root / "core-candidates"
+    prepared = subprocess.run(["bash", "Tools/prepare_release_artifact.sh", "core", str(candidates)],
+                              cwd=source, env=env, check=True, capture_output=True, text=True)
+    receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
+    print(receipt_line)
+    receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
+    native_zip = Path(receipt["archive"])
+    assert receipt["kind"] == "core" and receipt["verification"] == "local-macos"
+    product = plistlib.loads((source / "Info.plist").read_bytes())
+    assert receipt["version"] == product["CFBundleShortVersionString"] and receipt["build"] == product["CFBundleVersion"]
+    assert receipt["bytes"] == native_zip.stat().st_size
+    assert receipt["sha256"] == hashlib.sha256(native_zip.read_bytes()).hexdigest()
+    subprocess.run(["shasum", "-a", "256", "-c", native_zip.name + ".sha256"], cwd=candidates, check=True)
+    subprocess.run(["ditto", "-x", "-k", str(native_zip), str(dist)], check=True)
     plan = json.loads(subprocess.check_output([build_tool, "product-selection", ":core"], cwd=source, env=env))
     assert plan["id"] == "core-only" and plan["moduleIDs"] == plan["swiftWorkerIDs"] == plan["modules"] == []
     app = dist / f'{plan["app"]["displayName"]}.app'
@@ -143,9 +157,7 @@ def verify_real_core_only_build(root, build_tool):
     # No --manifest: the native tool must resolve the packaged core-only
     # identity directly. Verify a fresh extraction, signature, no game binding
     # symbols and the zero-Worker inventory; no App or game is launched.
-    native_zip = root / "core-only.zip"
-    subprocess.run([build_tool, "verify-module-build", *args, "--archive", str(native_zip)], cwd=source, env=env, check=True)
-    assert native_zip.is_file()
+    assert native_zip.is_file()  # the candidate entry point ran this same native verification
     python_zip = root / "core-only-python.zip"
     subprocess.run([sys.executable, source / "Tools/verify_module_build.py", *args, "--archive", str(python_zip)],
                    cwd=source, env=env, check=True)

@@ -258,9 +258,10 @@ record("finish")
             command = [native, "build-swift-workers", manifest, contents, compiler]
             if typecheck:
                 command.append("--typecheck")
+            elif enabled:
+                command += ["--jobs", "2"]
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30,
                 env=dict(os.environ, MGT_BUILD_ROOT=str(ROOT),
-                         MGT_PARALLEL_SWIFT_WORKERS="1" if enabled else "0",
                          FIXTURE_LOG=str(log), FIXTURE_PARALLEL="1" if expected_parallel else "0",
                          FIXTURE_TYPECHECK="1" if typecheck else "0",
                          FIXTURE_FAIL_GAME=workers[0] if fail else ""))

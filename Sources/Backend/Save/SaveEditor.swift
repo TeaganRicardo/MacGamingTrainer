@@ -52,9 +52,9 @@ struct SaveEditorQuery {
 
     /// Rows of one owner always share a page, so a page can hold more than `limit` rows.
     func page(_ rows: [SaveObject], project: (SaveObject) -> SaveObject = { $0 }) -> SaveObject {
-        var owners = [String](), groups = [String: [SaveObject]]()
+        var owners = [Data](), groups = [Data: [SaveObject]]()
         for row in rows {
-            let owner = row["ownerId"] as? String ?? ""
+            let owner = Data((row["ownerId"] as? String ?? "").utf8)
             if groups[owner] == nil { owners.append(owner) }
             groups[owner, default: []].append(row)
         }
@@ -397,6 +397,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         var summary = doc.identity
         summary["domains"] = try doc.codec.domains(doc.original, language: language)
         summary["review"] = try review(doc, language)
+        if doc.codec.batchPlanner != nil { summary["retainsDrafts"] = true }
         summary["recoveryPath"] = doc.recovery.count == 1 ? doc.recovery[0] as Any : NSNull()
         summary["recoveryPaths"] = doc.recovery
         summary["recoveryUnresolved"] = !doc.recovery.isEmpty

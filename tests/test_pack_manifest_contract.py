@@ -112,6 +112,179 @@ class PackManifestContractTests(unittest.TestCase):
         )
         return pack_dir / "pack.json"
 
+    def test_candidate_pair_not_replaced_on_known_failure(self) -> None:
+        # Exercise the real wrapper publication logic, independently of the
+        # signed Mac compiler journey, without building another Worker.
+        with tempfile.TemporaryDirectory(prefix="mgt-candidate-pair-") as td:
+            base = Path(td)
+            tool = base / "verifier"
+            tool.write_text('''#!/bin/bash
+set -euo pipefail
+case "$1" in
+    build-pack)
+        [[ "$6" == --sdk && "$7" == "$MGT_TEST_SDK" ]]
+        mkdir -p "$5"
+        printf '%s' '{"id":"reference_pack","packVersion":"1.0.0"}' > "$5/pack.json"
+        ;;
+    verify-pack)
+        while [[ "$1" != --archive ]]; do shift; done
+        [[ "$3" == --linked-sdk && "$4" == "27.2" ]] || { echo "fixture linked SDK mismatch" >&2; exit 2; }
+        printf '%s' verified-candidate > "$2"
+        [[ "${MGT_TEST_VERIFY_FAIL:-}" != yes ]]
+        ;;
+    *) exit 3 ;;
+esac
+''')
+            tool.chmod(0o755)
+            # Stub only SDK selection; the real verifier journey below
+            # still checks the signed binary's physical SDK and minimum.
+            xcrun = base / "xcrun"
+            xcrun.write_text(r'''#!/bin/bash
+set -euo pipefail
+[[ "$1" == --sdk ]]
+if [[ "$2" == macosx && "$3" == --show-sdk-path ]]; then
+    printf '%s\n' "$MGT_TEST_SDK"
+elif [[ "$2" == "$MGT_TEST_SDK" && "$3" == --show-sdk-version ]]; then
+    printf '27.2\n'
+else
+    exit 3
+fi
+''')
+            xcrun.chmod(0o755)
+            if sys.platform != "darwin":
+                # Only the shell transaction is under test; the platform and
+                # verifier spies do not represent a valid signed artifact.
+                uname = base / "uname"
+                uname.write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
+                uname.chmod(0o755)
+            revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
+            output = base / "candidates"
+            output.mkdir()
+            archive = output / f"MacGamingTrainer-reference_pack-1.0.0-{revision}.zip"
+            checksum = Path(str(archive) + ".sha256")
+            command = ["bash", str(ROOT / "Tools/prepare_release_artifact.sh"), "pack", str(MODULE_DIRS["reference_pack"]), str(output)]
+            env = {**os.environ, "MGT_BUILD_TOOL": str(tool), "MGT_PACKAGING_SDK": "27.2",
+                   "MGT_TEST_SDK": str(base / "selected-sdk"), "SDKROOT": str(base / "other-sdk"),
+                   "PATH": str(base) + os.pathsep + os.environ["PATH"]}
+            archive.write_bytes(b"prior-archive")
+            checksum.mkdir()
+            refusal = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertIn("Invalid release candidate destination", refusal.stderr)
+            self.assertEqual(archive.read_bytes(), b"prior-archive")
+            self.assertTrue(checksum.is_dir())
+            checksum.rmdir()
+            checksum.write_bytes(b"prior-checksum")
+            refusal = subprocess.run(command, env={**env, "MGT_TEST_VERIFY_FAIL": "yes"}, cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertEqual(archive.read_bytes(), b"prior-archive")
+            self.assertEqual(checksum.read_bytes(), b"prior-checksum")
+            # The pinned expected SDK cannot be silently replaced with the
+            # selected SDK's version to get a successful artifact receipt.
+            refusal = subprocess.run(command, env={**env, "MGT_PACKAGING_SDK": "27.1"},
+                                     cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(refusal.returncode, 0)
+            self.assertIn("fixture linked SDK mismatch", refusal.stderr)
+            self.assertEqual(archive.read_bytes(), b"prior-archive")
+            self.assertEqual(checksum.read_bytes(), b"prior-checksum")
+            passed = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True, check=True)
+            self.assertIn("MGT_ARTIFACT_RESULT ", passed.stdout)
+            self.assertEqual(archive.read_bytes(), b"verified-candidate")
+            self.assertEqual(checksum.read_text(), hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name + "\n")
+            self.assertEqual(set(output.iterdir()), {archive, checksum})
+            # Without a CI pin, query the version of that exact selected SDK.
+            env.pop("MGT_PACKAGING_SDK")
+            unpinned = subprocess.run(command, env=env, cwd=ROOT, capture_output=True, text=True, check=True)
+            self.assertIn("MGT_ARTIFACT_RESULT ", unpinned.stdout)
+            self.assertEqual(set(output.iterdir()), {archive, checksum})
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS compiler SDK environment contract")
+    def test_pack_compiler_sdk_matches_linker_environment(self) -> None:
+        # No native compile or signing: use the real pack compiler route with
+        # a spy, so a stale inherited SDKROOT cannot shadow explicit --sdk.
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-sdk-route-") as td:
+            root = Path(td)
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            compiler = root / "compiler"
+            compiler.write_text(r'''#!/bin/sh
+printf '%s\n' "$@" > "$MGT_TEST_ARGS"
+printf '%s\n' "${SDKROOT:-}" > "$MGT_TEST_ENV"
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then shift; printf 'inert compiler fixture' > "$1"; fi
+    shift
+done
+''')
+            compiler.chmod(0o755)
+            args, environment = root / "args", root / "sdkroot"
+            invocation = [str(self.build_tool), "build-pack", "--module-dir", str(MODULE_DIRS["reference_pack"]),
+                          "--output", str(root / "pack"), "--compiler", str(compiler), "--sdk", sdk, "--skip-sign"]
+            env = {**os.environ, "SDKROOT": str(root / "incorrect-sdk"),
+                   "MGT_TEST_ARGS": str(args), "MGT_TEST_ENV": str(environment)}
+            result = subprocess.run(invocation, cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            flags = args.read_text().splitlines()
+            self.assertEqual(flags[flags.index("-sdk") + 1], sdk)
+            self.assertEqual(environment.read_text().strip(), sdk)
+            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.0")
+            self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
+
+    @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")
+    def test_independent_pack_source_and_hello_contract(self) -> None:
+        # Cheap portable negative controls: no game, no second Mac compiler run.
+        # The actual built Worker/ZIP is exercised by the native pack journey.
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-source-probe-") as td:
+            root = Path(td)
+            source = MODULE_DIRS["reference_pack"]
+            pack = root / "reference.pack"
+            self.stage_pack_tree("reference_pack", source, pack)
+            manifest = json.loads((pack / "pack.json").read_bytes())
+            worker = pack / manifest["worker"]["path"]
+            game = {"id": manifest["id"], "displayName": manifest["displayName"],
+                    "protocolVersion": manifest["moduleProtocolVersion"], "targetApplication": manifest["targetApplication"]}
+            if save := manifest.get("saveManagement"):
+                game["saveManagement"] = {"supported": True, **{k: save[k] for k in ("hotBackup", "restorePolicy", "stagedRestore")}}
+            host = manifest["hostProtocolRange"]["maximum"]
+
+            def seal(version: str) -> None:
+                reply = {"type": "result", "id": "hello", "gameID": manifest["id"], "protocolVersion": host,
+                         "moduleProtocolVersion": manifest["moduleProtocolVersion"], "ok": True,
+                         "result": {"backendVersion": version, "game": game, "hostProtocolVersion": host,
+                                    "hostProtocolRange": manifest["hostProtocolRange"]}}
+                worker.write_text("#!/bin/sh\nread line || exit 1\nprintf '%s\\n' " +
+                                  shlex.quote(json.dumps(reply)) + "\nif read another; then exit 3; fi\n")
+                args = ["emit-pack-manifest", "--manifest", source / "module.json", "--pack-dir", pack,
+                        "--worker", manifest["worker"]["path"]]
+                self.run_tool(*args)
+
+            seal(manifest["packVersion"])
+            args = ("verify-pack", pack, "--module-dir", source, "--probe-local-worker")
+            result = json.loads(self.run_tool(*args).stdout)
+            self.assertTrue(result["localWorkerProbed"])
+            self.assertEqual(result["verification"], "portable-source")
+
+            seal("99.0.0")
+            self.run_tool("verify-pack", pack)  # hash-consistent, but wrong Worker version
+            self.assertIn("backendVersion mismatch", self.run_tool(*args, check=False).stderr)
+            seal(manifest["packVersion"])
+
+            extra = pack / "unowned.txt"
+            extra.write_text("sealed but not declared")
+            seal(manifest["packVersion"])
+            self.assertIn("outside its declared resources", self.run_tool(*args, check=False).stderr)
+            extra.unlink()
+            resource = pack / "items.json"
+            content = resource.read_bytes()
+            resource.write_bytes(content + b"\n")
+            seal(manifest["packVersion"])
+            self.assertIn("differs from source", self.run_tool(*args, check=False).stderr)
+            resource.write_bytes(content)
+            seal(manifest["packVersion"])
+            self.run_tool(*args)
+            zip_path = root / "not-macos.zip"
+            refusal = self.run_tool(*args, "--archive", zip_path, "--linked-sdk", "27.2", check=False)
+            self.assertIn("requires macOS", refusal.stderr)
+            self.assertFalse(zip_path.exists())
+
     def test_emit_and_verify_pack_for_all_modules(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-emit-all-") as td:
             base = Path(td)
@@ -146,9 +319,16 @@ class PackManifestContractTests(unittest.TestCase):
                         },
                         game_id,
                     )
-                native = set(native_resource_paths(json.loads((module_dir / "module.json").read_bytes())))
+                module = json.loads((module_dir / "module.json").read_bytes())
+                native = set(native_resource_paths(module))
                 self.assertTrue(native.issubset(set(pack["resources"])), (game_id, native))
                 self.assertTrue(native.issubset({entry["path"] for entry in pack["files"]}), game_id)
+                resident = set(module.get("hostCapabilities", {}).get("residentResources", []))
+                resident.update(path for path in native if path.endswith(".dylib"))
+                self.assertEqual(set(pack["capabilities"].get("residentResources", [])), resident, game_id)
+                hashes = {entry["path"]: entry["sha256"] for entry in pack["files"]}
+                for path in resident:
+                    self.assertEqual(hashes[path], hashlib.sha256((pack_dir / path).read_bytes()).hexdigest(), path)
                 raw_commands = json.loads((module_dir / "commands.json").read_text(encoding="utf-8"))
                 self.assertEqual(len(pack["commands"]), len(raw_commands), game_id)
 
@@ -512,12 +692,25 @@ class PackManifestContractTests(unittest.TestCase):
                         for entry in group.get("rows", []) + ([group["row"]] if "row" in group else [])]
                 return next(entry for entry in rows if entry["id"] == control)
 
+            def work(plan: dict) -> dict:
+                return plan["management"]["maintenance"][0]
+
             def newer(plan: dict) -> None:
                 # A newer declaration is refused for its version, not for a field this Core cannot name.
                 plan["workbenchVersion"] = 2
                 plan["layout"] = {}
 
+            max_edit = {"id": "maxHealth", "count": {"minimum": 1, "maximum": 200},
+                        "action": {"command": "set_value", "valueParam": "value"}}
+            lock = {"id": "ownLock", "action": {"command": "set_enabled", "valueParam": "value"}}
             refusals = {
+                "management.fileTransform needs the commands missing_catalog, missing_export": lambda plan:
+                    plan["management"].update(fileTransform={"labels": "referencePack.file.", "icon": "workshop",
+                        "catalog": "missing_catalog", "export": "missing_export", "categories": [], "ruleIcons": {}}),
+                "Only vital cards have a maximum": lambda plan: metric(plan).update(maximumEdit=max_edit),
+                "A card cannot have two locks": lambda plan: metric(plan).update(lock=lock),
+                "maxHealth needs a valueParam": lambda plan: metric(plan, 2).update(
+                    maximumEdit={**max_edit, "action": {"command": "set_value"}}),
                 "Unsupported workbenchVersion 2": newer,
                 "Unknown field in pack: color": lambda plan: metric(plan).update(color="red"),
                 "Unknown workbench row kind slider": lambda plan: row(plan).update(kind="slider"),
@@ -538,6 +731,11 @@ class PackManifestContractTests(unittest.TestCase):
                 "declare connect and disconnect together": lambda plan: plan["session"].update(connect={"command": "status"}),
                 "launch needs connect and disconnect": lambda plan: plan["session"].update(launch={"command": "status"}),
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
+                "session.restore uses the undeclared command keep": lambda plan: plan["session"]["restore"].update(command="keep"),
+                # A constant could replace a setting that the Worker reported.
+                "session.restore has only a command": lambda plan: plan["session"]["restore"].update(params={"enabled": False}),
+                "Pack workbench: session.restore has only a command":
+                    lambda plan: plan["session"]["restore"].update(offline={"command": "status"}),
                 "declare the management group once": lambda plan: plan["sections"].pop(),
                 # What the management group offers.
                 "Unknown field in pack: workshop": lambda plan: plan["management"].update(workshop={}),
@@ -548,6 +746,16 @@ class PackManifestContractTests(unittest.TestCase):
                 "host.diagnostics.title is not a Host text that packs may use":
                     lambda plan: plan["management"]["profiles"].update(help="host.diagnostics.title"),
                 "unknown icon purse": lambda plan: plan["management"]["saveEditor"]["icons"].update(purse="purse"),
+                "duplicate control ID forgetSkills": lambda plan: row(plan, 1).update(id="forgetSkills"),
+                "forgetSkills has no value to send": lambda plan: work(plan)["action"].update(valueParam="value"),
+                "forgetSkills uses the undeclared command prepare": lambda plan: work(plan)["action"].update(command="prepare"),
+                "forgetSkills only runs without the game": lambda plan: work(plan)["action"].update(offline={"command": "disable_all"}),
+                "referencePack.nowhere is not in both string tables": lambda plan: work(plan).update(confirm="referencePack.nowhere"),
+                "Unknown field in pack: shortcut": lambda plan: work(plan).update(shortcut=True),
+                "referencePack.noMetricTerm is not in both string tables":
+                    lambda plan: metric(plan)["searchTerms"].append("referencePack.noMetricTerm"),
+                "referencePack.noRowTerm is not in both string tables":
+                    lambda plan: own(plan, "speed").update(searchTerms=["referencePack.noRowTerm"]),
                 # Offline requests are checked like the connected ones.
                 "enabled uses the undeclared command save": lambda plan: row(plan)["action"]["offline"].update(command="save"),
                 "enabled sends value twice": lambda plan: row(plan)["action"]["offline"].update(params={"value": True}),
@@ -557,7 +765,6 @@ class PackManifestContractTests(unittest.TestCase):
                 "invalid String value gauge": lambda plan: metric(plan).update(style="gauge"),
                 "health must use the percent style and percent bounds together": lambda plan: metric(plan, 2).update(style="percent"),
                 "power must use the percent style and percent bounds together": lambda plan: metric(plan, 4).pop("edit"),
-                "power has no place for a switch": lambda plan: metric(plan, 4).update(feature="enabled"),
                 "gold has no place for help": lambda plan: metric(plan).update(help="referencePack.power.help"),
                 "Unknown workbench count next to percent":
                     lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
@@ -573,6 +780,8 @@ class PackManifestContractTests(unittest.TestCase):
                 "luck has invalid bounds": lambda plan: own(plan, "luck")["percent"].update(minimum=101),
                 "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
                 "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
+                "Unknown workbench sorted for action": lambda plan: own(plan, "setLevel").update(sorted=True),
+                "Unknown workbench destructive for select": lambda plan: own(plan, "slot").update(destructive=True),
                 "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
                 "speed needs a group of its own": lambda plan: plan["sections"][1]["groups"][0]["rows"].append(
                     plan["sections"][1]["groups"].pop(1)["rows"][0]),
@@ -585,14 +794,16 @@ class PackManifestContractTests(unittest.TestCase):
                 "Unknown workbench input kind text": lambda plan: own(plan, "setLevel")["inputs"][0].update(kind="text"),
                 "Unknown workbench count for choice":
                     lambda plan: own(plan, "setQuality")["inputs"][0].update(count={"minimum": 0, "maximum": 1}),
+                "Unknown workbench sorted for number": lambda plan: own(plan, "setLevel")["inputs"][0].update(sorted=True),
                 "level has invalid bounds": lambda plan: own(plan, "setLevel")["inputs"][0]["count"].update(maximum=0),
                 "duplicate control ID quality": lambda plan: own(plan, "setLevel")["inputs"][0].update(id="quality"),
                 "learnSkill sends skill twice": lambda plan: own(plan, "learnSkill")["inputs"][0].update(param="skill"),
-                "setLevel may have one input or two choices":
+                "setLevel may have one input, two choices, or a choice followed by a number":
                     lambda plan: own(plan, "setLevel")["inputs"].append(own(plan, "setQuality")["inputs"].pop()),
                 "takeItem needs up to two settings and then the item as a choice":
                     lambda plan: own(plan, "takeItem")["inputs"].reverse(),
                 "takeItem cannot have a shortcut": lambda plan: own(plan, "takeItem").update(shortcut=True),
+                "takeItem cannot have a shortcut or be destructive": lambda plan: own(plan, "takeItem").update(destructive=True),
             }
             def reseal(path: Path, text: str) -> None:
                 path.write_text(text, encoding="utf-8")
@@ -606,6 +817,17 @@ class PackManifestContractTests(unittest.TestCase):
                 self.assertNotEqual(refused.returncode, 0, refused.stdout)
                 self.assertIn(reason, refused.stderr)
 
+            plan = json.loads(original)
+            metric(plan, 2).update(maximumEdit=max_edit, lock=lock)
+            metric(plan, 4).update(lock={**lock, "id": "powerLock"})
+            reseal(workbench, json.dumps(plan))
+            self.run_tool("verify-pack", pack)
+
+            metric(plan, 4).pop("lock")
+            metric(plan, 4).update(feature="enabled")
+            reseal(workbench, json.dumps(plan))
+            self.run_tool("verify-pack", pack)
+
             for reason, change in refusals.items():
                 with self.subTest(reason=reason):
                     plan = json.loads(original)
@@ -613,6 +835,32 @@ class PackManifestContractTests(unittest.TestCase):
                     # Matching hashes are not enough to make a valid declaration.
                     reseal(workbench, json.dumps(plan))
                     verify_refused(reason)
+
+            # The complete offline tool in a pack with a different ID and two string tables.
+            sample = json.loads(original)
+            tool = {"labels": "referencePack.file.", "icon": "workshop", "catalog": "status", "export": "set_value",
+                    "categories": [{"id": "data", "title": "referencePack.gold", "icon": "box"}], "ruleIcons": {"count": "chart"}}
+            sample["management"]["fileTransform"] = tool
+            reseal(workbench, json.dumps(sample))
+            self.run_tool("verify-pack", pack)
+            tool["labels"] = "referencePack.file"
+            reseal(workbench, json.dumps(sample))
+            verify_refused("fileTransform labels needs a localization prefix ending in a dot.")
+            tool["labels"] = "referencePack.file."
+            tool["categories"] *= 2
+            reseal(workbench, json.dumps(sample))
+            verify_refused("fileTransform needs distinct categories.")
+
+            # Only the existing single/dual choice and the actual mixed row
+            # are admitted. A third input still belongs to an acquisition.
+            mixed = json.loads(original)
+            entry = own(mixed, "setQuality")
+            entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
+            reseal(workbench, json.dumps(mixed))
+            self.run_tool("verify-pack", pack)
+            entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third"})
+            reseal(workbench, json.dumps(mixed))
+            verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
 
             for token in ["null", "1.0", "1e0", "1.0000000000000001", "true"]:
                 with self.subTest(workbenchVersion=token):

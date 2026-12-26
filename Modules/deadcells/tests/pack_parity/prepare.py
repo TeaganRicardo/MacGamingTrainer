@@ -11,7 +11,7 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
     manifest = json.loads((pack / "pack.json").read_bytes())
     assert manifest["capabilities"]["workbench"] == "workbench.json"
     overlay = "native/libMGTDeadCellsCommandMailbox.dylib"
-    assert overlay in manifest["capabilities"]["residentResources"]
+    assert {overlay, "data/direct_overlay_patch.json"} <= set(manifest["capabilities"]["residentResources"])
     for rel in (manifest["worker"]["path"], overlay):
         subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", str(pack / rel)], check=True)
 

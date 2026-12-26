@@ -8,7 +8,8 @@ enum DeadCellsPackParity {
     }
 
     static func run(_ journey: MountedPackParity) throws {
-        try DeadCellsPackAssertions.run(home: journey.home, context: journey.context("deadcells"), host: journey.host,
-                                        localization: journey.localization, defaults: journey.defaults)
+        try DeadCellsPackAssertions.run(home: journey.home, context: journey.context("deadcells"),
+                                        localization: journey.localization, defaults: journey.defaults,
+                                        control: { journey.control($0) }, text: { journey.shows($0) })
     }
 }

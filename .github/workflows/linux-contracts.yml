@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   scope:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -33,11 +34,29 @@ jobs:
 
       - name: Decide scopes
         id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           base=HEAD
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             # A pull_request checkout is the merge commit, so HEAD^1 is the base.
             base=HEAD^1
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            # Keep full main coverage except for an entirely non-build docs push.
+            # Validate the whole pushed range, not just its final commit.
+            if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE" != "$GITHUB_SHA" ] &&
+               [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]; then
+              if ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null &&
+                 [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                git fetch --no-tags --unshallow origin || true
+              fi
+              if git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+                base="$PUSH_BEFORE"
+                if bash Tools/ci_scope.sh --base "$base" --documentation-only; then
+                  export MGT_CI_FULL=0
+                fi
+              fi
+            fi
           fi
           plan="$(bash Tools/ci_scope.sh --base "$base" --plan)"
           run="$(jq -r '.run' <<< "$plan")"
@@ -202,7 +221,7 @@ jobs:
   # Required check. Only known non-build documentation changes skip the work.
   backend-contracts:
     needs: [scope, checks]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

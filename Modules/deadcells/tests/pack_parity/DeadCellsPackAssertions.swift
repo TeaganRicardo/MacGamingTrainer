@@ -29,22 +29,17 @@ enum DeadCellsPackAssertions {
         fail("Timed out: " + message)
     }
 
-    static func run(home: URL, context: TrainerGameContext<TrainerPackGame>, host: NSView,
-                    localization: TrainerLocalizationStore, defaults: InMemoryDefaults) throws {
+    static func run(home: URL, context: TrainerGameContext<TrainerPackGame>,
+                    localization: TrainerLocalizationStore, defaults: InMemoryDefaults,
+                    control: (String) -> NativeAccessibilityControl?, text: (String) -> Bool) throws {
         let model = context.model
         let save = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/save/user_0.dat")
         let fixtures = home.appendingPathComponent("DeadCellsPackFixtures", isDirectory: true)
         let source = fixtures.appendingPathComponent("input.pak"), destination = fixtures.appendingPathComponent("export", isDirectory: true)
         let originalSave = try Data(contentsOf: save), originalArchive = try Data(contentsOf: source)
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
-        func control(_ id: String) -> NativeAccessibilityControl? {
-            nativeAccessibilityControls(host).first { $0.identifier == id }
-        }
         func press(_ id: String) {
             wait("the \(id) control") { control(id).map { $0.enabled && $0.press() } == true }
-        }
-        func text(_ name: String) -> Bool {
-            nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == name }
         }
         wait("real Worker's first offline report") { model.state != nil && !context.session.currentStatus.busy }
         guard !model.connected, value("health") == nil, value("gold") == nil,

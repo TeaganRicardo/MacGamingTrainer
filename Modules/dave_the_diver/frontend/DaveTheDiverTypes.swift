@@ -17,8 +17,8 @@ struct DaveScene: Equatable {
 }
 
 enum DaveShortcut: String {
-    case oxygen, damage, ammo, infiniteDrones, infiniteTraps, weightless, stealth, perfectCatch, infiniteBattery
-    case infiniteWasabi, infiniteStamina, patientCustomers
+    case oxygen, damage, ammo, infiniteDrones, infiniteTraps, weightless, stealth, perfectCatch
+    case infiniteWasabi, infiniteStamina, patientCustomers, keepMenuPortions
     case autoHarpoon, freezeFish, infiniteItems
     case moneyMultiplier, itemMultiplier, noMaterialConsume, perfectServiceResult, fishFarmIgnoreDensity
     case decreaseGameSpeed, increaseGameSpeed, disableAll
