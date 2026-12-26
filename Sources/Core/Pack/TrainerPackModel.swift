@@ -84,7 +84,7 @@ final class TrainerPackModel: TrainerHostModel {
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in
-            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: true)
+            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: workbench.session.deferAutomaticConnectUntilReady == nil)
         }
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
@@ -102,14 +102,7 @@ final class TrainerPackModel: TrainerHostModel {
                     self.refreshFromHost()
                 }
             }
-            if !current.busy {
-                if self.launchReadiness.isPending {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        if !self.consumeDeferredLaunchConnect() { self.askAfterSignal() }
-                    }
-                } else { self.askAfterSignal() }
-            }
+            if !current.busy { self.askAfterSignal() }
         }
         followGame()
         installShortcuts()
@@ -152,7 +145,7 @@ final class TrainerPackModel: TrainerHostModel {
         return (state?.currentIssues ?? []).compactMap {
             // Core already owns this admission blocker.
             if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
-            return .init(id: $0.id, text: $0.text.token)
+            return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
         }
     }
 
@@ -195,11 +188,11 @@ final class TrainerPackModel: TrainerHostModel {
         }
         // macOS can report a launch late, after the player has connected and disconnected.
         if isHeld { return }
-        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady,
+        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady != nil,
            let lifecycle, launchReadiness.deferUntilReady(targetJustLaunched: targetJustLaunched,
                                                                     canObserveLifecycle: lifecycle.canObserveLifecycle != false) {
             lifecycle.start()
-            _ = consumeDeferredLaunchConnect()
+            askAfterSignal()
             return
         }
         send(connect, operation: "host.connectGame", announceSuccess: false)
@@ -222,10 +215,10 @@ final class TrainerPackModel: TrainerHostModel {
                   !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
             self.services.launchGame { finished in
                 self.following.disconnected = nil
-                self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
+                self.send(launch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
                     finished(success)
                     self?.searchForLaunchedGame()
-                }
+                })
             }
         }
     }
@@ -572,7 +565,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func prepareForTermination(completion: @escaping () -> Void) {
         guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
-        send(quit, operation: "host.disableAll", announceSuccess: false) { _ in completion() }
+        send(quit, operation: "host.disableAll", announceSuccess: false, completion: { _ in completion() })
     }
 
     // MARK: Resource editors
@@ -725,9 +718,9 @@ final class TrainerPackModel: TrainerHostModel {
             resourceRefreshes[editor.id] = token
             let request = refresh.request(connected: connected)
             send(request.command, params: request.params.mapValues(\.foundation), operation: editor.title,
-                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)") { [weak self] _ in
+                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)", completion: { [weak self] _ in
                 if self?.resourceRefreshes[editor.id] == token { self?.resourceRefreshes[editor.id] = nil }
-            }
+            })
         }
     }
 
@@ -844,11 +837,11 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         let next = !(pendingToggles[id]?.visible ?? chosen)
         let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
-        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed) { [weak self] success in
+        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
-        }
+        })
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
@@ -1043,11 +1036,11 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
-        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed) { [weak self] in
+        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
-        }
+        })
     }
 
     /// Every command that reads or changes what the page shows answers with the complete state.

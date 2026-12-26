@@ -32,16 +32,16 @@ extension TrainerPackModel {
         following.target = target
         lifecycle.onEvent = { [weak self] signal in
             guard let self, !following.ending else { return }
+            let reset = signal == .runtimeReset && connected ? workbench.session.runtimeReset : nil
             if signal.endsReadings { retireReadings() }
-            if workbench.session.deferAutomaticConnectUntilReady {
-                switch signal {
-                case .bootReady, .mainMenu, .runtimeReady, .roomLoaded:
-                    launchReadiness.observeRuntimeReady()
-                case .runtimeReset: launchReadiness.observeRuntimeReset()
-                default: break
-                }
-                // The native connect consumes this readiness event itself.
-                if consumeDeferredLaunchConnect() { return }
+            if let policy = workbench.session.deferAutomaticConnectUntilReady {
+                if policy.ready.contains(signal.rawValue) { launchReadiness.observeRuntimeReady() }
+                if policy.reset.contains(signal.rawValue) { launchReadiness.observeRuntimeReset() }
+            }
+            // A native generation reset must reach the Worker before status
+            // re-reads that generation. It is not a poll or a user edit.
+            if let reset, issue(reset) == nil {
+                send(reset, operation: "host.refreshStatus", announceSuccess: false)
             }
             following.signalled = true
             askAfterSignal()
@@ -50,13 +50,13 @@ extension TrainerPackModel {
         lifecycle.onAvailability = { [weak self] available in
             guard let self else { return }
             if available != true { following.signalled = false }
-            guard workbench.session.deferAutomaticConnectUntilReady else { return }
+            guard workbench.session.deferAutomaticConnectUntilReady != nil else { return }
             if available == nil {
                 launchReadiness.observeRuntimeReset()
             } else if available == false, launchReadiness.isPending {
                 // No lifecycle source can answer; preserve the normal attach path.
                 launchReadiness.observeRuntimeReady()
-                _ = consumeDeferredLaunchConnect()
+                askAfterSignal()
             }
         }
         lifecycle.targetLifetimeChanged(running: target.isRunning, pid: target.processIdentifier)
@@ -78,13 +78,17 @@ extension TrainerPackModel {
 
     /// One question answers all signals so far, once no request is under way.
     func askAfterSignal() {
-        guard following.signalled, !following.asking else { return }
+        guard following.signalled || launchReadiness.isPending, !following.asking else { return }
         following.asking = true
         // The session turns idle before it applies the reply.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             following.asking = false
-            guard following.signalled, !status.busy else { return }
+            guard !status.busy, !following.ending else { return }
+            // All already-delivered lifecycle messages and the current
+            // business receipt settle before a new native attachment.
+            if consumeDeferredLaunchConnect() { return }
+            guard following.signalled else { return }
             following.signalled = false
             // A signal can also have cancelled the question for the first report.
             if waiting || connected || state == nil || workbench.session.observedReadiness { refresh() }
@@ -148,12 +152,18 @@ extension TrainerPackModel {
                 following.disconnected = .init(process: observation.processIdentifier)
             }
         }
+        let sameKnownProcess = workbench.session.deferAutomaticConnectUntilReady != nil && previous?.isRunning == true && observation.isRunning &&
+            observation.processIdentifier != nil && previous?.processIdentifier == observation.processIdentifier
         if previous != observation {
             retireResourceCatalogAuthority()
-            launchReadiness.targetLifetimeChanged()
+            if !sameKnownProcess { launchReadiness.targetLifetimeChanged() }
             retireMaintenance()
         }
-        lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
+        // A definitive application launch notification can name a process
+        // already discovered and observed. Keep that subscription's proof.
+        if !sameKnownProcess {
+            lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
+        }
         if connected {
             retire()
             // The Host asks again by itself, except while an unknown outcome locks the game.

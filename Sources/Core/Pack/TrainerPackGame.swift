@@ -62,6 +62,8 @@ enum TrainerPackGame: TrainerGameWorkbench {
                     case .resourceEditor(let editor): entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, model.resourcePanelIssue(editor)))
                     case .editor(let editor):
                         entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, nil))
+                        // A local choice is a navigation destination even without a live lease.
+                        entries += editor.inputs.map { entry(section, $0.id, $0.title, nil, [], editor.icon, nil) }
                         entries += editor.rows.map { entry(section, $0) }
                     case .management: break
                     }
