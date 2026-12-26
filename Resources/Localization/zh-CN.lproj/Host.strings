@@ -351,6 +351,7 @@
 "host.workbench.chooseFirst" = "请先选择一项。";
 "host.workbench.nothingToChoose" = "目前没有可选项。";
 "host.workbench.unchanged" = "请先选择不同的值。";
+"host.workbench.quitFirst" = "请先退出游戏。";
 "host.workbench.unreadable" = "本应用无法读取游戏模块报告的状态。请更新模块或应用。";
 "host.disclosure.expand" = "展开";
 "host.disclosure.collapse" = "收起";
@@ -399,6 +400,10 @@
 "host.saveEditor.basket.remove" = "移除“{0}”的改动";
 "host.saveEditor.applyChanges" = "应用修改";
 "host.saveEditor.retiredDrafts" = "上一份文档基线的草稿（复制文本后可在当前文档中重新编辑）";
+"host.saveEditor.append" = "追加条目";
+"host.saveEditor.appendKey" = "键";
+"host.saveEditor.appendValue" = "值";
+"host.saveEditor.detail" = "详情";
 "host.saveEditor.browse" = "浏览";
 "host.saveEditor.allContent" = "全部内容";
 "host.saveEditor.applyOutcome.disk" = "磁盘写入：{0} · {1}";
