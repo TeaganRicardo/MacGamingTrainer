@@ -137,7 +137,7 @@ extension TrainerPackModel {
 
     /// Nil at the end of the range.
     private func speedTarget(_ row: Row, decreasing: Bool) -> Double? {
-        guard let speed = number(row.id) else { return nil }
+        guard let speed = newestSpeed(row) else { return nil }
         let proposed = row.speedField.speedShortcutTarget(speed, decreasing: decreasing)
         return row.speedGesture(proposed, rounding: decreasing ? .down : .up).flatMap { $0 == speed ? nil : $0 }
     }
