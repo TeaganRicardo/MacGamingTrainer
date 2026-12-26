@@ -32,9 +32,11 @@ struct WorkbenchState: Codable, Equatable {
         var enabled: Bool?
         /// The game's own description by language.
         var help: [String: String]?
+        /// This choice's action reverses a currently installed plan.
+        var latched: Bool?
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
-             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil) {
+             group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil, latched: Bool? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -42,6 +44,7 @@ struct WorkbenchState: Codable, Equatable {
             self.group = group
             self.enabled = enabled
             self.help = help
+            self.latched = latched
         }
     }
 
@@ -66,10 +69,17 @@ struct WorkbenchState: Codable, Equatable {
         var minimum: BackendValue?
         /// The most a count can hold now. Core shows it behind the count.
         var capacity: Int?
+        /// A reported action can change from applying to undoing a plan.
+        var button: Text?
+        var latched: Bool?
+        /// An input may be frozen while its reported selection remains valid
+        /// for the row's action (for example, cancelling an installed plan).
+        var inputEnabled: Bool?
 
         init(value: BackendValue? = nil, active: Bool? = nil, issue: Text? = nil, binding: BackendFields? = nil,
              choices: [Choice]? = nil, list: String? = nil, selected: BackendValue? = nil,
-             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil) {
+             maximum: BackendValue? = nil, minimum: BackendValue? = nil, capacity: Int? = nil,
+             button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil) {
             self.value = value
             self.active = active
             self.issue = issue
@@ -80,6 +90,9 @@ struct WorkbenchState: Codable, Equatable {
             self.maximum = maximum
             self.minimum = minimum
             self.capacity = capacity
+            self.button = button
+            self.latched = latched
+            self.inputEnabled = inputEnabled
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -108,6 +121,7 @@ struct WorkbenchState: Codable, Equatable {
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && lhs.capacity == rhs.capacity
+                && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
         }
     }
 
