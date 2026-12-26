@@ -18,9 +18,8 @@ final class MountedPackParity {
     private final class LogBook { var lines: [String] = [] }
     private let logs: LogBook
 
-    init(home: URL) {
+    init(home: URL, defaults: InMemoryDefaults) {
         self.home = home
-        let defaults = InMemoryDefaults()
         self.defaults = defaults
         let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
@@ -29,7 +28,9 @@ final class MountedPackParity {
         self.application = application
         let book = LogBook()
         logs = book
-        library = TrainerPackLibrary(application: application, defaults: defaults) { book.lines.append($0) }
+        let protectedShortcuts = TrainerProductMigrations.prepareShortcutStorage(defaults: defaults)
+        library = TrainerPackLibrary(application: application, defaults: defaults,
+                                     protectedShortcutNamespaces: protectedShortcuts) { book.lines.append($0) }
         let hosted = NSHostingView(rootView: TrainerGamePages(application: application)
             .trainerTheme(.standard).environmentObject(localization))
         host = hosted
@@ -208,13 +209,14 @@ struct FourPackParityJourney {
         guard CommandLine.arguments.count == 3 else { throw CocoaError(.fileReadUnknown) }
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
-        let journey = MountedPackParity(home: URL(fileURLWithPath: CommandLine.arguments[1]))
         let allCases = MountedPackParityRegistry.cases
         let scope = CommandLine.arguments[2]
         let cases = scope == "all" ? allCases : allCases.filter { $0.id == scope }
-        guard !cases.isEmpty else { journey.fail("unknown parity scope: " + scope) }
+        guard !cases.isEmpty else { throw CocoaError(.fileReadUnknown) }
         let expected = Set(cases.map(\.id))
-        for entry in cases { entry.prepare(journey.defaults) }
+        let defaults = InMemoryDefaults()
+        for entry in cases { entry.prepare(defaults) }
+        let journey = MountedPackParity(home: URL(fileURLWithPath: CommandLine.arguments[1]), defaults: defaults)
         journey.start(expected: expected)
         for entry in cases {
             journey.changeLanguage(.en)

@@ -144,7 +144,7 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
             modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
             support_flags=("-parse-as-library", "-swift-version", "5"),
             harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", registry, fixtures / "NativeAccessibility.swift",
-                             fixtures / "InMemoryDefaults.swift",
+                             fixtures / "InMemoryDefaults.swift", ROOT / "Sources/ProductMigrations.swift",
                              *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
             output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
         )
