@@ -783,6 +783,22 @@ def check_workbench_percent_writes(binary, work):
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
 
+def check_health_preference_restore(binary, work):
+    harness = Harness(binary, work)
+    try:
+        staged = harness.ok("set_desired", feature="infiniteHealth", value=True)
+        assert staged["result"]["desired"]["infiniteHealth"] is True and not staged["calls"]
+        before = harness.ok("live_state")
+        assert values(before["result"]["live"])["lifeLock"] is False
+        applied = harness.ok("live_apply_preferences", pid=1234, runId=12)
+        packet(applied, 142, 1 << PREFERENCE_FLAGS.index("lifeLock"),
+               target=100 | (100 << 9) | (100 << 18), payload=struct.pack("<i", 0).hex())
+        assert values(applied["result"]["live"])["lifeLock"] is True
+        assert applied["desired"]["infiniteHealth"] is True
+    finally:
+        harness.close()
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     work = Path(path)
     main = work / "main.swift"
@@ -806,6 +822,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     check_read_only_observations(binary, work)
     check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)
+    check_health_preference_restore(binary, work)
 
     # --- Only a plain live_state may connect ----------------------------------
     harness = Harness(binary, work)
