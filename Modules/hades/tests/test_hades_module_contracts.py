@@ -16,12 +16,15 @@ from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import (  # noqa: E402
     check_command_contract_codegen,
     assert_no_global_defaults_mutation,
+    check_module_fixture_preference_isolation,
+    verify_command_swift_flags,
     check_module_layout,
     check_module_localization,
     check_module_test_isolation,
     check_single_module_production_isolation,
     check_supported_build_contract,
 )
+from fixture_worker_build import stage_worker_runtime  # noqa: E402
 from hades_pack_fixture import seal_hades_pack  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from product_support import load_selection  # noqa: E402
@@ -66,14 +69,47 @@ assert not check_single_module_production_isolation(ROOT, "hades"), (
     check_single_module_production_isolation(ROOT, "hades")
 )
 
-# 6. One independent Pack, no legacy App adapter. Every old runtime and
-# data byte is independently checked through the native sealing tool.
+# 6. Keep the independent seal proof in both the staged bundled product
+# and the final Core-only product. Before cutover the same source also
+# remains a valid bundled adapter with its existing portable witnesses.
 module = ROOT / "Modules/hades"
 manifest = load_manifest("hades")
-assert manifest.frontend is None
 assert manifest.requirements.swift_worker
 assert "lldbPython" not in manifest.raw["buildRequirements"]
-assert "hades" not in load_selection("all").ids
+if manifest.frontend is None:
+    assert "hades" not in load_selection("all").ids
+else:
+    frontend = ROOT / manifest.frontend.source_directory
+    # In the staged product, keep the original Host flag and isolated-default
+    # witnesses until its actual bundled/native acceptance is retired.
+    verify_command_swift_flags(
+        "Hades", [frontend / "HadesAPI.swift", frontend / "Generated/HadesCommand.generated.swift"],
+        module / "tests/fixtures/HadesCommandFlagTests.swift",
+    )
+    check_module_fixture_preference_isolation(
+        "hades", model_file="test_hades_frontend.py", harness_file="fixtures/HadesFrontend.swift",
+        model_ctor="HadesModel", defaults_label="defaults",
+    )
+    for name in ("Localization/hades.en.json", "Localization/hades.zh-CN.json", "SidebarIcon.icns"):
+        assert (frontend / "Presentation" / name).read_bytes() == (module / "presentation" / name).read_bytes()
+    for selection in ("hades", "all"):
+        default = load_selection(selection)
+        assert default == load_selection(selection, swift_worker="hades")
+        assert "hades" in default.swift_ids and "hades" not in default.python_ids
+        with tempfile.TemporaryDirectory(prefix="hades-bundled-contract-") as directory:
+            resources = Path(directory) / "Contents/Resources"
+            stage_worker_runtime(ROOT, selection, resources)
+            base = resources / "Modules/hades"
+            assert not (resources / "Backend").exists()
+            assert {path.name for path in (base / "backend").rglob("*") if path.is_file()} == {"symbols.json", "runtime.lua"}
+            assert (base / "backend/symbols.json").read_bytes() == (module / "runtime/symbols.json").read_bytes()
+            assert (base / "backend/runtime.lua").read_bytes() == (module / "runtime/hades.lua").read_bytes()
+            assert {path.name for path in (base / "data").iterdir()} == {
+                "catalog.json", "resource_catalog.json", "world_catalog.json", "save_catalog.json", "SAVE_FORMAT_NOTICE.md",
+            }
+            for asset in (base / "data").iterdir():
+                assert asset.read_bytes() == (module / "data" / asset.name).read_bytes()
+            assert not (base / "resource_catalog.json").exists()
 with tempfile.TemporaryDirectory(prefix="hades-module-contract-") as directory:
     pack = Path(directory) / "Hades.pack"
     sealed = seal_hades_pack(module, pack)

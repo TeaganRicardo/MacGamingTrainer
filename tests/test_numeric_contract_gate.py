@@ -675,6 +675,20 @@ elif MODE == "verified":
         "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
     ), registered
     assert selected(root, "macos", "unbundled") == []
+    # The temporary bundled coexistence stage preserves the old native test
+    # registration as well; the verified candidate driver isn't discovered.
+    (module / "module.json").write_text(json.dumps({
+        "id": "unbundled", "frontend": {"swiftModule": "Legacy"},
+        "hostCapabilities": {"workbench": "workbench.json"},
+    }))
+    (root / "app.json").write_text(json.dumps({"modules": ["unbundled"]}))
+    path.write_text(mac_code)
+    both = coverage()
+    assert both.returncode == 0 and both.stdout == (
+        "Modules/unbundled/tests/test_unbundled_model_flow.py\tunbundled.numeric\tnative_numeric_ok\n"
+        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
+    ), both
+    assert selected(root, "macos", "unbundled") == ["Modules/unbundled/tests/test_unbundled_model_flow.py"]
     extra = owner.with_name("OtherPackParity.swift")
     extra.write_text("fixture\n")
     subprocess.run(["git", "-C", root, "add", str(extra)], check=True)
