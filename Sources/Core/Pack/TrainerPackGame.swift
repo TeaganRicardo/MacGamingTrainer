@@ -41,11 +41,19 @@ enum TrainerPackGame: TrainerGameWorkbench {
                 for group in section.groups {
                     switch group {
                     case .metrics(let metrics, _, _):
-                        entries += metrics.map { entry(section, $0.id, $0.title, $0.help, $0.searchTerms, $0.icon, model.unavailableReason($0)) }
+                        for metric in metrics {
+                            entries.append(entry(section, metric.id, metric.title, metric.help, metric.searchTerms, metric.icon, model.unavailableReason(metric)))
+                            if let maximum = metric.maximumEdit, let title = maximum.title {
+                                entries.append(entry(section, maximum.id, title, maximum.help, maximum.searchTerms, metric.icon, model.maximumIssue(maximum)))
+                            }
+                        }
                     case .rows(let rows):
                         for row in rows {
                             entries.append(entry(section, row))
                             entries += (row.options ?? []).map { entry(section, $0) }
+                            if let multiplier = row.multiplier, let title = multiplier.title {
+                                entries.append(entry(section, multiplier.id, title, multiplier.help, multiplier.searchTerms, row.icon, model.multiplierIssue(multiplier)))
+                            }
                             if let paired = row.pairedAction {
                                 entries.append(entry(section, paired.id, paired.shortcutTitle ?? row.title, paired.help, [paired.button], row.icon, model.pairedIssue(paired)))
                             }
