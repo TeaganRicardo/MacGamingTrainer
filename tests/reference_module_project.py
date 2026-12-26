@@ -19,7 +19,7 @@ TEMPLATE = ROOT / "ContractFixtures/reference_module"
 def create_swift_project(checkout: Path) -> Path:
     for relative in ("Sources/Core", "Sources/Backend", "Tools", "Native", "Resources"):
         shutil.copytree(ROOT / relative, checkout / relative, ignore=shutil.ignore_patterns("__pycache__"))
-    for relative in ("Sources/App.swift", "Info.plist", "build.sh"):
+    for relative in ("Sources/App.swift", "Sources/ProductMigrations.swift", "Info.plist", "build.sh"):
         shutil.copy2(ROOT / relative, checkout / relative)
     module = checkout / "Modules" / MODULE_ID
     shutil.copytree(TEMPLATE, module)

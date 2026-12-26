@@ -155,14 +155,14 @@ package struct TrainerGamePack {
 
 extension TrainerGameContext where Module == TrainerPackGame {
     /// Nothing of the pack's game is compiled into the App.
-    convenience init(pack: TrainerGamePack, defaults: UserDefaults) {
+    convenience init(pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true) {
         self.init(
             identity: pack.identity,
             session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
                                            admission: pack.commands,
                                            recoversLostOutcomes: pack.identity.recoversLostOutcomes),
             startsBackendOnDemand: true,
-            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults) }
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults, shortcutStorageAllowed: shortcutStorageAllowed) }
         )
     }
 }

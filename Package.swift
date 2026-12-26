@@ -25,7 +25,7 @@ let commonTargets: [Target] = [
     .systemLibrary(name: "MGTMailboxClient", path: "Native/CommandMailbox/SwiftClient"),
     .target(name: "TrainerCore", path: "Sources/Core", swiftSettings: strict),
     .executableTarget(name: "TrainerApp", dependencies: appDependencies,
-                      path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift"],
+                      path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift", "ProductMigrations.swift"],
                       swiftSettings: strict, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
                       plugins: bindings),
     .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: [.product(name: "BindingGenerator", package: "tools")]),

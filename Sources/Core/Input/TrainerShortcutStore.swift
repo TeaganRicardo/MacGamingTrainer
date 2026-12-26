@@ -48,11 +48,11 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
 
     /// The first local layout keeps unversioned overrides at their existing keys.
     /// Profile snapshots have an independent version and migration path.
-    package init(moduleID: String, defaults: UserDefaults, actionPrefix: String = "shortcut.") {
+    package init(moduleID: String, defaults: UserDefaults, actionPrefix: String = "shortcut.", storageAllowed: Bool = true) {
         let key = "\(moduleID).shortcut.layoutVersion"
         let currentVersion = 1
         let canAccess = {
-            TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == currentVersion
+            storageAllowed && TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == currentVersion
         }
         self.init(
             moduleID: moduleID,
@@ -62,7 +62,7 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
             canWrite: canAccess
         )
         // Commit the in-place migration before the store cleans up obsolete bindings.
-        if TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0 {
+        if storageAllowed, TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0 {
             defaults.set(currentVersion, forKey: key)
         }
     }
@@ -142,12 +142,12 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     /// cannot reach outside that namespace or override a canonical binding.
     package init(orderedActions: [Action], defaultLayout: [Action: HotkeyChord], lockedActions: [Action: HotkeyChord],
                  moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
-                 aliases: [String: Action], retired: [String]) {
+                 aliases: [String: Action], retired: [String], storageAllowed: Bool = true) {
         let versionKey = "\(moduleID).shortcut.layoutVersion"
         let prefix = "\(moduleID).\(actionPrefix)"
         let version = { TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: versionKey) }
         let suffixes = orderedActions.map(\.rawValue) + Array(aliases.keys) + retired
-        let canAccess = { !suffixes.contains("layoutVersion") && version().map { $0 <= storageVersion } == true }
+        let canAccess = { storageAllowed && !suffixes.contains("layoutVersion") && version().map { $0 <= storageVersion } == true }
         let finalize: () -> Void = {
             guard canAccess() else { return }
             defaults.set(storageVersion, forKey: versionKey)
