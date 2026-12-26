@@ -26,8 +26,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
 from headless_worker import stage_worker_localizations
-from supported_build import native_header
-from swiftpm_offline_fixture import build_offline_fixture
+from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack
 
 
 def compile_dummy_target(output, *, debug_entitlements=False, identifier="com.example.mgt-fixture"):
@@ -418,23 +417,6 @@ def check_plugin(worker, root):
     assert settings.read_bytes() == prepared_settings and plugin.read_bytes() == b"plugin-1"
 
 
-def build_fixture_mailbox(module, declaration, *, cold):
-    native = module / "native"
-    native.mkdir()
-    # Keep the synthetic build identity beside the translation unit. Resolve
-    # all other headers from the module, just as the production build does.
-    shutil.copyfile(MODULE / "native/CommandMailbox.c", native / "CommandMailbox.c")
-    (native / "SupportedBuildIdentity.h").write_text(
-        native_header(declaration["supportedBuild"], game_name=declaration["displayName"])
-    )
-    subprocess.run([
-        "xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra",
-        *(["-DMGT_DAVE_DIRECT_FIXTURE"] if cold else []),
-        "-I", ROOT / "Native/CommandMailbox", "-I", MODULE / "native", native / "CommandMailbox.c",
-        MODULE / "tests/fixtures/DaveGame.c", "-o", native / "libMGTCommandMailbox.dylib",
-    ], check=True)
-
-
 @contextlib.contextmanager
 def connected_worker(worker, manifest, home, *, stderr=None):
     """A connected worker, and how to ask it for one reply at a time."""
@@ -657,7 +639,9 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         assert report(ask("set_value", field="swimSpeed", value=1.25, generation=gen))["controls"]["swimSpeed"]["value"] == 1.25
         assert report(ask("set_value", field="swimSpeed", value=1, generation=gen))["controls"]["swimSpeed"]["value"] == 1
 
-        inventory = report(ask("observe_items"))["controls"]["ownedItems"]
+        inventory_reply = ask("observe_items")
+        inventory = report(inventory_reply)["controls"]["ownedItems"]
+        assert len(inventory_reply["result"]["items"]["jungleItems"]) == 4094
         rows = inventory["resource"]["items"]
         assert rows["ingredients/1023001"]["value"] == 12
         assert rows["inventory/1015001"]["value"] == 4
@@ -1130,14 +1114,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     binary = directory / "DaveHost"
-    for language in ("en", "zh-CN"):
-        shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", directory / f"{language}.lproj")
-    build_offline_fixture("dave_the_diver_model", games=(MODULE.name,), output=binary,
-                          harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                                           MODULE / "tests/fixtures/DaveGame.swift",
-                                           MODULE / "tests/fixtures/DaveModel.swift"])
+    build_pack_host(directory, binary, "dave_the_diver_pack_model")
+    live_target = declare_fixture_identity(directory, declaration, binary)
+    build_fixture_mailbox(directory, declaration, cold=False)
+    offline_manifest, offline_worker = seal_fixture_pack(directory, declaration, worker, name="OfflineDavePack")
     launch_fixture(
-        [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "dave.log"), str(changed), str(removed)],
+        [str(binary), str(offline_manifest), FixtureWorker(str(offline_worker)), str(home / "dave.log"), str(changed), str(removed)],
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home)), check=True,
         journey="dave_the_diver.offline_saves", budgets={"dave_the_diver.offline_saves": 45.0},
     )
@@ -1161,18 +1143,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
         if file not in (changed, removed):
             assert file.read_bytes() == originals[file], file
     print("dave_the_diver_offline_saves_ok")
-    declaration["targetApplication"] = dict(processName=binary.name, bundleIdentifier="",
-                                             executablePathSuffix=f"{directory.name}/{binary.name}")
-    declaration["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    build = declaration["supportedBuild"]
-    build["uuid"] = macho_slice_uuid(binary, architecture="arm64", require_filetype=2)
-    build_fixture_mailbox(directory, declaration, cold=False)
-    reference = directory / "dave_the_diver.installed_source_hashes.json"
-    reference.write_text(json.dumps({"files": {f"{directory.name}/{binary.name}": build["originalExecutableSHA256"]}}))
-    manifest.write_text(json.dumps(declaration))
+    declaration["targetApplication"] = live_target
+    live_manifest, live_worker = seal_fixture_pack(directory, declaration, worker, name="LiveDavePack")
     with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
         launch_fixture(
-            [str(binary), str(manifest), FixtureWorker(str(worker)), str(home / "live.log")],
+            [str(binary), str(live_manifest), FixtureWorker(str(live_worker)), str(home / "live.log")],
             env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                      MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous), check=True,
             journey="dave_the_diver.live", budgets={"dave_the_diver.live": 45.0},
