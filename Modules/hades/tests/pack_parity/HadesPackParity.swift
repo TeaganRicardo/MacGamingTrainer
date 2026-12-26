@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import TrainerCore
 
 /// The installed Hades Worker is the only source of values in this journey.
@@ -146,9 +147,285 @@ enum HadesPackParity: MountedPackParityOwner {
         }
         journey.changeLanguage(.en)
 
+        nativeShortcutLanes(journey, model: model)
+        try inventoryAndRecovery(journey, context: context, model: model)
         try save(journey, context: context, model: model)
         model.performShortcut("disableAll", play: { _ in })
         journey.wait("detached settings reset") { value("boonRarityEnabled") == .bool(false) && value("forceLegendary") == .bool(false) && settled() }
+    }
+
+    private static func nativeShortcutLanes(_ journey: MountedPackParity, model: TrainerPackModel) {
+        let viewport = CGFloat(760)
+        let expanded = model.expandedSections.contains("values")
+        model.expandedSections.insert("values")
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: viewport, height: 3000),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: TrainerPackGame.makeContent(model: model)
+            .frame(width: viewport).environmentObject(journey.localization).trainerTheme(.standard))
+        window.contentView = host
+        let modifiers = HotkeyChord.controlModifier | HotkeyChord.optionModifier
+            | HotkeyChord.shiftModifier | HotkeyChord.commandModifier
+        let assignments: [(String, HotkeyChord)] = [
+            ("spawnOlympian", .init(keyCode: 111, modifiers: modifiers, keyLabel: "F12")),
+            ("spawnPickup", .init(keyCode: 65500, modifiers: 0, keyLabel: "")),
+            ("moneyMultiplierEnabled", .init(keyCode: 103, modifiers: modifiers, keyLabel: "F11")),
+            ("resourceMultiplierEnabled", .init(keyCode: 65501, modifiers: 0, keyLabel: "")),
+            ("boonRarityEnabled", .init(keyCode: 109, modifiers: modifiers, keyLabel: "F10"))
+        ]
+        let ids = assignments.map(\.0) + ["spawnSpecial"]
+        let old = ids.map { ($0, model.shortcuts.store.chord(.init(rawValue: $0))) }
+        defer {
+            for (id, chord) in old { journey.require(model.setShortcut(id, chord: chord) == .applied, "restore shortcut " + id) }
+            if !expanded { model.expandedSections.remove("values") }
+            window.close()
+            journey.changeLanguage(.en)
+        }
+        for (id, chord) in assignments {
+            journey.require(model.setShortcut(id, chord: chord) == .applied, "set native layout chord " + id)
+        }
+        let rewards = ["rewardOlympian", "rewardPickup", "rewardSpecial"].map { "trainer.input." + $0 }
+        let fieldIDs = ["moneyMultiplier", "resourceMultiplier", "trainer.metric.damageMultiplier"]
+        func bounds(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
+        func rewardEdges() -> [CGFloat] {
+            rewards.compactMap { journey.popup($0, in: host).map { bounds($0).maxX } }
+        }
+        for language in [TrainerPresentationLanguage.en, .zhCN] {
+            journey.changeLanguage(language)
+            journey.wait("760pt bilingual native reward and multiplier controls") {
+                host.layoutSubtreeIfNeeded()
+                return rewardEdges().count == 3 && fieldIDs.allSatisfy { journey.field($0, in: host) != nil }
+            }
+            let fields = fieldIDs.map { journey.field($0, in: host)! }
+            let edges = rewardEdges()
+            journey.require(edges.max()! - edges.min()! <= 1.5
+                            && abs(bounds(fields[0]).maxX - bounds(fields[1]).maxX) <= 1.5,
+                            "reward or multiplier badge lanes are misaligned in " + language.rawValue)
+            for field in fields {
+                let font = field.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+                let width = ("9999.99" as NSString).size(withAttributes: [.font: font]).width
+                journey.require(field.bounds.width >= ceil(width) + 8, "percent digits are clipped in " + language.rawValue)
+            }
+            let visible = window.convertToScreen(bounds(host)).insetBy(dx: -1, dy: -1)
+            let controls = nativeAccessibilityControls(host)
+            let damage = model.workbench.sections.flatMap(\.groups).compactMap { group -> [GamePackWorkbench.Metric]? in
+                if case .metrics(let values, _, _) = group { return values }
+                return nil
+            }.flatMap { $0 }.first { $0.id == "damageMultiplier" }!
+            let multipliers = ["moneyMultiplierEnabled", "resourceMultiplierEnabled"].map { id in
+                model.workbench.rows.first { $0.id == id }!
+            }
+            let resetTitles = [journey.localization.string(damage.resetTitle!, arguments: [journey.localization.string(damage.title)])]
+                + multipliers.map { journey.localization.string($0.multiplier!.resetTitle!, arguments: [journey.localization.string($0.title)]) }
+            for id in resetTitles + ["trainer.option.forceLegendary", "trainer.option.forceDuo"] {
+                guard let control = controls.first(where: { $0.identifier == id }), !control.frame.isEmpty else {
+                    journey.fail("native rarity/reset control missing: " + id)
+                }
+                journey.require(control.frame.minX >= visible.minX && control.frame.maxX <= visible.maxX,
+                                "native rarity/reset control is clipped: " + id)
+            }
+        }
+        let bound = rewardEdges()
+        journey.require(model.setShortcut("spawnOlympian", chord: .init(keyCode: 65502, modifiers: 0, keyLabel: "")) == .applied
+                        && model.setShortcut("spawnSpecial", chord: .init(keyCode: 65503, modifiers: 0, keyLabel: "")) == .applied,
+                        "clear last visible reward badges")
+        journey.wait("unbound reward family released its independent reserved lane") {
+            host.layoutSubtreeIfNeeded()
+            let unbound = rewardEdges()
+            return unbound.count == 3 && zip(unbound, bound).allSatisfy { $0 > $1 + 1.5 }
+                && unbound.max()! - unbound.min()! <= 1.5
+        }
+    }
+
+    private static func inventoryAndRecovery(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
+        let directory = journey.home.appendingPathComponent("Library/Application Support/Supergiant Games/Hades")
+        let marker = directory.appendingPathComponent("activeProfile")
+        let originalMarker = try Data(contentsOf: marker)
+        let validator = directory.appendingPathComponent("Profile1.v.sav")
+        let source = directory.appendingPathComponent("Profile1.sav")
+        let target = directory.appendingPathComponent("Profile3.sav")
+        let sourceDigest = try GamePackValidator.sha256Hex(fileAt: source)
+        let targetDigest = try GamePackValidator.sha256Hex(fileAt: target)
+        let icons = (model.workbench.management?.saveEditor?.icons ?? [:]).mapValues { TrainerSemanticIcon.declared($0) }
+        func open(_ id: String) -> (TrainerSaveEditorModel, NSWindow, NSView) {
+            let save = model.makeSaveEditorModel()
+            let tool = context.toolWindows.open(id: id, title: journey.localization.string("host.saveEditor.title"),
+                                                localization: journey.localization, theme: .standard) {
+                save.windowContent(domainIcons: icons)
+            }
+            return (save, tool, tool.contentView!)
+        }
+        func close(_ save: TrainerSaveEditorModel, _ tool: NSWindow) {
+            tool.performClose(nil)
+            journey.wait("the real Save workspace closes") { save.workspaceID == nil && !context.session.currentStatus.busy && !tool.isVisible }
+        }
+        func press(_ key: String, in root: NSView) {
+            let title = journey.localization.string(key)
+            journey.wait("native recovery control " + title) {
+                root.layoutSubtreeIfNeeded()
+                return namedNativeControl(root, role: "AXButton", name: title)?.enabled == true
+            }
+            journey.require(namedNativeControl(root, role: "AXButton", name: title)?.press() == true, "could not press " + title)
+        }
+
+        // A genuine validation marker selects the current checkpoint, not the
+        // first lexical file. Inventory refresh must not replace a loaded document.
+        let (checkpoint, checkpointWindow, _) = open("hades-pack-checkpoint")
+        journey.wait("authoritative Hades checkpoint opens", timeout: 20) {
+            checkpoint.source?.relativePath == "Profile1_Temp.sav" && !checkpoint.busy && !checkpoint.queryLoading
+        }
+        let workspace = checkpoint.workspaceID
+        journey.require(checkpoint.selectedTargetID == "main/Profile1_Temp.sav", "default target did not follow checkpoint")
+        checkpoint.selectTarget("main/Profile2.sav", baseline: checkpoint.baselineGeneration)
+        journey.wait("checkpoint retargeted separately") { checkpoint.selectedTargetID == "main/Profile2.sav" && !checkpoint.busy }
+        try FileManager.default.removeItem(at: validator)
+        checkpoint.refreshInventory()
+        journey.wait("refreshed inventory settles") { !checkpoint.busy }
+        journey.require(checkpoint.workspaceID == workspace && checkpoint.source?.relativePath == "Profile1_Temp.sav"
+                        && checkpoint.selectedTargetID == "main/Profile2.sav", "inventory refresh displaced a loaded checkpoint")
+        close(checkpoint, checkpointWindow)
+
+        // A nonempty inventory is not authority to select a save.
+        try FileManager.default.removeItem(at: marker)
+        let (manual, manualWindow, _) = open("hades-pack-manual-source")
+        journey.wait("real inventoried manual source") { manual.sources.count == 3 && !manual.busy }
+        journey.require(manual.workspaceID == nil && manual.selectedSourceID.isEmpty && !manual.canApply,
+                        "the first readable file was implicitly selected without an active marker")
+        manual.selectedSourceID = "main/Profile1.sav"
+        journey.wait("explicit source selection opens the document") {
+            manual.source?.relativePath == "Profile1.sav" && !manual.busy && !manual.queryLoading
+        }
+        manual.selectDomain("resources")
+        journey.wait("actual source A's resource row") {
+            !manual.queryLoading && !manual.busy && manual.rows.contains { $0.id == "resource:MetaPoints" }
+        }
+        let firstRow = manual.rows.first { $0.id == "resource:MetaPoints" }!
+        let secondFile = directory.appendingPathComponent("Profile2.sav")
+        let secondBytes = try Data(contentsOf: secondFile)
+        manual.updateTextDraft("unfinished before refused read", row: firstRow, workspace: manual.workspaceID)
+        let loaded = manual.workspaceID
+        func approveRead() {
+            journey.wait("source change needs explicit discard approval") { manual.confirmingRead }
+            // The native confirmation dialog, not the ordinary Read button.
+            let read = journey.localization.string("host.saveEditor.read")
+            let cancel = journey.localization.string("host.cancel")
+            func approval() -> NativeAccessibilityControl? {
+                for candidate in NSApp.windows where candidate.isVisible && candidate !== manualWindow {
+                    if let root = candidate.contentView,
+                       namedNativeControl(root, role: "AXButton", name: cancel)?.enabled == true,
+                       let button = namedNativeControl(root, role: "AXButton", name: read), button.enabled {
+                        return button
+                    }
+                }
+                return nil
+            }
+            journey.wait("native explicit source-read confirmation") { approval() != nil }
+            journey.require(approval()?.press() == true, "could not approve source read")
+        }
+        try Data("deliberately unreadable source".utf8).write(to: secondFile)
+        manual.selectedSourceID = "main/Profile2.sav"
+        approveRead()
+        journey.wait("actual unreadable source refused") { !manual.busy && manual.failures["open"] != nil }
+        journey.require(manual.workspaceID == loaded && manual.source?.relativePath == "Profile1.sav"
+                        && manual.selectedSourceID == "main/Profile1.sav"
+                        && manual.textDraft(firstRow) == "unfinished before refused read",
+                        "failed native read lost old source or unstaged draft")
+        try secondBytes.write(to: secondFile)
+        manual.selectedSourceID = "main/Profile2.sav"
+        approveRead()
+        journey.wait("explicit retry opens repaired source B") {
+            manual.source?.relativePath == "Profile2.sav" && !manual.busy && !manual.queryLoading && !manual.hasUnsavedDrafts
+        }
+        close(manual, manualWindow)
+
+        // A damaged active file is likewise not permission to open a different
+        // healthy file. The actual recovery UI must make source and destination explicit.
+        var damagedMarker = originalMarker
+        damagedMarker[damagedMarker.count - 1] = 0x33
+        try damagedMarker.write(to: marker)
+        let (recovery, recoveryWindow, nativeRoot) = open("hades-pack-recovery")
+        journey.wait("actual damaged Hades inventory", timeout: 20) {
+            !recovery.busy && recovery.recoveryTargets.map(\.id) == ["main/Profile3.sav"]
+        }
+        journey.require(recovery.workspaceID == nil && recovery.selectedSourceID.isEmpty && recovery.canChooseRepair,
+                        "the damaged active save silently selected a different file")
+        journey.require(recovery.sourceIssues.contains { $0.id == "main/Profile3.sav" &&
+                            $0.presentation.key == "hades.saveEditor.error.checksumMismatch" }, "native damaged-source diagnosis missing")
+        press("host.saveEditor.recovery.title", in: nativeRoot)
+        journey.wait("native recovery sheet opens") { recoveryWindow.attachedSheet?.contentView != nil }
+        let sheet = recoveryWindow.attachedSheet!.contentView!
+        journey.require(recovery.repairSourceID.isEmpty && recovery.repairTargetID.isEmpty && !recovery.canPreviewRepair,
+                        "recovery chose a source/destination without consent")
+        recovery.selectRepairSource("main/Profile1.sav")
+        journey.require(!recovery.canPreviewRepair, "recovery admitted a partial selection")
+        recovery.selectRepairTarget("main/Profile3.sav")
+        press("host.saveEditor.recovery.preview", in: sheet)
+        journey.wait("actual native recovery preview", timeout: 35) { !recovery.busy && recovery.repairPlan != nil }
+        journey.require(recovery.repairPlan?.sourceSHA256 == sourceDigest && recovery.repairPlan?.targetSHA256 == targetDigest,
+                        "the actual recovery receipt did not bind the two files")
+        press("host.saveEditor.recovery.confirm", in: sheet)
+        journey.wait("verified native recovery", timeout: 35) { !recovery.busy && recovery.repairReceipt != nil }
+        let receipt = recovery.repairReceipt!
+        let whole = journey.localization.string("host.saveEditor.recovery.wholeSetRestore")
+        journey.wait("native recovery receipt explains backup scope") {
+            sheet.layoutSubtreeIfNeeded()
+            return namedNativeControl(sheet, role: "AXStaticText", name: whole) != nil
+        }
+        journey.require(receipt.plan.sourceSHA256 == sourceDigest && receipt.plan.targetSHA256 == targetDigest,
+                        "recovery receipt changed file identity")
+        let installedDigest = try GamePackValidator.sha256Hex(fileAt: target)
+        journey.require(installedDigest == sourceDigest, "verified recovery installed different bytes")
+        try Data(receipt.previousSnapshotID.utf8).write(to: journey.home.appendingPathComponent("hades-pack-recovery-id"))
+        press("host.done", in: sheet)
+        journey.wait("recovery receipt dismissed") { recoveryWindow.attachedSheet == nil }
+        close(recovery, recoveryWindow)
+        try originalMarker.write(to: marker)
+
+        // Application exit adopts an existing close question. Approval in
+        // one window cannot discard its draft until every window agrees.
+        let (first, firstWindow, _) = open("hades-pack-a-vote")
+        journey.wait("first vote document ready") { first.canEditRows && !first.busy && !first.queryLoading }
+        let (later, laterWindow, _) = open("hades-pack-z-vote")
+        journey.wait("second vote document ready") { later.canEditRows && !later.busy && !later.queryLoading }
+        first.selectDomain("resources")
+        journey.wait("first vote resource row") {
+            !first.busy && !first.queryLoading && first.rows.contains { $0.id == "resource:MetaPoints" }
+        }
+        later.selectDomain("resources")
+        journey.wait("second vote resource row") {
+            !later.busy && !later.queryLoading && later.rows.contains { $0.id == "resource:MetaPoints" }
+        }
+        let a = first.rows.first { $0.id == "resource:MetaPoints" }!
+        let b = later.rows.first { $0.id == "resource:MetaPoints" }!
+        first.updateTextDraft("first unsent draft", row: a, workspace: first.workspaceID)
+        later.updateTextDraft("second unsent draft", row: b, workspace: later.workspaceID)
+        func vote(_ key: String, editor: TrainerSaveEditorModel, window: NSWindow) {
+            journey.wait("native close vote for " + key) { editor.confirmingClose }
+            let title = journey.localization.string("host.saveEditor.discardPrompt." + key)
+            func button() -> NativeAccessibilityControl? {
+                NSApp.windows.filter { $0 === window || $0.sheetParent === window || $0 === window.attachedSheet }.compactMap { candidate in
+                    candidate.contentView.flatMap { namedNativeControl($0, role: "AXButton", name: title) }
+                }.first { $0.enabled }
+            }
+            journey.wait("native close decision " + title) { button() != nil }
+            journey.require(button()?.press() == true, "could not answer native close vote")
+        }
+        firstWindow.performClose(nil)
+        journey.wait("first existing native close question") { first.confirmingClose }
+        var unanimous: Bool?
+        context.toolWindows.approveApplicationClose(keeping: [:]) { unanimous = $0 != nil }
+        vote("discard", editor: first, window: firstWindow)
+        vote("keep", editor: later, window: laterWindow)
+        journey.wait("later veto leaves both native windows") { unanimous == false && !first.confirmingClose && !later.confirmingClose }
+        journey.require(firstWindow.isVisible && laterWindow.isVisible && first.textDraft(a) == "first unsent draft"
+                        && later.textDraft(b) == "second unsent draft",
+                        "one approval or later veto discarded an unapproved physical document")
+        firstWindow.performClose(nil)
+        vote("discard", editor: first, window: firstWindow)
+        journey.wait("explicit first close releases workspace") { first.workspaceID == nil && !firstWindow.isVisible && !context.session.currentStatus.busy }
+        laterWindow.performClose(nil)
+        vote("discard", editor: later, window: laterWindow)
+        journey.wait("explicit second close releases workspace") { later.workspaceID == nil && !laterWindow.isVisible && !context.session.currentStatus.busy }
     }
 
     private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
