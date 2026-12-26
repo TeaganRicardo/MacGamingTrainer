@@ -345,6 +345,7 @@
 "host.workbench.busy" = "请等待当前操作完成。";
 "host.workbench.notReported" = "游戏模块尚未报告此项。";
 "host.workbench.precision" = "当前数值无法在不损失精度的情况下编辑。";
+"host.workbench.capacityTooLow" = "当前容量低于可设置的最小值。";
 "host.workbench.choose" = "请选择…";
 "host.workbench.chooseFirst" = "请先选择一项。";
 "host.workbench.nothingToChoose" = "目前没有可选项。";

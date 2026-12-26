@@ -247,15 +247,121 @@ struct DeclaredPackJourney {
         collidingInput.controls["setQuality"]?.binding?["quality"] = .string("plain")
         apply(collidingInput)
         guard unavailable("setQuality", reason: "host.workbench.unreadable") else { fail("An input replaced a bound parameter") }
-        var wideRows = observed
-        wideRows.controls["luck"]?.value = .integer(9_007_199_254_740_993)
-        wideRows.controls["takeLevel"]?.selected = .integer(9_007_199_254_740_993)
-        apply(wideRows)
-        guard unavailable("luck", reason: "host.workbench.precision"),
-              model.startText(takeItem.inputs[0]) == "9007199254740993",
-              model.value(of: takeItem.inputs[0], in: takeItem) == .integer(9_007_199_254_740_993) else {
-            fail("A row rounded a wide integer")
+        func idle(_ what: String) { if context.session.currentStatus.busy { fail("\(what) was dispatched") } }
+        // A number that an editor would round shows every digit, and is neither edited nor sent.
+        let luck = row("luck"), setLevel = row("setLevel")
+        guard let power = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
+            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "power" } } else { nil }
+        }) else { fail("No percentage card") }
+        for (value, points, factor) in [
+            (BackendValue.integer(9_007_199_254_740_993), "9007199254740993", "900719925474099300"),
+            (.unsigned(.max), "18446744073709551615", "1844674407370955161500"),
+            (.real(1e200), TrainerJSONNumericInput.plainNumberText(1e200), TrainerJSONNumericInput.plainNumberText(1e200) + "00"),
+            (.real(1e-130), "0." + String(repeating: "0", count: 129) + "1", "0." + String(repeating: "0", count: 127) + "1"),
+        ] {
+            var wideRows = observed
+            for id in ["luck", "power", "level"] { wideRows.controls[id]?.value = value }
+            wideRows.controls["takeLevel"]?.selected = value
+            wideRows.controls["item"]?.selected = .string("bow")
+            apply(wideRows)
+            wait("every digit of \(points)") {
+                field("trainer.percent.luck.field", in: host)?.stringValue == points && field("trainer.metric.power", in: host)?.stringValue == factor
+                    && field("trainer.input.level", in: host)?.stringValue == points && field("trainer.input.takeLevel", in: host)?.stringValue == points
+            }
+            for id in ["trainer.percent.luck.field", "trainer.metric.power", "trainer.input.level", "trainer.input.takeLevel"]
+            where field(id, in: host)?.isEnabled != false { fail("\(id) can be edited at \(points)") }
+            for id in ["luck", "power", "setLevel", "takeItem"] where !unavailable(id, reason: "host.workbench.precision") {
+                fail("\(id) is available at \(points)")
+            }
+            model.set(luck, to: 40, generation: model.controlGeneration("luck"))
+            model.set(power, to: 1.5, generation: model.controlGeneration("power"))
+            model.type("7", for: setLevel.inputs[0], in: setLevel, generation: model.controlGeneration("setLevel"))
+            model.perform(setLevel, generation: model.controlGeneration("setLevel"))
+            model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+            guard model.drafts.isEmpty else { fail("A number without an exact text was edited") }
+            idle("A rounded number")
         }
+        // What the Worker suggests has to pass the declared bounds like what the player types.
+        var outside = observed
+        outside.controls["takeLevel"]?.selected = .integer(51)
+        outside.controls["item"]?.selected = .string("bow")
+        apply(outside)
+        guard model.unavailableReason(takeItem)?.key == "host.count.range", model.value(of: takeItem.inputs[0], in: takeItem) == nil else {
+            fail("A level outside its bounds can be sent")
+        }
+        model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+        idle("A level outside its bounds")
+        model.type("50", for: takeItem.inputs[0], in: takeItem, generation: model.controlGeneration("takeItem"))
+        guard model.unavailableReason(takeItem) == nil else { fail("A usable level was refused") }
+        apply(observed)
+        model.drafts = [:]
+
+        // An option that is hidden or refused is neither shown as picked nor sent, also when the Worker suggests it.
+        var suggested = observed
+        suggested.controls["item"]?.selected = .string("bow")
+        apply(suggested)
+        wait("the suggested item") { picked("trainer.input.item") == "Bow" && control("trainer.action.takeItem")?.enabled == true }
+        type("sword", "host.workbench.searchChoices")
+        wait("the hidden suggestion") { picked("trainer.input.item") == "host.workbench.choose" && control("trainer.action.takeItem")?.enabled == false }
+        guard unavailable("takeItem", reason: "host.workbench.chooseFirst") else { fail("A hidden item can be taken") }
+        model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+        idle("A hidden item")
+        type("", "host.workbench.searchChoices")
+        wait("the shown suggestion") { picked("trainer.input.item") == "Bow" && control("trainer.action.takeItem")?.enabled == true }
+        var refused = observed
+        for index in refused.lists!["qualities"]!.indices where refused.lists!["qualities"]![index].id == "plain" {
+            refused.lists!["qualities"]![index].enabled = false
+        }
+        apply(refused)
+        model.choose("bow", for: takeItem.inputs[2], in: takeItem, generation: model.controlGeneration("takeItem"))
+        guard model.drafts == ["item": "bow"], model.value(of: takeItem.inputs[1], in: takeItem) == nil,
+              unavailable("takeItem", reason: "host.workbench.chooseFirst"), unavailable("setQuality", reason: "host.workbench.chooseFirst") else {
+            fail("A refused quality can be sent")
+        }
+        wait("no picked quality") { picked("trainer.input.takeQuality") == "host.workbench.choose" }
+        model.perform(takeItem, generation: model.controlGeneration("takeItem"))
+        idle("A refused quality")
+        apply(observed)
+        model.drafts = [:]
+
+        // An input that goes and comes back may belong to another item. Its action and open edits end with it.
+        let earlier = model.controlGeneration("setLevel")
+        model.type("9", for: takeItem.inputs[0], in: takeItem, generation: model.controlGeneration("takeItem"))
+        guard let level = field("trainer.input.level", in: host), window.makeFirstResponder(level),
+              let levelEditor = level.currentEditor() as? NSTextView else { fail("No level editor") }
+        levelEditor.insertText("7", replacementRange: NSRange(location: 0, length: levelEditor.string.utf16.count))
+        guard model.drafts["level"] == "7" else { fail("The typed level was lost") }
+        var without = observed
+        without.controls["level"] = nil
+        apply(without)
+        apply(observed)
+        guard model.controlGeneration("setLevel") != earlier, model.drafts == ["takeLevel": "9"] else { fail("An input kept its owner: \(model.drafts)") }
+        _ = window.makeFirstResponder(nil)
+        model.type("7", for: setLevel.inputs[0], in: setLevel, generation: earlier)
+        model.perform(setLevel, generation: earlier)
+        wait("the reported level") { field("trainer.input.level", in: host)?.stringValue == "1" }
+        guard model.drafts == ["takeLevel": "9"] else { fail("An earlier edit reached the new input: \(model.drafts)") }
+        idle("An earlier level")
+        model.drafts = [:]
+        // Only the row's binding is sent, so an input that reports one is a mistake of the Worker.
+        var bound = observed
+        bound.controls["level"]?.binding = ["slot": .string("main")]
+        apply(bound)
+        guard model.state == nil, model.hostCurrentIssues.map(\.id) == ["workbench.state"] else { fail("The binding of an input was ignored") }
+        apply(observed)
+        // A capacity below the lowest number leaves nothing to set.
+        guard let health = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
+            if case .metrics(let metrics, _) = group { metrics.first { $0.id == "health" } } else { nil }
+        }), case .count(let healthCount)? = health.edit?.bounds, healthCount.minimum == 1 else { fail("No card that starts at 1") }
+        var empty = observed
+        empty.controls["health"]?.capacity = 0
+        apply(empty)
+        guard unavailable("health", reason: "host.workbench.capacityTooLow"), (try? healthCount.parse("1", capacity: 0)) == nil else {
+            fail("A number above its capacity can be set")
+        }
+        wait("the closed card") { field("Health.current", in: host)?.isEnabled == false }
+        model.set(health, to: 1, generation: model.controlGeneration("health"))
+        idle("A number above its capacity")
         // A report can change only what a control shows beside its value.
         var beside = observed
         beside.controls["arrows"]?.capacity = 30

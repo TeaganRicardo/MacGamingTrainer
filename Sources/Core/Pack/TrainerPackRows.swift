@@ -127,7 +127,7 @@ private struct TrainerPackInput: View {
                 text: Binding(get: { model.drafts[input.id] ?? start }, set: {
                     model.type($0, for: input, in: row, generation: generation)
                 }),
-                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: !start.isEmpty,
+                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: model.canEdit(input),
                 onCommit: { edit in
                     guard edit.changed else { return edit.text }
                     guard generation == model.controlGeneration(row.id) else { return model.startText(input) }
@@ -155,7 +155,7 @@ private struct TrainerPackPercentRow: View {
     @State private var editing = false
 
     var body: some View {
-        let value = model.number(row.id)
+        let value = model.reading(row.id)
         TrainerPercentageSettingRow(
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
@@ -180,8 +180,7 @@ private struct TrainerPackPercentRow: View {
 
     /// Empty while the game's own percentage applies.
     private var reading: String {
-        guard let value = model.number(row.id), value != percent.reset else { return "" }
-        return percent.field.editable(value)
+        model.number(row.id) == percent.reset ? "" : model.percentage(row)?.text ?? ""
     }
 }
 
@@ -193,7 +192,7 @@ struct TrainerPackSpeedRow: View {
     var body: some View {
         let field = TrainerPercentField.wholeGameSpeed
         let owner = { model.controlGeneration(row.id) }, generation = owner()
-        let text = { model.number(row.id).map(field.editable) ?? "" }
+        let text = { model.percentage(row)?.text ?? "" }
         TrainerTimeWarpRow(
             .init(id: "trainer.speed.\(row.id)", kind: .value, label: .key(row.title), help: row.help.map(TrainerCheatLabel.key),
                   icon: .declared(row.icon), action: .init(command: "")),
@@ -221,15 +220,15 @@ struct TrainerPackAcquisition: View {
     let row: GamePackWorkbench.Row
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @State private var search = ""
 
     var body: some View {
         if case .action(let button, let inputs) = row.kind, let item = inputs.last {
             let reason = model.unavailableReason(row).map { localization.string($0) }
-            let all = model.choices(item, in: row), matches = matches(in: all)
+            let choices = model.choices(item, in: row)
+            let search = Binding(get: { model.searches[item.id]?.text ?? "" }, set: { model.search($0, for: item, names: localization) })
             let generation = model.controlGeneration(row.id)
             TrainerAcquisitionPanel(
-                title: localization.string(row.title), icon: .declared(row.icon), search: $search,
+                title: localization.string(row.title), icon: .declared(row.icon), search: search,
                 searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
             ) {
                 HStack(spacing: TrainerTheme.inlineGroupSpacing) {
@@ -244,32 +243,17 @@ struct TrainerPackAcquisition: View {
             } rows: {
                 HStack(spacing: theme.rowContentSpacing) {
                     TrainerPackPicker(
-                        title: localization.string(item.title), choices: matches, selected: model.value(of: item, in: row),
-                        identifier: "trainer.input.\(item.id)", empty: all.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
+                        title: localization.string(item.title), choices: choices, selected: model.value(of: item, in: row),
+                        identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
                     ) { model.choose($0, for: item, in: row, generation: generation) }
-                    .trainerPicker(.expanding, state: matches.isEmpty ? .unavailable : .interactive)
+                    .trainerPicker(.expanding, state: choices.isEmpty ? .unavailable : .interactive)
                     TrainerSecondaryActionButton(title: localization.string(button), enabled: reason == nil, widthRole: .compactRow,
                                                  helpText: reason ?? row.help.map { localization.string($0) }) {
                         model.perform(row, generation: generation, keepingInputs: true)
                     }
                     .accessibilityIdentifier("trainer.action.\(row.id)")
                 }
-            }
-            // An item the search hides cannot be taken by accident.
-            .onChange(of: matches.map(\.id)) { _, ids in
-                if let pick = model.drafts[item.id], !ids.contains(pick) { model.drafts[item.id] = nil }
-            }
-            .onChange(of: generation) { search = "" }
-        }
-    }
-
-    /// The Worker orders the items; the search only hides some, in either language.
-    private func matches(in choices: [WorkbenchState.Choice]) -> [WorkbenchState.Choice] {
-        guard !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return choices }
-        return TrainerWorkbenchSearch.matches(search, entries: choices) { choice in
-            (choice.names.map { Array($0.values) } ?? []) + TrainerPresentationLanguage.allCases.compactMap { language in
-                choice.title.map { localization.string($0.key, arguments: $0.arguments ?? [], language: language) }
             }
         }
     }

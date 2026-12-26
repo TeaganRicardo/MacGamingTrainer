@@ -40,7 +40,7 @@ Name the file in `module.json` and ship it, with both string tables, as `appReso
 | `percent` | Replaces the game's own percentage. Clearing it sends `reset`. |
 | `speed` | Sets the game speed from 25% to 300%, as a factor. It is alone in its group and appears once. |
 
-- `percent` declares `minimum`, `maximum` and `step` (default 1) as the player reads them. With `"factor": true` the command and the state carry 1.5 for 150%. `reset` is what an emptied field sends, in the unit of the command.
+- `percent` declares `minimum`, `maximum` and `step` (default 1) as the player reads them. With `"factor": true` the command and the state carry 1.5 for 150%. `reset` is what an emptied field sends, in the unit of the command. The bounds and the step are checked with the editor itself: it has to hold them exactly and accept both bounds.
 - An input is a `choice` or a `number` (with a `count`), each with its own `id` and the `param` that carries it. Nothing is sent until the action is.
 - An `acquisition` group holds one `action` as its `row` and shows a panel with a search field. The last input is the searched item; up to two before it are settings, which stay set after the action.
 - `"shortcut": true` gives a toggle or an action a global shortcut. Core assigns the defaults in page order, stores changes under the game ID and the control ID, and shows them in Shortcut Settings. Game speed and `session.disableAll` always have their dedicated keys. Keep control IDs stable, or the player loses changed shortcuts.
@@ -71,14 +71,14 @@ A reply that observes the game carries the complete state, never a patch:
 }
 ```
 
-- `value` is what the game or the Worker last confirmed. Leave it out when there is no reading; Core shows `—` and never assumes a default. A requested value is not a reading. Core shows exact signed and unsigned integers and round-trippable real text; a metric the current count editor cannot represent without loss stays visible but unavailable for editing.
+- `value` is what the game or the Worker last confirmed. Leave it out when there is no reading; Core shows `—` and never assumes a default. A requested value is not a reading. Core shows every digit of a number. One that its count or percentage editor could not read back unchanged stays visible but cannot be edited or sent.
 - `active` says whether the game reports a switch's effect. `value` alone is only the player's choice, so a switch that is on without `active` shows as waiting.
 - `issue` is why the control cannot be used now. The control, its lock button, its shortcut and its search result all give this reason. A control the Worker leaves out is unavailable.
 - `binding` returns unread with the control's next action. Put the run, item or profile the control describes in it, and refuse an action whose binding no longer matches. A binding cannot use a name already supplied by the declaration, an input or its value parameter. A changed binding retires what the player had typed or picked for that control; it cannot be sent to the new identity.
-- `maximum` belongs to a vital. `capacity` is shown behind a count and limits what Core accepts for it.
+- `maximum` belongs to a vital. `capacity` is shown behind a count and limits what Core accepts for it. Below the declared minimum there is nothing to set, so the count is unavailable.
 - `choices` are the options of a `select` row or a choice input, in the order to show them. Send options that several controls share once, under `lists`, and name them with `list`. A choice has an `id` and either `names` by language, for text from the game, or a `title`. Optional are `detail` (short muted notes), `help` by language, `enabled: false` (shown but refused) and `group`: the choice shows only while the choice input before it has that option.
 
-An input reports its own state under its own ID; its `issue` also blocks the action, and only the `binding` of the row is sent. Its `value` is the reading that the action would change, so the action stays off until the player changes one. If there is nothing to change, report what to start with as `selected`, such as the nearest exit or a level of 1. Core keeps a pick until its action is sent or its option disappears.
+An input reports its own state under its own ID, and its `issue` also blocks the action. Only the `binding` of the row is sent, so a report with one on an input is refused. An input that disappears or appears retires what the player had set for the whole row, like a changed binding. Its `value` is the reading that the action would change, so the action stays off until the player changes one. If there is nothing to change, report what to start with as `selected`, such as the nearest exit or a level of 1. Core keeps a pick until its action is sent or its option disappears. A suggested or current choice counts as picked only while its option is shown and enabled, and a suggested number has to pass the declared bounds; otherwise the player chooses first.
 
 Give the reply the target scope of what it describes: `process` or `observation` for a reading of the game, `independent` for settings that hold without it. Core drops a reply about an earlier game process and asks once more through `session.refresh`.
 

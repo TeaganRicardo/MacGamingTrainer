@@ -550,6 +550,12 @@ class PackManifestContractTests(unittest.TestCase):
                 "gold has no place for help": lambda plan: metric(plan).update(help="referencePack.power.help"),
                 "Unknown workbench count next to percent":
                     lambda plan: metric(plan, 4)["edit"].update(count={"minimum": 0, "maximum": 1}),
+                # The editor computes in Decimal, which ends long before Double.
+                "power has percentages that cannot be edited exactly":
+                    lambda plan: metric(plan, 4)["edit"]["percent"].update(maximum=1e200),
+                "luck has percentages that cannot be edited exactly":
+                    lambda plan: own(plan, "luck")["percent"].update(step=1e-200),
+                "luck has a bound that its editor refuses": lambda plan: own(plan, "luck")["percent"].update(step=30),
                 "power has an invalid step": lambda plan: metric(plan, 4)["edit"]["percent"].update(step=0),
                 # Rows.
                 "luck needs a reset value": lambda plan: own(plan, "luck")["percent"].pop("reset"),

@@ -122,6 +122,18 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             factor = try fields.decodeStrictOptional(Bool.self, forKey: .factor) ?? false
             reset = try fields.decodeStrictOptional(Double.self, forKey: .reset)
         }
+
+        /// The percentage editor of every game page. It computes in Decimal, so it
+        /// cannot hold every Double: nil for a declaration it would have to change.
+        var editor: TrainerPercentField? {
+            func exact(_ value: Double) -> Decimal? {
+                Decimal(string: String(value), locale: Locale(identifier: "en_US_POSIX")).flatMap { Double("\($0)") == value ? $0 : nil }
+            }
+            guard let lowest = exact(minimum), let highest = exact(maximum), let step = exact(step),
+                  lowest <= highest, step > 0 else { return nil }
+            return TrainerPercentField(.relativeScale, encodedAs: factor ? .factor : .percentage, basis: "declared by the pack",
+                                       percent: lowest ... highest, step: step)
+        }
     }
 
     /// A number card. Without `edit` it only shows a reading.
@@ -480,6 +492,13 @@ extension GamePackWorkbench {
             try bounds(percent.minimum, percent.maximum, for: id)
             try require(percent.step.isFinite && percent.step > 0, "\(id) has an invalid step.")
             try require(percent.reset?.isFinite != false, "\(id) has an invalid reset value.")
+            guard let editor = percent.editor else {
+                throw GamePackValidationError.invalidField("Pack workbench: \(id) has percentages that cannot be edited exactly.")
+            }
+            for bound in [editor.bounds.lowerBound, editor.bounds.upperBound] {
+                try require((try? editor.parse("\(bound)", locale: Locale(identifier: "en_US_POSIX"))) != nil,
+                            "\(id) has a bound that its editor refuses.")
+            }
         }
         for (name, entry) in [("refresh", session.refresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("disableAll", session.disableAll),

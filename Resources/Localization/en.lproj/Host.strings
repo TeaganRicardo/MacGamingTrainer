@@ -345,6 +345,7 @@
 "host.workbench.busy" = "Wait for the current action to finish.";
 "host.workbench.notReported" = "The game module has not reported this control.";
 "host.workbench.precision" = "The value cannot be edited without losing precision.";
+"host.workbench.capacityTooLow" = "The current capacity is below the lowest value that can be set.";
 "host.workbench.choose" = "Choose…";
 "host.workbench.chooseFirst" = "Choose an option first.";
 "host.workbench.nothingToChoose" = "There is nothing to choose from right now.";

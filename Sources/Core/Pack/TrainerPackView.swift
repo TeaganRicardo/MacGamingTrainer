@@ -144,7 +144,7 @@ private struct TrainerPackMetrics: View {
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
         guard case .percent(let percent)? = metric.edit?.bounds else { return model.readingText(metric) ?? "" }
-        return model.number(metric.id).map(percent.field.editable) ?? ""
+        return model.reading(metric).flatMap(percent.field.reading)?.text ?? ""
     }
 
     private func commit(_ input: TrainerTextField.Completion, _ metric: GamePackWorkbench.Metric, generation: UInt64) -> String {

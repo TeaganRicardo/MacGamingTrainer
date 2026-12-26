@@ -31,6 +31,8 @@ final class TrainerPackModel: TrainerHostModel {
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
+    /// What the player typed in a panel's search field, by the ID of the input it narrows.
+    var searches: [String: Search] = [:]
     var expandedSections: Set<String> = []
     var searchQuery = ""
 
@@ -121,6 +123,7 @@ final class TrainerPackModel: TrainerHostModel {
         unreadableState = false
         pendingToggles = [:]
         drafts = [:]
+        searches = [:]
         generation &+= 1
     }
 
@@ -146,23 +149,34 @@ final class TrainerPackModel: TrainerHostModel {
                 }
             }
             try next.checkChoices()
+            for row in workbench.rows {
+                for input in row.inputs {
+                    // Only the row's binding is sent, so an input's own would be lost without a word.
+                    if next.controls[input.id]?.binding != nil {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the input \(input.id) has a binding"))
+                    }
+                }
+            }
             if next.connected != connected {
                 drafts = [:]
+                searches = [:]
                 generation &+= 1
             }
             if let previous = state {
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding) {
-                        bindingRevisions[id, default: 0] &+= 1
-                        pendingToggles[id] = nil
-                        dropDrafts(of: id)
+                        // An input that goes and comes back may belong to another item, like its action.
+                        let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
+                        bindingRevisions[owner, default: 0] &+= 1
+                        pendingToggles[owner] = nil
+                        dropDrafts(of: owner)
                     }
                 }
             }
             if state != next {
                 state = next
-                dropMissingChoices()
+                findChoices()
             }
             unreadableState = false
             askedAfterStaleReply = false
@@ -221,7 +235,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func unavailableReason(_ metric: Metric) -> TrainerTextToken? {
         unavailableReason(metric.id, metric.edit?.action, hasReading: reading(metric) != nil)
-            ?? (metric.edit != nil && !isEditable(metric) ? .precision : nil)
+            ?? editReason(metric)
     }
 
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
@@ -233,7 +247,7 @@ final class TrainerPackModel: TrainerHostModel {
         if let reason = unavailableReason(row.id, row.action, inputs: row.inputs, hasReading: hasReading) { return reason }
         switch row.kind {
         case .toggle: return nil
-        case .percent, .speed: return number(row.id) == nil ? .precision : nil
+        case .percent, .speed: return percentage(row)?.isEditable == true ? nil : .precision
         case .select: return choices(row.id).isEmpty ? .nothingToChoose : nil
         case .action(_, let inputs):
             return inputs.lazy.compactMap {
@@ -297,20 +311,27 @@ final class TrainerPackModel: TrainerHostModel {
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
     func readingText(_ metric: Metric) -> String? { reading(metric)?.numberText }
 
-    private func reading(_ id: String) -> BackendValue? {
+    func reading(_ id: String) -> BackendValue? {
         guard let value = state?.controls[id]?.value, value.numberText != nil else { return nil }
         return value
     }
 
-    /// The v1 count editor accepts only values its existing numeric grammar
-    /// can round-trip. Preserve an exact reported reading even when the edit
-    /// path cannot represent it; never silently round it through Double.
-    private func isEditable(_ metric: Metric) -> Bool {
-        guard let number = number(metric.id) else { return false }
-        guard case .count(let count)? = metric.edit?.bounds, let text = readingText(metric) else { return true }
-        let entered = TrainerCountField.number(text, bounds: -Double.greatestFiniteMagnitude ... Double.greatestFiniteMagnitude,
-                                               whole: count.whole, locale: Locale(identifier: "en_US_POSIX"))
-        return entered?.bitPattern == number.bitPattern
+    /// An editor accepts only values that its own text brings back unchanged.
+    /// Any other reading still shows every digit; it is never rounded through Double.
+    private func editReason(_ metric: Metric) -> TrainerTextToken? {
+        guard let edit = metric.edit, let value = reading(metric.id) else { return nil }
+        switch edit.bounds {
+        case .count(let count):
+            if !count.holds(value) { return .precision }
+            return count.bounds(capacity: state?.controls[metric.id]?.capacity) == nil ? .capacityTooLow : nil
+        case .percent(let percent): return percent.field.reading(value)?.isEditable == true ? nil : .precision
+        }
+    }
+
+    /// What the percentage or game speed field of a row shows.
+    func percentage(_ row: Row) -> (text: String, isEditable: Bool)? {
+        let field = if case .percent(let percent) = row.kind { percent.field } else { TrainerPercentField.wholeGameSpeed }
+        return reading(row.id).flatMap(field.reading)
     }
 
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
@@ -374,7 +395,8 @@ private extension GamePackWorkbench.Constant {
 
 extension TrainerTextToken {
     static let notReported = TrainerTextToken(key: "host.workbench.notReported")
-    fileprivate static let precision = TrainerTextToken(key: "host.workbench.precision")
+    static let precision = TrainerTextToken(key: "host.workbench.precision")
+    static let capacityTooLow = TrainerTextToken(key: "host.workbench.capacityTooLow")
     fileprivate static let unchanged = TrainerTextToken(key: "host.workbench.unchanged")
     static let nothingToChoose = TrainerTextToken(key: "host.workbench.nothingToChoose")
 }
