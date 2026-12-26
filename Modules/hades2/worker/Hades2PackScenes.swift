@@ -126,55 +126,95 @@ enum Hades2PackScenes {
         if let name = BackendFiles.localizedTextIfPresent("hades2.reward." + id, language) { return name }
         return catalog.first { $0["id"] == .string(id) }.flatMap { text($0[language == "en" ? "englishName" : "name"]) } ?? localized("hades2.worldActions.unknownReward", language)
     }
+    private static let gods: Set<String> = ["AphroditeUpgrade", "ApolloUpgrade", "AresUpgrade", "DemeterUpgrade", "HephaestusUpgrade",
+                                            "HeraUpgrade", "HermesUpgrade", "HestiaUpgrade", "PoseidonUpgrade"]
     private static func world(_ state: BackendFields, ready: Bool) -> [String: Control] {
         let world = fields(state["worldActions"]), catalog = rows(state["rewards"] ?? state["boons"]), generation = text(state["catalogGeneration"])
         let available = ready && fields(state["capabilities"])["worldActions"] == .bool(true)
         var doors: [Choice] = [], choices: [Choice] = [], evidence: BackendFields = [:]
         if available { for exit in rows(world["exits"]).sorted(by: { ($0["ordinal"]?.number ?? 0) < ($1["ordinal"]?.number ?? 0) }) {
             guard let door = text(exit["doorToken"]) else { continue }
+            let heldRoom = text(exit["roomName"]) ?? "", heldKind = text(exit["roomKind"]) ?? "", held = text(exit["reward"])
+            let wheel = exit["exitKind"] == .string("shipWheel")
+            let holds = Dictionary(uniqueKeysWithValues: ["en", "zh-CN"].map { language -> (String, [String]) in
+                let reward = held.map { rewardName($0, catalog, language) } ?? localized("hades2.worldActions.noReward", language)
+                if wheel { return (language, [reward]) }
+                let implied = held == "Empty" || held == "Story" && heldKind == "story" || held == "Shop" && heldKind == "shop"
+                return (language, [roomName(heldRoom, heldKind, language)] + (implied ? [] : [reward]))
+            })
+            func described(_ reward: String?) -> [String: String]? {
+                reward.flatMap { id in catalog.first { $0["id"] == .string(id) } }.flatMap(description)
+            }
             doors.append(.init(id: door, names: names { language in
                 let ordinal = String(Int(exit["doorOrdinal"]?.number ?? exit["ordinal"]?.number ?? 0))
-                let title: String
-                if exit["exitKind"] == .string("shipWheel") { let key = "hades2.worldActions.shipWheel"; title = BackendFiles.localizedTextIfPresent(key + "." + (text(exit["wheelSide"]) ?? ""), language) ?? localized(key, language) }
-                else if exit["exitKind"] == .string("cageReward"), let slot = exit["slotIndex"]?.number { title = localized("hades2.worldActions.exitRewardSlot",language,[ordinal,String(Int(slot))]) }
-                else { title = localized("hades2.worldActions.exitNumber",language,[ordinal]) }
-                let room = roomName(text(exit["roomName"]) ?? "", text(exit["roomKind"]) ?? "", language)
-                return [title,room,text(exit["reward"]).map { rewardName($0,catalog,language) } ?? localized("hades2.worldActions.noReward",language)].joined(separator: " · ")
-            }))
+                if wheel { let key = "hades2.worldActions.shipWheel"; return BackendFiles.localizedTextIfPresent(key + "." + (text(exit["wheelSide"]) ?? ""), language) ?? localized(key, language) }
+                else if exit["exitKind"] == .string("cageReward"), let slot = exit["slotIndex"]?.number { return localized("hades2.worldActions.exitRewardSlot",language,[ordinal,String(Int(slot))]) }
+                return localized("hades2.worldActions.exitNumber",language,[ordinal])
+            }, detailNames: holds, help: described(held)))
             let targets = rows(exit["targets"]), rooms = targets.filter { $0["kind"] == .string("roomCategory") }, rewards = targets.filter { $0["kind"] == .string("reward") }
             let lease = fields(exit["activeLease"]), leaseRoom = text(lease["room"]), leaseReward = text(lease["reward"]), leaseToken = text(lease["leaseToken"])
             func current(_ room: String) -> Bool { room == "current" || room == text(exit["roomName"]) || room == text(exit["roomKind"]) }
-            var doorChoices: [Choice] = [], preferredUndo: String?, preferredReward: String?, preferredOther: String?
+            // Names the game does not have can collide. Then the identity of the room or reward tells them apart.
+            func unnamed(_ room: String) -> Bool {
+                room != "current" && ["room.", "route."].allSatisfy { BackendFiles.localizedTextIfPresent("hades2.worldActions." + $0 + room, "en") == nil }
+            }
+            func roomNames(_ room: String) -> [String: String] {
+                let own = names { roomName(room, "", $0) }
+                guard unnamed(room), rooms.contains(where: { row in text(row["id"]).map { $0 != room && roomName($0, "", "en") == own["en"] } == true }) else { return own }
+                return own.mapValues { $0 + " · " + room }
+            }
+            let unknownReward = localized("hades2.worldActions.unknownReward", "en")
+            let unnamedRewards = Set(rewards.compactMap { text($0["id"]) }.filter { rewardName($0, catalog, "en") == unknownReward })
+            func identity(_ room: String, _ reward: String?) -> String { "\(door.utf8.count):" + door + room + (reward.map { ">" + $0 } ?? "") }
+            // Another reward for the room that the exit already holds comes first.
+            let open = rooms.filter { $0["enabled"] != .bool(false) }, offered = rewards.filter { $0["enabled"] != .bool(false) }.compactMap { text($0["id"]) }
+            var preferred: String?
+            if let room = open.first(where: { $0["acceptsReward"] == .bool(true) && text($0["id"]).map(current) == true }).flatMap({ text($0["id"]) }),
+               let reward = offered.first(where: { $0 != held }) { preferred = identity(room, reward) }
+            preferred = preferred ?? open.lazy.compactMap { row -> String? in
+                guard let room = text(row["id"]) else { return nil }
+                if row["acceptsReward"] != .bool(true) { return identity(room, nil) }
+                return offered.first.map { identity(room, $0) } ?? (room == "current" ? nil : identity(room, nil))
+            }.first
+            var doorChoices: [Choice] = [], installed: String?
             func add(_ room: String, _ reward: String?, allowed: Bool, any: Bool, reasons: [String]) {
                 let undo = leaseToken != nil && room == leaseRoom && reward == leaseReward
-                let id = "\(door.utf8.count):" + door + room + (reward.map { ">" + $0 } ?? "")
-                var choice = Choice(id:id,names:names{ lang in let head = roomName(room,"",lang); let tail = reward.map{rewardName($0,catalog,lang)} ?? (any ? localized("hades2.worldActions.anyReward",lang) : nil); return tail.map{head+" · "+$0} ?? head },
-                    detail: reasons.map { code in let key = "hades2.worldActions.unavailable." + code; return .init(BackendFiles.localizedTextIfPresent(key,"en") == nil ? "hades2.worldActions.unavailable.native_ineligible" : key) }, group: door, enabled: allowed || undo,
-                    help: reward.flatMap { id in catalog.first { $0["id"] == .string(id) } }.flatMap(description), latched: undo)
+                let id = identity(room, reward)
+                var seen = Set<String>()
+                let notes = reasons.filter { seen.insert($0).inserted }.map { code -> Text in
+                    let key = "hades2.worldActions.unavailable." + code
+                    return .init(BackendFiles.localizedTextIfPresent(key,"en") == nil ? "hades2.worldActions.unavailable.native_ineligible" : key)
+                }
+                let nested = reward != nil || any
+                var choice = Choice(id:id,names:nested ? names { lang in reward.map { rewardName($0,catalog,lang) } ?? localized("hades2.worldActions.anyReward",lang) } : roomNames(room),
+                    detail: allowed || undo ? nil : notes, group: door, enabled: allowed || undo, help: described(reward),
+                    section: reward.map { .init(gods.contains($0) ? "hades2.worldActions.gods" : "hades2.worldActions.rewards") }, latched: undo,
+                    menu: nested ? roomNames(room) : nil, warnings: (allowed || undo) && !notes.isEmpty ? notes : nil)
+                if let reward, unnamedRewards.contains(reward), unnamedRewards.count > 1 { choice.detailNames = ["en": [reward], "zh-CN": [reward]] }
                 choice.button = .init(undo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
                 doorChoices.append(choice)
                 guard allowed || undo else { return }
-                if undo { preferredUndo = id }
-                else if current(room), let reward, reward != text(exit["reward"]), preferredReward == nil { preferredReward = id }
-                if preferredOther == nil { preferredOther = id }
+                if undo { installed = id }
                 var args: BackendFields = ["doorToken": .string(door)]
                 if undo { args["leaseToken"] = .string(leaseToken!) } else { args["room"] = .string(room); args["reward"] = reward.map(BackendValue.string) }
                 evidence[id] = native(undo ? "cancel_world_exit" : "apply_world_exit", params: args, generation: generation, prior: leaseToken.map(BackendValue.string))
             }
             for row in rooms { guard let room = text(row["id"]) else { continue }
                 let enabled = row["enabled"] != .bool(false)
-                if row["acceptsReward"] == .bool(true) {
-                    for rewardRow in rewards { guard let reward = text(rewardRow["id"]) else { continue }
-                        let allowed = enabled && rewardRow["enabled"] != .bool(false)
+                if enabled && row["acceptsReward"] == .bool(true) {
+                    if room != "current" { add(room,nil,allowed:true,any:true,reasons:[text(row["warning"])].compactMap{$0}) }
+                    for rewardRow in rewards.filter({ text($0["id"]).map(gods.contains) == true }) + rewards.filter({ text($0["id"]).map(gods.contains) != true }) { guard let reward = text(rewardRow["id"]) else { continue }
+                        let allowed = rewardRow["enabled"] != .bool(false)
                         let codes = allowed ? [current(room) ? text(exit["rewardWarning"]) : text(row["warning"]), text(rewardRow["warning"])].compactMap{$0}
-                            : [text(row["reason"]) ?? text(rewardRow["reason"]) ?? "native_ineligible"]
+                            : [text(rewardRow["reason"]) ?? "native_ineligible"]
                         add(room,reward,allowed:allowed,any:false,reasons:codes)
                     }
-                    if room != "current" { add(room,nil,allowed:enabled,any:true,reasons:[text(row[enabled ? "warning" : "reason"])].compactMap{$0}) }
-                } else { add(room,nil,allowed:enabled,any:false,reasons:[text(row[enabled ? "warning" : "reason"])].compactMap{$0}) }
+                } else { add(room,nil,allowed:enabled,any:false,reasons:[enabled ? text(row["warning"]) : text(row["reason"]) ?? "native_ineligible"].compactMap{$0}) }
             }
-            if let leaseRoom, leaseToken != nil, preferredUndo == nil { add(leaseRoom,leaseReward,allowed:true,any:false,reasons:[]) }
-            let selected = preferredUndo ?? preferredReward ?? preferredOther
+            if let leaseRoom, leaseToken != nil, installed == nil {
+                add(leaseRoom,leaseReward,allowed:true,any:leaseReward == nil && rooms.first { text($0["id"]) == leaseRoom }?["acceptsReward"] == .bool(true),reasons:[])
+            }
+            let selected = installed ?? preferred
             for index in doorChoices.indices { doorChoices[index].selected = doorChoices[index].id == selected }
             choices += doorChoices
         } }
@@ -182,11 +222,13 @@ enum Hades2PackScenes {
         var c: [String:Control] = ["worldExitDoor": .init(choices:doors,selected:firstDoor.map(BackendValue.string)), "worldExitTarget": .init(choices:choices,selected:firstTarget.map{.string($0.id)}), "applyWorldExit":action(evidence,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable")]
         let occurrence = fields(world["occurrence"]), pending = available ? text(occurrence["target"]) : nil, lease = pending == nil ? nil : text(occurrence["leaseToken"])
         var options:[Choice] = [], plans:BackendFields = [:]
-        if available { for row in rows(state["occurrenceTargets"]) { guard let id = text(row["id"]), let source = text(row["sourceId"]) else { continue }; options.append(.init(id:id,title:.init("hades2.occurrence.target."+source))) ; if lease == nil { plans[id] = native("apply_world_occurrence",params:["target":.string(id)],generation:generation) } } }
+        if available { for row in rows(state["occurrenceTargets"]) { guard let id = text(row["id"]), let source = text(row["sourceId"]) else { continue }; options.append(.init(id:id,title:.init("hades2.occurrence.target."+source),section:row["kind"] == .string("shop") ? .init("hades2.occurrence.shop") : row["kind"] == .string("character") ? .init("hades2.occurrence.characters") : nil)) ; if lease == nil { plans[id] = native("apply_world_occurrence",params:["target":.string(id)],generation:generation) } } }
         if let pending, let lease {
             if !options.contains(where:{$0.id==pending}) { let suffix = pending.split(separator:":").last.map(String.init) ?? pending; let key = "hades2.occurrence.target."+suffix; options.append(.init(id:pending,title:.init(BackendFiles.localizedTextIfPresent(key,"en") == nil ? "hades2.worldActions.unknownTarget" : key))) }
             let status = ["required_progression":"requiredProgression", "incompatible":"incompatible", "selected":"selected"][text(occurrence["reason"]) ?? ""] ?? "waiting"
-            options[options.firstIndex{$0.id==pending}!].detail = [.init("hades2.occurrence.status."+status)]
+            let index = options.firstIndex{$0.id==pending}!, badge = [Text("hades2.occurrence.badge."+status)]
+            if ["requiredProgression","incompatible"].contains(status) { options[index].warnings = badge } else { options[index].detail = badge }
+            options[index].help = names { localized("hades2.occurrence.status."+status,$0) }
             plans[pending] = native("cancel_world_occurrence",params:["leaseToken":.string(lease)],generation:generation)
         }
         c["worldOccurrenceTarget"] = .init(value:lease == nil ? nil : pending.map(BackendValue.string),choices:options,selected:lease == nil ? options.first.map{.string($0.id)} : nil,inputEnabled:lease == nil)

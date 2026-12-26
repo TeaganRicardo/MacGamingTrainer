@@ -156,10 +156,15 @@ enum HadesPackReadings {
         return ("apply_world_exit", request)
     }
 
+    private static let gods: Set<String> = ["ZeusUpgrade", "PoseidonUpgrade", "AthenaUpgrade", "AphroditeUpgrade", "AresUpgrade",
+                                            "ArtemisUpgrade", "DionysusUpgrade", "DemeterUpgrade", "HermesUpgrade"]
+
     /// Per-door groups preserve the native default and exact installed lease.
     static func exitControls(_ world: Fields, rewards: [String: [Fields]]) -> (doors: Fields, targets: Fields) {
         let languages = ["en", "zh-CN"]
-        let rewardRows = rewards.values.flatMap { $0 }
+        let rewardRows = ["olympian", "pickup", "special"].flatMap { rewards[$0] ?? [] }
+        let rank = Dictionary(uniqueKeysWithValues: rewardRows.enumerated().compactMap { index, row in (row["id"] as? String).map { ($0, index) } })
+        func help(_ reward: String) -> Any? { rewardRows.first { $0["id"] as? String == reward }?["help"] }
         func text(_ key: String, _ language: String) -> String { BackendFiles.localizedText(key, language) }
         func roomName(_ room: String, _ language: String) -> String {
             if room == "current" { return text("hades.worldActions.currentRoom", language) }
@@ -196,46 +201,63 @@ enum HadesPackReadings {
                 }
                 return (language, metadata)
             })
-            doors.append(["id": token, "names": doorNames, "detailNames": doorMetadata])
+            var exit: Fields = ["id": token, "names": doorNames, "detailNames": doorMetadata]
+            exit["help"] = help(originalReward)
+            doors.append(exit)
             let rows = door["targets"] as? [Fields] ?? []
             let rooms = rows.filter { $0["kind"] as? String == "roomCategory" }
-            let offeredRewards = rows.filter { $0["kind"] as? String == "reward" }
+            let offeredRewards = rows.filter { $0["kind"] as? String == "reward" && $0["id"] is String }
+            let shown = offeredRewards.enumerated().sorted { first, second in
+                let one = rank[first.element["id"] as! String] ?? .max, two = rank[second.element["id"] as! String] ?? .max
+                return one == two ? first.offset < second.offset : one < two
+            }.map(\.element)
             func names(_ room: String) -> [String: String] {
                 Dictionary(uniqueKeysWithValues: languages.map { ($0, roomName(room, $0)) })
             }
-            func metadata(_ reward: String?, acceptsReward: Bool) -> [String: [String]] {
-                Dictionary(uniqueKeysWithValues: languages.map { language in
-                    let suffix = reward.map { rewardName($0, language) } ??
-                        (acceptsReward ? text("hades.worldActions.anyReward", language) : nil)
-                    return (language, suffix.map { [$0] } ?? [])
+            /// A room type that takes a reward is a submenu of those rewards.
+            func place(_ room: String, reward: String?, acceptsReward: Bool) -> Fields {
+                guard reward != nil || acceptsReward else { return ["names": names(room)] }
+                let own = Dictionary(uniqueKeysWithValues: languages.map { language in
+                    (language, reward.map { rewardName($0, language) } ?? text("hades.worldActions.anyReward", language))
                 })
+                var result: Fields = ["names": own, "menu": names(room)]
+                if let reward {
+                    result["help"] = help(reward)
+                    result["section"] = ["key": gods.contains(reward) ? "hades.worldActions.gods" : "hades.worldActions.rewards"]
+                }
+                return result
             }
             if let lease = door["activeLease"] as? Fields, let leaseToken = lease["leaseToken"] as? String,
                let room = lease["room"] as? String {
                 let reward = lease["reward"] as? String
                 let accepts = rooms.first { $0["id"] as? String == room }?["acceptsReward"] as? Bool == true
-                targets.append(["id": "cancel:" + leaseToken, "group": token, "names": names(room), "detailNames": metadata(reward, acceptsReward: accepts),
-                               "selected": true, "latched": true, "inputEnabled": false,
-                               "button": ["key": "hades.worldActions.undo"]])
+                targets.append(["id": "cancel:" + leaseToken, "group": token, "selected": true, "latched": true, "inputEnabled": false,
+                                "button": ["key": "hades.worldActions.undo"]].merging(place(room, reward: reward, acceptsReward: accepts)) { own, _ in own })
                 continue
             }
             var local = [Fields]()
-            var preferred: String?
             func append(_ room: Fields, reward: Fields? = nil, any: Bool = false) {
                 let roomID = room["id"] as! String
                 let rewardID = reward?["id"] as? String
                 let accepts = room["acceptsReward"] as? Bool == true
                 let id = rewardID.map { roomID + ">" + $0 } ?? roomID
                 let enabled = room["enabled"] as? Bool != false && reward?["enabled"] as? Bool != false
-                var choice: Fields = ["id": id, "group": token, "names": names(roomID), "detailNames": metadata(rewardID, acceptsReward: accepts),
-                                      "enabled": enabled]
-                if let reason = (reward?["reason"] ?? room["reason"] ?? reward?["warning"] ?? room["warning"]) as? String {
-                    choice["detail"] = [["key": "hades.worldActions.unavailable." + reason]]
+                let currentRoom = roomID == "current" || roomID == actualRoom || roomID == door["roomName"] as? String
+                var choice = place(roomID, reward: rewardID, acceptsReward: accepts && any)
+                choice["id"] = id
+                choice["group"] = token
+                choice["enabled"] = enabled
+                func notes(_ codes: [Any?]) -> [Fields] {
+                    var seen = Set<String>()
+                    return codes.compactMap { $0 as? String }.filter { seen.insert($0).inserted }.map { code in
+                        let key = "hades.worldActions.unavailable." + code
+                        return ["key": BackendFiles.localizedTextIfPresent(key, "en") == nil ? "hades.worldActions.unavailable.native_ineligible" : key]
+                    }
                 }
-                if enabled && preferred == nil && !any {
-                    let currentRoom = roomID == "current" || roomID == actualRoom || roomID == door["roomName"] as? String
-                    if currentRoom && accepts && rewardID != nil && rewardID != originalReward { preferred = id }
-                }
+                if enabled {
+                    let warnings = notes([rewardID != nil && currentRoom ? door["rewardWarning"] : room["warning"], reward?["warning"]])
+                    if !warnings.isEmpty { choice["warnings"] = warnings }
+                } else { choice["detail"] = notes([reward?["reason"] ?? room["reason"] ?? "native_ineligible"]) }
                 local.append(choice)
             }
             for room in rooms {
@@ -244,21 +266,22 @@ enum HadesPackReadings {
                 if accepts {
                     if room["enabled"] as? Bool == false { append(room); continue }
                     if id != "current" { append(room, any: true) }
-                    for reward in offeredRewards { append(room, reward: reward) }
+                    for reward in shown { append(room, reward: reward) }
                 } else { append(room) }
             }
-            if preferred == nil {
-                for room in rooms where room["enabled"] as? Bool != false {
-                    let id = room["id"] as! String
-                    if room["acceptsReward"] as? Bool == true {
-                        preferred = local.first { choice in
-                            choice["enabled"] as? Bool != false && (choice["id"] as? String)?.hasPrefix(id + ">") == true
-                        }?["id"] as? String
-                        if preferred == nil && id != "current" { preferred = id }
-                    } else { preferred = id }
-                    if preferred != nil { break }
-                }
-            }
+            // Another reward for the room that the exit already holds comes first.
+            let open = rooms.filter { $0["enabled"] as? Bool != false }
+            let usable = offeredRewards.filter { $0["enabled"] as? Bool != false }.map { $0["id"] as! String }
+            var preferred: String?
+            if let room = open.first(where: { room in
+                let id = room["id"] as! String
+                return room["acceptsReward"] as? Bool == true && (id == "current" || id == actualRoom || id == door["roomName"] as? String)
+            }), let reward = usable.first(where: { $0 != originalReward }) { preferred = (room["id"] as! String) + ">" + reward }
+            preferred = preferred ?? open.lazy.compactMap { room -> String? in
+                let id = room["id"] as! String
+                guard room["acceptsReward"] as? Bool == true else { return id }
+                return usable.first.map { id + ">" + $0 } ?? (id == "current" ? nil : id)
+            }.first
             for i in local.indices where local[i]["id"] as? String == preferred { local[i]["selected"] = true }
             targets += local
         }
@@ -457,6 +480,19 @@ enum HadesPackReadings {
         return result
     }
 
+    /// The Hero and room of a playable scene, nobody while the game loads, or nil when neither is certain.
+    static func owners(_ receipt: Fields) -> [String: String]? {
+        guard receipt["connected"] as? Bool == true, let scene = receipt["scene"] as? String else { return nil }
+        let hero = (receipt["target"] as? [String: String])?["heroId"], world = receipt["world"] as? Fields
+        if scene == "loading" {
+            return receipt["heroReady"] as? Bool != true && hero == nil && world == nil ? [:] : nil
+        }
+        guard ["run", "house", "courtyard"].contains(scene), receipt["status"] as? String ?? "ready" == "ready",
+              receipt["heroReady"] as? Bool == true, let hero, !hero.isEmpty else { return nil }
+        guard let room = world?["roomId"] as? String, !room.isEmpty else { return ["hero": hero] }
+        return ["hero": hero, "room": room]
+    }
+
     static func report(_ receipt: Fields, rewards: [String: [Fields]], gainChoices: [Fields] = [], chamberObjects: [Fields] = []) -> Fields? {
         guard let connected = receipt["connected"] as? Bool else { return nil }
         let scene = receipt["scene"] as? String
@@ -495,6 +531,7 @@ enum HadesPackReadings {
         }
         var report: Fields = ["connected": connected, "waiting": !connected && receipt["status"] as? String == "waiting", "status": ["key": status],
                               "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
+        report["owners"] = owners(receipt)
         report["gameVersion"] = receipt["version"] as? String
         report["runtimeRevision"] = receipt["runtimeRevision"] as? String
         var issues: [Fields] = []

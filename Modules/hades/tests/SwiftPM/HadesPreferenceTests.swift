@@ -226,40 +226,85 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(loading["generateFishing"]?["binding"])
         XCTAssertNotNil(loading["rewardOlympian"]?["choices"])
         XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
+
+        // Core compares these identities when the log missed the end of a load.
+        func owners(_ changes: [String: Any?]) -> [String: String]? {
+            var scene: [String: Any] = ["connected": true, "status": "ready", "scene": "run", "heroReady": true,
+                                        "target": ["heroId": "hero-7"], "world": ["roomId": "room-3"]]
+            for (key, value) in changes { scene[key] = value }
+            return HadesPackReadings.owners(scene)
+        }
+        XCTAssertEqual(owners([:]), ["hero": "hero-7", "room": "room-3"])
+        XCTAssertEqual(owners(["scene": "house", "world": nil]), ["hero": "hero-7"])
+        XCTAssertEqual(owners(["scene": "loading", "status": "waiting", "heroReady": false, "target": nil, "world": nil]), [:])
+        XCTAssertNil(owners(["scene": "loading", "status": "waiting", "heroReady": false, "world": nil]), "an old Hero is still there")
+        XCTAssertNil(owners(["scene": "loading"]))
+        XCTAssertNil(owners(["scene": "main_menu", "heroReady": false, "target": nil, "world": nil]))
+        XCTAssertNil(owners(["status": "waiting"]))
+        XCTAssertNil(owners(["heroReady": false]))
+        XCTAssertNil(owners(["connected": false]))
+        XCTAssertEqual(try XCTUnwrap(HadesPackReadings.report(["connected": true, "status": "ready", "scene": "run", "heroReady": true,
+            "target": ["heroId": "hero-7"], "world": ["roomId": "room-3"]], rewards: [:]))["owners"] as? [String: String],
+            ["hero": "hero-7", "room": "room-3"])
     }
 
     func testPackExitChoicesKeepPerDoorDefaultsAndOpaqueLease() throws {
         let targets: [[String: Any]] = [
             ["kind": "roomCategory", "id": "current", "acceptsReward": true],
+            ["kind": "roomCategory", "id": "miniboss", "acceptsReward": true, "warning": "biome_depth_too_low"],
+            ["kind": "roomCategory", "id": "story", "acceptsReward": true, "enabled": false, "reason": "no_room_route"],
             ["kind": "roomCategory", "id": "shop", "acceptsReward": false],
-            ["kind": "reward", "id": "ZeusUpgrade"],
-            ["kind": "reward", "id": "AresUpgrade"],
+            ["kind": "reward", "id": "StackUpgrade", "warning": "a_new_rule"],
+            ["kind": "reward", "id": "AresUpgrade", "warning": "biome_depth_too_low"],
+            ["kind": "reward", "id": "ZeusUpgrade", "enabled": false, "reason": "god_limit"],
         ]
         let room: [String: Any] = ["doors": [
-            ["doorToken": "old-door", "roomKind": "combat", "reward": "ZeusUpgrade", "targets": targets],
+            ["doorToken": "old-door", "roomKind": "combat", "reward": "StackUpgrade", "rewardWarning": "room_no_reward", "targets": targets],
             ["doorToken": "installed-door", "roomKind": "combat", "reward": "AresUpgrade", "targets": targets,
              "activeLease": ["leaseToken": "exit:verified", "room": "current", "reward": "AresUpgrade"]],
         ]]
         let rewards: [String: [[String: Any]]] = ["olympian": [
             ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
-            ["id": "AresUpgrade", "names": ["en": "Ares", "zh-CN": "阿瑞斯"]]
-        ]]
+            ["id": "AresUpgrade", "names": ["en": "Ares", "zh-CN": "阿瑞斯"], "help": ["en": "War", "zh-CN": "战争"]]
+        ], "pickup": [["id": "StackUpgrade", "names": ["en": "Pom", "zh-CN": "石榴"]]]]
         let projected = HadesPackReadings.exitControls(room, rewards: rewards)
         XCTAssertEqual(projected.doors["selected"] as? String, "old-door")
         let doors = try XCTUnwrap(projected.doors["choices"] as? [[String: Any]])
         let firstDoor = try XCTUnwrap(doors.first)
         XCTAssertEqual(firstDoor["id"] as? String, "old-door")
         XCTAssertEqual(firstDoor["names"] as? [String: String], ["en": "Exit 1", "zh-CN": "出口 1"])
-        XCTAssertEqual(firstDoor["detailNames"] as? [String: [String]], ["en": ["Combat", "Zeus"], "zh-CN": ["战斗", "宙斯"]])
+        XCTAssertEqual(firstDoor["detailNames"] as? [String: [String]], ["en": ["Combat", "Pom"], "zh-CN": ["战斗", "石榴"]])
         let choices = try XCTUnwrap(projected.targets["choices"] as? [[String: Any]])
         let first = choices.filter { $0["group"] as? String == "old-door" }
         XCTAssertEqual(first.filter { $0["selected"] as? Bool == true }.map { $0["id"] as! String }, ["current>AresUpgrade"])
         let chosen = try XCTUnwrap(first.first { $0["id"] as? String == "current>AresUpgrade" })
-        XCTAssertEqual(chosen["names"] as? [String: String], ["en": "This Room", "zh-CN": "当前房间"])
-        XCTAssertEqual(chosen["detailNames"] as? [String: [String]], ["en": ["Ares"], "zh-CN": ["阿瑞斯"]])
+        XCTAssertEqual(chosen["names"] as? [String: String], ["en": "Ares", "zh-CN": "阿瑞斯"])
+        XCTAssertEqual(chosen["menu"] as? [String: String], ["en": "This Room", "zh-CN": "当前房间"])
+        XCTAssertEqual(chosen["help"] as? [String: String], ["en": "War", "zh-CN": "战争"])
+        // One submenu for each room type: any reward, the gods, then the others. A refused room or one without rewards is a single entry.
+        XCTAssertEqual(first.map { $0["id"] as! String }, [
+            "current>ZeusUpgrade", "current>AresUpgrade", "current>StackUpgrade",
+            "miniboss", "miniboss>ZeusUpgrade", "miniboss>AresUpgrade", "miniboss>StackUpgrade", "story", "shop"])
+        func choice(_ id: String) throws -> [String: Any] { try XCTUnwrap(first.first { $0["id"] as? String == id }) }
+        func keys(_ id: String, _ field: String) throws -> [String]? {
+            (try choice(id)[field] as? [[String: Any]])?.map { ($0["key"] as! String).replacingOccurrences(of: "hades.worldActions.unavailable.", with: "") }
+        }
+        XCTAssertEqual((try choice("miniboss")["names"] as? [String: String])?["en"], "Any Reward (Game Picks)")
+        XCTAssertNil(try choice("miniboss")["section"])
+        XCTAssertEqual((try choice("miniboss>AresUpgrade")["section"] as? [String: Any])?["key"] as? String, "hades.worldActions.gods")
+        XCTAssertEqual((try choice("miniboss>StackUpgrade")["section"] as? [String: Any])?["key"] as? String, "hades.worldActions.rewards")
+        XCTAssertNil(try choice("shop")["menu"]); XCTAssertNil(try choice("story")["menu"])
+        // An allowed choice names each broken rule once. A refused one says why.
+        XCTAssertEqual(try keys("miniboss>AresUpgrade", "warnings"), ["biome_depth_too_low"])
+        XCTAssertEqual(try keys("miniboss>StackUpgrade", "warnings"), ["biome_depth_too_low", "native_ineligible"])
+        XCTAssertEqual(try keys("current>AresUpgrade", "warnings"), ["room_no_reward", "biome_depth_too_low"])
+        XCTAssertNil(try keys("miniboss>AresUpgrade", "detail")); XCTAssertNil(try keys("shop", "warnings"))
+        XCTAssertEqual(try keys("miniboss>ZeusUpgrade", "detail"), ["god_limit"]); XCTAssertNil(try keys("miniboss>ZeusUpgrade", "warnings"))
+        XCTAssertEqual(try choice("miniboss>ZeusUpgrade")["enabled"] as? Bool, false)
+        XCTAssertEqual(try keys("story", "detail"), ["no_room_route"])
         let lease = try XCTUnwrap(choices.first { $0["group"] as? String == "installed-door" })
         XCTAssertEqual(lease["names"] as? [String: String], chosen["names"] as? [String: String])
-        XCTAssertEqual(lease["detailNames"] as? [String: [String]], chosen["detailNames"] as? [String: [String]])
+        XCTAssertEqual(lease["menu"] as? [String: String], chosen["menu"] as? [String: String])
         XCTAssertEqual(lease["inputEnabled"] as? Bool, false)
         XCTAssertEqual(lease["latched"] as? Bool, true)
         let owner: [String: Any] = ["doorToken": "installed-door", "target": ["heroId": "hero"], "roomId": "room"]

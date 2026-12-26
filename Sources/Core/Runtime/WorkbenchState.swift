@@ -118,6 +118,10 @@ struct WorkbenchState: Codable, Equatable {
         /// The heading this choice stands under. Choices with the same one stand together.
         var section: Text?
         var sectionNames: [String: String]?
+        /// The submenu by language that holds this choice, such as the room type of an exit's rewards.
+        var menu: [String: String]?
+        /// Rules of the game that this choice breaks. It stays usable.
+        var warnings: [Text]?
         /// How many of it there are. Core shows it from two on.
         var count: Int?
         /// The title of the action's button while this choice is picked.
@@ -140,7 +144,8 @@ struct WorkbenchState: Codable, Equatable {
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              detailNames: [String: [String]]? = nil, group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,
              section: Text? = nil, sectionNames: [String: String]? = nil, count: Int? = nil, button: Text? = nil, destructive: Bool? = nil, latched: Bool? = nil,
-             selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil, browsable: Bool? = nil, searchTerms: [String]? = nil) {
+             selected: Bool? = nil, inputEnabled: Bool? = nil, repeatable: Bool? = nil, browsable: Bool? = nil, searchTerms: [String]? = nil,
+             menu: [String: String]? = nil, warnings: [Text]? = nil) {
             self.id = id
             self.names = names
             self.title = title
@@ -152,6 +157,8 @@ struct WorkbenchState: Codable, Equatable {
             self.searchTerms = searchTerms
             self.section = section
             self.sectionNames = sectionNames
+            self.menu = menu
+            self.warnings = warnings
             self.count = count
             self.button = button
             self.destructive = destructive
@@ -167,7 +174,7 @@ struct WorkbenchState: Codable, Equatable {
         var browsePresentation: Self? {
             guard browsable == true, group == nil else { return nil }
             return .init(id: id, names: names, title: title, help: help,
-                         section: section, sectionNames: sectionNames, browsable: true, searchTerms: searchTerms)
+                         section: section, sectionNames: sectionNames, browsable: true, searchTerms: searchTerms, menu: menu)
         }
     }
 
@@ -342,6 +349,9 @@ struct WorkbenchState: Codable, Equatable {
     /// The Worker is not done connecting: the game is not ready, or settings wait
     /// to be applied to it. Core sends `session.connect` again when that may have changed.
     var waiting: Bool?
+    /// Who owns the scene that a connected report describes, such as its hero and room. An empty
+    /// object says that the game loads and nobody owns it yet; without one the report tells nothing.
+    var owners: [String: String]?
     var status: Text?
     var detail: Text?
     var controls: [String: Control]
@@ -355,8 +365,9 @@ struct WorkbenchState: Codable, Equatable {
          lists: [String: [Choice]]? = nil, settings: BackendFields? = nil,
          connectionMode: ConnectionMode? = nil, sessionIssues: [String: Text]? = nil,
          currentIssues: [CurrentIssue]? = nil, notice: ReceiptNotice? = nil,
-         gameVersion: String? = nil, runtimeRevision: String? = nil) {
+         gameVersion: String? = nil, runtimeRevision: String? = nil, owners: [String: String]? = nil) {
         self.connected = connected
+        self.owners = owners
         self.gameVersion = gameVersion
         self.runtimeRevision = runtimeRevision
         self.connectionMode = connectionMode

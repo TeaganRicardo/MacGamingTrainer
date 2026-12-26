@@ -16,12 +16,28 @@ struct TrainerPackFollowing {
     /// A connected log-driven module retired its prior scene. Only a fresh
     /// reply after actual native readiness may restore those readings.
     enum RuntimeReadiness { case awaiting, readyToRead, reading }
-    var runtimeReadiness: RuntimeReadiness?
+    var runtimeReadiness: RuntimeReadiness? { didSet { if runtimeReadiness == nil { retiredScene = nil } } }
+    var retiredScene: RetiredScene?
     var search: Task<Void, Never>?
 
     struct Disconnected {
         /// Nil until macOS names the process.
         var process: Int32?
+    }
+
+    /// The scene that ended, for a game whose log missed the line that a load is complete.
+    struct RetiredScene {
+        var owners: [String: String]
+        /// A report since then showed the game loading, with nobody there.
+        var left = false
+
+        /// Whether a new report must be about another scene. The first owners seen are only a baseline.
+        mutating func ended(_ now: [String: String]?) -> Bool {
+            guard let now, !now.isEmpty else { left = now != nil; return false }
+            if left || owners.contains(where: { kind, id in now[kind].map { $0 != id } == true }) { return true }
+            owners.merge(now) { _, new in new }
+            return false
+        }
     }
 }
 
@@ -42,6 +58,7 @@ extension TrainerPackModel {
             if signal.endsReadings {
                 if followingConnectedLog {
                     following.runtimeReadiness = .awaiting
+                    following.retiredScene = .init(owners: following.retiredScene?.owners ?? state?.owners ?? [:])
                     following.signalled = false
                     following.connects = false
                 }
@@ -223,7 +240,10 @@ extension TrainerPackModel {
         } else {
             // Settings a Worker reports without the game outlive the process. But the locked process
             // can also end while the page has no connection or no report.
-            guard readinessChanged || status.requiresTargetRestart && !observation.isRunning else { return }
+            // So can the process that an issue on the page is about.
+            let issueEnded = previous?.isRunning == true && !sameKnownProcess && previous != observation
+                && state?.currentIssues?.isEmpty == false
+            guard readinessChanged || issueEnded || status.requiresTargetRestart && !observation.isRunning else { return }
         }
         // The session has to know about the change first.
         DispatchQueue.main.async { [weak self] in

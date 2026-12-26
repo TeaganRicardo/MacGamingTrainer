@@ -124,7 +124,7 @@ struct TrainerPackPicker: View {
         let current = choices.first { .string($0.id) == selected && (ownerGroup == nil || $0.group == ownerGroup) }
         let groupedKeys = Set(choices.map(\.id)).count != choices.count
         TrainerNestedPopupButton(
-            title: current.map(localization.label) ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
+            title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
             entries: entries(current.map { menuID($0, grouped: groupedKeys) }, grouped: groupedKeys),
             menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil,
             selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
@@ -141,8 +141,24 @@ struct TrainerPackPicker: View {
         return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
     }
 
-    /// Headings in the order in which the Worker first uses them.
+    /// A submenu stands where the Worker lists its first choice.
     private func entries(_ selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
+        var menus: [(names: [String: String]?, choices: [WorkbenchState.Choice])] = []
+        for choice in choices {
+            if let index = choice.menu == nil ? menus.indices.last.flatMap({ menus[$0].names == nil ? $0 : nil })
+                                              : menus.firstIndex(where: { $0.names == choice.menu }) {
+                menus[index].choices.append(choice)
+            } else { menus.append((choice.menu, [choice])) }
+        }
+        return menus.flatMap { names, choices -> [TrainerPopupMenuEntry] in
+            let items = items(choices, selected: selected, grouped: grouped)
+            // It opens also when every choice is refused, because each one says why.
+            return names?[localization.language.rawValue].map { [.submenu(label: .init(primary: $0), enabled: true, entries: items)] } ?? items
+        }
+    }
+
+    /// Headings in the order in which the Worker first uses them.
+    private func items(_ choices: [WorkbenchState.Choice], selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
         var sections: [(heading: WorkbenchState.Text?, names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         for choice in choices {
             if let index = sections.firstIndex(where: { $0.heading == choice.section && $0.names == choice.sectionNames }) {
@@ -152,7 +168,7 @@ struct TrainerPackPicker: View {
         return sections.flatMap { heading, names, choices in
             ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
                 + (sorted ? localization.sortedByName(choices) : choices).map {
-                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
+                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0, inMenu: true), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
         }
@@ -160,10 +176,13 @@ struct TrainerPackPicker: View {
 }
 
 extension TrainerLocalizationStore {
-    func label(of choice: WorkbenchState.Choice) -> TrainerPopupLabel {
-        TrainerPopupLabel(primary: name(of: choice),
-                          metadata: (choice.detailNames?[language.rawValue] ?? []) + (choice.detail ?? []).map { string($0.token) },
-                          multiplicity: choice.count)
+    /// Outside its menu a choice also says which submenu it comes from.
+    func label(of choice: WorkbenchState.Choice, inMenu: Bool = false) -> TrainerPopupLabel {
+        let name = name(of: choice), menu = inMenu ? nil : choice.menu?[language.rawValue]
+        return TrainerPopupLabel(primary: menu ?? name,
+                                 metadata: (menu == nil ? [] : [name]) + (choice.detailNames?[language.rawValue] ?? [])
+                                     + (choice.detail ?? []).map { string($0.token) },
+                                 warnings: (choice.warnings ?? []).map { string($0.token) }, multiplicity: choice.count)
     }
 
     func sortedByName(_ choices: [WorkbenchState.Choice]) -> [WorkbenchState.Choice] {
