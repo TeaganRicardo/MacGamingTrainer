@@ -14,14 +14,22 @@ extension FixtureContracts {
          "activeFeatures":{"invincibility":false},"featureSupport":{"gameSpeed":true},"gameSpeed":1.125,
          "runtimeDiagnostics":{"gameSpeedAppliedValue":1.0},"capabilities":{"setHealth":true,"setResource":true},
          "gatheringProbabilities":{"flora":0},"chaosGateProbability":null,
-         "resources":[{"id":"Ash","name":"余烬","englishName":"Ash","count":0,"locked":false,
+         "resources":[{"id":"Ash","name":"余烬","englishName":"Ash","count":0,"locked":false,"sortOrder":2,
            "sectionId":"currencies","sectionTitle":"货币","englishSectionTitle":"Currencies"},
+           {"id":"Ore","name":"矿石","englishName":"Ore","count":7,"locked":false,"sortOrder":1,
+            "sectionId":"mining","sectionTitle":"采矿","englishSectionTitle":"Mining"},
            {"id":"Money","name":"金币","englishName":"Gold","count":10}]}
         """)
         var materials = Hades2PackMaterials()
         let first = materials.observe(state, ownerToken: "100:start")
         let firstVersion = try XCTUnwrap(first.catalogVersion)
-        XCTAssertNotNil(first.catalog)
+        let catalog = Hades2PackWorkbench.object(try XCTUnwrap(first.catalog))
+        let items = Hades2PackWorkbench.rows(catalog["items"])
+        let groups = Hades2PackWorkbench.rows(catalog["groups"])
+        XCTAssertEqual(items.map { $0["id"] }, [.string("Ore"),.string("Ash")])
+        XCTAssertEqual(groups.map { $0["id"] }, [.string("mining"),.string("currencies")])
+        XCTAssertEqual(groups[0]["names"], .object(["en":.string("Mining"),"zh-CN":.string("采矿")]))
+        XCTAssertEqual(groups[1]["names"], .object(["en":.string("Currencies"),"zh-CN":.string("货币")]))
         XCTAssertEqual(first.items["Ash"]?.value, .integer(0))
         XCTAssertNil(first.items["Money"])
         XCTAssertTrue(materials.admits("Ash", version: firstVersion, ownerToken: "100:start"))
@@ -174,6 +182,7 @@ extension FixtureContracts {
            {"doorToken":"d2","ordinal":2,"roomName":"current","targets":[{"kind":"roomCategory","id":"current","acceptsReward":true},{"kind":"reward","id":"Boon"}]}]},
          "currentRunTraits":[{"generationId":"g","runId":"run","instanceId":"i1","name":"Trait","family":"temporary",
            "level":3,"sameNameCount":2,"rarity":"Rare","displayName":"祝福","englishName":"Boon",
+           "sourceName":"来源","sourceEnglishName":"Source","sourceGroup":{"id":"group","title":"分组","englishTitle":"Group"},
            "levelCapability":"increaseOne","rarityCapability":"setExact","availableRarities":["Rare","Epic"],
            "remainingUses":3,"canSetRemainingUses":true,"canExpire":true,"removalCapability":"singleInstanceForce"}]}
         """)
@@ -189,7 +198,10 @@ extension FixtureContracts {
         XCTAssertEqual(admitted.0,"cancel_world_exit")
         XCTAssertEqual(admitted.1["leaseToken"] as? String,"L")
         XCTAssertThrowsError(try Hades2PackScenes.parameters("apply_world_exit",params:binding.merging(["doorToken":"d2","selection":one.id]){_,n in n},current:state))
-        let subject = try XCTUnwrap(c["currentRunTrait"]?.choices?.first?.id)
+        let mounted = try XCTUnwrap(c["currentRunTrait"]?.choices?.first)
+        XCTAssertEqual(mounted.names,["en":"Boon","zh-CN":"祝福"])
+        XCTAssertEqual(mounted.sectionNames,["en":"Group","zh-CN":"分组"])
+        let subject = mounted.id
         XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("currentRunTrait"))
         XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("worldExitTarget"))
 
