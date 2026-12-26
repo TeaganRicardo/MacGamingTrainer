@@ -63,6 +63,12 @@ package enum TrainerJSON {
             return fields.mapValues(materialize)
         }
 
+        /// Inspect a receipt member without materializing its opaque values.
+        func hasMember(_ member: String, in object: String) -> Bool {
+            guard let slot = root[object], case .object(let fields) = tree.nodes[slot] else { return false }
+            return fields[member] != nil
+        }
+
         var legacyObject: [String: Any] { root.mapValues(materialize) }
 
         fileprivate struct Tree: Decodable, Sendable {

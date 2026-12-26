@@ -11,6 +11,7 @@ struct TrainerPackShortcut: RawRepresentable, Hashable {
 struct TrainerPackShortcuts {
     enum Target {
         case row(GamePackWorkbench.Row)
+        case paired(GamePackWorkbench.PairedAction)
         case speed(GamePackWorkbench.Row, decreasing: Bool)
         case disableAll
     }
@@ -24,8 +25,11 @@ struct TrainerPackShortcuts {
 
     let entries: [Entry]
     var store: TrainerShortcutStore<TrainerPackShortcut>
+    private let aliases: [String: TrainerPackShortcut]
+    private let profileDefaults: [[String: HotkeyChord]]
+    private let completeProfiles: [[String]]
 
-    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults) {
+    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults, storageAllowed: Bool = true) {
         var entries: [Entry] = []
         var dedicated: [TrainerPackShortcut: HotkeyChord] = [:], locked: [TrainerPackShortcut: HotkeyChord] = [:]
         for row in workbench.rows {
@@ -39,6 +43,9 @@ struct TrainerPackShortcuts {
             } else if row.shortcut {
                 entries.append(.init(action: .init(rawValue: row.id), title: row.title, icon: .declared(row.icon), target: .row(row)))
             }
+            if let paired = row.pairedAction, paired.shortcut {
+                entries.append(.init(action: .init(rawValue: paired.id), title: paired.shortcutTitle ?? row.title, icon: .declared(row.icon), target: .paired(paired)))
+            }
         }
         if workbench.session.disableAll != nil {
             let action = TrainerPackShortcut(.disableAll)
@@ -46,93 +53,50 @@ struct TrainerPackShortcuts {
             dedicated[action] = TrainerHotkeyLayout.disableAllChord
             locked[action] = TrainerHotkeyLayout.disableAllChord
         }
-        let actions = entries.map(\.action)
+        if let layout = workbench.shortcuts {
+            let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.action.rawValue, $0) })
+            entries = layout.slots.compactMap { $0.flatMap { byID[$0] } }
+            let actions = entries.map(\.action)
+            let slots = layout.slots.map { $0.map(TrainerPackShortcut.init(rawValue:)) }
+            let aliasMap = layout.aliases.mapValues(TrainerPackShortcut.init(rawValue:))
+            aliases = aliasMap
+            let legacyTables = layout.legacyProfileDefaults.map { table in table.mapValues {
+                HotkeyChord(keyCode: $0.keyCode, modifiers: $0.modifiers, keyLabel: $0.keyLabel)
+            } }
+            profileDefaults = legacyTables.map { table in
+                var canonical = table
+                for old in aliasMap.keys.sorted() {
+                    let action = aliasMap[old]!
+                    if canonical[action.rawValue] == nil { canonical[action.rawValue] = table[old] }
+                }
+                return canonical
+            }
+            let known = Set(actions.map(\.rawValue))
+            completeProfiles = legacyTables.flatMap { table in
+                let raw = table.keys.filter { known.contains($0) || aliasMap[$0] != nil }.sorted()
+                return [raw, raw.map { aliasMap[$0]?.rawValue ?? $0 }]
+            }
+            store = TrainerShortcutStore(orderedActions: actions,
+                defaultLayout: TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated), lockedActions: locked,
+                moduleID: gameID, defaults: defaults, storageVersion: layout.storageVersion, actionPrefix: layout.actionPrefix,
+                aliases: aliasMap, retired: layout.retired, storageAllowed: storageAllowed)
+        } else {
+            let actions = entries.map(\.action)
+            aliases = [:]
+            profileDefaults = []
+            completeProfiles = []
+            store = TrainerShortcutStore(
+                orderedActions: actions, defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: actions, dedicated: dedicated),
+                lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults, storageAllowed: storageAllowed)
+            )
+        }
         self.entries = entries
-        store = TrainerShortcutStore(
-            orderedActions: actions, defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: actions, dedicated: dedicated),
-            lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults)
-        )
+    }
+
+    mutating func applyProfile(_ values: [String: Any]) -> TrainerShortcutProfileApplyResult {
+        store.applyProfile(values, legacyDefaultTables: profileDefaults,
+                           completeLegacyLayouts: completeProfiles, legacyActionAliases: aliases)
     }
 
     func isFixed(_ entry: Entry) -> Bool { if case .disableAll = entry.target { true } else { false } }
-}
-
-extension TrainerPackModel {
-    /// Nil for a row without a shortcut.
-    func shortcutText(_ id: String) -> String? { shortcuts.store.chords[.init(rawValue: id)]?.displayText }
-
-    func installShortcuts() {
-        hotkeys.register(shortcuts.entries.map {
-            HotkeyBinding(actionID: $0.action.rawValue, chord: shortcuts.store.chord($0.action), hold: held($0))
-        })
-    }
-
-    func setShortcut(_ id: String, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
-        guard let entry = shortcuts.entries.first(where: { $0.action.rawValue == id }) else {
-            return .rejected(messageKey: "host.hotkeys.unrecognized")
-        }
-        switch shortcuts.store.set(entry.action, chord: chord) {
-        case .applied:
-            installShortcuts()
-            return .applied
-        case .conflict(let other): return .conflict(actionID: other.rawValue)
-        case .storageUnavailable: return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
-        }
-    }
-
-    func resetShortcuts() { if shortcuts.store.reset() { installShortcuts() } }
-
-    /// Refused for the reason its control shows. `receipt` ends one step of a held shortcut.
-    func performShortcut(_ id: String, receipt: ((Bool) -> Void)? = nil) {
-        guard !shortcutSettingsPresented, let entry = shortcuts.entries.first(where: { $0.action.rawValue == id }) else {
-            receipt?(false)
-            return
-        }
-        let reason = switch entry.target {
-        case .row(let row), .speed(let row, _): unavailableReason(row)
-        case .disableAll: disableAllIssue
-        }
-        guard services.admitShortcut(id, unavailable: reason) else { receipt?(false); return }
-        let feedback = services.shortcutCompletion(connected ? .completed : .deferred)
-        switch entry.target {
-        case .disableAll: disableAll(completion: feedback)
-        case .row(let row) where row.kind == .toggle: toggle(row, generation: controlGeneration(row.id), completion: feedback)
-        case .row(let row): perform(row, intent: actionIntent(row), generation: controlGeneration(row.id), completion: feedback)
-        case .speed(let row, let decreasing):
-            let finish = { (success: Bool) in
-                feedback(success)
-                receipt?(success)
-            }
-            guard let target = speedTarget(row, decreasing: decreasing) else { finish(false); return }
-            set(row, to: target, generation: controlGeneration(row.id)) { [weak self] success in
-                if success, let self, let speed = self.number(row.id) {
-                    self.services.feedback.present("host.hotkeys.speedTarget",
-                                                   arguments: [TrainerPercentField.wholeGameSpeed.display(speed)], tone: .success)
-                }
-                finish(success)
-            }
-        }
-    }
-
-    /// Nil at the end of the range.
-    private func speedTarget(_ row: Row, decreasing: Bool) -> Double? {
-        guard let speed = number(row.id) else { return nil }
-        let target = TrainerPercentField.wholeGameSpeed.speedShortcutTarget(speed, decreasing: decreasing)
-        return target == speed ? nil : target
-    }
-
-    func held(_ entry: TrainerPackShortcuts.Entry) -> TrainerHeldHotkey? {
-        guard case .speed(let row, let decreasing) = entry.target else { return nil }
-        return TrainerHeldHotkey(owner: { [weak self] in
-            guard let self, !self.shortcutSettingsPresented, self.admitsSpeed,
-                  self.speedTarget(row, decreasing: decreasing) != nil else { return nil }
-            return self.controlGeneration(row.id)
-        }, ready: { [weak self] in
-            guard let self else { return false }
-            return self.unavailableReason(row) == nil
-        }, step: { [weak self] receipt in
-            guard let self else { receipt(false); return }
-            self.performShortcut(entry.action.rawValue, receipt: receipt)
-        })
-    }
 }

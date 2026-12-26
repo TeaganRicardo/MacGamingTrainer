@@ -20,6 +20,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil for a pack that works offline only.
     @ObservationIgnored let lifecycle: TrainerWorkerLifecycleSource?
     @ObservationIgnored var following = TrainerPackFollowing()
+    var launchReadiness = TrainerLaunchReadinessGate()
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
     private(set) var status: TrainerBackendStatus
@@ -27,15 +28,35 @@ final class TrainerPackModel: TrainerHostModel {
     /// Nil until the Worker reports, and again once a report no longer applies.
     private(set) var state: WorkbenchState?
     private var unreadableState = false
+    @ObservationIgnored private var acceptedWorkbenchReceiptID: String?
     /// Changes when the readings stop describing the same Worker, game process or profile.
     private(set) var generation: UInt64 = 0
     /// A run/item/profile binding changes a control's identity independently
     /// of the Worker lifetime and the other controls on the page.
     private var bindingRevisions: [String: UInt64] = [:]
+    private struct LiveResourceCatalog: Equatable {
+        let version: String
+        let catalog: GamePackWorkbench.ResourceCatalog?
+        var verified = false
+        var owner: UInt64 = 0
+    }
+    private var resourceOwner: UInt64 = 0
+    private var resourceConnected: Bool?
+    private var liveResourceCatalogs: [String: LiveResourceCatalog] = [:]
+    // Version identity is immutable within this current native/Worker owner,
+    // including a retired read cache or a return to an earlier version token.
+    private var resourceCatalogEvidence: [String: [String: GamePackWorkbench.ResourceCatalog]] = [:]
+    private var resourceRevisions: [String: [String: UInt64]] = [:]
+    private var resourceLockRevisions: [String: [String: UInt64]] = [:]
+    private var resourceRefreshes: [String: UUID] = [:]
 
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
+    var inputRevisions: [String: UInt64] = [:]
+    var adjustedInputs: Set<String> = []
+    var retainedChoiceValues: [String: String] = [:]
+    var reviewedAdjustments: Set<String> = []
     /// What the player typed in a panel's search field, by the ID of the input it narrows.
     var searches: [String: Search] = [:]
     var expandedSections: Set<String> = []
@@ -46,6 +67,17 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     var management = TrainerPackManagement()
+
+    /// One ordinary destructive question belongs to one presentation, even
+    /// if the exact same control and native owner ask it again.
+    struct ActionQuestion: Identifiable {
+        let id = UUID()
+        let row: Row
+        let intent: ActionIntent
+        let generation: UInt64
+        let target: TrainerTargetObservation
+    }
+    private(set) var actionQuestion: ActionQuestion?
 
     /// A process can start and stop without ever connecting. Keep unrelated offline drafts.
     func retireMaintenance() {
@@ -63,15 +95,15 @@ final class TrainerPackModel: TrainerHostModel {
     }) { [weak self] in self?.performShortcut($0) }
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
-         defaults: UserDefaults) {
+         defaults: UserDefaults, shortcutStorageAllowed: Bool = true) {
         self.workbench = workbench
         self.commands = commands
         self.services = services
-        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults)
+        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults, storageAllowed: shortcutStorageAllowed)
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in
-            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: true)
+            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: workbench.session.deferAutomaticConnectUntilReady == nil)
         }
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
@@ -79,6 +111,16 @@ final class TrainerPackModel: TrainerHostModel {
             if self.status != current { self.status = current }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
             if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
+            if self.workbench.session.refreshAfterSaveRestore,
+               previous.busy, !current.busy, previous.operation.key == "host.save.operation.restore",
+               current.backendAvailable, current.protocolCompatible, current.error.isEmpty {
+                // Core settles the Save reply before asking the module for a
+                // post-restore observation. Never refresh a refused restore.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.following.ending, self.status.error.isEmpty else { return }
+                    self.refreshFromHost()
+                }
+            }
             if !current.busy { self.askAfterSignal() }
         }
         followGame()
@@ -94,41 +136,110 @@ final class TrainerPackModel: TrainerHostModel {
 
     var connected: Bool { state?.connected == true }
     var connectionStatus: TrainerConnectionStatus {
+        if launchReadiness.isPending { return .loading }
         if let text = state?.status { return .module(text.token) }
         return connected ? .connected : .disconnected
     }
     var connectionDetailText: TrainerTextToken { state?.detail?.token ?? statusTitle }
-    var connectionMode: TrainerHostConnectionMode { workbench.session.connect == nil ? .offlineOnly : .attachable }
-    var hostActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    var connectionMode: TrainerHostConnectionMode {
+        guard workbench.session.observedReadiness else { return workbench.session.connect == nil ? .offlineOnly : .attachable }
+        switch state?.connectionMode {
+        case .attachable: return .attachable
+        case .launchOwned: return .launchOwned
+        case .offlineOnly, nil: return .offlineOnly
+        }
+    }
+    var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    private var primaryRole: WorkbenchState.SessionRole {
+        if connected { return .disconnect }
+        return workbench.session.launch != nil && !services.targetObservation.isRunning ? .launch : .connect
+    }
+    var hostActionsEnabled: Bool {
+        guard transportActionsEnabled else { return false }
+        guard workbench.session.observedReadiness else { return true }
+        return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
+    }
     var hostCurrentIssues: [TrainerCurrentIssue] {
-        unreadableState ? [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] : []
+        if unreadableState { return [.init(id: "workbench.state", text: .init(key: "host.workbench.unreadable"))] }
+        return (state?.currentIssues ?? []).compactMap {
+            // Core already owns this admission blocker.
+            if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
+            return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
+        }
+    }
+
+    /// Only these two trust barriers select a declared passive read. Being
+    /// detached alone is not evidence that the ordinary Worker route is unsafe.
+    var readsWithoutLiveTarget: Bool { status.targetOwnershipIssue != nil || status.requiresTargetRestart }
+
+    private var refreshAction: Action {
+        if readsWithoutLiveTarget, let passive = workbench.session.passiveRefresh { return passive }
+        return workbench.session.refresh
+    }
+
+    func diagnosticsRequest() -> GamePackWorkbench.Request {
+        if readsWithoutLiveTarget, let passive = workbench.management?.diagnostics?.passive { return passive.live }
+        return .init(command: "diagnostics", params: [:], valueParam: nil)
+    }
+
+    func sessionIssue(_ role: WorkbenchState.SessionRole, afterBarrier: Bool = false) -> TrainerTextToken? {
+        let session = workbench.session
+        let action: Action? = switch role {
+        case .refresh: refreshAction
+        case .connect: session.connect
+        case .disconnect: session.disconnect
+        case .launch: session.launch
+        case .disableAll: session.disableAll
+        }
+        guard let action else { return .notReported }
+        if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
+        if role == .refresh, readsWithoutLiveTarget, session.passiveRefresh != nil { return nil }
+        if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
+        return state?.sessionIssues?[role.rawValue]?.token
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard let connect = workbench.session.connect, !following.ending, hostActionsEnabled, issue(connect) == nil else { return }
-        if reason == .manual { following.disconnected = nil }
+        guard let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
+              !workbench.session.observedReadiness || connectionMode == .attachable else { return }
+        if reason == .manual {
+            following.disconnected = nil
+            following.runtimeReadiness = nil
+            launchReadiness.cancel()
+        }
         // macOS can report a launch late, after the player has connected and disconnected.
         if isHeld { return }
+        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady != nil,
+           let lifecycle, launchReadiness.deferUntilReady(targetJustLaunched: targetJustLaunched,
+                                                                    canObserveLifecycle: lifecycle.canObserveLifecycle != false) {
+            lifecycle.start()
+            askAfterSignal()
+            return
+        }
         send(connect, operation: "host.connectGame", announceSuccess: false)
     }
 
     func disconnectFromHost() {
-        guard let disconnect = workbench.session.disconnect, hostActionsEnabled, issue(disconnect) == nil else { return }
+        guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
+              !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
+        following.runtimeReadiness = nil
+        launchReadiness.cancel()
         send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
     }
 
     /// The Host refuses a second launch while the first one is under way.
     var launchActionFromHost: (@MainActor () -> Void)? {
         guard let launch = workbench.session.launch else { return nil }
+        if workbench.session.observedReadiness && (connectionMode == .offlineOnly || sessionIssue(.launch) != nil) { return nil }
         return { [weak self] in
-            guard let self, !self.following.ending, self.hostActionsEnabled, self.issue(launch) == nil else { return }
+            guard let self, !self.following.ending, self.transportActionsEnabled, self.sessionIssue(.launch) == nil,
+                  !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
             self.services.launchGame { finished in
                 self.following.disconnected = nil
-                self.send(launch, operation: "host.launchGame", announceSuccess: false) { [weak self] success in
+                self.send(launch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
                     finished(success)
                     self?.searchForLaunchedGame()
-                }
+                })
             }
         }
     }
@@ -136,42 +247,73 @@ final class TrainerPackModel: TrainerHostModel {
     /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
         let session = workbench.session
+        if session.observedReadiness, connectionMode == .offlineOnly,
+           !connected, !services.targetObservation.isRunning { return nil }
         if waiting, !connected, !isHeld, services.targetObservation.isRunning {
             return .unavailable(title: statusTitle, reason: connectionDetailText)
         }
         let (action, title): (Action?, String) = connected ? (session.disconnect, "host.disconnectGame")
             : session.launch == nil || services.targetObservation.isRunning ? (session.connect, "host.connectGame")
             : (session.launch, "host.launchGame")
-        guard let action, let reason = issue(action) else { return nil }
+        guard action != nil, let reason = sessionIssue(primaryRole) else { return nil }
         return .unavailable(title: .init(key: title), reason: reason)
     }
 
     /// While another App owns the game, the Host uses a refresh to ask for it again.
-    var canRefreshFromHost: Bool { hostActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
-    var refreshIssue: TrainerTextToken? { issue(workbench.session.refresh, afterBarrier: true) }
+    var canRefreshFromHost: Bool { transportActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
+    var refreshIssue: TrainerTextToken? { sessionIssue(.refresh, afterBarrier: true) }
 
     func refreshFromHost() {
-        if hostActionsEnabled { refresh() }
+        if transportActionsEnabled { refresh() }
+    }
+
+    func targetOwnershipAcquiredFromHost() {
+        guard let reacquire = workbench.session.reacquire else {
+            refreshFromHost()
+            return
+        }
+        guard !following.ending, services.session.hasTargetOwnership else { return }
+        status = services.backendStatus
+        guard issue(reacquire) == nil else { return }
+        // All readings and queued edits came from before the ownership handoff.
+        // Do not let a passive cached status authorize a change before the
+        // Worker has reloaded the durable settings under the new owner.
+        services.session.invalidateTargetObservation()
+        settings = nil
+        retire()
+        launchReadiness.observeRuntimeReset()
+        following.signalled = false
+        following.connects = false
+        following.runtimeReadiness = nil
+        send(reacquire, operation: "host.refreshStatus", announceSuccess: false)
     }
 
     /// Waits behind the requests already sent.
     func refresh() {
-        guard !following.ending, !connectAgain(), issue(workbench.session.refresh) == nil else { return }
-        send(workbench.session.refresh, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
+        if following.runtimeReadiness == .readyToRead {
+            // Let a reset or pre-readiness status already in the queue settle.
+            // Do not invalidate its admission just because readiness arrived.
+            guard !status.busy else { following.signalled = true; return }
+            following.runtimeReadiness = .reading
+        }
+        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, completion: { [weak self] _ in
+            if self?.following.runtimeReadiness == .reading { self?.following.runtimeReadiness = .readyToRead }
+        })
     }
 
-    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll.flatMap { issue($0, afterBarrier: true) } }
+    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true) }
 
     func disableAll() { disableAll(completion: nil) }
 
-    func disableAll(completion: ((Bool) -> Void)?) {
+    func disableAll(reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)?) {
         guard let action = workbench.session.disableAll, disableAllIssue == nil else { completion?(false); return }
-        send(action, operation: "host.disableAll", completion: completion)
+        send(action, operation: "host.disableAll", reply: reply, failed: failed, completion: completion)
     }
 
     /// Only a new Worker needs the settings, and before anything else.
     private func restoreAndRefresh() {
-        guard !following.ending, hostActionsEnabled else { return }
+        guard !following.ending, transportActionsEnabled else { return }
         if let settings, let restore = workbench.session.restore, issue(restore) == nil {
             send(restore, with: settings, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         }
@@ -182,25 +324,100 @@ final class TrainerPackModel: TrainerHostModel {
         hadWorker = true
         refreshFromHost()
     }
+    /// A disconnected report can keep its durable settings, but the old
+    /// process observation must no longer authorize an automatic connection.
+    func retireObservedReadiness() {
+        state?.connectionMode = nil
+        state?.sessionIssues = nil
+    }
+
     func backendWillRestart() { retire() }
     func backendDidStop() { retire() }
 
-    func retire() {
+    func retire(newResourceOwner: Bool = true) {
+        acceptedWorkbenchReceiptID = nil
+        retireResourceCatalogAuthority(newOwner: newResourceOwner)
+        following.runtimeReadiness = nil
         state = nil
         unreadableState = false
         management.checks = []
         retireEdits()
     }
 
+    /// Offline-intent rules distinguish independent preferences from live
+    /// document, room and value owners. Keep confirmed preference values
+    /// through an attached loading transition, never their native effect.
+    private func keepDurableControls(in report: inout WorkbenchState) {
+        func isDurable(_ action: Action) -> Bool {
+            commands.rule(for: action.request(connected: true).command)?.supportsOfflineIntent == true
+        }
+        var kept: [String: WorkbenchState.Control] = [:]
+        func keep(_ id: String, _ action: Action, toggle: Bool = false, speed: Bool = false, retainBinding: Bool = false) {
+            guard isDurable(action), let old = report.controls[id],
+                  retainBinding || old.binding?.isEmpty != false else { return }
+            let dormant: Bool?
+            if toggle, case .bool(let desired)? = old.value { dormant = desired } else { dormant = nil }
+            kept[id] = .init(value: old.value, active: toggle ? false : nil, issue: old.issue,
+                             binding: retainBinding ? old.binding : nil, choices: old.choices, list: old.list,
+                             selected: old.selected, dormant: dormant,
+                             readback: speed || old.readback != nil ? .init(kind: .setting) : nil,
+                             inputEnabled: old.inputEnabled)
+        }
+        for row in workbench.rows {
+            switch row.kind {
+            case .toggle: keep(row.id, row.action, toggle: true, retainBinding: true)
+            case .select: keep(row.id, row.action, retainBinding: true)
+            case .percent: keep(row.id, row.action, retainBinding: true)
+            case .speed: keep(row.id, row.action, speed: true, retainBinding: true)
+            case .action: break
+            }
+            if let multiplier = row.multiplier { keep(multiplier.id, multiplier.action) }
+        }
+        for group in workbench.sections.flatMap(\.groups) {
+            guard case .metrics(let metrics, _, _) = group else { continue }
+            for metric in metrics where metric.style != .vital && metric.maximumEdit == nil && metric.lock == nil {
+                if let edit = metric.edit { keep(metric.id, edit.action) }
+            }
+        }
+        // Only declared action inputs may remain as browse-only catalogs.
+        // Their commands and selected runtime owners stay retired.
+        for row in workbench.rows {
+            for input in row.inputs where input.kind == .choice && kept[input.id] == nil {
+                var parentIDs: Set<String>?
+                if let parent = input.dependsOn {
+                    guard let leader = kept[parent] else { continue }
+                    let choices = (leader.choices ?? []) + (leader.variants ?? [:]).values.flatMap { $0.choices ?? [] }
+                    parentIDs = Set(choices.map(\.id))
+                }
+                kept[input.id] = report.browseChoiceControl(input.id, parentIDs: parentIDs)
+            }
+        }
+        let usedLists = Set(kept.values.compactMap(\.list))
+        report.controls = kept
+        report.lists = report.lists?.filter { usedLists.contains($0.key) }
+    }
+
     /// The game left what the readings describe, in the same process. The Worker is still connected to it,
     /// but no reply, queued action or edit from before may reach the page or the game.
-    func retireReadings() {
+    func retireReadings(statusText: WorkbenchState.Text? = nil) {
+        acceptedWorkbenchReceiptID = nil
         services.session.invalidateTargetObservation()
-        guard var state, connected || waiting else { return }
-        state.controls = [:]
-        state.lists = nil
-        // While the game loads, the status still says so.
-        if connected { state.status = nil; state.detail = nil }
+        retireResourceCatalogAuthority()
+        guard var state else { return }
+        guard connected || waiting else {
+            // A pending readiness event may outlive a detached report.
+            if let statusText { state.status = statusText; self.state = state }
+            return
+        }
+        if following.runtimeReadiness != nil {
+            keepDurableControls(in: &state)
+        } else {
+            state.controls = [:]
+            state.lists = nil
+            // While the game loads, the status still says so.
+            if connected { state.status = nil; state.detail = nil }
+        }
+        if let statusText { state.status = statusText }
         self.state = state
         management.checks = []
         retireEdits()
@@ -209,20 +426,95 @@ final class TrainerPackModel: TrainerHostModel {
     /// What the player has not sent, a captured action and a held shortcut belong to the readings they started from.
     func retireEdits() {
         pendingToggles = [:]
+        resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
+        retireEditorDrafts()
         cancelMaintenance()
+        cancelActionQuestion()
         generation &+= 1
     }
 
     /// Profiles and diagnostics arrive beside the state, which is applied as usual.
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         applyManagementReply(reply)
+        let refreshCommands = Set(workbench.resourceEditors.compactMap(\.refresh)
+            .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
+        if reply.success, reply.result?[WorkbenchState.payloadKey] != nil, !refreshCommands.contains(reply.command),
+           services.session.acceptsCurrentReply(reply), services.session.canFollowUpObservation(admittedObservation: reply.admittedObservation) {
+            let owner = services.targetObservation, admission = reply.admittedObservation
+            // The session applies the full observation immediately after this callback.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, owner == self.services.targetObservation,
+                      self.services.session.canFollowUpObservation(admittedObservation: admission) else { return }
+                self.refreshResources()
+            }
+        }
+        if following.runtimeReadiness == .reading, reply.success,
+           reply.command == refreshAction.live.command, services.session.acceptsCurrentReply(reply),
+           reply.result?[WorkbenchState.payloadKey] != nil {
+            following.runtimeReadiness = nil
+        }
+        if !services.session.acceptsCurrentReply(reply),
+           let payload = reply.success ? reply.result : reply.state, payload[WorkbenchState.payloadKey] != nil {
+            if workbench.session.observedReadiness || following.runtimeReadiness != nil {
+                // Keep the existing readiness retirement fence for the whole page.
+                applyStaleBackendPayload(payload)
+                return true
+            }
+            if reply.isForCurrentTarget, !workbench.resourceEditors.isEmpty {
+                // Independent settings/management acknowledgements still settle.
+                // Only their obsolete resource portion has no current authority.
+                applyBackendPayload(payload, currentResourceReadings: false)
+                refreshAfterStaleReport(payload)
+                return true
+            }
+        }
+        if services.session.acceptsCurrentReply(reply), let payload = reply.success ? reply.result : reply.state,
+           payload[WorkbenchState.payloadKey] != nil {
+            let notice = (payload[WorkbenchState.payloadKey] as? [String: Any])?["notice"] as? [String: Any]
+            // Failure may present only a warning, never a success. The complete
+            // report and the original transport outcome keep their authority.
+            guard reply.success || notice?["tone"] as? String == "warning" else { return false }
+            applyBackendPayload(payload)
+            if reply.success, !unreadableState, state != nil {
+                acceptedWorkbenchReceiptID = reply.requestID
+            } else if reply.success, reply.announceSuccess {
+                services.feedback.suppressNextStatus()
+            }
+            if let notice = state?.notice, !unreadableState {
+                let tone: TrainerFeedbackTone = switch notice.tone {
+                case .success: .success
+                case .information: .information
+                case .warning: .warning
+                }
+                services.feedback.suppressNextStatus(error: !reply.success)
+                services.feedback.present(notice.text.token, tone: tone)
+            }
+            return true
+        }
         return false
     }
 
+    /// A transport-successful reply is not necessarily an admissible complete workbench receipt.
+    func acceptsWorkbenchReceipt(_ reply: BackendReply) -> Bool {
+        reply.success && services.session.acceptsCurrentReply(reply) && acceptedWorkbenchReceiptID == reply.requestID
+    }
+
     func applyBackendPayload(_ payload: [String: Any]) {
-        guard let report = payload[WorkbenchState.payloadKey] else { return }
+        applyBackendPayload(payload, currentResourceReadings: true)
+    }
+
+    private func applyBackendPayload(_ payload: [String: Any], currentResourceReadings: Bool) {
+        acceptedWorkbenchReceiptID = nil
+        applyCommittedProfileShortcuts(payload)
+        guard var report = payload[WorkbenchState.payloadKey] else { return }
+        if !currentResourceReadings, var raw = report as? [String: Any],
+           var controls = raw["controls"] as? [String: Any] {
+            for editor in workbench.resourceEditors { controls.removeValue(forKey: editor.id) }
+            raw["controls"] = controls
+            report = raw
+        }
         do {
             // Without fragments, a report that is not an object raises past `catch`.
             let data = try JSONSerialization.data(withJSONObject: report, options: [.fragmentsAllowed])
@@ -232,11 +524,23 @@ final class TrainerPackModel: TrainerHostModel {
             // through Foundation's integral-Double/negative-zero JSON spelling.
             let controls = (report as! [String: Any])["controls"] as! [String: [String: Any]]
             for (id, raw) in controls {
-                if next.controls[id]!.value != nil {
-                    next.controls[id]!.value = try BackendValue(raw["value"]!)
+                if let value = raw["value"] {
+                    next.controls[id]!.value = try BackendValue(value)
                 }
                 if next.controls[id]!.selected != nil {
                     next.controls[id]!.selected = try BackendValue(raw["selected"]!)
+                }
+                if let report = next.controls[id]!.readback, report.value != nil {
+                    let value = try BackendValue((raw["readback"] as! [String: Any])["value"]!)
+                    guard report.kind == .configured, value.numberText != nil else {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported coefficient for \(id)"))
+                    }
+                    next.controls[id]!.readback!.value = value
+                }
+                if next.controls[id]!.ceiling != nil {
+                    let value = try BackendValue(raw["ceiling"]!)
+                    guard value.numberText != nil else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid ceiling for \(id)")) }
+                    next.controls[id]!.ceiling = value
                 }
                 if next.controls[id]!.minimum != nil {
                     let floor = try BackendValue(raw["minimum"]!)
@@ -252,17 +556,79 @@ final class TrainerPackModel: TrainerHostModel {
                     }
                     next.controls[id]!.maximum = maximum
                 }
+                if let rawVariants = raw["variants"] as? [String: [String: Any]] {
+                    for (owner, wire) in rawVariants {
+                        var variant = next.controls[id]!.variants![owner]!
+                        if variant.value != nil { variant.value = try BackendValue(wire["value"]!) }
+                        if variant.selected != nil { variant.selected = try BackendValue(wire["selected"]!) }
+                        if variant.minimum != nil { variant.minimum = try BackendValue(wire["minimum"]!) }
+                        if variant.ceiling != nil { variant.ceiling = try BackendValue(wire["ceiling"]!) }
+                        next.controls[id]!.variants![owner] = variant
+                    }
+                }
                 if next.controls[id]!.binding != nil {
                     next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
+            }
+            if !currentResourceReadings {
+                next.connected = connected
+                next.waiting = state?.waiting
+                for editor in workbench.resourceEditors { next.controls[editor.id] = state?.controls[editor.id] }
+            }
+            var catalogs = liveResourceCatalogs
+            let ownerChanged = currentResourceReadings && resourceConnected.map { $0 != next.connected } == true
+            let owner = resourceOwner &+ (ownerChanged ? 1 : 0)
+            var catalogEvidence = ownerChanged ? [:] : resourceCatalogEvidence
+            if ownerChanged {
+                for id in Array(catalogs.keys) { catalogs[id]!.verified = false }
+            }
+            for editor in workbench.resourceEditors where currentResourceReadings {
+                guard var report = next.controls[editor.id]?.resource else { continue }
+                let raw = controls[editor.id]!["resource"] as! [String: Any]
+                let rawItems = raw["items"] as! [String: [String: Any]]
+                for (id, values) in rawItems {
+                    if let rawValue = values["value"], report.items[id]!.value != nil {
+                        report.items[id]!.value = try BackendValue(rawValue)
+                    }
+                    if let binding = values["binding"] as? [String: Any] {
+                        report.items[id]!.binding = try binding.mapValues(BackendValue.init)
+                    }
+                }
+                let catalog = try reconcileResourceCatalog(editor, report: &report, raw: raw, catalogs: &catalogs, evidence: &catalogEvidence, owner: owner)
+                if let catalog, !Set(report.items.keys).isSubset(of: Set(catalog.items.map(\.id))) {
+                    if editor.catalog != nil || raw["catalog"] != nil { throw resourceError(editor, "unknown item ID") }
+                    // A cache miss must not turn a stale address into a write.
+                    catalogs[editor.id]?.verified = false
+                    report.items = [:]
+                    report.refreshNeeded = true
+                }
+                next.controls[editor.id]!.resource = report
             }
             if next.settings != nil {
                 next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
             try next.check(for: workbench)
-            if next.connected != connected {
+            if following.runtimeReadiness != nil, next.connected {
+                // Reset acknowledgements and same-process setting replies do
+                // not establish a new native scene. Keep their durable settings
+                // and session outcome, not the retired runtime controls.
+                keepDurableControls(in: &next)
+                next.waiting = true
+                next.status = state?.status
+            }
+            next.gameVersion = WorkbenchState.identityToken(next.gameVersion)
+            next.runtimeRevision = WorkbenchState.identityToken(next.runtimeRevision)
+            if next.connected {
+                services.logSink.updateCurrentSessionRuntimeIdentity(gameVersion: next.gameVersion,
+                                                                    runtimeRevision: next.runtimeRevision)
+            }
+            let connectedChanged = next.connected != connected
+            let oldScopes = connectedChanged ? [:] : editorInputScopes()
+            var retiredEditors = Set<String>()
+            if connectedChanged {
                 drafts = [:]
                 searches = [:]
+                retireEditorDrafts()
                 generation &+= 1
             }
             if let previous = state {
@@ -270,14 +636,60 @@ final class TrainerPackModel: TrainerHostModel {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
-                        || (old?.inputEnabled != false) != (new?.inputEnabled != false) {
+                        || (old?.inputEnabled != false) != (new?.inputEnabled != false)
+                        || (old?.lockVisible != false) != (new?.lockVisible != false) {
                         // An input that goes and comes back may belong to another item, like its action.
-                        let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
+                        if let editor = workbench.editors.first(where: { editor in
+                            editor.inputs.contains(where: { $0.id == id }) || editor.rows.contains(where: { $0.id == id })
+                        }) {
+                            if retiredEditors.insert(editor.id).inserted {
+                                for row in editor.rows {
+                                    bindingRevisions[row.id, default: 0] &+= 1
+                                    dropDrafts(of: row.id)
+                                }
+                                for input in editor.inputs where input.preference == nil {
+                                    retainedChoiceValues[input.preferenceKey] = nil
+                                }
+                            }
+                        } else {
+                            let owner = workbench.rows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
+                            bindingRevisions[owner, default: 0] &+= 1
+                            pendingToggles[owner] = nil
+                            dropDrafts(of: owner)
+                        }
+                    } else if previous.frozenChoices(id) != next.frozenChoices(id),
+                              let owner = workbench.rows.first(where: { $0.inputs.contains { $0.id == id } })?.id {
+                        // Only this input changed ownership; do not forget which group was picked.
                         bindingRevisions[owner, default: 0] &+= 1
-                        pendingToggles[owner] = nil
-                        dropDrafts(of: owner)
+                        drafts[id] = nil
                     }
                 }
+            }
+            for editor in workbench.resourceEditors {
+                let old = state?.controls[editor.id]?.resource, new = next.controls[editor.id]?.resource
+                let before = state?.controls[editor.id], after = next.controls[editor.id]
+                if liveResourceCatalogs[editor.id] != catalogs[editor.id] ||
+                    (old == nil) != (new == nil) || old?.refreshNeeded != new?.refreshNeeded ||
+                    before?.issue != after?.issue {
+                    bindingRevisions[editor.id, default: 0] &+= 1
+                }
+                for item in Set(old?.items.keys.map { $0 } ?? []).union(new?.items.keys.map { $0 } ?? []) {
+                    let previous = old?.items[item], current = new?.items[item]
+                    if previous?.locked != current?.locked {
+                        resourceLockRevisions[editor.id, default: [:]][item, default: 0] &+= 1
+                    }
+                    if (previous == nil) != (current == nil) || previous?.issue != current?.issue ||
+                        !WorkbenchState.Control.sameBinding(previous?.binding, current?.binding) ||
+                        (previous?.value == nil) != (current?.value == nil) {
+                        resourceRevisions[editor.id, default: [:]][item, default: 0] &+= 1
+                    }
+                }
+            }
+            liveResourceCatalogs = catalogs
+            if currentResourceReadings {
+                resourceOwner = owner
+                resourceConnected = next.connected
+                resourceCatalogEvidence = catalogEvidence
             }
             if let question = management.confirming,
                question.generation != controlGeneration(question.entry.id) || next.controls[question.entry.id]?.issue != nil {
@@ -288,16 +700,22 @@ final class TrainerPackModel: TrainerHostModel {
             if state != next {
                 state = next
                 findChoices()
+                retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
+            }
+            if let asked = actionQuestion,
+               asked.generation != controlGeneration(asked.row.id) || next.controls[asked.row.id]?.issue != nil
+                || asked.intent != actionIntent(asked.row) {
+                cancelActionQuestion(asked.id)
             }
             unreadableState = false
-            askedAfterStaleReply = false
+            if currentResourceReadings { askedAfterStaleReply = false }
         } catch {
             invalidateReport("Unreadable workbench state: \(error)")
         }
     }
 
     private func invalidateReport(_ diagnostic: String) {
-        retire()
+        retire(newResourceOwner: false)
         unreadableState = true
         services.logSink.append(diagnostic)
     }
@@ -306,6 +724,19 @@ final class TrainerPackModel: TrainerHostModel {
     /// changed a setting. Ask once: a second stale answer means that the Host and
     /// the Worker see different processes, and asking again would never end.
     func applyStaleBackendPayload(_ payload: [String: Any]) {
+        acceptedWorkbenchReceiptID = nil
+        applyCommittedProfileShortcuts(payload)
+        refreshAfterStaleReport(payload)
+    }
+
+    private func refreshAfterStaleReport(_ payload: [String: Any]) {
+        if following.runtimeReadiness != nil {
+            if following.runtimeReadiness == .readyToRead {
+                following.signalled = true
+                askAfterSignal()
+            }
+            return
+        }
         guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
         if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }
@@ -314,7 +745,197 @@ final class TrainerPackModel: TrainerHostModel {
 
     func prepareForTermination(completion: @escaping () -> Void) {
         guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
-        send(quit, operation: "host.disableAll", announceSuccess: false) { _ in completion() }
+        send(quit, operation: "host.disableAll", announceSuccess: false, completion: { _ in completion() })
+    }
+
+    // MARK: Resource editors
+
+    func retireResourceCatalogAuthority(newOwner: Bool = true) {
+        if newOwner {
+            resourceOwner &+= 1
+            resourceConnected = nil
+            resourceCatalogEvidence = [:]
+        }
+        for editor in workbench.resourceEditors {
+            // Retain only directory metadata: even a sealed static directory
+            // does not authorize readings or writes after owner retirement.
+            liveResourceCatalogs[editor.id]?.verified = false
+            state?.controls[editor.id]?.resource?.items = [:]
+            state?.controls[editor.id]?.binding = nil
+            bindingRevisions[editor.id, default: 0] &+= 1
+        }
+        resourceRefreshes = [:]
+    }
+
+    private func resourceError(_ editor: GamePackWorkbench.ResourceEditor, _ detail: String) -> DecodingError {
+        .dataCorrupted(.init(codingPath: [], debugDescription: "Resource \(editor.id): \(detail)"))
+    }
+
+    private func reconcileResourceCatalog(_ editor: GamePackWorkbench.ResourceEditor,
+                                          report: inout WorkbenchState.ResourceObservation, raw: [String: Any],
+                                          catalogs: inout [String: LiveResourceCatalog],
+                                          evidence: inout [String: [String: GamePackWorkbench.ResourceCatalog]],
+                                          owner: UInt64) throws -> GamePackWorkbench.ResourceCatalog? {
+        if let staticCatalog = workbench.catalog(for: editor) {
+            guard report.catalog == nil, report.catalogVersion == nil else { throw resourceError(editor, "unexpected dynamic catalog") }
+            return staticCatalog
+        }
+        if let version = report.catalogVersion {
+            guard !version.isEmpty else { throw resourceError(editor, "empty catalog version") }
+            if report.catalog != nil {
+                // Preserve the original parameter kinds; JSONSerialization by itself
+                // can erase the distinction between an integer and an integral real.
+                guard case .object(let catalog) = try BackendValue(raw["catalog"]!),
+                      case .array(let items)? = catalog["items"] else { throw resourceError(editor, "invalid catalog") }
+                for item in items {
+                    guard case .object(let item) = item, case .object(let params)? = item["params"],
+                          params.values.allSatisfy({ value in
+                              switch value {
+                              case .bool, .string, .integer: true
+                              case .unsigned(let value): Int(exactly: value) != nil
+                              default: false
+                              }
+                          }) else { throw resourceError(editor, "invalid catalog parameter") }
+                }
+                let data = try JSONSerialization.data(withJSONObject: raw["catalog"]!)
+                let directory = try GamePackWorkbench.ResourceCatalog.validated(data, editor: editor)
+                if let previous = evidence[editor.id]?[version], previous != directory {
+                    throw resourceError(editor, "catalog changed without a new version")
+                }
+                evidence[editor.id, default: [:]][version] = directory
+                catalogs[editor.id] = .init(version: version, catalog: directory, verified: true, owner: owner)
+                report.catalog = nil // Subsequent readings do not need to retain the directory.
+            } else if catalogs[editor.id]?.version != version {
+                catalogs[editor.id] = .init(version: version, catalog: evidence[editor.id]?[version], owner: owner)
+            }
+            if catalogs[editor.id]?.verified != true || catalogs[editor.id]?.owner != owner {
+                report.items = [:]
+                report.refreshNeeded = true
+            }
+            return catalogs[editor.id]?.catalog
+        }
+        guard report.catalog == nil else { throw resourceError(editor, "unversioned catalog") }
+        catalogs[editor.id]?.verified = false
+        if !report.items.isEmpty {
+            report.items = [:]
+            report.refreshNeeded = true
+        }
+        // Keep names while detached. Without a version and current readings no
+        // address from this cache can be used as authority for an edit.
+        return catalogs[editor.id]?.catalog
+    }
+
+    func resourceCatalog(_ editor: GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog? {
+        workbench.catalog(for: editor) ?? liveResourceCatalogs[editor.id]?.catalog
+    }
+
+    func resourceGeneration(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> UInt64 {
+        controlGeneration(editor.id) &+ (resourceRevisions[editor.id]?[item] ?? 0)
+    }
+
+    func resourceLockGeneration(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> UInt64 {
+        resourceGeneration(editor, item: item) &+ (resourceLockRevisions[editor.id]?[item] ?? 0)
+    }
+
+    func resourceReading(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> WorkbenchState.ResourceItem? {
+        state?.controls[editor.id]?.resource?.items[item]
+    }
+
+    func resourcePanelIssue(_ editor: GamePackWorkbench.ResourceEditor) -> TrainerTextToken? {
+        let amountReason = issue(editor.action, afterBarrier: true)
+        if let amountReason, editor.lock.map({ issue($0, afterBarrier: true) != nil }) != false { return amountReason }
+        guard let control = state?.controls[editor.id], let readings = control.resource else { return .notReported }
+        if let reason = control.issue { return reason.token }
+        if readings.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
+        return resourceCatalog(editor)?.items.contains {
+            resourceIssue(editor, item: $0.id) == nil ||
+                (editor.lock != nil && resourceIssue(editor, item: $0.id, lock: true) == nil)
+        } == true ? nil : readings.missingIssue?.token ?? .notReported
+    }
+
+    private func resourceParameters(_ editor: GamePackWorkbench.ResourceEditor, item: String, action: Action) -> [String: Any]? {
+        guard let entry = resourceCatalog(editor)?.items.first(where: { $0.id == item }),
+              let panel = state?.controls[editor.id], let observed = panel.resource?.items[item] else { return nil }
+        let request = action.request(connected: connected)
+        var params: [String: Any] = request.params.mapValues(\.foundation)
+        for (key, value) in entry.params {
+            guard params[key] == nil, key != request.valueParam else { return nil }
+            params[key] = value.foundation
+        }
+        for binding in [panel.binding, observed.binding].compactMap({ $0 }) {
+            for (key, value) in binding {
+                guard params[key] == nil, key != request.valueParam else { return nil }
+                params[key] = value.foundation
+            }
+        }
+        return params
+    }
+
+    func resourceIssue(_ editor: GamePackWorkbench.ResourceEditor, item: String, lock: Bool = false, afterBarrier: Bool = true) -> TrainerTextToken? {
+        let action = lock ? editor.lock : editor.action
+        guard let action else { return .notReported }
+        if let issue = issue(action, afterBarrier: afterBarrier) { return issue }
+        guard let panel = state?.controls[editor.id], let observation = panel.resource else { return .notReported }
+        if let issue = panel.issue { return issue.token }
+        if observation.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
+        if editor.catalog == nil {
+            guard let catalog = liveResourceCatalogs[editor.id], catalog.verified, catalog.owner == resourceOwner,
+                  observation.catalogVersion == catalog.version else { return .notReported }
+        }
+        guard let reading = observation.items[item] else { return observation.missingIssue?.token ?? .notReported }
+        if let issue = reading.issue { return issue.token }
+        if lock {
+            guard reading.locked != nil else { return .notReported }
+        } else {
+            guard let value = reading.value else { return .notReported }
+            guard editor.count.holds(value) else { return .precision }
+        }
+        guard resourceParameters(editor, item: item, action: action) != nil else { return .init(key: "host.workbench.unreadable") }
+        return nil
+    }
+
+    func setResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, to value: Double, generation: UInt64) {
+        guard generation == resourceGeneration(editor, item: item), resourceIssue(editor, item: item) == nil,
+              editor.count.bounds(capacity: nil)?.contains(value) == true,
+              !editor.count.whole || value.rounded() == value,
+              resourceReading(editor, item: item)?.value?.number?.bitPattern != value.bitPattern,
+              var params = resourceParameters(editor, item: item, action: editor.action) else { return }
+        let request = editor.action.request(connected: connected)
+        params[request.valueParam!] = BackendValue(number: value).foundation
+        send(request.command, params: params, operation: editor.title, interaction: .queuedEdit, canDispatch: { [weak self] in
+            guard let self, !self.following.ending,
+                  generation == self.resourceGeneration(editor, item: item),
+                  self.resourceIssue(editor, item: item, afterBarrier: false) == nil else { return false }
+            return self.resourceReading(editor, item: item)?.value?.number?.bitPattern != value.bitPattern
+        })
+    }
+
+    func toggleResourceLock(_ editor: GamePackWorkbench.ResourceEditor, item: String, locked: Bool, generation: UInt64) {
+        guard generation == resourceLockGeneration(editor, item: item), resourceIssue(editor, item: item, lock: true) == nil,
+              resourceReading(editor, item: item)?.locked == locked,
+              let action = editor.lock,
+              var params = resourceParameters(editor, item: item, action: action) else { return }
+        let request = action.request(connected: connected)
+        params[request.valueParam!] = !locked
+        send(request.command, params: params, operation: editor.title, canDispatch: { [weak self] in
+            guard let self, !self.following.ending, generation == self.resourceLockGeneration(editor, item: item),
+                  self.resourceIssue(editor, item: item, lock: true, afterBarrier: false) == nil else { return false }
+            return self.resourceReading(editor, item: item)?.locked == locked
+        })
+    }
+
+    private func refreshResources() {
+        for editor in workbench.resourceEditors {
+            guard state?.controls[editor.id]?.resource?.refreshNeeded == true, resourceRefreshes[editor.id] == nil,
+                  let refresh = editor.refresh, issue(refresh) == nil else { continue }
+            let token = UUID()
+            resourceRefreshes[editor.id] = token
+            let request = refresh.request(connected: connected)
+            send(request.command, params: request.params.mapValues(\.foundation), operation: editor.title,
+                 interaction: .observation, announceSuccess: false, coalesceKey: "pack.resource.\(editor.id)", completion: { [weak self] _ in
+                if self?.resourceRefreshes[editor.id] == token { self?.resourceRefreshes[editor.id] = nil }
+            })
+        }
     }
 
     // MARK: Controls
@@ -325,9 +946,25 @@ final class TrainerPackModel: TrainerHostModel {
         issue(action.request(connected: connected).command, afterBarrier: afterBarrier)
     }
 
-    func issue(_ command: String, afterBarrier: Bool) -> TrainerTextToken? {
-        status.admissionIssue(forCommandName: command, using: commands, connected: connected)
-            ?? (afterBarrier && status.blocksFollowingAction ? .busy : nil)
+    func issue(_ command: String, afterBarrier: Bool, repeatable: Bool = false) -> TrainerTextToken? {
+        if let failure = status.admissionIssue(forCommandName: command, using: commands, connected: connected) { return failure }
+        guard afterBarrier else { return nil }
+        return (repeatable ? !status.permitsRepeatableAction : status.blocksFollowingAction || status.hasRepeatableActions) ? .busy : nil
+    }
+
+    /// Only explicit, owned runtime one-shots may join this FIFO. A modal
+    /// choice on the same button still reserves the ordinary barrier.
+    private func repeatableAction(_ row: Row) -> Bool {
+        guard row.repeatable || row.repeatableChoice != nil,
+              connected, !binding(row.id).isEmpty,
+              commands.rule(for: row.action.request(connected: true).command)?.requiresTrustedTarget(connected: true) == true else { return false }
+        let intent = actionIntent(row)
+        guard (!intent.latched || reviewedAdjustments.contains(row.id)), !intent.destructive else { return false }
+        if let id = row.repeatableChoice, let input = row.inputs.first(where: { $0.id == id }),
+           case .string(let selected) = value(of: input, in: row) {
+            return choices(input, in: row).contains { $0.id == selected && $0.repeatable == true && $0.isEnabled }
+        }
+        return row.repeatable
     }
 
     /// Not whether it can be sent now: an edit in flight keeps a held shortcut alive.
@@ -335,8 +972,8 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.
-    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool) -> TrainerTextToken? {
-        if let action, let issue = issue(action, afterBarrier: true) { return issue }
+    func unavailableReason(_ id: String, _ action: Action?, inputs: [Input] = [], hasReading: Bool, repeatable: Bool = false) -> TrainerTextToken? {
+        if let action, let issue = issue(action.request(connected: connected).command, afterBarrier: true, repeatable: repeatable) { return issue }
         guard let control = state?.controls[id] else { return .notReported }
         if let issue = control.issue { return issue.token }
         guard hasReading else { return .notReported }
@@ -355,19 +992,31 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
+        if case .action = row.kind, following.ending { return .busy }
         let hasReading = switch row.kind {
         case .toggle: chosen(row.id) != nil
-        case .percent, .speed: reading(row.id) != nil
+        case .percent(let percent): reading(row.id) != nil || (percent.resetsToNative && state?.controls[row.id]?.value == .null)
+        case .speed: reading(row.id) != nil
         case .action, .select: true // These need a control report, not a scalar value.
         }
-        if let reason = unavailableReason(row.id, row.action, inputs: row.inputs, hasReading: hasReading) { return reason }
+        if let reason = unavailableReason(row.id, row.action, inputs: row.inputs, hasReading: hasReading,
+                                          repeatable: repeatableAction(row)) { return reason }
         switch row.kind {
         case .toggle: return nil
+        case .percent(let percent) where percent.resetsToNative && state?.controls[row.id]?.value == .null: return nil
         case .percent, .speed: return percentage(row)?.isEditable == true ? nil : .precision
         case .select: return choices(row.id).isEmpty ? .nothingToChoose : nil
         case .action(_, let inputs):
+            if let subject = row.subjectInput {
+                if let issue = selectedSubjectAction(row)?.issue { return issue.token }
+                guard selectedSubjectAction(row)?.hidden != true, let input = inputs.first(where: { $0.id == subject }),
+                      case .string(let selected) = value(of: input, in: row),
+                      state?.controls[row.id]?.allowedSubjects?.contains(selected) == true else { return .nothingToChoose }
+            }
             return inputs.lazy.compactMap {
-                self.unavailableReason($0.id, nil, hasReading: true) ?? self.missingReason($0, in: row)
+                if self.inputOmitted($0, in: row) { return nil }
+                return self.resolvedInput($0, in: row)?.issue?.token
+                    ?? self.unavailableReason($0.id, nil, hasReading: true) ?? self.missingReason($0, in: row)
             }.first ?? (changesNothing(row) ? .unchanged : nil)
         }
     }
@@ -406,9 +1055,9 @@ final class TrainerPackModel: TrainerHostModel {
         )
     }
 
-    func toggle(_ row: Row, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
+    func toggle(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         toggle(row.id, action: row.action, title: row.title, generation: generation,
-               reason: unavailableReason(row), completion: completion)
+               reason: unavailableReason(row), reply: reply, failed: failed, completion: completion)
     }
 
     func toggle(_ lock: Metric.Lock, title: String, generation: UInt64) {
@@ -416,29 +1065,78 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
-                        reason: TrainerTextToken?, completion: ((Bool) -> Void)? = nil) {
+                        reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         let next = !(pendingToggles[id]?.visible ?? chosen)
         let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
-        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit) { [weak self] success in
+        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
-        }
+        })
+    }
+
+    /// A displayed ordinary action cannot bypass its question.
+    func askAction(_ row: Row, intent: ActionIntent, generation: UInt64) {
+        guard row.confirmation != nil, !following.ending, generation == controlGeneration(row.id),
+              intent == actionIntent(row), unavailableReason(row) == nil else { return }
+        services.refreshTargetPresence()
+        guard !following.ending, generation == controlGeneration(row.id),
+              intent == actionIntent(row), unavailableReason(row) == nil else { return }
+        actionQuestion = .init(row: row, intent: intent, generation: generation, target: services.targetObservation)
+    }
+
+    /// Consume the exact live question before dispatch. A cancel from a
+    /// replaced presentation cannot clear or authorize the new question.
+    func answerActionQuestion(_ id: UUID, approved: Bool) {
+        guard let asked = actionQuestion, asked.id == id else { return }
+        actionQuestion = nil
+        guard approved, !following.ending else { return }
+        services.refreshTargetPresence()
+        guard asked.target == services.targetObservation else { return }
+        dispatchAction(asked.row, intent: asked.intent, generation: asked.generation, keepingInputs: false)
+    }
+
+    func cancelActionQuestion(_ id: UUID? = nil) {
+        guard let asked = actionQuestion, id == nil || asked.id == id else { return }
+        actionQuestion = nil
     }
 
     /// Send an action with its inputs. A panel keeps them, so the player can take the same item again.
-    /// A button passes its rendered intent. A late click cannot apply a different action.
     func perform(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool = false,
-                 completion: ((Bool) -> Void)? = nil) {
-        guard generation == controlGeneration(row.id), intent == actionIntent(row), unavailableReason(row) == nil else {
+                 reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard row.confirmation == nil else { completion?(false); return }
+        dispatchAction(row, intent: intent, generation: generation, keepingInputs: keepingInputs,
+                       reply: reply, failed: failed, completion: completion)
+    }
+
+    private func dispatchAction(_ row: Row, intent: ActionIntent, generation: UInt64, keepingInputs: Bool,
+                                reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil,
+                                completion: ((Bool) -> Void)? = nil) {
+        guard !following.ending, generation == controlGeneration(row.id),
+              intent == actionIntent(row), unavailableReason(row) == nil else {
+            completion?(false)
+            return
+        }
+        if row.confirmAdjustment != nil, needsAdjustmentReview(row),
+           !reviewedAdjustments.contains(row.id) {
+            reviewedAdjustments.insert(row.id)
             completion?(false)
             return
         }
         var values: [String: Any] = [:]
-        for input in row.inputs { values[input.param] = value(of: input, in: row)?.foundation }
-        send(row.action, with: binding(row.id), inputs: values, operation: row.title, completion: completion)
-        if !keepingInputs { dropDrafts(of: row.id) }
+        for input in row.inputs where !inputOmitted(input, in: row) {
+            values[input.param] = value(of: input, in: row)?.foundation
+        }
+        reviewedAdjustments.remove(row.id)
+        adjustedInputs.subtract(row.inputs.map(\.id))
+        for input in row.inputs where input.retainChoice {
+            if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.preferenceKey] = chosen }
+        }
+        send(row.action, with: binding(row.id), inputs: values, operation: row.title,
+             interaction: repeatableAction(row) ? .repeatableAction : .barrier,
+             reply: reply, failed: failed, completion: completion)
+        if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
     }
 
     /// The choice may change what other controls describe, so they wait for the answer.
@@ -463,8 +1161,10 @@ final class TrainerPackModel: TrainerHostModel {
         guard let edit = metric.edit, let value = reading(metric.id) else { return nil }
         switch edit.bounds {
         case .count(let count):
-            if !count.holds(value) { return .precision }
-            return count.bounds(capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) == nil ? .capacityTooLow : nil
+            if metric.style == .clock {
+                guard let seconds = value.number, seconds.isFinite, abs(seconds) <= 999_999 else { return .precision }
+            } else if !count.holds(value) { return .precision }
+            return count.bounds(capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) == nil ? .capacityTooLow : nil
         case .percent(let percent): return percent.field.reading(value)?.isEditable == true
             ? percent.floorIssue(state?.controls[metric.id]?.minimum) : .precision
         }
@@ -472,14 +1172,89 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// What the percentage or game speed field of a row shows.
     func percentage(_ row: Row) -> (text: String, isEditable: Bool)? {
-        let field = if case .percent(let percent) = row.kind { percent.field } else { TrainerPercentField.wholeGameSpeed }
+        let field = if case .percent(let percent) = row.kind { percent.field } else { row.speedField }
         return reading(row.id).flatMap(field.reading)
+    }
+
+    func clearIssue(_ relative: Metric.Relative) -> TrainerTextToken? {
+        unavailableReason(relative.clear.id, relative.clear.action, hasReading: true)
+    }
+    func clear(_ relative: Metric.Relative, title: String, generation: UInt64) {
+        guard generation == controlGeneration(relative.clear.id), clearIssue(relative) == nil else { return }
+        send(relative.clear.action, with: binding(relative.clear.id), operation: title, interaction: .queuedEdit)
+    }
+    func resetNative(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(row.id), case .percent(let percent) = row.kind,
+              percent.resetsToNative, unavailableReason(row) == nil, state?.controls[row.id]?.value != .null else { completion?(false); return }
+        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit, reply: reply, completion: completion)
+    }
+    func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
+        if following.ending { return .busy }
+        return unavailableReason(paired.id, paired.action, hasReading: true)
+    }
+    func performPaired(_ paired: GamePackWorkbench.PairedAction, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil else { completion?(false); return }
+        send(paired.action, with: binding(paired.id), operation: paired.button, reply: reply, failed: failed, completion: completion)
+    }
+    func commitPairedProbability(_ row: Row, value: BackendValue, generation: UInt64,
+                                 actionGeneration: UInt64, page: TrainerGamePageVisibility?) {
+        guard let paired = row.pairedAction, page?.isVisible != false, generation == controlGeneration(row.id),
+              actionGeneration == controlGeneration(paired.id), pairedIssue(paired) == nil else { return }
+        let target = services.targetObservation
+        let reported = state?.controls[row.id]?.value
+        if value == .null ? reported == .null : value.number != nil && reported?.number == value.number {
+            performPaired(paired, generation: actionGeneration); return
+        }
+        var confirmed: BackendReply?
+        let receipt: (BackendReply) -> Void = { [weak self] reply in
+            guard let self, !self.following.ending, self.acceptsWorkbenchReceipt(reply),
+                  self.services.session.canCommitEdit(after: reply),
+                  self.services.targetObservation == target,
+                  let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any],
+                  let controls = report["controls"] as? [String: [String: Any]],
+                  let raw = controls[row.id]?["value"], let returned = try? BackendValue(raw),
+                  value == .null ? returned == .null : value.number != nil && returned.number == value.number else { return }
+            confirmed = reply
+        }
+        let follow: (Bool) -> Void = { [weak self] success in
+            guard success, let confirmed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.following.ending, page?.isVisible != false, self.services.targetObservation == target,
+                      self.acceptsWorkbenchReceipt(confirmed), self.services.session.canCommitEdit(after: confirmed),
+                      generation == self.controlGeneration(row.id), actionGeneration == self.controlGeneration(paired.id) else { return }
+                let reported = self.state?.controls[row.id]?.value
+                guard value == .null ? reported == .null : value.number != nil && reported?.number == value.number else { return }
+                self.performPaired(paired, generation: actionGeneration)
+            }
+        }
+        if value == .null { resetNative(row, generation: generation, reply: receipt, completion: follow) }
+        else if let number = value.number { set(row, to: number, generation: generation, reply: receipt, completion: follow) }
+    }
+    func multiplierIssue(_ multiplier: GamePackWorkbench.Multiplier) -> TrainerTextToken? {
+        if let issue = unavailableReason(multiplier.id, multiplier.action, hasReading: reading(multiplier.id) != nil) { return issue }
+        return reading(multiplier.id).flatMap(multiplier.percent.field.reading)?.isEditable == true ? nil : .precision
+    }
+    func setMultiplier(_ multiplier: GamePackWorkbench.Multiplier, to value: Double, title: String, generation: UInt64) {
+        guard generation == controlGeneration(multiplier.id), multiplierIssue(multiplier) == nil,
+              (try? multiplier.percent.field.parse(multiplier.percent.field.editable(value), locale: Locale(identifier: "en_US_POSIX"))) == value else { return }
+        set(multiplier.id, multiplier.action, to: value, operation: title)
+    }
+    func speedReadback(_ row: Row) -> TrainerValueReadback {
+        guard let control = state?.controls[row.id], reading(row.id) != nil else { return .unavailable }
+        guard let report = control.readback else { return connected ? .coefficient : .setting }
+        switch report.kind {
+        case .setting: return .setting
+        case .coefficient: return .coefficient
+        case .previous: return .previous
+        case .unavailable: return .unavailable
+        case .configured: return .configured(reportedCoefficient: report.value.flatMap(row.speedField.reading).map { $0.text + "%" })
+        }
     }
 
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
         guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
         if case .count(let count) = edit.bounds,
-           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum) { return }
+           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) { return }
         if case .percent(let percent) = edit.bounds, !percent.accepts(value, floor: state?.controls[metric.id]?.minimum) { return }
         set(metric.id, edit.action, to: value, operation: metric.title)
     }
@@ -488,27 +1263,30 @@ final class TrainerPackModel: TrainerHostModel {
         let control = state?.controls[maximum.id]
         if let issue = unavailableReason(maximum.id, maximum.action, hasReading: reading(maximum.id) != nil) { return issue }
         guard let value = reading(maximum.id), maximum.count.holds(value) else { return .precision }
-        return maximum.count.bounds(capacity: control?.capacity, floor: control?.minimum) == nil ? .capacityTooLow : nil
+        return maximum.count.bounds(capacity: control?.capacity, floor: control?.minimum, ceiling: control?.ceiling) == nil ? .capacityTooLow : nil
     }
 
     func set(_ maximum: Metric.MaximumEdit, to value: Double, title: String, generation: UInt64) {
         let control = state?.controls[maximum.id]
         guard generation == controlGeneration(maximum.id), maximumIssue(maximum) == nil,
-              maximum.count.accepts(value, capacity: control?.capacity, floor: control?.minimum) else { return }
+              maximum.count.accepts(value, capacity: control?.capacity, floor: control?.minimum, ceiling: control?.ceiling) else { return }
         set(maximum.id, maximum.action, to: value, operation: title)
     }
 
-    func set(_ row: Row, to value: Double, generation: UInt64, completion: ((Bool) -> Void)? = nil) {
+    func set(_ row: Row, to value: Double, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil else { completion?(false); return }
+        if row.kind == .speed, (try? row.speedField.parse(row.speedField.editable(value), locale: Locale(identifier: "en_US_POSIX"))) != value {
+            completion?(false); return
+        }
         // The slider already shows the outcome of each step.
-        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, completion: completion)
+        set(row.id, row.action, to: value, operation: row.title, announceSuccess: row.kind != .speed, reply: reply, failed: failed, completion: completion)
     }
 
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
-                     announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil) {
+                     announceSuccess: Bool = true, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
         send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, completion: completion)
+             interaction: .queuedEdit, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: completion)
     }
 
     func binding(_ id: String) -> BackendFields { state?.controls[id]?.binding ?? [:] }
@@ -517,7 +1295,7 @@ final class TrainerPackModel: TrainerHostModel {
     func send(
         _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
-        completion: ((Bool) -> Void)? = nil
+        reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let request = action.request(connected: connected)
         // Admission above rejects any overlap between binding and declared parameters.
@@ -526,29 +1304,55 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
-        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess) { [weak self] in
+        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess, reply: reply, failed: failed, completion: { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
-        }
+        })
     }
 
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, completion: ((Bool) -> Void)? = nil
+        announceSuccess: Bool = true, coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
+        reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
+        let replyCallback = reply
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
-            interaction: interaction, announceSuccess: announceSuccess,
-            reply: { [weak self] reply in
+            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
+            canDispatch: canDispatch, reply: { [weak self] reply in
                 // This callback runs even when a successful reply has no result.
                 // Other session replies (hello, management, failures) are not
                 // workbench commands and need not include the report.
                 if reply.success, reply.isForCurrentTarget, reply.result?[WorkbenchState.payloadKey] == nil {
                     self?.invalidateReport("Workbench command \(command) returned no state.")
                 }
+                // A definite refusal can itself retire the resource owner.
+                // Re-observe the target, then let the normal successful status
+                // receipt request the fresh catalog/amounts. A failed status
+                // or resource read never schedules another observation.
+                if let self, interaction != .observation, !reply.success, let failure = reply.failure,
+                   !failure.outcomeUnknown, !failure.earlierAction,
+                   reply.state?[WorkbenchState.payloadKey] != nil,
+                   self.services.session.acceptsCurrentReply(reply),
+                   self.services.session.canFollowUpObservation(admittedObservation: reply.admittedObservation),
+                   self.workbench.resourceEditors.contains(where: {
+                       self.state?.controls[$0.id]?.resource?.refreshNeeded == true
+                   }) {
+                    let owner = self.services.targetObservation, admission = reply.admittedObservation
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.services.targetObservation == owner, !self.status.requiresTargetRestart,
+                              self.services.session.canFollowUpObservation(admittedObservation: admission),
+                              self.workbench.resourceEditors.contains(where: {
+                                  self.state?.controls[$0.id]?.resource?.refreshNeeded == true
+                              }) else { return }
+                        self.refresh()
+                    }
+                }
+                replyCallback?(reply)
             },
+            failed: failed,
             completion: { [weak self] success in
                 completion?(success)
                 self?.connectIfNewlyWaiting()
@@ -561,7 +1365,7 @@ extension WorkbenchState.Text {
     var token: TrainerTextToken { TrainerTextToken(key: key, arguments: arguments ?? []) }
 }
 
-private extension GamePackWorkbench.Constant {
+extension GamePackWorkbench.Constant {
     var foundation: Any {
         switch self {
         case .bool(let value): value

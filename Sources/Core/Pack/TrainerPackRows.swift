@@ -14,16 +14,23 @@ struct TrainerPackRow: View {
         let generation = model.controlGeneration(row.id)
         switch row.kind {
         case .toggle:
-            TrainerFeatureToggleRow(
-                title: title, icon: .declared(row.icon),
-                state: model.togglePresentation(row).trainerControlState(using: theme, localization: localization),
-                helpText: help, shortcutText: model.shortcutText(row.id), toggleID: row.id
-            ) { model.toggle(row, generation: generation) }
+            if let multiplier = row.multiplier {
+                TrainerPackMultiplierRow(model: model, row: row, multiplier: multiplier)
+                    .id(model.controlGeneration(multiplier.id))
+            } else if let options = row.options {
+                TrainerPackOptionToggleRow(model: model, row: row, options: options)
+            } else {
+                TrainerFeatureToggleRow(
+                    title: title, icon: .declared(row.icon),
+                    state: model.togglePresentation(row).trainerControlState(using: theme, localization: localization),
+                    helpText: help, shortcutText: model.shortcutText(row.id), toggleID: row.id
+                ) { model.toggle(row, generation: generation) }
+            }
         case .select:
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
                 TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
                                   selected: model.state?.controls[row.id]?.value,
-                                  identifier: "trainer.select.\(row.id)", reason: reason) {
+                                  identifier: "trainer.select.\(row.id)", generation: generation, reason: reason) {
                     model.select($0, in: row, generation: generation)
                 }
                 .trainerPicker(.rowValue, state: reason == nil ? .interactive : .unavailable)
@@ -64,11 +71,26 @@ struct TrainerPackRow: View {
 
     private func action(_ intent: TrainerPackModel.ActionIntent, enabled: Bool, hint: String) -> some View {
         let generation = model.controlGeneration(row.id)
+        let question = model.actionQuestion.flatMap { $0.row.id == row.id ? $0 : nil }
         return TrainerSecondaryActionButton(title: localization.string(intent.button), enabled: enabled, latched: intent.latched,
                                             subduedLatched: true, helpText: hint, role: intent.role) {
-            model.perform(row, intent: intent, generation: generation)
+            if row.confirmation == nil { model.perform(row, intent: intent, generation: generation) }
+            else { model.askAction(row, intent: intent, generation: generation) }
         }
         .accessibilityIdentifier("trainer.action.\(row.id)")
+        // Both buttons explicitly resolve the question they were rendered for;
+        // SwiftUI may dismiss the native sheet before its button callback.
+        .alert(row.confirmation.map { localization.string($0.title) } ?? "",
+               isPresented: .constant(question != nil), presenting: question) { asked in
+            Button(localization.string(asked.intent.button)) { model.answerActionQuestion(asked.id, approved: true) }
+            Button(localization.string("host.cancel"), role: .cancel) { model.answerActionQuestion(asked.id, approved: false) }
+        } message: { _ in
+            Text(row.confirmation.map { localization.string($0.message) } ?? "")
+        }
+        .onReceive(model.services.$targetObservation) { latest in
+            if let question, question.target != latest { model.cancelActionQuestion(question.id) }
+        }
+        .onDisappear { if let question { model.cancelActionQuestion(question.id) } }
     }
 }
 
@@ -83,32 +105,54 @@ struct TrainerPackPicker: View {
     let sorted: Bool
     let selected: BackendValue?
     let identifier: String
+    let generation: UInt64
     var empty = "—"
     /// Shown on the closed control when no option brings its own description.
     var reason: String?
+    var ownerGroup: String?
+    var onIdentity: ((WorkbenchState.Choice.Identity) -> Void)?
     let onSelect: (String) -> Void
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
+    private struct MenuIdentity: Hashable {
+        let generation: UInt64
+        let ownerGroup: String?
+        let choices: [WorkbenchState.Choice.Identity]
+    }
+
     var body: some View {
-        let current = choices.first { .string($0.id) == selected }
+        let current = choices.first { .string($0.id) == selected && (ownerGroup == nil || $0.group == ownerGroup) }
+        let groupedKeys = Set(choices.map(\.id)).count != choices.count
         TrainerNestedPopupButton(
             title: current.map(localization.label) ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: entries(current?.id),
-            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil, onSelect: onSelect
+            entries: entries(current.map { menuID($0, grouped: groupedKeys) }, grouped: groupedKeys),
+            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil,
+            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
+            onSelect: { id in
+                if let onIdentity, let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }) { onIdentity(choice.identity) }
+                else { onSelect(id) }
+            }
         )
     }
 
+    /// This is a menu-local key, never a native command parameter.
+    private func menuID(_ choice: WorkbenchState.Choice, grouped: Bool) -> String {
+        guard grouped else { return choice.id }
+        return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
+    }
+
     /// Headings in the order in which the Worker first uses them.
-    private func entries(_ selected: String?) -> [TrainerPopupMenuEntry] {
-        var sections: [(heading: WorkbenchState.Text?, choices: [WorkbenchState.Choice])] = []
+    private func entries(_ selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
+        var sections: [(heading: WorkbenchState.Text?, names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         for choice in choices {
-            if let index = sections.firstIndex(where: { $0.heading == choice.section }) { sections[index].choices.append(choice) }
-            else { sections.append((choice.section, [choice])) }
+            if let index = sections.firstIndex(where: { $0.heading == choice.section && $0.names == choice.sectionNames }) {
+                sections[index].choices.append(choice)
+            } else { sections.append((choice.section, choice.sectionNames, [choice])) }
         }
-        return sections.flatMap { heading, choices in
-            (heading.map { [.sectionHeader(localization.string($0.token))] } ?? [])
+        return sections.flatMap { heading, names, choices in
+            ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
                 + (sorted ? localization.sortedByName(choices) : choices).map {
-                    .item(id: $0.id, label: localization.label(of: $0), enabled: $0.isEnabled, selected: $0.id == selected,
+                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
         }
@@ -145,28 +189,30 @@ private struct TrainerPackInput: View {
 
     var body: some View {
         let title = localization.string(input.title), identifier = "trainer.input.\(input.id)"
-        let generation = model.controlGeneration(row.id)
+        let generation = model.inputGeneration(input, in: row)
         switch input.kind {
         case .choice:
-            let choices = model.choices(input, in: row)
-            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier,
-                              reason: model.unavailableReason(row).map { localization.string($0) }) {
-                model.choose($0, for: input, in: row, generation: generation)
-            }
+            let choices = model.displayedChoices(input, in: row)
+            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier, generation: generation,
+                              reason: model.unavailableReason(row).map { localization.string($0) },
+                              ownerGroup: model.inputOwner(input, in: row), onIdentity: {
+                                  model.chooseDisplayed($0, for: input, in: row, generation: generation)
+                              }) { _ in }
             .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
-            let start = model.startText(input)
+            let start = model.startText(input, in: row)
             TrainerNumberField(
                 numeric: .count(basis: "declared by the pack"),
                 text: Binding(get: { model.drafts[input.id] ?? start }, set: {
                     model.type($0, for: input, in: row, generation: generation)
                 }),
-                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: model.canEdit(input),
+                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: model.canEdit(input, in: row),
                 onCommit: { edit in
                     guard edit.changed else { return edit.text }
-                    guard generation == model.controlGeneration(row.id) else { return model.startText(input) }
-                    guard let value = try? count.parse(edit.text) else {
-                        return edit.rejected(message: localization.string(count.rejection()), restoring: model.startText(input))
+                    guard generation == model.inputGeneration(input, in: row) else { return model.startText(input, in: row) }
+                    let control = model.resolvedInput(input, in: row)
+                    guard let value = try? count.parse(edit.text, floor: control?.minimum, ceiling: control?.ceiling) else {
+                        return edit.rejected(message: localization.string(count.rejection(floor: control?.minimum, ceiling: control?.ceiling)), restoring: model.startText(input, in: row))
                     }
                     return TrainerJSONNumericInput.plainNumberText(value)
                 }
@@ -178,6 +224,60 @@ private struct TrainerPackInput: View {
     }
 }
 
+struct TrainerPackChoiceEditor: View {
+    let model: TrainerPackModel
+    let editor: GamePackWorkbench.ChoiceEditor
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TrainerIconLabel(title: localization.string(editor.title), icon: .declared(editor.icon))
+                Spacer()
+                if let id = editor.searchInput, let input = editor.inputs.first(where: { $0.id == id }) {
+                    TrainerSearchField(text: Binding(get: { model.searches[id]?.text ?? "" },
+                                                     set: { model.search($0, for: input, names: localization) }),
+                                       placeholder: localization.localized("host.workbench.searchChoices"),
+                                       clearLabel: localization.localized("host.search.clear"))
+                        .frame(width: TrainerManagedRowLayout.searchWidth)
+                }
+            }
+            ForEach(editor.inputs) { input in
+                let row = editor.rows.first { $0.inputs.contains(input) }!
+                if !model.inputOmitted(input, in: row) {
+                    HStack {
+                        Text(localization.string(input.title))
+                        Spacer()
+                        TrainerPackInput(model: model, row: row, input: input, role: .rowAction)
+                        ForEach(editor.rows.filter { $0.changedInputs == [input.id] }, content: action)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                ForEach(editor.rows.filter { $0.changedInputs?.count != 1 }, content: action)
+            }
+        }
+        .trainerPanel()
+    }
+
+    @ViewBuilder
+    private func action(_ row: GamePackWorkbench.Row) -> some View {
+        if model.selectedSubjectAction(row)?.hidden != true {
+            let intent = model.actionIntent(row)
+            let generation = model.controlGeneration(row.id)
+            let issue = model.unavailableReason(row)
+            TrainerSecondaryActionButton(title: intent.buttonNames?[localization.language.rawValue] ?? localization.string(intent.button), enabled: issue == nil,
+                latched: intent.latched, subduedLatched: true,
+                helpText: issue.map { localization.string($0) } ?? row.help.map { localization.string($0) } ?? "",
+                role: intent.role) {
+                model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+            }
+            .accessibilityIdentifier("trainer.action." + row.id)
+        }
+    }
+}
+
 private struct TrainerPackPercentRow: View {
     let model: TrainerPackModel
     let row: GamePackWorkbench.Row
@@ -185,36 +285,160 @@ private struct TrainerPackPercentRow: View {
     let reason: String?
     let generation: UInt64
     @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerGamePageVisibility) private var visibility
     @State private var draft: String?
     @State private var editing = false
+    @State private var editingActionGeneration: UInt64?
+    @State private var handledPair = false
 
     var body: some View {
         let value = model.reading(row.id)
+        let paired = row.pairedAction
+        let actionGeneration = paired.map { model.controlGeneration($0.id) }
+        let actionIssue = paired.flatMap(model.pairedIssue)
         TrainerPercentageSettingRow(
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
             hasOverride: !reading.isEmpty, enabled: reason == nil,
-            nativeLabel: value == nil ? "—" : localization.localized("host.percent.native"),
+            nativeLabel: value == nil && model.state?.controls[row.id]?.value != .null ? "—" : localization.localized("host.percent.native"),
             resetLabel: localization.localized("host.percent.restoreNative"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
-            onEditingChanged: { editing = $0 },
+            onEditingChanged: { active in
+                editing = active
+                editingActionGeneration = active ? actionGeneration : nil
+            },
             onCommit: { edit in
                 guard !edit.changed || generation == model.controlGeneration(row.id) else { return reading }
+                @MainActor func submit(_ value: BackendValue) {
+                    if edit.followsPairedAction, let actionGeneration {
+                        handledPair = true
+                        model.commitPairedProbability(row, value: value, generation: generation,
+                                                      actionGeneration: actionGeneration, page: visibility)
+                    } else if value == .null {
+                        model.resetNative(row, generation: generation)
+                    } else if let number = value.number {
+                        model.set(row, to: number, generation: generation)
+                    }
+                }
+                if percent.resetsToNative && edit.changed && edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    submit(.null); return reading
+                }
                 return edit.finished(showing: reading, localization: localization, parse: percent.parse) {
-                    model.set(row, to: $0, generation: generation)
+                    submit(BackendValue(number: $0))
                 }
             },
             onReset: {
                 draft = nil
-                if let reset = percent.reset { model.set(row, to: reset, generation: generation) }
-            }
+                if percent.resetsToNative { model.resetNative(row, generation: generation) }
+                else if let reset = percent.reset { model.set(row, to: reset, generation: generation) }
+            },
+            actionLabel: paired.map { localization.string($0.button) },
+            actionShortcutText: paired.flatMap { model.shortcutText($0.id) },
+            actionHelp: actionIssue.map { localization.string($0) } ?? paired?.help.map { localization.string($0) } ?? "",
+            actionEnabled: paired != nil && actionIssue == nil,
+            onAction: paired.map { action in {
+                if handledPair { handledPair = false; return }
+                if let actionGeneration { model.performPaired(action, generation: actionGeneration) }
+            } },
+            actionEditIsCurrent: paired.map { _ in {
+                generation == model.controlGeneration(row.id) && editingActionGeneration == actionGeneration
+            } }
         )
         .onChange(of: value) { if !editing { draft = nil } }
     }
-
-    /// Empty while the game's own percentage applies.
     private var reading: String {
-        model.number(row.id) == percent.reset ? "" : model.percentage(row)?.text ?? ""
+        if let reset = percent.reset, model.number(row.id) == reset { return "" }
+        return model.percentage(row)?.text ?? ""
+    }
+}
+
+/// The same compact option row that the incumbent boon-rarity panels use.
+private struct TrainerPackOptionToggleRow: View {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    let options: [GamePackWorkbench.Row]
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+
+    private func checkbox(_ option: GamePackWorkbench.Row) -> some View {
+        let generation = model.controlGeneration(option.id)
+        let state = model.togglePresentation(option).trainerControlState(using: theme, localization: localization)
+        return TrainerCheckboxControl(title: localization.string(option.title), isOn: state.isOn,
+                                      enabled: state.isInteractive) { _ in
+            model.toggle(option, generation: generation)
+        }
+        .help(state.helpText.isEmpty ? option.help.map { localization.string($0) } ?? "" : state.helpText)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier("trainer.option.\(option.id)")
+    }
+
+    var body: some View {
+        let title = localization.string(row.title)
+        let state = model.togglePresentation(row).trainerControlState(using: theme, localization: localization)
+        let toggles = Array(options.dropLast())
+        let picker = options.last!
+        let pickerTitle = localization.string(picker.title)
+        let pickerIssue = model.unavailableReason(picker).map { localization.string($0) }
+        let generation = model.controlGeneration(row.id), pickerGeneration = model.controlGeneration(picker.id)
+        TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: state.indicatorColor,
+                                 emphasized: state.isOn, opacity: state.opacity,
+                                 helpText: row.help.map { localization.string($0) } ?? "") {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ForEach(toggles, content: checkbox) }
+                VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
+            }
+            TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
+                              selected: model.state?.controls[picker.id]?.value,
+                              identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
+                model.select(choice, in: picker, generation: pickerGeneration)
+            }
+            .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
+            TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+            TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
+                                 helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
+                model.toggle(row, generation: generation)
+            }
+        }
+    }
+}
+
+private struct TrainerPackMultiplierRow: View {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    let multiplier: GamePackWorkbench.Multiplier
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
+    @State private var draft: String?
+    @State private var editing = false
+
+    var body: some View {
+        let toggle = model.togglePresentation(row).trainerControlState(using: theme, localization: localization)
+        let issue = model.multiplierIssue(multiplier)
+        let reading = model.reading(multiplier.id)
+        let text = reading.flatMap(multiplier.percent.field.reading)?.text ?? ""
+        let generation = model.controlGeneration(multiplier.id), owner = model.controlGeneration(row.id)
+        let state = TrainerFeatureControlState(isOn: toggle.isOn, isInteractive: toggle.isInteractive,
+                                               canEditValue: issue == nil, opacity: toggle.opacity,
+                                               indicatorColor: toggle.indicatorColor, helpText: toggle.helpText, isWarning: toggle.isWarning)
+        TrainerFeatureMultiplierRow(title: localization.string(row.title), icon: .declared(row.icon), state: state,
+            text: Binding(get: { draft ?? text }, set: { draft = $0 }), valueID: multiplier.id, toggleID: row.id,
+            percentPreset: multiplier.percent.field.editable(multiplier.preset),
+            reset: multiplier.resetTitle.flatMap { label in multiplier.percent.reset.map { reset in
+                (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.number(multiplier.id) != reset, {
+                    model.setMultiplier(multiplier, to: reset, title: row.title, generation: generation)
+                    draft = nil
+                })
+            } }, onCommit: { input in
+                guard generation == model.controlGeneration(multiplier.id) else { return text }
+                return input.finished(showing: text, localization: localization, parse: multiplier.percent.parse) {
+                    model.setMultiplier(multiplier, to: $0, title: row.title, generation: generation)
+                }
+            }, onEditingChanged: { editing = $0 }, shortcutText: model.shortcutText(row.id)) {
+                model.toggle(row, generation: owner)
+            }
+            .environment(\.trainerDraftGeneration, generation)
+            .environment(\.trainerUnavailableFieldHelp, issue.map { localization.string($0) })
+            .onChange(of: reading) { if !editing { draft = nil } }
     }
 }
 
@@ -224,22 +448,25 @@ struct TrainerPackSpeedRow: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        let field = TrainerPercentField.wholeGameSpeed
+        let field = row.speedField
         let owner = { model.controlGeneration(row.id) }, generation = owner()
         let text = { model.percentage(row)?.text ?? "" }
         TrainerTimeWarpRow(
             .init(id: "trainer.speed.\(row.id)", kind: .value, label: .key(row.title), help: row.help.map(TrainerCheatLabel.key),
                   icon: .declared(row.icon), action: .init(command: "")),
-            field: field, mapping: .wholeGameSpeed, owner: owner,
+            field: field, mapping: row.speedPercent == nil ? .wholeGameSpeed : .gameSpeed(within: field.encodedBounds), owner: owner,
             slider: TrainerTimeWarpRow.slider(
                 generation: generation, owner: owner, value: { model.number(row.id) ?? 1 },
-                admitted: { model.unavailableReason(row) == nil }, set: { model.set(row, to: $0, generation: generation) }),
+                admitted: { model.unavailableReason(row) == nil }, set: { value in
+                    if let valid = row.speedGesture(value) { model.set(row, to: valid, generation: generation) }
+                }),
             text: text, issue: { model.unavailableReason(row) },
-            readback: model.number(row.id) == nil ? .unavailable : model.connected ? .coefficient : .setting,
+            readback: model.speedReadback(row),
             decrease: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
             increase: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
             commit: { edit in
                 edit.finished(showing: text(), localization: localization, parse: {
+                    if let percent = row.speedPercent { return try percent.parse($0) }
                     do { return try field.parse($0) } catch let error as TrainerPercentField.InputError {
                         throw TrainerPackRejection(reason: field.rejection(error))
                     }
@@ -278,9 +505,13 @@ struct TrainerPackAcquisition: View {
                 HStack(spacing: theme.rowContentSpacing) {
                     TrainerPackPicker(
                         title: localization.string(item.title), choices: choices, sorted: item.sorted, selected: model.value(of: item, in: row),
-                        identifier: "trainer.input.\(item.id)", empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
+                        identifier: "trainer.input.\(item.id)", generation: generation, empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
                         reason: reason
-                    ) { model.choose($0, for: item, in: row, generation: generation) }
+                    ) { id in
+                        if let choice = choices.first(where: { $0.id == id }) {
+                            model.choose(choice.identity, for: item, in: row, generation: generation)
+                        }
+                    }
                     .trainerPicker(.expanding, state: model.canChoose(item, in: row) ? .interactive : .unavailable)
                     let title = localization.string(intent.button)
                     TrainerSecondaryActionButton(title: title, enabled: reason == nil, latched: intent.latched,
