@@ -364,10 +364,26 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public struct Edit: Decodable, Hashable, Sendable {
             public enum Bounds: Hashable, Sendable { case count(Count), percent(Percent) }
 
+            /// Optional module-owned feedback for a requested percentage and its
+            /// exact acknowledgement. Each key carries [declared title, percentage].
+            public struct ReceiptFeedback: Decodable, Hashable, Sendable {
+                public let waiting: String
+                public let saved: String
+                public let applied: String
+                private enum CodingKeys: String, CodingKey, CaseIterable { case waiting, saved, applied }
+                public init(from decoder: Decoder) throws {
+                    let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                    waiting = try fields.decode(String.self, forKey: .waiting)
+                    saved = try fields.decode(String.self, forKey: .saved)
+                    applied = try fields.decode(String.self, forKey: .applied)
+                }
+            }
+
             public let bounds: Bounds
             public let action: Action
+            public let receiptFeedback: ReceiptFeedback?
 
-            private enum CodingKeys: String, CodingKey, CaseIterable { case count, percent, action }
+            private enum CodingKeys: String, CodingKey, CaseIterable { case count, percent, action, receiptFeedback }
 
             public init(from decoder: Decoder) throws {
                 let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -378,6 +394,10 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                     bounds = .count(try fields.decode(Count.self, forKey: .count))
                 }
                 action = try fields.decode(Action.self, forKey: .action)
+                receiptFeedback = try fields.decodeStrictOptional(ReceiptFeedback.self, forKey: .receiptFeedback)
+                if receiptFeedback != nil, case .count = bounds {
+                    throw unknown("metric receipt feedback needs percentage bounds", in: decoder)
+                }
             }
         }
 
@@ -662,7 +682,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             repeatable = action.repeatable
             repeatableChoice = nil
             sorted = false
-            searchTerms = []
+            searchTerms = action.searchTerms
             speedPercent = nil
             multiplier = nil
             confirmation = nil
@@ -689,8 +709,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             public let confirmAdjustment: String?
             public let changes: [String]
             public let repeatable: Bool
+            public let searchTerms: [String]
             private enum CodingKeys: String, CodingKey, CaseIterable {
-                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable
+                case id, button, help, action, inputIDs, subject, destructive, confirmAdjustment, changes, repeatable, searchTerms
             }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -704,6 +725,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 confirmAdjustment = try f.decodeStrictOptional(String.self, forKey: .confirmAdjustment)
                 changes = try f.decodeStrictOptional([String].self, forKey: .changes) ?? []
                 repeatable = try f.decodeStrictOptional(Bool.self, forKey: .repeatable) ?? false
+                searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             }
         }
 
@@ -711,15 +733,17 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let title: String
         public let icon: String
         public let searchInput: String?
+        public let searchTerms: [String]
         public let inputs: [Input]
         public let actions: [Operation]
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions, searchTerms }
         public init(from decoder: Decoder) throws {
             let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try f.decode(String.self, forKey: .id)
             title = try f.decode(String.self, forKey: .title)
             icon = try f.decode(String.self, forKey: .icon)
             searchInput = try f.decodeStrictOptional(String.self, forKey: .searchInput)
+            searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             inputs = try f.decode([Input].self, forKey: .inputs)
             actions = try f.decode([Operation].self, forKey: .actions)
         }
@@ -1368,6 +1392,9 @@ extension GamePackWorkbench {
                                 try require(!declared.resetsToNative, "\(metric.id) cannot clear a numeric card to a missing reading.")
                             }
                             try action(edit.action, for: metric.id, hasValue: true)
+                            if let feedback = edit.receiptFeedback {
+                                try text(feedback.waiting); try text(feedback.saved); try text(feedback.applied)
+                            }
                         }
                         try require(metric.style == .stat || isPercent == (metric.style == .percent),
                                     "\(metric.id) must use the percent style and percent bounds together.")
@@ -1442,6 +1469,7 @@ extension GamePackWorkbench {
                     }
                 case .editor(let editor):
                     try control(editor.id); try text(editor.title); try icon(editor.icon)
+                    for term in editor.searchTerms { try text(term) }
                     try require((1...5).contains(editor.inputs.count) && (1...6).contains(editor.actions.count),
                                 "An editor requires one to five inputs and one to six actions.")
                     var prior: [String: Input] = [:]

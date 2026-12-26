@@ -22,7 +22,7 @@ def receipt(method, scene, *, room=None, hero="first"):
 
 def check(binary, root):
     (root / "catalog.json").write_text(json.dumps(dict(entries=[], traitNames={}, traitDescriptions={})))
-    (root / "resource_catalog.json").write_text("[]")
+    (root / "resource_catalog.json").write_text('{"groups":[],"items":[]}')
     (root / "world_catalog.json").write_text(json.dumps(dict(
         rewards={"GemDrop": {}}, rewardOrder=["GemDrop"], terms={}, descriptions={})))
 

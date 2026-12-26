@@ -1,0 +1,352 @@
+import CoreFoundation
+import Foundation
+
+/// A complete declared workbench projects the same confirmed resident and
+/// durable preference evidence as the embedded page, never another store.
+enum Hades2PackWorkbench {
+    typealias Control = WorkbenchState.Control
+    typealias Text = WorkbenchState.Text
+    static func declared(in manifest: [String: Any]) -> Bool {
+        manifest["packSchemaVersion"] != nil && (manifest["capabilities"] as? [String: Any])?["workbench"] is String
+    }
+    static let generationBoundCommands: Set<String> = ["set_vital", "lock_vital", "set_resource", "lock_resource",
+        "set_rerolls", "lock_rerolls", "set_counter", "lock_biome_time", "set_stat", "set_element", "lock_element", "open_sell_traits"]
+    static func statLockParameters(_ params: [String: Any]) -> [String: Any] {
+        guard let raw = params["locked"] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID(),
+              params["value"] == nil, params["preserveValue"] == nil else { return params }
+        var result = params; result["preserveValue"] = !raw.boolValue; return result
+    }
+    static func rarityParameters(_ params: [String: Any], current: [String: Any]) throws -> [String: Any] {
+        guard let field = params["workbenchField"] as? String, ["target", "forceLegendary", "forceDuo"].contains(field),
+              let value = params["value"], var next = current["boonRarity"] as? [String: Any] else {
+            throw WorkerFailure("invalid_request", "hades2.error.invalidRarityTarget")
+        }
+        if field != "target", (current["boonRarityEnabled"] as? NSNumber) !== kCFBooleanTrue {
+            throw WorkerFailure("stale_action", "host.workbench.unavailable")
+        }
+        next[field] = value; return next
+    }
+    static func matchesGeneration(_ expected: String?, _ current: String?) -> Bool {
+        guard let expected, let current else { return false }
+        return current.utf8.elementsEqual(expected.utf8)
+    }
+    static func object(_ value: BackendValue?) -> BackendFields {
+        if case .object(let fields) = value { return fields }; return [:]
+    }
+    static func string(_ value: BackendValue?) -> String? {
+        if case .string(let text) = value { return text }; return nil
+    }
+    static func number(_ value: BackendValue?) -> BackendValue? {
+        switch value { case .integer, .unsigned, .real, .decimal: return value; default: return nil }
+    }
+    static func rows(_ value: BackendValue?) -> [BackendFields] {
+        if case .array(let values) = value { return values.map(object) }; return []
+    }
+    static func project(_ state: BackendFields, materials: WorkbenchState.ResourceObservation? = nil) -> WorkbenchState? {
+        guard case .bool(let connected) = state["connected"] else { return nil }
+        let live = connected && state["hasCurrentRuntimeObservations"] != .bool(false)
+        let generation = live ? string(state["catalogGeneration"]) : nil
+        let binding: BackendFields? = generation.map { ["expectedGeneration": .string($0)] }
+        let canMutate = generation != nil && state["status"] != .string("restart_required")
+        let desired = object(state["desiredFeatures"]), active = object(state["activeFeatures"]), support = object(state["featureSupport"])
+        let capabilities = object(state["capabilities"]), locks = object(state["desiredLocks"])
+        let unavailable = Text("host.workbench.unavailable")
+        var controls: [String: Control] = [:]
+        if let materials { controls["materials"] = .init(resource: materials) }
+        let maintenanceIssue: Text? = connected || number(state["pid"]) != nil ? .init("hades2.manage.signatureExplanation") : nil
+        for id in ["prepareSigning", "restoreSigning"] { controls[id] = .init(issue: maintenanceIssue) }
+        for id in ["invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
+                   "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "boonRarityEnabled"] {
+            controls[id] = .init(value: desired[id], active: live && active[id] == .bool(true),
+                issue: support[id] == .bool(false) ? .init("hades2.workbench.unsupported") : (desired[id] == nil ? unavailable : nil),
+                dormant: object(state["dormantFeatures"])[id] == .bool(true))
+        }
+        for id in ["damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed"] {
+            let issue: Text? = id == "gameSpeed" && connected && support[id] != .bool(true)
+                ? (support[id] == .bool(false) ? .init("hades2.workbench.unsupported") : unavailable) : nil
+            let readback: WorkbenchState.Readback? = id == "gameSpeed" ? (live ? .init(kind: .configured,
+                value: number(object(state["runtimeDiagnostics"])["gameSpeedAppliedValue"])) : .init(kind: .setting)) : nil
+            controls[id] = .init(value: number(state[id]), issue: issue, readback: readback)
+        }
+        let vitalLocks = object(locks["vitals"])
+        for (id, capability, maximum) in [("health", "setHealth", "maxHealth"), ("mana", "setMana", "maxMana"),
+                                          ("armor", "setArmor", nil)] as [(String, String, String?)] {
+            let value = live ? number(state[id]) : nil, max = live ? maximum.flatMap { number(state[$0]) } : nil
+            let editable = canMutate && capabilities[capability] == .bool(true)
+            controls[id] = .init(value: value, issue: editable && value != nil ? nil : unavailable, binding: binding, maximum: max)
+            if let maximum { controls[maximum] = .init(value: max, issue: editable && max != nil ? nil : unavailable, binding: binding) }
+            let target = object(vitalLocks[id]), locked = !target.isEmpty
+            let effective = live && state[id + "Locked"] == .bool(true) && (!locked || (value != nil && target["current"]?.number == value?.number && target["max"]?.number == max?.number))
+            controls[id + "Lock"] = .init(value: .bool(locked), active: effective, issue: editable ? nil : unavailable, binding: binding)
+        }
+        for (id, capability, target) in [("money", "setResource", object(locks["resources"])["Money"]), ("rerolls", "setRerolls", locks["rerolls"])] {
+            let value = live ? number(state[id]) : nil, editable = canMutate && capabilities[capability] == .bool(true)
+            controls[id] = .init(value: value, issue: editable && value != nil ? nil : unavailable, binding: binding)
+            let locked = target != nil && target != .null
+            let effective = live && state[id + "Locked"] == .bool(true) && (!locked || (value != nil && target?.number == value?.number))
+            let conflict = desired[id == "money" ? "infiniteMoney" : "infiniteRerolls"] == .bool(true)
+            controls[id + "Lock"] = .init(value: .bool(locked), active: effective, issue: editable && (locked || !conflict) ? nil : unavailable, binding: binding)
+        }
+        for (id, capability) in [("spellCharge", "setSpellCharge"), ("biomeTime", "setBiomeTime")] {
+            let value = live ? number(state[id]) : nil
+            let detail: Text? = id == "spellCharge" && live ? number(state["spellChargeCost"])?.number.map {
+                .init("hades2.metric.cost", arguments: [String(format: "%.0f", $0)])
+            } : nil
+            controls[id] = .init(value: value, issue: canMutate && capabilities[capability] == .bool(true) && value != nil ? nil : unavailable, binding: binding, detail: detail)
+        }
+        let biomeLocked = locks["biomeTime"] == .bool(true)
+        controls["biomeTimeLock"] = .init(value: .bool(biomeLocked), active: live && state["biomeTimeLocked"] == .bool(true),
+            issue: canMutate && (biomeLocked || capabilities["setBiomeTime"] == .bool(true) && (controls["biomeTime"]?.value?.number ?? 0) > 0) ? nil : unavailable, binding: binding)
+        let statLocks = object(locks["stats"]), stats = object(state["stats"]), statSupport = object(state["statSupport"]), statAvailable = object(state["statAvailable"])
+        let relativeStats: Set<String> = ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"]
+        let addedStats: Set<String> = ["castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"]
+        let unavailableStats = ["castRadius":"castUnavailable","castDuration":"castUnavailable","attackRange":"combatUnavailable",
+            "specialRange":"combatUnavailable","dashInterval":"dashIntervalUnavailable","manaCost":"manaUnavailable","enemyProjectileSpeed":"projectileUnavailable"]
+        for id in ["grasp", "dodge", "crit", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "manaRegen",
+                   "enemyDamage", "enemyHealth", "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"] {
+            let row = object(stats[id]), current = live ? number(row["value"]) : nil, actual = live ? number(row["observedPercent"]) : nil
+            let target = live ? number(row["target"]) : nil, relative = relativeStats.contains(id)
+            let editableValue = current.map { relative ? target ?? $0 : $0 }
+            let supported = relative || addedStats.contains(id) ? statSupport[id] == .bool(true) && statAvailable[id] == .bool(true)
+                : statSupport[id] != .bool(false) && statAvailable[id] != .bool(false)
+            let canClear = canMutate && capabilities["setStats"] == .bool(true) && supported, editable = canClear && (!relative || actual != nil)
+            let desired = number(statLocks[id]), effective = live && row["locked"] == .bool(true) && (desired == nil || (target?.number == desired?.number && (!relative || actual != nil)))
+            let statIssue: Text = statSupport[id] == .bool(false) ? .init("hades2.workbench.unsupported") :
+                unavailableStats[id].map { .init("hades2.stat." + $0) } ?? unavailable
+            controls[id] = .init(value: editableValue, issue: editable && editableValue != nil ? nil : statIssue, binding: binding,
+                readback: relative ? .init(kind: .configured, value: actual) : nil)
+            controls[id + "Lock"] = .init(value: .bool(desired != nil), active: effective, issue: editable && (row["locked"] == .bool(true) || current != nil) ? nil : statIssue, binding: binding)
+            if relative { controls[id + "Clear"] = .init(issue: canClear ? nil : statIssue, binding: binding) }
+        }
+        let elementLocks = object(locks["elements"]), elements = rows(state["elements"])
+        for id in ["Fire", "Water", "Earth", "Air", "Aether"] {
+            let row = elements.first { $0["id"] == .string(id) } ?? [:]
+            let value = live ? number(row["count"]) : nil, editable = canMutate && capabilities["setElements"] == .bool(true) && value != nil
+            controls["element" + id] = .init(value: value, issue: editable ? nil : unavailable, binding: binding)
+            let target = elementLocks[id], locked = target != nil && target != .null
+            let effective = live && row["locked"] == .bool(true) && (!locked || (value != nil && target?.number == value?.number))
+            controls["element" + id + "Lock"] = .init(value: .bool(locked), active: effective, issue: editable ? nil : unavailable, binding: binding)
+        }
+        let garden = canMutate && capabilities["matureGarden"] == .bool(true) ? string(state["gardenScopeToken"]) : nil
+        controls["matureGarden"] = .init(issue: garden == nil ? .init("hades2.garden.unavailable") : nil,
+            binding: garden.map { ["scopeToken": .string($0)] })
+        controls.merge(Hades2PackScenes.project(state, ready: canMutate && state["status"] == .string("ready"))) { _, value in value }
+        let rarity = object(state["boonRarity"]), raritySupported = support["boonRarityEnabled"] != .bool(false), rarityEnabled = desired["boonRarityEnabled"] == .bool(true)
+        controls["boonMinimumRarity"] = .init(value: rarity["target"], issue: raritySupported && rarity["target"] != nil ? nil : unavailable,
+            choices: ["Common", "Rare", "Epic", "Heroic"].map { .init(id: $0, title: .init("hades2.rarity." + $0)) })
+        for key in ["forceLegendary", "forceDuo"] {
+            controls["boon" + key.prefix(1).uppercased() + key.dropFirst()] = .init(value: rarity[key], active: live && active["boonRarityEnabled"] == .bool(true) && rarity[key] == .bool(true),
+                issue: raritySupported && rarityEnabled && rarity[key] != nil ? nil : unavailable)
+        }
+        let status: String?
+        switch string(state["status"]) {
+        case "ready": status = state["scene"] == .string("crossroads") ? "hades2.status.crossroads" : state["scene"] == .string("run") ? "host.status.run" : "host.status.operable"
+        case "waiting": status = state["scene"] == .string("loading") ? "host.status.loading" : state["scene"] == .string("main_menu") ? "host.status.mainMenu" : "host.status.awaitingScene"
+        case "not_running": status = "host.status.notRunning"
+        case "not_installed": status = "host.status.notInstalled"
+        case "incompatible": status = "host.status.incompatible"
+        case "restart_required": status = "host.status.restartRequired"
+        case "backend_stopped": status = "host.status.backendStopped"
+        default: status = nil
+        }
+        let version = string(state["version"]) ?? ""
+        let detail: Text = version.isEmpty ? .init("host.status.awaitingDetect") : number(state["pid"])?.number.flatMap(Int.init(exactly:)).map {
+            .init("host.status.versionDetailWithPID", arguments: [version, String($0)]) } ?? .init("host.status.versionDetail", arguments: [version])
+        let runtimeImageRequired = state["runtimeImageRequired"] == .bool(true)
+        var sessionIssues: [String: Text] = [:]
+        if !connected && runtimeImageRequired { sessionIssues["connect"] = .init("hades2.status.runtimeImageRequired") }
+        let revision = object(state["runtimeDiagnostics"])["revision"]
+        return .init(connected: connected, waiting: !connected && state["status"] == .string("waiting"),
+                     status: status.map { .init($0) }, detail: detail, controls: controls,
+                     connectionMode: .attachable, sessionIssues: sessionIssues,
+                     currentIssues: currentIssues(state, controls: controls, materials: materials),
+                     gameVersion: version.isEmpty ? nil : version, runtimeRevision: string(revision) ?? number(revision).map { String(describing: $0.foundation) })
+    }
+    private static func currentIssues(_ state: BackendFields, controls: [String: Control],
+                                      materials: WorkbenchState.ResourceObservation?) -> [WorkbenchState.CurrentIssue] {
+        var issues: [WorkbenchState.CurrentIssue] = []
+        func append(_ id: String, _ text: Text, title: Text? = nil) {
+            issues.append(.init(id: id, text: text, title: title))
+        }
+        func strings(_ value: BackendValue?) -> [String] {
+            if case .array(let values) = value { return values.compactMap(string) }
+            return []
+        }
+        let warnings = strings(state["warnings"]), arguments = object(state["warningArguments"])
+        for (i, key) in warnings.enumerated() where !key.isEmpty {
+            append("warning.\(i)", .init(key, arguments: strings(arguments[key])))
+        }
+        let errors = object(state["featureErrors"]), presentations = object(state["featureErrorPresentations"])
+        for id in Set(errors.keys).union(presentations.keys).sorted() {
+            let report = object(presentations[id]), key = string(report["presentation"])
+            guard key != nil || string(errors[id]).map({ !$0.isEmpty }) == true else { continue }
+            let base = id.hasSuffix("Enabled") ? String(id.dropLast("Enabled".count)) : id
+            let title = id == "gameSpeed" ? "hades2.gameSpeed.title" : "hades2.feature." + base
+            append("runtime." + id, .init(key ?? "hades2.error.runtimeActionFailed", arguments: strings(report["arguments"])),
+                   title: BackendFiles.localizedTextIfPresent(title, "en") == nil ? nil : .init(title))
+        }
+        switch string(object(state["recovery"])["outcome"]) {
+        case "unknown": append("recovery", .init("host.backend.error.targetOutcomeUnknown"))
+        case "confirmed": append("recovery", .init("hades2.recovery.confirmed"))
+        case "unavailable": append("recovery", .init("hades2.error.recoveryFailed"))
+        default:
+            if state["status"] == .string("restart_required") { append("recovery", .init("host.status.restartRequired")) }
+        }
+        if state["runtimeImageRequired"] == .bool(true) { append("runtime-image", .init("hades2.status.runtimeImageRequired")) }
+        if state["status"] == .string("incompatible") { append("compatibility", .init("hades2.status.unverifiedBanner")) }
+
+        let locks = object(state["desiredLocks"])
+        func pending(_ id: String, control: String, title: Text, target: String, key: String = "hades2.lock.pendingValue") {
+            guard controls[control]?.active != true else { return }
+            append("pendingLock." + id, .init(key, arguments: [target]), title: title)
+        }
+        func render(_ value: BackendValue?) -> String? { number(value)?.number.map { String(format: "%g", $0) } }
+        for (id, raw) in object(locks["vitals"]).sorted(by: { $0.key < $1.key }) {
+            let target = object(raw)
+            if let current = render(target["current"]) {
+                pending("vital." + id, control: id + "Lock", title: .init("hades2.vital." + id),
+                        target: render(target["max"]).map { current + " / " + $0 } ?? current)
+            }
+        }
+        for (id, raw) in object(locks["stats"]).sorted(by: { $0.key < $1.key }) {
+            guard var value = render(raw) else { continue }
+            let seconds = ["dashInterval", "castDuration"].contains(id)
+            if ["dodge","crit","chargeSpeed","moveSpeed","sprintSpeed","dashSpeed","attackSpeed","castRadius","attackRange",
+                "specialRange","manaCost","enemyProjectileSpeed","enemyDamage","enemyHealth"].contains(id) { value += "%" }
+            pending("stat." + id, control: id + "Lock", title: .init("hades2.stat." + id), target: value,
+                    key: seconds ? "hades2.lock.pendingSeconds" : id == "manaRegen" ? "hades2.lock.pendingPerSecond" : "hades2.lock.pendingValue")
+        }
+        for (id, raw) in object(locks["elements"]).sorted(by: { $0.key < $1.key }) {
+            if let value = render(raw) {
+                pending("element." + id, control: "element" + id + "Lock", title: .init("hades2.element." + id), target: value)
+            }
+        }
+        for (id, raw) in object(locks["resources"]).sorted(by: { $0.key < $1.key }) {
+            guard let value = render(raw) else { continue }
+            if id == "Money" { pending("resource.Money", control: "moneyLock", title: .init("hades2.vital.runGold"), target: value) }
+            else if materials?.items[id]?.locked != true || materials?.items[id]?.value?.number != raw.number {
+                append("pendingLock.resource." + id, .init("hades2.lock.pendingValue", arguments: [value]),
+                       title: .init("hades2.lock.resource", arguments: [id]))
+            }
+        }
+        if let target = render(locks["rerolls"]) {
+            pending("rerolls", control: "rerollsLock", title: .init("hades2.metric.rerolls"), target: target)
+        }
+        if locks["biomeTime"] == .bool(true) && controls["biomeTimeLock"]?.active != true {
+            append("pendingLock.biomeTime", .init("hades2.lock.pendingFreeze"), title: .init("hades2.metric.biomeTime"))
+        }
+        return issues
+    }
+
+    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeImageRequired",
+        "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
+        "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
+        "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
+        "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
+    static func inputFields(_ raw: [String: Any]) throws -> BackendFields {
+        if raw["connected"] == nil { return try raw.mapValues(BackendValue.init) }
+        return try raw.filter { reportKeys.contains($0.key) }.mapValues(BackendValue.init)
+    }
+    struct Response: WorkerResponse {
+        let reply: WorkerReply
+        let input: BackendFields
+        let materials: WorkbenchState.ResourceObservation
+        let request: WorkerInvocation
+        let notice: WorkbenchState.ReceiptNotice?
+        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+            let output = try Hades2PackWorkbench.fields(input, materials: materials, request: request, notice: notice)
+            return try TypedWorkerReply(body: output, target: .init(evidence: reply.target)).encode(id: id, identity: identity)
+        }
+    }
+    static func fields(_ input: BackendFields, materials: WorkbenchState.ResourceObservation? = nil,
+                       request: WorkerInvocation? = nil, notice: WorkbenchState.ReceiptNotice? = nil) throws -> BackendFields {
+        guard var state = project(input, materials: materials) else { return input }
+        state.notice = notice
+        var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
+        var report = object(try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)))
+        if let request, let feedback = shortcutFeedback(request, state: input) {
+            report["shortcutFeedback"] = .string(feedback)
+        }
+        output[WorkbenchState.payloadKey] = .object(report)
+        return output
+    }
+
+    /// Runtime receipts can transition from accepted to opened on a later
+    /// status. The Worker forwards each newly observed result once.
+    static func actionNotice(_ receipt: BackendValue?, previous: inout BackendValue?) -> WorkbenchState.ReceiptNotice? {
+        let action = object(receipt)
+        guard let requestID = string(action["requestId"]), let command = string(action["command"]),
+              let outcome = string(action["outcome"]) else { return nil }
+        let identity = BackendValue.object(["requestId": .string(requestID), "command": .string(command),
+                                           "outcome": .string(outcome), "error": action["error"] ?? .null])
+        guard identity != previous else { return nil }
+        previous = identity
+        let titles = ["open_sell_traits":"hades2.spawn.purgingPool", "open_special_choice":"hades2.spawn.rewardChoice",
+            "generate_gathering":"hades2.receipt.gatheringAction", "generate_chaos_gate":"hades2.shortcut.generateChaosGate",
+            "generate_chamber_facility":"hades2.facility.title", "mature_garden":"hades2.garden.title",
+            "set_trait_level":"hades2.receipt.traitLevelAction", "set_trait_rarity":"hades2.receipt.traitRarityAction",
+            "set_trait_remaining_uses":"hades2.receipt.traitDurationAction", "expire_trait":"hades2.receipt.traitExpiryAction",
+            "remove_trait":"hades2.receipt.traitRemoveAction", "advance_trait_lifecycle":"hades2.receipt.traitLifecycleAction"]
+        guard let title = titles[command] else { return nil }
+        switch outcome {
+        case "accepted", "opened", "completed":
+            return .init(text: .init("hades2.receipt." + outcome, arguments: [title]), tone: outcome == "accepted" ? .information : .success)
+        case "failed":
+            let prefixes = ["generate_gathering": "hades2.gathering.unavailable.",
+                            "generate_chaos_gate": "hades2.chaosGate.unavailable.",
+                            "generate_chamber_facility": "hades2.facility.unavailable."]
+            if let prefix = prefixes[command], let error = string(action["error"]), error.hasPrefix(prefix) {
+                return .init(text: .init(error), tone: .warning)
+            }
+            return .init(text: .init("hades2.receipt.failed", arguments: [title]), tone: .warning)
+        case "outcome_unknown":
+            return .init(text: .init("hades2.receipt.outcomeUnknown", arguments: [title]), tone: .warning)
+        default:
+            return nil
+        }
+    }
+
+    /// Only this command's confirmed durable intent or matching native receipt
+    /// can determine feedback. A later observation may carry an earlier action.
+    static func shortcutFeedback(_ request: WorkerInvocation, state: BackendFields) -> String? {
+        let connected = state["connected"] == .bool(true)
+        let ready = connected && state["status"] == .string("ready")
+            && state["hasCurrentRuntimeObservations"] != .bool(false)
+        switch request.command {
+        case "set_desired":
+            guard let feature = string(request.params["feature"]), let requested = request.params["value"] else { return nil }
+            if feature == "gameSpeed" {
+                guard number(state["gameSpeed"])?.number == requested.number else { return "unconfirmed" }
+                if !connected { return "deferred" }
+                guard ready, object(state["featureErrorPresentations"])[feature] == nil,
+                      state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null,
+                      number(object(state["runtimeDiagnostics"])["gameSpeedAppliedValue"])?.number == requested.number else {
+                    return "unconfirmed"
+                }
+                return "completed"
+            }
+            guard case .bool(let enabled) = requested, object(state["desiredFeatures"])[feature] == requested else { return nil }
+            if !enabled { return "disabled" }
+            if !ready || object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
+            if object(state["activeFeatures"])[feature] == requested { return "enabled" }
+            return "unconfirmed"
+        case "reset_desired": return connected ? "unconfirmed" : "deferred"
+        case "disable_all":
+            if !ready { return "deferred" }
+            let active = object(state["activeFeatures"])
+            return !active.isEmpty && active.values.allSatisfy { $0 == .bool(false) } ? "disabled" : "unconfirmed"
+        case "apply_world_exit", "apply_world_occurrence", "generate_gathering", "generate_chamber_facility", "generate_chaos_gate",
+             "mature_garden", "spawn_reward", "open_sell_traits":
+            let action = object(state["lastAction"])
+            let ownAction = string(action["requestId"]).map { $0.utf8.elementsEqual(request.id.utf8) } == true
+            let ownResult = string(state["requestId"]).map { $0.utf8.elementsEqual(request.id.utf8) } == true
+            guard ownAction || ownResult else { return "unconfirmed" }
+            switch ownAction ? string(action["outcome"]) : string(state["actionOutcome"]) {
+            case "accepted": return "deferred"
+            case "completed", "opened": return "completed"
+            default: return "unconfirmed"
+            }
+        default: return nil
+        }
+    }
+}

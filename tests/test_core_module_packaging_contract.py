@@ -232,7 +232,7 @@ with patch.object(product, 'load_manifest', side_effect=frontends), patch.object
 
         core = sorted((project / "Sources/Core").rglob("*.swift"))
         frontend_sources = sorted(frontend.rglob("*.swift"))
-        sources = [project / "Sources/App.swift"] + core + frontend_sources + [binding, catalog]
+        sources = [project / "Sources/App.swift", project / "Sources/ProductMigrations.swift"] + core + frontend_sources + [binding, catalog]
         swiftc = shutil.which("swiftc")
         if not swiftc:
             raise SystemExit("swiftc required for module contract test")

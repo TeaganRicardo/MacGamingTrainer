@@ -1,6 +1,7 @@
 import Foundation
 
-/// Stages the game-free frontend graph and its fixture App; the driver builds and signs it.
+/// Stages the actual declared workbench, command and presentation inputs for
+/// each scenario. The fixture supplies only an isolated target and its peer.
 @main
 enum PrepareWorkbench {
     typealias Object = [String: Any]
@@ -10,177 +11,145 @@ enum PrepareWorkbench {
         guard let result = value as? Object else { throw BuildToolError("Expected object in preview metadata") }
         return result
     }
+
     static func string(_ value: Any?) throws -> String {
         guard let result = value as? String, !result.isEmpty else { throw BuildToolError("Expected string in preview metadata") }
         return result
     }
-    static func directory(_ path: URL, parents: Bool = false) throws {
-        try fm.createDirectory(at: path, withIntermediateDirectories: parents)
-    }
-    static func copy(_ source: URL, to target: URL) throws {
-        try directory(target.deletingLastPathComponent(), parents: true)
-        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-        try fm.copyItem(at: source, to: target)
-    }
-    static func replaceOnce(_ data: String, _ original: String, _ replacement: String) throws -> String {
-        let parts = data.components(separatedBy: original)
-        guard parts.count == 2 else { throw BuildToolError("Cannot set the initial fixture value: \(original)") }
-        return parts[0] + replacement + parts[1]
-    }
-    static func embeddedWorker(_ text: String, path: URL) throws -> String {
-        // The two shared fixture scripts declare WORKER as a top-level raw block.
-        // Preserve every byte between its delimiters, including both newlines.
-        let marker = "\nWORKER = r\"\"\""
-        guard text.components(separatedBy: marker).count == 2,
-              let start = text.range(of: marker)?.upperBound, text[start...].hasPrefix("\n"),
-              let end = text[start...].range(of: "\n\"\"\"\n")?.lowerBound else {
-            throw BuildToolError("\(path.path) has no reusable raw WORKER block")
-        }
-        return String(text[start...end])
-    }
-    static func stagePeers(_ scenarios: [Object], root: URL, peers: URL, modules: [String: Object]) throws {
-        try directory(peers)
-        for scenario in scenarios {
-            let game = try string(scenario["module"])
-            let path = root.appendingPathComponent("Modules/\(game)/tests/").appendingPathComponent(try string(scenario["worker"]))
-            let folder = peers.appendingPathComponent(try string(scenario["id"]))
-            try directory(folder)
-            let source = try String(contentsOf: path, encoding: .utf8)
-            var worker = try (scenario["embedded"] as? Bool ?? true) ? embeddedWorker(source, path: path) : source
-            for pair in scenario["seeds"] as? [[String]] ?? [] {
-                guard pair.count == 2 else { throw BuildToolError("Invalid preview seed") }
-                worker = try replaceOnce(worker, pair[0], pair[1])
-            }
-            let tokens = try BuildIO.strings(scenario["protocolTokens"])
-            guard tokens.count == 2, let version = modules[game]?["protocolVersion"] as? Int,
-                  tokens.allSatisfy({ !$0.isEmpty && worker.contains($0) }) else {
-                throw BuildToolError("\(path.path): reusable worker protocol placeholders disappeared")
-            }
-            worker = worker.replacingOccurrences(of: tokens[0], with: String(MGTBuildManifest.hostProtocolVersion))
-                .replacingOccurrences(of: tokens[1], with: String(version))
-            for (name, value) in scenario["files"] as? Object ?? [:] {
-                try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
-                    .write(to: folder.appendingPathComponent(name))
-            }
-            try Data(worker.utf8).write(to: folder.appendingPathComponent("worker.py"))
-        }
+
+    static func writeJSON(_ value: Any, to path: URL) throws {
+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
+            .write(to: path, options: .atomic)
     }
 
-    static func stage(_ sources: [URL], in folder: URL, imports: [String] = []) throws {
-        try directory(folder)
-        let prelude = Data(imports.map { "@testable import \($0)\n" }.joined().utf8)
-        var seen: Set<String> = []
-        for source in sources {
-            var name = source.lastPathComponent, count = 0
-            while !seen.insert(name).inserted {
-                count += 1
-                name = "\(count)_\(source.lastPathComponent)"
-            }
-            var content = prelude
-            content.append(try Data(contentsOf: source))
-            try content.write(to: folder.appendingPathComponent(name))
+    static func copy(_ source: URL, to target: URL) throws {
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: source, to: target)
+    }
+
+    static func stage(_ scenario: Object, root: URL, peers: URL, raw: Object, minimum: String) throws {
+        let game = try string(scenario["module"]), id = try string(scenario["id"])
+        try MGTBuildManifest.check(MGTBuildManifest.matches(id, "[a-z0-9_-]+"), "Invalid preview scenario ID")
+        let module = root.appendingPathComponent("Modules/\(game)")
+        let folder = peers.appendingPathComponent(id)
+        let source = folder.appendingPathComponent("source")
+        let pack = folder.appendingPathComponent("pack")
+        try fm.createDirectory(at: source, withIntermediateDirectories: true)
+        try fm.createDirectory(at: pack, withIntermediateDirectories: true)
+
+        let capabilities = try object(raw["hostCapabilities"])
+        _ = try string(capabilities["workbench"])
+        var resources: [Object] = []
+        let original = try MGTBuildManifest.array(raw["appResources"], "preview appResources")
+        for item in original {
+            let field = try object(item)
+            let from = try MGTBuildManifest.resourceSource(field["source"], build: raw["supportedBuild"] as? Object)
+            let to = try MGTBuildManifest.relative(field["destination"], "preview resource destination")
+            let input = try MGTBuildManifest.resolved(module, from, "preview resource")
+            try copy(input, to: source.appendingPathComponent("assets/" + to))
+            try copy(input, to: pack.appendingPathComponent(to))
+            resources.append(["source": "assets/" + to, "destination": to])
         }
+        try writeJSON(scenario, to: source.appendingPathComponent("preview-seed.json"))
+        try copy(source.appendingPathComponent("preview-seed.json"), to: pack.appendingPathComponent("preview-seed.json"))
+        resources.append(["source": "preview-seed.json", "destination": "preview-seed.json"])
+        try copy(module.appendingPathComponent("commands.json"), to: source.appendingPathComponent("commands.json"))
+
+        // The exact production workbench/commands/resources remain unchanged.
+        // The synthetic native peer cannot discover or attach a real game's
+        // process, and deliberately does not claim native recovery abilities.
+        var fixtureCapabilities: Object = [
+            "recoversLostOutcomes": false, "quitResetSettingsPaths": [String](),
+            "presentationKeyPrefix": try string(capabilities["presentationKeyPrefix"]),
+            "workbench": try string(capabilities["workbench"]),
+        ]
+        fixtureCapabilities["sidebarIconResource"] = capabilities["sidebarIconResource"]
+        var declaration: Object = [
+            "schemaVersion": 1, "id": game, "displayName": try string(raw["displayName"]),
+            "packVersion": try string(raw["packVersion"]), "protocolVersion": raw["protocolVersion"]!,
+            "targetApplication": ["processName": "MGT Native Speed Preview " + id,
+                                  "bundleIdentifier": "org.mgt.fixture.speed." + id],
+            "hostCapabilities": fixtureCapabilities, "commandContract": ["metadata": "commands.json"],
+            "buildRequirements": ["swiftWorker": true, "minimumMacOS": minimum],
+            "appResources": resources,
+        ]
+        declaration["saveManagement"] = raw["saveManagement"]
+        try writeJSON(declaration, to: source.appendingPathComponent("module.json"))
     }
 
     static func prepare(_ arguments: [String]) throws {
-        guard arguments.count == 3 else {
-            throw BuildToolError("Usage: prepare-workbench CHECKOUT OUTPUT BINDING_GENERATOR")
-        }
+        guard arguments.count == 2 else { throw BuildToolError("Usage: prepare-workbench CHECKOUT OUTPUT") }
         let root = URL(fileURLWithPath: arguments[0]).resolvingSymlinksInPath()
         let work = URL(fileURLWithPath: arguments[1]).resolvingSymlinksInPath()
-        let generator = URL(fileURLWithPath: arguments[2]).standardizedFileURL
         let scripts = root.appendingPathComponent("tests/native_speed_preview")
         let scenariosURL = scripts.appendingPathComponent("fixture_scenarios.json")
         guard let scenarios = try MGTMetadataJSON.decode(Data(contentsOf: scenariosURL)) as? [Object], !scenarios.isEmpty else {
             throw BuildToolError("Invalid preview scenario list")
         }
-        let games = try Set(scenarios.map { try string($0["module"]) }).sorted()
-        let selection = try MGTBuildManifest.normalizedSelection(root: root, selection: games.joined(separator: ","))
-        // Inherit the selected product/module deployment floor, never the host
-        // OS encoded by the compiler's default target triple.
-        let frontend = try object(selection["frontend"])
-        let platform = try string(frontend["minimumMacOS"])
-        guard let modules = selection["modules"] as? [Object] else { throw BuildToolError("Invalid preview module list") }
-        let byID = try Dictionary(uniqueKeysWithValues: modules.map { (try string($0["id"]), $0) })
-        try stagePeers(scenarios, root: root, peers: work.appendingPathComponent("peers"), modules: byID)
+        let product = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
+        var floor = try MGTBuildManifest.version(product["minimumMacOS"], "app.json minimumMacOS")
+        var ids = Set<String>()
+        for scenario in scenarios {
+            let game = try string(scenario["module"])
+            try MGTBuildManifest.check(ids.insert(try string(scenario["id"])).inserted, "Duplicate preview scenario")
+            try MGTBuildManifest.check(MGTBuildManifest.matches(game, MGTBuildManifest.idPattern), "Invalid preview module ID")
+            let raw = try MGTBuildManifest.json(root.appendingPathComponent("Modules/\(game)/module.json"))
+            try MGTBuildManifest.check(raw["id"] as? String == game, "Preview module identity mismatch")
+            let minimum = try MGTBuildManifest.workerPlatform(raw).minimumMacOS
+            if floor.split(separator: ".").map({ Int($0)! })
+                .lexicographicallyPrecedes(minimum.split(separator: ".").map({ Int($0)! })) { floor = minimum }
+            try stage(scenario, root: root, peers: work.appendingPathComponent("peers"), raw: raw, minimum: minimum)
+        }
 
         let contents = work.appendingPathComponent("WorkbenchPreview.app/Contents")
         let resources = contents.appendingPathComponent("Resources")
-        try directory(resources, parents: true)
-        let executable = "WorkbenchPreview"
-        try directory(contents.appendingPathComponent("MacOS"))
+        try fm.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
         for locale in ["en", "zh-CN"] {
             let file = "\(locale).lproj/Host.strings"
             try copy(root.appendingPathComponent("Resources/Localization/").appendingPathComponent(file),
                      to: resources.appendingPathComponent(file))
         }
-        for game in games {
-            let source = root.appendingPathComponent("Modules/\(game)/frontend/Presentation/Localization")
-            for item in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) where item.pathExtension == "json" {
-                try copy(item, to: resources.appendingPathComponent("Modules/\(game)/").appendingPathComponent(item.lastPathComponent))
-            }
-        }
-        for resource in selection["appResources"] as? [Object] ?? [] {
-            try copy(root.appendingPathComponent(try string(resource["source"])),
-                     to: resources.appendingPathComponent(try string(resource["destination"])))
-        }
-        let plist = ["CFBundleExecutable": executable, "CFBundleIdentifier": "org.mgt.fixture.WorkbenchPreview",
+        let plist = ["CFBundleExecutable": "WorkbenchPreview", "CFBundleIdentifier": "org.mgt.fixture.WorkbenchPreview",
                      "CFBundleName": "Workbench Speed Preview", "CFBundlePackageType": "APPL",
-                     "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": platform,
+                     "CFBundleVersion": "1", "CFBundleShortVersionString": "1.0", "LSMinimumSystemVersion": floor,
                      "NSPrincipalClass": "NSApplication"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
 
-        let staging = work.appendingPathComponent("staged-workbench")
-        let package = staging.appendingPathComponent("MacGamingTrainer")
-        try directory(package, parents: true)
-        let generated = staging.appendingPathComponent("bindings")
-        let swift = try object(frontend["swift"])
-        guard let layout = swift["modules"] as? [Object] else { throw BuildToolError("Missing preview Swift layout") }
-        var targets: [String] = [], names: [String] = []
-        let threads = String(max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8)))
-        let flags = ["-parse-as-library", "-whole-module-optimization", "-num-threads", threads]
-        func quoted(_ values: [String]) -> String { "[" + values.map { String(reflecting: $0) }.joined(separator: ", ") + "]" }
-        for entry in layout where entry["role"] as? String != "app" {
-            let name = try string(entry["name"])
-            let sources = try BuildIO.strings(entry["sources"])
-            let dependencies = try BuildIO.strings(entry["dependencies"])
-            var files = try sources.flatMap {
-                try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent($0)).filter { $0.pathExtension == "swift" }
+        // A fixed Core-only graph, not a generated list of game frontends.
+        let package = work.appendingPathComponent("staged-workbench/MacGamingTrainer")
+        func stageSources(_ files: [URL], in folder: URL) throws {
+            var seen = Set<String>()
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for file in files {
+                var name = file.lastPathComponent, suffix = 0
+                while !seen.insert(name).inserted { suffix += 1; name = "\(suffix)_\(file.lastPathComponent)" }
+                try copy(file, to: folder.appendingPathComponent(name))
             }
-            if entry["role"] as? String == "game" {
-                guard sources.count == 1 else { throw BuildToolError("Expected a single frontend source directory") }
-                let output = generated.appendingPathComponent(name)
-                try BuildIO.run([generator.path, root.path, output.path, name,
-                                 root.appendingPathComponent(sources[0]).path, "--scripted-fixture-peer"])
-                files += try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil)
-                    .filter { $0.pathExtension == "swift" }.sorted { $0.path < $1.path }
-            }
-            try stage(files, in: package.appendingPathComponent(name))
-            names.append(name)
-            targets.append(".target(name: \(String(reflecting: name)), dependencies: \(quoted(dependencies)), path: \(String(reflecting: name)), swiftSettings: [.unsafeFlags(\(quoted(flags + ["-enable-testing"])))])")
         }
-        let support = root.appendingPathComponent("tests/fixtures/swift")
-        let harness = ["TrainerBackendFixture.swift", "InMemoryDefaults.swift"].map { support.appendingPathComponent($0) }
-            + ["HostedSpeedPreview.swift", "WorkbenchPreviewHost.swift"].map { scripts.appendingPathComponent($0) }
-        let runner = "WorkbenchPreview"
-        try stage(harness, in: package.appendingPathComponent(runner), imports: names)
-        targets.append(".executableTarget(name: \"WorkbenchPreview\", dependencies: \(quoted(names)), path: \"WorkbenchPreview\", swiftSettings: [.unsafeFlags(\(quoted(flags)))])")
-        let manifest = """
+        let core = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent("Sources/Core"))
+            .filter { $0.pathExtension == "swift" }
+        try stageSources(core, in: package.appendingPathComponent("TrainerCore"))
+        let harness = ["HostedSpeedPreview.swift", "WorkbenchPreviewHost.swift", "PackSpeedPreviewWorker.swift"].map {
+            scripts.appendingPathComponent($0)
+        } + [root.appendingPathComponent("tests/fixtures/swift/InMemoryDefaults.swift")]
+        try stageSources(harness, in: package.appendingPathComponent("WorkbenchPreview"))
+        let threads = max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8))
+        let swift = """
         // swift-tools-version: 6.1
         import PackageDescription
-        let package = Package(name: "MacGamingTrainer", platforms: [.macOS("\(platform)")],
+        let package = Package(name: "MacGamingTrainer", platforms: [.macOS("\(floor)")],
             products: [.executable(name: "WorkbenchPreview", targets: ["WorkbenchPreview"])],
-            targets: [\(targets.joined(separator: ",\n    "))], swiftLanguageModes: [.v5])
+            targets: [
+                .target(name: "TrainerCore", path: "TrainerCore", swiftSettings: [.unsafeFlags(["-parse-as-library", "-whole-module-optimization", "-num-threads", "\(threads)", "-enable-testing"])]),
+                .executableTarget(name: "WorkbenchPreview", dependencies: ["TrainerCore"], path: "WorkbenchPreview", swiftSettings: [.unsafeFlags(["-parse-as-library", "-whole-module-optimization", "-num-threads", "\(threads)"])]),
+            ], swiftLanguageModes: [.v5])
         """
-        try Data((manifest + "\n").utf8).write(to: package.appendingPathComponent("Package.swift"))
+        try Data((swift + "\n").utf8).write(to: package.appendingPathComponent("Package.swift"))
     }
 
     static func main() {
         do { try prepare(Array(CommandLine.arguments.dropFirst())) }
-        catch {
-            FileHandle.standardError.write(Data("Preview App: \(error)\n".utf8))
-            exit(2)
-        }
+        catch { FileHandle.standardError.write(Data("Preview staging: \(error)\n".utf8)); exit(2) }
     }
 }

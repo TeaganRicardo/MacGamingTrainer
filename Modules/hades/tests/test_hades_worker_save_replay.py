@@ -56,7 +56,7 @@ def host_receipts(worker, host, root):
     (module / "tools").mkdir()
     for name in ("generate_hades_catalog.py", "generate_hades_save_catalog.py"):
         shutil.copy2(src / "tools" / name, module / "tools" / name)
-    locale = Path("frontend/Presentation/Localization")
+    locale = Path("presentation/Localization")
     (module / locale).mkdir(parents=True)
     for language in ("en", "zh-CN"):
         name = f"hades.{language}.json"

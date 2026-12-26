@@ -22,6 +22,11 @@ final class FixtureContracts: XCTestCase {
             let legacy = VersionedDocumentStore(path: url, versions: 1...1)
             let previous = VersionedDocumentStore(path: url, versions: 1...2)
             let store = VersionedDocumentStore(path: url, versions: 1...6)
+            // Do not round the integer native receipt to Float's shortest
+            // scientific spelling. Continuous values retain the old display.
+            XCTAssertEqual(DaveLive.displayedValue("rounds", Float(100_000_008)), 100_000_008)
+            XCTAssertEqual(DaveLive.displayedValue("oxygenCapacity", Float(100_000_008)), 100_000_008)
+            XCTAssertEqual(DaveLive.displayedValue("swimSpeed", Float(1.1)), 1.1)
             let empty = DavePreferences()
             let oldNames = ["ammo", "autoHarpoon", "damage", "freezeFish", "infiniteBattery", "infiniteDrones",
                             "infiniteItems", "infiniteTraps", "oxygen", "perfectCatch", "stealth", "weightless"]

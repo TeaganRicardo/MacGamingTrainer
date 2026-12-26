@@ -75,11 +75,19 @@ final class CatalogAndShortcutTests: XCTestCase {
         // v0.6.1 already wrote layoutVersion=1 and can leave only the battery key.
         defaults.set(1, forKey: version)
         defaults.set(old.payload, forKey: legacy)
-        func open(_ storageVersion: Int = 1, allowed: Bool = true) -> TrainerShortcutStore<DaveAction> {
+        func open(_ storageVersion: Int = 1, allowed: Bool = true, storageAllowed: Bool = true) -> TrainerShortcutStore<DaveAction> {
             TrainerShortcutStore(orderedActions: DaveAction.allCases, defaultLayout: layout, lockedActions: fixed,
                 moduleID: "dave_the_diver", defaults: defaults, storageVersion: storageVersion,
                 actionPrefix: "shortcut.", aliases: ["infiniteBattery": .infiniteItems], retired: [],
-                allowPersistence: allowed)
+                storageAllowed: storageAllowed, allowPersistence: allowed)
+        }
+        for allow in [false, true] {
+            let protected = open(2, allowed: allow, storageAllowed: false)
+            XCTAssertFalse(protected.canEdit)
+            XCTAssertNotEqual(protected.chord(.infiniteItems), old)
+            XCTAssertEqual(defaults.integer(forKey: version), 1)
+            XCTAssertEqual(defaults.object(forKey: legacy).flatMap { HotkeyChord(payload: $0) }, old)
+            XCTAssertNil(defaults.object(forKey: canonical))
         }
         var trial = open(2, allowed: false)
         XCTAssertEqual(trial.chord(.infiniteItems), old)
@@ -113,10 +121,17 @@ final class CatalogAndShortcutTests: XCTestCase {
         // version one or clean up an unversioned binding while on trial.
         let unversioned = ShortcutMemoryDefaults()
         unversioned.set(old.payload, forKey: canonical)
-        func inferred(allowPersistence: Bool) -> TrainerShortcutStore<DaveAction> {
+        func inferred(allowPersistence: Bool, storageAllowed: Bool = true) -> TrainerShortcutStore<DaveAction> {
             TrainerShortcutStore(orderedActions: DaveAction.allCases, defaultLayout: layout, lockedActions: fixed,
                 storage: TrainerShortcutStorage(moduleID: "dave_the_diver", defaults: unversioned,
-                                                allowPersistence: allowPersistence))
+                                                storageAllowed: storageAllowed, allowPersistence: allowPersistence))
+        }
+        for allow in [false, true] {
+            let protected = inferred(allowPersistence: allow, storageAllowed: false)
+            XCTAssertFalse(protected.canEdit)
+            XCTAssertNotEqual(protected.chord(.infiniteItems), old)
+            XCTAssertNil(unversioned.object(forKey: version))
+            XCTAssertEqual(unversioned.object(forKey: canonical).flatMap { HotkeyChord(payload: $0) }, old)
         }
         XCTAssertEqual(inferred(allowPersistence: false).chord(.infiniteItems), old)
         XCTAssertFalse(inferred(allowPersistence: false).canEdit)

@@ -37,7 +37,8 @@ extension Hades2Worker {
             profiles: profiles,
             provider: provider,
             preparation: preparation,
-            steamLaunch: WorkerSteamLaunch(manifest: manifest, probe: probe)
+            steamLaunch: WorkerSteamLaunch(manifest: manifest, probe: probe),
+            declaredWorkbench: Hades2PackWorkbench.declared(in: manifest)
         )
     }
 }

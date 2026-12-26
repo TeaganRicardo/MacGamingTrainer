@@ -130,7 +130,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
     assert [module["id"] for module in manifest] == sorted(declarations)
     assert {module["hostProtocolVersion"] for module in manifest} == {HOST_PROTOCOL_VERSION}
-    assert all(row["frontend"]["sourceDirectory"] for row in manifest)
+    legacy_ids = {game for game, path in declarations.items() if "frontend" in json.loads(path.read_bytes())}
+    assert {row["id"] for row in manifest if "frontend" in row} == legacy_ids
+    for row in manifest:
+        if row["id"] in legacy_ids:
+            assert row["frontend"]["sourceDirectory"]
+        else:
+            assert row["buildRequirements"]["minimumMacOS"] and "architectures" in row["buildRequirements"]
     save_modules = {key for key, path in declarations.items() if json.loads(path.read_bytes()).get("saveManagement")}
     assert save_modules
     assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
@@ -140,13 +146,23 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     # the validated source declaration rather than validating the projection.
     module_id = min(save_modules)
     fixture_layout = checkout / "fixture-layout"
-    fixture = json.loads(subprocess.check_output(
-        [native, "--fixture-layout", ROOT, fixture_layout, module_id], text=True,
-    ))
-    swift_module = next(row["frontend"]["swiftModule"] for row in manifest if row["id"] == module_id)
-    assert [row[0] for row in fixture["modules"]] == ["TrainerCore", swift_module]
-    generated = (fixture_layout / swift_module / "GameBinding.generated.swift").read_text()
-    assert "swiftWorker: false" in generated and "supportsSaveManagement: true" in generated
+    if module_id in legacy_ids:
+        fixture = json.loads(subprocess.check_output(
+            [native, "--fixture-layout", ROOT, fixture_layout, module_id], text=True,
+        ))
+        swift_module = next(row["frontend"]["swiftModule"] for row in manifest if row["id"] == module_id)
+        assert [row[0] for row in fixture["modules"]] == ["TrainerCore", swift_module]
+        generated = (fixture_layout / swift_module / "GameBinding.generated.swift").read_text()
+        assert "swiftWorker: false" in generated and "supportsSaveManagement: true" in generated
+    else:
+        # Pure modules have no scripted-peer SwiftUI target. The Core-only
+        # fixture graph is real; asking it to compile a pure pack as a game
+        # frontend must fail. Save metadata remains validated below and by
+        # the actual standalone manifest/descriptor journeys.
+        fixture = json.loads(subprocess.check_output([native, "--fixture-layout", ROOT, fixture_layout], text=True))
+        assert [row[0] for row in fixture["modules"]] == ["TrainerCore"]
+        refused = subprocess.run([native, "--fixture-layout", ROOT, fixture_layout, module_id], capture_output=True, text=True)
+        assert refused.returncode == 1 and "swiftModule" in refused.stderr, refused
 
     # Only the Core source and a tiny probe compile here. Neither Bundle/App
     # packaging, Git nor Tools are needed to normalize module metadata.
@@ -195,15 +211,16 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         assert json.loads(migrated)["hostProtocolVersion"] == new_version
         module = declarations[id_].parent
         raw = json.loads(declarations[id_].read_bytes())
-        for label, target, needle in (
-            ("frontend", module / raw["frontend"]["sourceDirectory"],
-             f"expectedHostProtocolRange: BackendHostProtocolRange(minimum: {new_version}, maximum: {new_version})"),
-            ("worker", module / "worker", f"hostProtocolVersion: {new_version}"),
-        ):
+        cases = [("worker", module / "worker", f"hostProtocolVersion: {new_version}")]
+        frontend = raw.get("frontend")
+        if frontend is not None:
+            cases.insert(0, ("frontend", module / frontend["sourceDirectory"],
+                            f"expectedHostProtocolRange: BackendHostProtocolRange(minimum: {new_version}, maximum: {new_version})"))
+        for label, target, needle in cases:
             # This passive export intentionally omits shared backend sources,
             # but the generator still emits its normal binding and metadata.
             output = checkout / f"alternate-{label}"
-            name = raw["frontend"]["swiftModule"] + ("Worker" if label == "worker" else "")
+            name = (frontend["swiftModule"] + ("Worker" if label == "worker" else "")) if frontend is not None else "IndependentWorker"
             if label == "worker":
                 for relative in (
                     "Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift",
@@ -220,14 +237,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     finally:
         owner.write_text(original_owner)
 
-    # No legacy package or test fixture exists in this export. Stage every nonempty product combination.
-    ids = sorted(declarations)
-    selectors = [",".join(group) for size in range(1, len(ids)) for group in combinations(ids, size)] + ["all"]
+    # Stage every legacy App combination while it still exists, plus the
+    # real default selection. Independently built packs may not be smuggled
+    # into that App. Their bytes are checked in the pack artifact contract.
+    ids = sorted(legacy_ids)
+    selectors = [",".join(group) for size in range(1, len(ids)) for group in combinations(ids, size)] + ["all", ":core"]
+    for game in declarations.keys() - legacy_ids:
+        refused = tool(checkout, "product_support.py", game, check=False)
+        assert refused.returncode == 2 and "standalone pack has no bundled App frontend" in refused.stderr, refused
     for selected in selectors:
         resources = checkout / "dist" / selected / "Contents/Resources"
         assert not stage_project(checkout, resources, selected).exists()
         plan = json.loads((checkout / "reference-selection.json").read_bytes())
         assert plan["swiftWorkerIDs"] == plan["moduleIDs"] and not plan["pythonModuleIDs"]
+        if not plan["moduleIDs"]:
+            assert not list(resources.glob("Modules/**/*"))
         for row in plan["modules"]:
             assert "backend" not in row
             packaged = resources / "Modules" / row["id"]

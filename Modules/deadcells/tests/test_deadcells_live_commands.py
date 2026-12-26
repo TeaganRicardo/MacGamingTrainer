@@ -513,9 +513,9 @@ class Overlay:
 
 
 class Harness:
-    def __init__(self, binary, work, overlay=None):
+    def __init__(self, binary, work, overlay=None, catalog_rows=None):
         catalog = work / "catalog.json"
-        catalog.write_text(json.dumps({"rows": rows, "names": names}))
+        catalog.write_text(json.dumps({"rows": rows if catalog_rows is None else catalog_rows, "names": names}))
         self.overlay = overlay or Overlay()
         self.process = subprocess.Popen([binary, str(catalog)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -783,8 +783,293 @@ def check_workbench_percent_writes(binary, work):
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
 
-with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
-    work = Path(path)
+def check_pack_workbench(binary, work):
+    """The production pack sends the same receipt-validated commands, without its SwiftUI model."""
+    declaration = json.loads((ROOT / "Modules/deadcells/workbench.json").read_text())
+    controls = {}
+    for section in declaration["sections"]:
+        for group in section["groups"]:
+            items = group.get("metrics", []) + group.get("rows", [])
+            if "row" in group:
+                items.append(group["row"])
+            for item in items:
+                controls[item["id"]] = item
+                controls.update({entry["id"]: entry for entry in item.get("inputs", [])})
+    h = Harness(binary, work)
+    overlay = h.overlay
+
+    def report(reply):
+        state = reply["result"]["workbench"]
+        assert set(state["controls"]) == set(controls), (set(controls) - set(state["controls"]), set(state["controls"]) - set(controls))
+        for entry in state["controls"].values():
+            choices = [item["id"] for item in entry.get("choices", [])]
+            assert len(choices) == len(set(choices)), choices
+        return state
+
+    def action(state, controlID, command="pack_action", **params):
+        binding = state["controls"][controlID]["binding"]
+        return h.ok(command, control=controlID, **binding, **params)
+
+    try:
+        offline = h.ok("pack_status")
+        state = report(offline)
+        assert not offline["calls"] and not state["connected"]
+        assert "value" not in state["controls"]["health"]
+        assert "value" not in state["controls"]["gold"]
+        assert state["controls"]["spawnLevel"]["selected"] == 1 and state["controls"]["spawnLevel"]["issue"]
+        assert state["controls"]["spawnQuality"]["selected"] == "0" and state["controls"]["spawnQuality"]["issue"]
+        assert state["controls"]["infiniteHealth"]["value"] is False
+        state = report(h.ok("pack_set_desired", control="infiniteHealth", value=True))
+        assert state["controls"]["infiniteHealth"]["value"] is True and state["controls"]["infiniteHealth"]["active"] is False
+        state = report(h.ok("pack_set_desired", control="gameSpeed", value=1.5))
+        assert state["settings"]["gameSpeed"] == 1.5
+        assert state["controls"]["gameSpeed"]["readback"]["kind"] == "setting"
+        fresh = Harness(binary, work)
+        try:
+            restored = fresh.ok("pack_restore", **state["settings"])
+            assert restored["result"]["workbench"]["settings"] == state["settings"]
+            assert restored["target"] == {"kind": "independent"} and not restored["calls"]
+        finally:
+            fresh.close()
+        assert not h.fail("pack_action", "not_connected", control="gold", pid=1234, runId=12, value=1)["calls"]
+        overlay.waiting_for_profile = True
+        wait = h.ok("pack_connect")
+        pending = report(wait)
+        assert pending["waiting"] and not pending["connected"]
+        assert [call["call"] for call in wait["calls"]] == ["observe"]
+        overlay.waiting_for_profile = False
+        connected = h.ok("pack_connect")
+        state = report(connected)
+        assert [call["call"] for call in connected["calls"]] == ["observe", "perform"] and connected["calls"][1]["operation"] == 142
+        assert state["connected"] and not state.get("waiting", False)
+        assert state["controls"]["infiniteHealth"]["active"] is True
+        assert state["controls"]["gameSpeed"]["value"] == 1.5
+        assert state["controls"]["gameSpeed"]["readback"]["kind"] == "coefficient"
+        assert state["controls"]["health"]["value"] == 100 and state["controls"]["health"]["maximum"] == 120
+        assert state["controls"]["ammo"]["value"] == 7 and state["controls"]["ammo"]["capacity"] == 12
+        assert "value" not in state["controls"]["ammoSecondary"]
+        assert state["controls"]["equippedSlot"]["value"] == "weapon1"
+        assert state["controls"]["spawnChoice"]["choices"]
+        assert "issue" not in state["controls"]["spawnLevel"] and "issue" not in state["controls"]["spawnQuality"]
+        # Two identical equipped copies have separate native slots and labels;
+        # a menu captured for the old inventory cannot acquire the new one.
+        old_slot_owner = state["controls"]["equippedSlot"]["binding"]
+        overlay.loadout[1] = {**overlay.loadout[0], "slot": "weapon2", "token": 8, "ammo": None}
+        twins = report(h.ok("pack_status"))
+        options = {choice["id"]: choice for choice in twins["controls"]["equippedSlot"]["choices"]}
+        assert options["weapon1"]["names"] == options["weapon2"]["names"]
+        assert options["weapon1"]["detail"][-1]["arguments"] == ["1"] and options["weapon2"]["detail"][-1]["arguments"] == ["2"]
+        assert not h.fail("pack_select_equipment", "stale_run", control="equippedSlot", value="weapon2", **old_slot_owner)["calls"]
+        overlay.loadout[1] = None
+        state = report(h.ok("pack_status"))
+        assert not h.fail("pack_action", "invalid_value", control="setModifier", id="add:Fire", **state["controls"]["setModifier"]["binding"])["calls"]
+        assert state["controls"]["unlockRuneChoice"]["choices"][1]["enabled"] is False
+        assert state["controls"]["wearOutfitChoice"]["value"] == "SkinBase"
+        assert state["controls"]["collectorProgress"]["subject"]["id"] == "QuickSword"
+        assert not h.fail("pack_set_desired", "invalid_value", control="infiniteHealth", value=False)["calls"]
+        # Before a write, a different binding is refused without a native packet.
+        for bad in ({"pid": 2, "runId": 12}, {"pid": 1234, "runId": 13}, {"pid": 1234}):
+            reply = h.fail("pack_action", "stale_run", control="gold", value=7, **bad)
+            assert not reply["calls"]
+        written = action(state, "gold", value=87)
+        packet(written, 1, 87)
+        state = report(written)
+        assert state["controls"]["gold"]["value"] == 87
+        written = action(state, "ammo", value=5)
+        packet(written, 171, 5, target=2)
+        state = report(written)
+        assert state["controls"]["ammo"]["value"] == 5
+        action_reply = action(state, "rapidFire", value=True)
+        packet(action_reply, 129, 1)
+        state = report(action_reply)
+        assert state["controls"]["rapidFire"]["value"] and state["controls"]["rapidFire"]["dormant"] and not state["controls"]["rapidFire"]["active"]
+        read = h.ok("pack_status")
+        assert [call["call"] for call in read["calls"]] == ["observe"] and read["calls"][0]["attaching"] is False
+        state = report(read)
+        assert state["controls"]["wearOutfitChoice"]["value"] == "SkinBase"
+        # Switching equipped slot retires every old equipment callback.
+        previous_item = state["controls"]["gearLevel"]["binding"]
+        state = report(action(state, "equippedSlot", "pack_select_equipment", value="skill1"))
+        assert state["controls"]["gearLevel"]["binding"]["token"] == 5
+        assert not h.fail("pack_action", "stale_run", control="gearLevel", level=4, **previous_item)["calls"]
+        level = action(state, "gearLevel", level=4)
+        packet(level, 123, 2, target=5, payload=struct.pack("<i", 4).hex())
+        state = report(level)
+        state = report(action(state, "equippedSlot", "pack_select_equipment", value="amulet"))
+        assert state["controls"]["quality"]["issue"]["key"] == "deadcells.feature.equipment.amuletQualityUnavailable"
+        assert not h.fail("pack_action", "not_connected", control="quality", quality="2", **state["controls"]["quality"]["binding"])["calls"]
+        # Choices remain bilingual and scoped to scene/profile.
+        assert state["controls"]["exitChoice"]["choices"][0]["names"]["zh-CN"] == "巨人出口"
+        assert state["controls"]["mutationChoice"]["choices"][0]["id"] == "Frenzy"
+        state = report(action(state, "acquireMutation", group="general", id="Frenzy"))
+        assert {choice["id"] for choice in state["controls"]["removeMutationChoice"]["choices"]} == {"Poison", "Frenzy"}
+        state = report(action(state, "removeMutation", id="Poison"))
+        assert [choice["id"] for choice in state["controls"]["removeMutationChoice"]["choices"]] == ["Frenzy"]
+        state = report(action(state, "unlockBlueprint", id="IceShield"))
+        assert not state["controls"]["unlockBlueprintChoice"]["choices"]
+        state = report(action(state, "wearOutfit", id="GuillainThief"))
+        assert state["controls"]["wearOutfitChoice"]["value"] == "GuillainThief"
+        state = report(action(state, "collectorProgress"))
+        assert state["controls"]["collectorProgress"]["issue"]["key"] == "deadcells.feature.collectorProgress.unlocked"
+        # Missing readback is not a neutral default, and no missing field is editable.
+        overlay.no_infection = True
+        state = report(h.ok("pack_status"))
+        assert "value" not in state["controls"]["malaise"] and state["controls"]["malaise"]["issue"]
+        # A native run change during a command returns the new owner, never the old edited value.
+        previous = state["controls"]["gold"]["binding"]
+        overlay.run_id = 13
+        stale = h.fail("pack_action", "stale_run", control="gold", value=90, **previous)
+        assert stale["state"]["workbench"]["controls"]["gold"]["binding"]["runId"] == 13
+        assert stale["state"]["workbench"]["controls"]["gold"]["value"] == 87
+        assert not h.fail("pack_action", "stale_run", control="gold", value=90, **previous)["calls"]
+        # Explicit disconnect releases effects, preserves settings, and offline refresh is no native request.
+        disconnected = h.ok("pack_disconnect")
+        packet(disconnected, 101, run=13)
+        state = report(disconnected)
+        assert not state["connected"] and state["settings"]["infiniteHealth"]
+        assert not state["controls"]["infiniteHealth"]["active"]
+        assert not h.ok("pack_status")["calls"]
+        state = report(h.ok("pack_connect"))
+        assert state["controls"]["infiniteHealth"]["active"]
+        disabled = h.ok("pack_disable_all")
+        packet(disabled, 101, run=13)
+        state = report(disabled)
+        assert not state["controls"]["infiniteHealth"]["active"] and not state["settings"]["infiniteHealth"]
+        assert not h.ok("pack_quit")["calls"]
+    finally:
+        h.close()
+    print("deadcells_pack_workbench_parity_ok")
+
+
+def check_pack_mutation_group_retention(binary, work):
+    """The old mutation picker retains its group, never an acquired item."""
+    fixture = work / "mutation-retention"
+    fixture.mkdir()
+    catalog = {**rows, "item": rows["item"] + [
+        item("Vengeance", 12, tier1="Brutality"),
+        item("Support", 12, tier1="Tactics"),
+        item("Recovery", 12),
+    ]}
+    h = Harness(binary, fixture, catalog_rows=catalog)
+
+    def report(reply):
+        return reply["result"]["workbench"]["controls"]
+
+    def ids(control):
+        return [choice["id"] for choice in control["choices"]]
+
+    try:
+        state = report(h.ok("pack_connect"))
+        owner = state["acquireMutation"]["binding"]
+        assert ids(state["mutationGroup"]) == ["brutality", "tactics", "general"]
+        assert state["mutationGroup"]["selected"] == "brutality"
+        assert "selected" not in state["mutationChoice"]
+        assert {choice["id"]: choice["group"] for choice in state["mutationChoice"]["choices"]} == {
+            "Vengeance": "brutality", "Support": "tactics", "Frenzy": "general", "Recovery": "general",
+        }
+        # The user selected a nondefault group. Acknowledging Frenzy leaves
+        # Recovery in that group, with exactly the same run owner. There is no
+        # arbitrary Worker-supplied mutation to select or submit next.
+        added = h.ok("pack_action", control="acquireMutation", group="general", id="Frenzy", **owner)
+        packet(added, 102, payload=b"Frenzy".hex())
+        state = report(added)
+        assert state["acquireMutation"]["binding"] == owner and "general" in ids(state["mutationGroup"])
+        assert "Frenzy" not in ids(state["mutationChoice"]) and "Recovery" in ids(state["mutationChoice"])
+        assert "selected" not in state["mutationChoice"]
+        assert not h.fail("pack_action", "action_unavailable", control="acquireMutation", group="general", id="Frenzy", **owner)["calls"]
+        assert not h.fail("pack_action", "invalid_value", control="acquireMutation", group="tactics", id="Recovery", **owner)["calls"]
+        # With the final candidate gone, the old group is no longer valid.
+        # Core can use the explicit group default, but never select a mutation
+        # merely because it became the first option in a different group.
+        added = h.ok("pack_action", control="acquireMutation", group="general", id="Recovery", **owner)
+        packet(added, 102, payload=b"Recovery".hex())
+        state = report(added)
+        assert state["acquireMutation"]["binding"] == owner
+        assert ids(state["mutationGroup"]) == ["brutality", "tactics"]
+        assert state["mutationGroup"]["selected"] == "brutality"
+        assert "selected" not in state["mutationChoice"]
+        # A retained draft is never allowed to cross a new native run.
+        h.overlay.run_id = 13
+        next_state = report(h.ok("pack_status"))
+        assert next_state["acquireMutation"]["binding"]["runId"] == 13
+        assert not h.fail("pack_action", "stale_run", control="acquireMutation", group="tactics", id="Support", **owner)["calls"]
+    finally:
+        h.close()
+    print("deadcells_pack_mutation_group_retention_receipts_ok")
+
+
+def check_pack_preference_refusal(binary, work):
+    """A definitely refused preference apply still confirms the run it just read."""
+    fixture = work / "preference-refusal"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        h.overlay.waiting_for_profile = True
+        waiting = h.ok("pack_connect")
+        assert waiting["result"]["workbench"]["waiting"] and not waiting["result"]["workbench"]["connected"]
+        h.overlay.waiting_for_profile = False
+        h.overlay.force_outcome[142] = "blocked"
+        rejected = h.fail("pack_connect", "blocked")
+        assert [call["call"] for call in rejected["calls"]] == ["observe", "perform"]
+        assert rejected["calls"][1]["operation"] == 142 and h.overlay.fields["lifeLock"] is False
+        page = rejected["state"]["workbench"]
+        assert rejected["stateTarget"] == {"kind": "process", "pid": 1234}
+        assert page["connected"] and page["waiting"] and page["controls"]["gold"]["value"] == 606
+        assert page["settings"]["infiniteHealth"] and not page["controls"]["infiniteHealth"]["active"]
+        # The retained desired plan is unapplied; ordinary readings and
+        # actions are already owned by the confirmed run. A refresh cannot
+        # silently repeat the preference mutation.
+        counter = h.ok("pack_status")
+        assert [call["call"] for call in counter["calls"]] == ["observe"]
+        owner = page["controls"]["gold"]["binding"]
+        written = h.ok("pack_action", control="gold", value=607, **owner)
+        assert written["result"]["workbench"]["controls"]["gold"]["value"] == 607
+        assert written["result"]["workbench"]["waiting"]
+        h.overlay.force_outcome.clear()
+        applied = h.ok("pack_connect")
+        assert applied["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+        assert not applied["result"]["workbench"].get("waiting", False)
+    finally:
+        h.close()
+
+    unknown = work / "preference-unknown"
+    unknown.mkdir()
+    h = Harness(binary, unknown)
+    try:
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        h.overlay.skip_effect.add(142)
+        failed = h.fail("pack_connect", "outcome_unknown")
+        assert [call["call"] for call in failed["calls"]] == ["observe", "perform"]
+        assert failed["calls"][1]["operation"] == 142
+        assert "state" not in failed and h.overlay.fields["lifeLock"] is False
+        # A same-target read after contradictory native evidence is not a
+        # surviving attach receipt and cannot retry the journaled mutation.
+        check = h.fail("pack_status", "outcome_unknown")
+        assert not check["calls"] and "state" not in check
+        assert h.overlay.fields["lifeLock"] is False
+    finally:
+        h.close()
+    print("deadcells_pack_preference_refusal_receipts_ok")
+
+
+def check_health_preference_restore(binary, work):
+    harness = Harness(binary, work)
+    try:
+        staged = harness.ok("set_desired", feature="infiniteHealth", value=True)
+        assert staged["result"]["desired"]["infiniteHealth"] is True and not staged["calls"]
+        before = harness.ok("live_state")
+        assert values(before["result"]["live"])["lifeLock"] is False
+        applied = harness.ok("live_apply_preferences", pid=1234, runId=12)
+        packet(applied, 142, 1 << PREFERENCE_FLAGS.index("lifeLock"),
+               target=100 | (100 << 9) | (100 << 18), payload=struct.pack("<i", 0).hex())
+        assert values(applied["result"]["live"])["lifeLock"] is True
+        assert applied["desired"]["infiniteHealth"] is True
+    finally:
+        harness.close()
+
+
+def build_live_commands_fixture(work):
     main = work / "main.swift"
     main.write_text((Path(__file__).with_name("fixtures") / "LiveCommands/main.swift").read_text())
     binary = work / "commands"
@@ -793,19 +1078,174 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
         WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
         WORKER / "DeadCellsWorkerLifecycle.swift",
+        WORKER / "DeadCellsPackSession.swift", WORKER / "DeadCellsPackWorkbench.swift",
         WORKSHOP / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
     build_offline_fixture("deadcells_scripted_commands", modules=[], flags=(),
                           harness_sources=[main, *sources], output=binary)
+    return binary
 
+
+def check_pack_host_peer(binary, work):
+    """The native Host bridge must not fabricate readbacks or scope evidence."""
+    import io
+    from PackLivePeer import serve
+    fixture = work / "host-peer"
+    fixture.mkdir()
+    (fixture / "config.json").write_text(json.dumps({"binary": str(binary), "protocol": 3}))
+    running = {"running": True, "run": 12}
+    refused = {**running, "refusePreferences": True}
+    next_run = {**running, "run": 13}
+    steps = [
+        ({"running": False}, "hello", {}),
+        ({"running": False}, "pack_status", {}),
+        ({"running": False}, "pack_set_desired", {"control": "infiniteHealth", "value": True}),
+        ({**running, "waiting": True}, "pack_connect", {}),
+        (refused, "pack_connect", {}),
+        (refused, "pack_status", {}),
+        (refused, "pack_action", {"control": "gold", "value": 607, "pid": 1234, "runId": 12}),
+        (next_run, "pack_action", {"control": "gold", "value": 608, "pid": 1234, "runId": 12}),
+        (next_run, "pack_action", {"control": "gold", "value": 609, "pid": 1234, "runId": 13}),
+        (next_run, "pack_connect", {}),
+        (next_run, "pack_disconnect", {}),
+        ({"running": True, "pid": 4321, "run": 1, "readings": {"money": 0, "life": 60},
+          "omitInfection": True, "ammo": None}, "pack_connect", {}),
+        ({"running": True, "pid": 4321, "run": 1, "readings": {"money": 0, "life": 60},
+          "omitInfection": True, "ammo": None}, "pack_status", {}),
+        (next_run, "shutdown", {}),
+    ]
+    def requests():
+        for index, (target, command, params) in enumerate(steps):
+            (fixture / "target.json").write_text(json.dumps(target))
+            yield json.dumps({"id": str(index), "command": command, "params": params})
+    stdout = io.StringIO()
+    serve(fixture, requests(), stdout)
+    replies = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    trace = [json.loads(line) for line in (fixture / "requests.jsonl").read_text().splitlines()]
+    assert [reply["id"] for reply in replies] == [str(i) for i in range(len(steps))]
+    assert replies[2]["targetScope"] == {"kind": "independent"}
+    assert replies[3]["result"]["workbench"]["waiting"] and not replies[3]["result"]["workbench"]["connected"]
+    rejected = replies[4]
+    assert rejected["ok"] is False and rejected["error"]["code"] == "blocked"
+    assert rejected["targetScope"] == {"kind": "process", "pid": 1234}
+    page = rejected["state"]["workbench"]
+    assert page["connected"] and page["waiting"] and page["controls"]["gold"]["value"] == 606
+    assert [call["call"] for call in trace[5]["calls"]] == ["observe"], trace[5]
+    assert replies[6]["result"]["workbench"]["controls"]["gold"]["value"] == 607
+    assert replies[7]["ok"] is False and replies[7]["error"]["code"] == "stale_run"
+    stale = replies[7]["state"]["workbench"]["controls"]["gold"]
+    assert stale["value"] == 607 and stale["binding"]["runId"] == 13
+    assert trace[7]["money"] == 607 and trace[8]["money"] == 609
+    assert replies[8]["result"]["workbench"]["controls"]["gold"]["value"] == 609
+    applied = replies[9]["result"]["workbench"]
+    assert applied["controls"]["infiniteHealth"]["active"] and not applied.get("waiting", False)
+    detached = replies[10]["result"]["workbench"]
+    assert not detached["connected"] and detached["settings"]["infiniteHealth"]
+    assert sum(call.get("operation") == 142 for row in trace[:11] for call in row["calls"]) == 2
+    replacement = replies[11]["result"]["workbench"]["controls"]
+    assert replies[11]["targetScope"] == {"kind": "process", "pid": 4321}
+    assert replacement["gold"]["value"] == 0 and replacement["gold"]["binding"] == {"pid": 4321, "runId": 1}
+    assert replacement["health"]["value"] == 60 and "value" not in replacement["malaise"]
+    assert "value" not in replacement["ammo"] and "capacity" not in replacement["ammo"]
+    assert [call["call"] for call in trace[12]["calls"]] == ["observe"]
+    print("deadcells_pack_host_peer_actual_receipts_ok")
+
+
+def check_pack_launch_readiness(binary, work):
+    """The actual Worker launch receipt has no native target or connection."""
+    fixture = work / "pack-launch-readiness"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.overlay.no_game = True
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        launch = h.ok("pack_launch")
+        page = launch["result"]["workbench"]
+        assert launch["target"] == {"kind": "independent"}
+        assert not page["connected"] and not page.get("waiting", False)
+        assert page["status"] == {"key": "deadcells.status.launching"}
+        assert "value" not in page["controls"]["gold"]
+        assert [call["call"] for call in launch["calls"]] == ["launch"], launch
+        h.overlay.no_game = False
+        h.overlay.waiting_for_profile = True
+        waiting = h.ok("pack_connect")
+        page = waiting["result"]["workbench"]
+        assert waiting["target"] == {"kind": "observation"}
+        assert not page["connected"] and page["waiting"]
+        assert [call["call"] for call in waiting["calls"]] == ["observe"]
+        assert "value" not in page["controls"]["gold"]
+        h.overlay.waiting_for_profile = False
+        connected = h.ok("pack_connect")
+        page = connected["result"]["workbench"]
+        assert page["connected"] and page["controls"]["gold"]["binding"] == {"pid": 1234, "runId": 12}
+        assert page["controls"]["infiniteHealth"]["active"]
+        assert [call["call"] for call in connected["calls"]] == ["observe", "perform"]
+        assert connected["calls"][1]["operation"] == 142
+    finally:
+        h.close()
+    print("deadcells_actual_pack_launch_and_readiness_ok")
+
+
+def check_pack_preference_owner_after_passive(binary, work):
+    """A passive read cannot consume a replacement game's preference apply."""
+    fixture = work / "preference-owner-after-passive"
+    fixture.mkdir()
+    h = Harness(binary, fixture)
+    try:
+        h.ok("pack_set_desired", control="infiniteHealth", value=True)
+        first = h.ok("pack_connect")
+        assert first["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+        assert [call["call"] for call in first["calls"]] == ["observe", "perform"]
+        assert first["calls"][1]["operation"] == 142
+        same = h.ok("pack_status")
+        assert [call["call"] for call in same["calls"]] == ["observe"]
+        assert [call["call"] for call in h.ok("pack_connect")["calls"]] == ["observe"]
+
+        def peer(pid, run):
+            h.ok("fixture_pid", pid=pid)
+            h.overlay.run_id = run
+            h.overlay.fields["lifeLock"] = False
+            observation = h.ok("pack_status")
+            assert [call["call"] for call in observation["calls"]] == ["observe"]
+            assert observation["target"] == {"kind": "process", "pid": pid}
+            assert not observation["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+
+        def explicit(pid):
+            accepted = h.ok("pack_connect")
+            assert accepted["target"] == {"kind": "process", "pid": pid}
+            assert [call["call"] for call in accepted["calls"]] == ["observe", "perform"]
+            assert accepted["calls"][1]["operation"] == 142
+            assert accepted["result"]["workbench"]["controls"]["infiniteHealth"]["active"]
+
+        peer(4321, 1)
+        explicit(4321)
+        # A passive intervening process also retires the earlier attach proof
+        # if the same PID returns. Reading either target performs no mutation.
+        peer(5678, 2)
+        peer(4321, 1)
+        explicit(4321)
+    finally:
+        h.close()
+    print("deadcells_passive_replacement_does_not_consume_preference_owner_ok")
+
+
+def check_commands(binary, work):
+    check_pack_host_peer(binary, work)
+    check_pack_launch_readiness(binary, work)
+    check_pack_preference_owner_after_passive(binary, work)
     lifecycle = subprocess.run([binary, "--runtime-ready-lifecycle"], check=True, capture_output=True,
                                text=True, timeout=20)
     assert "deadcells_ready_lifecycle_scoping_ok" in lifecycle.stdout, lifecycle
     check_read_only_observations(binary, work)
     check_lost_command_proofs(binary, work)
     check_workbench_percent_writes(binary, work)
+    check_health_preference_restore(binary, work)
+    check_pack_workbench(binary, work)
+    check_pack_mutation_group_retention(binary, work)
+    check_pack_preference_refusal(binary, work)
 
     # --- Only a plain live_state may connect ----------------------------------
     harness = Harness(binary, work)
@@ -1276,4 +1716,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
     assert values(after["result"]["live"])["money"] == 51
     harness.close()
 
-print("Dead Cells live commands: all command families, ownership and readback vectors passed")
+    print("Dead Cells live commands: all command families, ownership and readback vectors passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-commands-") as path:
+        work = Path(path)
+        check_commands(build_live_commands_fixture(work), work)
