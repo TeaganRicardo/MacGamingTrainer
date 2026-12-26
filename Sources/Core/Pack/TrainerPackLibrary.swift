@@ -133,8 +133,7 @@ package final class TrainerPackLibrary: ObservableObject {
         }
         let listed = items.filter { item in
             guard let id = row.gameID else { return item.name == row.id }
-            // A damaged item of a running game no longer says which game it is.
-            return item.candidate?.manifest.id == id || item.name == active[id]?.item
+            return belongs(item, to: id, named: active[id]?.item)
         }
         let store = store
         notice = nil
@@ -183,6 +182,11 @@ package final class TrainerPackLibrary: ObservableObject {
         }
     }
 
+    /// Whether an item is this game's. An unusable one no longer says whose it is, so its name has to do.
+    private func belongs(_ item: TrainerPackStore.Item, to id: String, named name: String?) -> Bool {
+        item.candidate.map { $0.manifest.id == id } ?? (item.name == name)
+    }
+
     /// The usable item of each game. The highest version wins; a tie keeps the one in use.
     private var candidates: [String: TrainerPackStore.Candidate] {
         Dictionary(grouping: items.compactMap(\.candidate), by: \.manifest.id).compactMapValues { offered in
@@ -204,11 +208,10 @@ package final class TrainerPackLibrary: ObservableObject {
     /// at any other time: a game left running can still hold its code, a new
     /// version has not proved itself yet, and an item can be half copied.
     private func openAtLaunch() {
-        let candidates = candidates
         for id in store.lastActiveIDs() where application.context(id: id) == nil {
             guard let last = store.lastActive(id: id) else { continue }
             let version = last.version
-            if candidates[id] != nil || items.contains(where: { $0.name == version.item })
+            if items.contains(where: { belongs($0, to: id, named: version.item) })
                 || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
                 do { guard try open(version, pack(version), allowShortcutPersistence: !last.onTrial) else { continue } }
                 catch { fail(version.fingerprint, version.item, error); continue }
@@ -247,7 +250,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 guard reason(next) == nil, !needsReservedPrefix(next),
                       hold(id, current, next) == nil else { continue }
                 replace(id, current, with: next)
-            } else if !items.contains(where: { $0.name == current.item }) {
+            } else if !items.contains(where: { belongs($0, to: id, named: current.item) }) {
                 guard hold(id, current, nil) == nil else { continue }
                 remove(id)
             }
@@ -486,7 +489,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 else if offered.fingerprint != current.fingerprint {
                     status = .updating(version: offered.manifest.packVersion, hold: hold(id, current, offered))
                 }
-            } else if let item = items.first(where: { $0.name == current.item }) {
+            } else if let item = items.first(where: { belongs($0, to: id, named: current.item) }) {
                 if case .failure(let problem) = item.result {
                     status = .refused(problem.token(item.name))
                     detail = problem.description
@@ -496,7 +499,7 @@ package final class TrainerPackLibrary: ObservableObject {
             return Row(id: id, gameID: id, name: current.manifest.displayName, version: current.manifest.packVersion,
                        status: status, detail: detail)
         }
-        for item in items where !active.values.contains(where: { $0.item == item.name }) {
+        for item in items where !active.contains(where: { belongs(item, to: $0.key, named: $0.value.item) && $0.value.item == item.name }) {
             switch item.result {
             case .failure(let problem):
                 next.append(Row(id: item.name, gameID: nil, name: item.name, version: nil,
