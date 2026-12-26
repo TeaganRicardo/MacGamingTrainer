@@ -55,7 +55,8 @@ package final class TrainerPackLibrary: ObservableObject {
         enum Phase { case starting, greeted, failed }
         /// The version to return to. A first installation has none.
         var previous: TrainerPackStore.Version?
-        let deadline: Date
+        /// In time that the Mac was awake: a Worker cannot start while it sleeps.
+        let deadline: TimeInterval
         var phase = Phase.starting
     }
     private var trials: [String: Trial] = [:]
@@ -130,19 +131,25 @@ package final class TrainerPackLibrary: ObservableObject {
             scan()
             return
         }
-        let names = items.filter { item in
+        let listed = items.filter { item in
             guard let id = row.gameID else { return item.name == row.id }
             // A damaged item of a running game no longer says which game it is.
             return item.candidate?.manifest.id == id || item.name == active[id]?.item
-        }.map(\.name)
-        do {
-            for name in names { try store.removeItem(name) }
-            notice = nil
-        } catch {
-            log("Game pack \(row.id) not removed: \(error)")
-            notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
         }
-        scan()
+        let store = store
+        notice = nil
+        Task { [weak self] in
+            // This reads every file of the item once more.
+            let failure = await Task.detached { () -> String? in
+                do { for item in listed { try store.remove(item) }; return nil } catch { return String(describing: error) }
+            }.value
+            guard let self else { return }
+            if let failure {
+                self.log("Game pack \(row.id) not removed: \(failure)")
+                self.notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
+            }
+            self.scan()
+        }
     }
 
     package func showFolder() { NSWorkspace.shared.open(store.directory) }
@@ -366,7 +373,7 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?) {
-        trials[id] = Trial(previous: previous, deadline: Date().addingTimeInterval(trialSeconds))
+        trials[id] = Trial(previous: previous, deadline: ProcessInfo.processInfo.systemUptime + trialSeconds)
         application.context(id: id)?.startBackendIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + trialSeconds + 0.1) { [weak self] in self?.reconcile() }
         DispatchQueue.main.async { [weak self] in self?.reconcile() }
@@ -383,7 +390,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 continue
             }
             if trial.phase == .starting {
-                guard status.isStartFailure || !status.protocolCompatible || Date() >= trial.deadline else { continue }
+                guard status.isStartFailure || !status.protocolCompatible || ProcessInfo.processInfo.systemUptime >= trial.deadline else { continue }
                 trials[id]!.phase = .failed
                 failed[current.fingerprint] = TrainerTextToken(key: "host.modules.refused.notStarted",
                                                                arguments: [current.manifest.packVersion])
@@ -534,6 +541,7 @@ private extension TrainerPackStore.Problem {
         let reason = switch kind {
         case .incompatible: "incompatible"
         case .damaged: "damaged"
+        case .archive: "archive"
         case .notSaved: "notSaved"
         }
         return TrainerTextToken(key: "host.modules.refused." + reason, arguments: [item])

@@ -8,6 +8,7 @@
 "host.modules.hold.toolWindow" = "关闭此游戏的工具窗口后生效。";
 "host.modules.installed" = "已安装";
 "host.modules.menu" = "游戏模块…";
+"host.modules.refused.archive" = "{0} 是 ZIP 压缩包。请先在访达中打开它，再把其中的模块拖到这里。";
 "host.modules.refused.builtIn" = "此游戏已内置于应用中。";
 "host.modules.refused.conflict" = "此模块与另一个游戏冲突。";
 "host.modules.refused.damaged" = "{0} 不是完整的游戏模块。未作任何更改。";
