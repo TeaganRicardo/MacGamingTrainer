@@ -411,9 +411,17 @@ class PackRootResolutionTests(unittest.TestCase):
             # The ordinary pack remains minimal. This copy exercises the
             # declaration's supported editable-real path via a real receipt.
             for ordinary, real in [
-                ("private var gifts: Int64 = 0", "private var gifts: Double = 0"),
+                ("private var gifts: Int64 = 0", "private var gifts: Double = 0\n    private var itemMaximum = 20\n    private var itemLocked = false"),
                 ('"gifts": .init(value: .integer(gifts))', '"gifts": .init(value: .real(gifts))'),
-                ("        case .disableAll:\n", """        case .setGifts:
+                ('"slot": .init(value:', '"itemVital": .init(value: .integer(5)), "itemMaximum": .init(value: .integer(Int64(itemMaximum)), binding: ["slot": .string(slot)], minimum: .real(5.5)), "itemLock": .init(value: .bool(itemLocked), active: false, binding: ["slot": .string(slot)]), "slot": .init(value:'),
+                ("        case .disableAll:\n", """        case .setItemMaximum:
+            _ = try equippedSlot(params)
+            itemMaximum = Int(try integer(params["value"], in: 6...100))
+        case .setItemLock:
+            _ = try equippedSlot(params)
+            guard case .bool(let value)? = params["value"] else { throw WorkerFailure.invalid("expected lock") }
+            itemLocked = value
+        case .setGifts:
             switch request.params["value"] {
             case .integer(let value): gifts = Double(value)
             case .real(let value): gifts = value
@@ -453,10 +461,19 @@ class PackRootResolutionTests(unittest.TestCase):
             self.assertEqual(gifts["id"], "gifts")
             gifts["edit"] = {"count": {"minimum": 0, "maximum": 9999, "whole": False},
                              "action": {"command": "set_gifts", "valueParam": "value"}}
+            metrics = plan["sections"][0]["groups"][0]["metrics"]
+            next(card for card in metrics if card["id"] == "power")["feature"] = "enabled"
+            metrics.append({
+                "id": "itemVital", "style": "vital", "title": "referencePack.slot", "icon": "heart",
+                "maximumEdit": {"id": "itemMaximum", "count": {"minimum": 0, "maximum": 100.9},
+                                "action": {"command": "set_item_maximum", "valueParam": "value"}},
+                "lock": {"id": "itemLock", "action": {"command": "set_item_lock", "valueParam": "value"}},
+            })
             declared_workbench.write_text(json.dumps(plan), encoding="utf-8")
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())
-            rows.append({**next(row for row in rows if row["name"] == "set_gold"), "name": "set_gifts"})
+            template = next(row for row in rows if row["name"] == "set_gold")
+            rows.extend({**template, "name": name} for name in ["set_gifts", "set_item_maximum", "set_item_lock"])
             # The shared profile and Save editor paths must use the same
             # detached intent as the pack page. A trusted-only stage remains refused.
             for row in rows:
