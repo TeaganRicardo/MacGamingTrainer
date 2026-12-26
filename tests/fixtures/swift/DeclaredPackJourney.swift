@@ -687,7 +687,7 @@ struct DeclaredPackJourney {
         guard leaseCalls() == beforeLease + 5 else { fail("A row-wide latch did not settle exactly once") }
 
         let search = TrainerPackGame.workbenchSearch(model: model)!
-        guard let observed = model.state else { fail("No confirmed workbench") }
+        guard var observed = model.state else { fail("No confirmed workbench") }
         let valueResults = search.search("", localization)
         func searchResult(_ id: String) -> TrainerWorkbenchSearchCatalog.Result? {
             valueResults.first { $0.id == "control." + id }
@@ -994,7 +994,17 @@ struct DeclaredPackJourney {
         }
         guard repeatCalls() == beforeRepeat + 4 else { fail("An invalid group marker was sent") }
         model.drafts = [:]
-        apply(repeated)
+        // The three successful repeat actions changed the real Worker. Keep
+        // that complete confirmed report as the baseline after synthetic
+        // rejection cases, rather than comparing future native receipts to
+        // the state from before those actions.
+        guard repeated.controls["repeatTarget"]?.value == .integer(3),
+              repeated.controls["repeatGroup"]?.value == .string("locked"),
+              repeated.controls["repeatChoice"]?.value == .string("c2") else {
+            fail("The repeat baseline is not the confirmed final target")
+        }
+        observed = repeated
+        apply(observed)
 
         // The actual Worker runs delayed one-shots on the existing serial
         // queue. Select two different rewards before the first receipt; the
@@ -1058,7 +1068,18 @@ struct DeclaredPackJourney {
             fail("An unsent repeatable request crossed its retired native owner")
         }
         model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false, "connected": false], operation: "repeat fixture detach")
-        wait("repeat fixture detaches again") { !model.connected && !context.session.currentStatus.busy }
+        wait("repeat fixture detaches again") {
+            !model.connected && model.connectionMode == .offlineOnly && !context.session.currentStatus.busy
+                && value("repeatTarget") == .integer(7) && value("repeatGroup") == .string("alpha")
+                && value("repeatChoice") == .string("a1")
+        }
+        // Four more real actions settled during the live FIFO journey.
+        // The full detached receipt, not the earlier synthetic snapshot,
+        // is the baseline for later restores and fresh observations.
+        guard let confirmedAfterFIFO = model.state, repeatCalls() == liveRepeatBefore + 4 else {
+            fail("FIFO baseline is not the confirmed detached report")
+        }
+        observed = confirmedAfterFIFO
 
         func unavailable(_ id: String, reason: String) -> Bool {
             let result = search.search("", localization).first { $0.id == "control." + id }
@@ -1277,7 +1298,10 @@ struct DeclaredPackJourney {
         press("trainer.lock.itemLock")
         wait("released independent lock") { model.state?.controls[lock.id]?.value == .bool(false) && !context.session.currentStatus.busy }
         type("20", "Equipped Item.maximum")
-        wait("restored maximum") { model.state == observed && !context.session.currentStatus.busy }
+        wait("restored maximum") {
+            model.state == observed && maximumWrites() == priorMaximumWrites + 2
+                && field(maximumField, in: host)?.stringValue == "20" && !context.session.currentStatus.busy
+        }
         // A number that an editor would round shows every digit, and is neither edited nor sent.
         let luck = row("luck"), setLevel = row("setLevel")
         guard let power = model.workbench.sections[0].groups.first.flatMap({ group -> GamePackWorkbench.Metric? in
