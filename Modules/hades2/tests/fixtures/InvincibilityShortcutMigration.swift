@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import TrainerCore
 
 func invincibilityShortcutMigration() {
     // InMemoryDefaults (tests/fixtures/swift) keeps this harness off the real
@@ -14,9 +15,9 @@ func invincibilityShortcutMigration() {
     )
     defaults.set(legacy.payload, forKey: "shortcut.action.godMode")
 
-    let store = Hades2ShortcutStore(defaults: defaults)
+    let store = DeclaredHades2Shortcuts(defaults: defaults)
     XCTAssertTrue(store.chord(.invincibility) == legacy)
-    XCTAssertTrue(defaults.integer(forKey: "hades2.shortcut.layoutVersion") == Hades2ShortcutStore.currentLayoutVersion)
+    XCTAssertTrue(defaults.integer(forKey: "hades2.shortcut.layoutVersion") == DeclaredHades2Shortcuts.currentLayoutVersion)
     XCTAssertTrue(defaults.object(forKey: "shortcut.layoutVersion") == nil)
     XCTAssertTrue(defaults.object(forKey: "shortcut.action.godMode") == nil)
     XCTAssertTrue(defaults.object(forKey: "shortcut.action.invincibility") == nil)

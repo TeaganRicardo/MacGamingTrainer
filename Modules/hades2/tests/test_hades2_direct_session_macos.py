@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from hades2_test_resources import localization_files
 from concurrent.futures import ThreadPoolExecutor, wait
 import fcntl
 import hashlib
@@ -77,7 +78,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
     manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["frontend"]["minimumMacOS"]
+    minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
     supported = manifest["supportedBuild"]
 
     tag = "".join(ch for ch in root.name[-8:] if ch.isalnum()) or "fixture"
@@ -266,7 +267,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     manifest["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(exe_path.read_bytes()).hexdigest()
     manifest_path = module_dir / "module.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+    for table in localization_files(MODULE):
         shutil.copyfile(table, module_dir / table.name)
 
     no_app_id_manifest = dict(manifest)

@@ -1294,7 +1294,10 @@
                 "command": "open_sell_traits"
               },
               "button": "hades2.spawn.open",
-              "shortcut": true
+              "shortcut": true,
+              "searchTerms": [
+                "hades2.shortcut.openPurgingPool"
+              ]
             }
           ]
         },
@@ -1330,7 +1333,10 @@
                   },
                   "valueParam": "locked"
                 }
-              }
+              },
+              "searchTerms": [
+                "hades2.section.elements"
+              ]
             },
             {
               "id": "elementWater",
@@ -1543,7 +1549,10 @@
                 "confirmAdjustment": "hades2.acquisition.confirmForce"
               }
             ],
-            "searchInput": "exactReward"
+            "searchInput": "exactReward",
+            "searchTerms": [
+              "hades2.shortcut.acquireExactBoon"
+            ]
           }
         },
         {
@@ -1605,6 +1614,9 @@
                 "subject": "chaosBlessing",
                 "confirmAdjustment": "hades2.acquisition.confirm"
               }
+            ],
+            "searchTerms": [
+              "hades2.shortcut.acquireChaosPair"
             ]
           }
         },
@@ -1732,7 +1744,12 @@
                   "currentRunTrait"
                 ],
                 "subject": "currentRunTrait",
-                "destructive": true
+                "destructive": true,
+                "searchTerms": [
+                  "hades2.traits.removeAllMatching",
+                  "hades2.traits.temporary.cancel",
+                  "hades2.traits.chaos.cancelPair"
+                ]
               }
             ],
             "searchInput": "currentRunTrait"
@@ -1876,7 +1893,11 @@
                 },
                 "shortcut": true,
                 "shortcutTitle": "hades2.shortcut.generateFlora"
-              }
+              },
+              "searchTerms": [
+                "hades2.gathering.title",
+                "hades2.gathering.restoreNative"
+              ]
             },
             {
               "kind": "percent",
@@ -2065,6 +2086,9 @@
                   "title": "hades2.worldActions.rewards",
                   "param": "selection"
                 }
+              ],
+              "searchTerms": [
+                "hades2.shortcut.applyWorldExit"
               ]
             },
             {
@@ -2084,6 +2108,9 @@
                   "title": "hades2.occurrence.title",
                   "param": "target"
                 }
+              ],
+              "searchTerms": [
+                "hades2.shortcut.applyNextOccurrence"
               ]
             },
             {
@@ -2133,7 +2160,11 @@
                 },
                 "shortcut": true,
                 "shortcutTitle": "hades2.shortcut.generateChaosGate"
-              }
+              },
+              "searchTerms": [
+                "hades2.chaosGate.probability",
+                "hades2.gathering.restoreNative"
+              ]
             },
             {
               "kind": "action",
@@ -2157,6 +2188,9 @@
                   "title": "hades2.spawn.rewardChoice",
                   "param": "selection"
                 }
+              ],
+              "searchTerms": [
+                "hades2.shortcut.spawnOlympian"
               ]
             },
             {
@@ -2181,6 +2215,9 @@
                   "title": "hades2.spawn.rewardChoice",
                   "param": "selection"
                 }
+              ],
+              "searchTerms": [
+                "hades2.shortcut.spawnPickup"
               ]
             },
             {
@@ -2205,6 +2242,9 @@
                   "title": "hades2.spawn.rewardChoice",
                   "param": "selection"
                 }
+              ],
+              "searchTerms": [
+                "hades2.shortcut.spawnSpecial"
               ]
             }
           ]

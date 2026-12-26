@@ -1,5 +1,6 @@
 """Replace a stopped diagnostic worker; never share a writable session."""
 
+from hades2_test_resources import localization_file
 import json
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def check_action(reply, error, expected):
             "requestId", "applied", "actionOutcome", "duplicate", "lastAction"}
     actual = {key: value for key, value in reply["state"].items() if key in keys}
     assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True), (actual, expected)
-    localization = Path(__file__).resolve().parents[1] / "frontend/Presentation/Localization"
+    localization = localization_file("en").parent
     for lang in ("en", "zh-CN"):
         entries = json.loads((localization / f"hades2.{lang}.json").read_bytes())["entries"]
         host = Path(__file__).resolve().parents[3] / f"Resources/Localization/{lang}.lproj/Host.strings"

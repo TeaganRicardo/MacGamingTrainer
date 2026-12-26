@@ -1,5 +1,6 @@
 """Independent mixed Hades II Save transaction through a prebuilt Swift Host."""
 
+from hades2_test_resources import localization_files
 import ctypes
 import hashlib
 import json
@@ -65,7 +66,7 @@ def check_installed(encoded):
 
 def prepare(root, manifest_path):
     shutil.copyfile(manifest_path, root / "module.json")
-    for table in (manifest_path.parent / "frontend/Presentation/Localization").glob("*.json"):
+    for table in localization_files(manifest_path.parent):
         shutil.copyfile(table, root / table.name)
     target = json.loads(manifest_path.read_bytes())["targetApplication"]
     name = target["processName"]

@@ -1,6 +1,7 @@
 # mgt-test: macos
 """Exercise Hades II source failures and single-slot recovery without a game or App."""
 
+from hades2_test_resources import localization_files
 import hashlib
 import json
 import os
@@ -54,5 +55,5 @@ if __name__ == "__main__":
             [binary, base, hashlib.sha256(valid).hexdigest(), hashlib.sha256(files["Profile2.sav"]).hexdigest()],
             journey="hades2.save_source_classification", provisional=True,
             env=dict(os.environ, HOME=str(base), MGT_WORKER_LOCALIZATION_FILES=json.dumps(
-                [str(p) for p in (MODULE / "frontend/Presentation/Localization").glob("*.json")])), check=True,
+                [str(p) for p in localization_files(MODULE)])), check=True,
         )

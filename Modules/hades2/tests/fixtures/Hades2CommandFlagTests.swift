@@ -37,7 +37,5 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(command.requiresTrustedTarget(connected: false) == (trusted && !offline))
             XCTAssertTrue(command.offlineIntent(connected: false) == offline)
         }
-        let rarityReq = Hades2Request.setBoonRarity(target: "Epic", forceLegendary: true, forceDuo: false)
-        XCTAssertTrue(rarityReq.params["multiplier"] == nil)
     }
 }

@@ -404,7 +404,7 @@ def build_standins(tmp):
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True, timeout=10).strip()
     module = ROOT / "Modules/hades2"
     manifest = json.loads((module / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["frontend"]["minimumMacOS"]
+    minimum_macos = manifest["buildRequirements"]["minimumMacOS"]
     build_args = dict(clang=clang, sdk=sdk, minimum_macos=minimum_macos)
     compile_args = [clang, "-isysroot", sdk, "-arch", "arm64", f"-mmacosx-version-min={minimum_macos}", "-std=c11"]
     staging = tmp / "staging"

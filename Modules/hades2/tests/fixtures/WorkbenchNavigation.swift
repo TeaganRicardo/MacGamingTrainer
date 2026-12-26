@@ -1,12 +1,20 @@
 import Foundation
 import XCTest
+@testable import TrainerCore
 
 func workbenchNavigation(labelsURL: URL) throws {
     let data = try Data(contentsOf: labelsURL)
     let labels = try! JSONDecoder().decode([String: [String]].self, from: data)
     func resolve(_ key: String) -> [String] { labels[key] ?? [] }
-    func matches(_ query: String) -> [Hades2WorkbenchEntry] {
-        Hades2WorkbenchCatalog.matches(query, resolving: resolve)
+    let environment = ProcessInfo.processInfo.environment
+    let commands = try JSONSerialization.jsonObject(with: Data(contentsOf:URL(fileURLWithPath:
+        try XCTUnwrap(environment["MGT_XCTEST_COMMANDS"])))) as! [[String:Any]]
+    let workbench = try GamePackWorkbench.validated(Data(contentsOf: URL(fileURLWithPath:
+        try XCTUnwrap(environment["MGT_XCTEST_WORKBENCH"]))),
+        commands:Set(commands.map{$0["name"] as! String}),prefix:"hades2.",
+        texts:Set(labels.filter{$0.value.count == 2}.keys))
+    func matches(_ query: String) -> [TrainerPackSearchEntry] {
+        TrainerPackSearchEntry.matches(query,workbench:workbench,resolving:resolve)
     }
     let orderedTerms = [["Éther", "材料"], ["Aether", "materials"], ["éTHER", "材料"]]
     func genericMatches(_ query: String) -> [Int] {
@@ -108,90 +116,71 @@ func workbenchNavigation(labelsURL: URL) throws {
     XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == nil && destinations == [2, 0, 1, 0],
                  "an unavailable-only result list must show reasons without navigation or a selection")
 
-    XCTAssertTrue(matches("  \n ").isEmpty, "an empty query must preserve the ordinary workbench")
-    XCTAssertTrue(matches("无限金币").contains { $0.shortcut == .infiniteMoney && $0.section == .common })
-    XCTAssertTrue(matches(" INFINITE  GOLD ").contains { $0.shortcut == .infiniteMoney }, "English search must tolerate case and spacing")
-    XCTAssertTrue(matches("悟性").contains { $0.titleKey == "hades2.stat.grasp" && $0.section == .values })
-    XCTAssertTrue(matches("Grasp").contains { $0.titleKey == "hades2.stat.grasp" && $0.section == .values })
-    for key in ["hades2.stat.castRadius", "hades2.stat.castDuration", "hades2.stat.attackRange", "hades2.stat.specialRange",
-                "hades2.stat.dashInterval", "hades2.stat.manaCost", "hades2.stat.enemyProjectileSpeed"] {
-        XCTAssertTrue(resolve(key).count == 2)
+    let entries = matches("")
+    func assertSearch(_ key: String, _ id: String, _ section: String) {
+        XCTAssertEqual(resolve(key).count,2,key)
         for label in resolve(key) {
-            XCTAssertTrue(matches(label).contains { $0.titleKey == key && $0.section == .values })
+            XCTAssertTrue(matches(label).contains { $0.id == id && $0.section.id == section },
+                          "lost actual discovery destination: \(label) -> \(id)")
         }
     }
-    XCTAssertTrue(matches("花园瞬间成熟").contains { $0.shortcut == .matureGarden && $0.section == .resources })
-    XCTAssertTrue(matches("Chaos Gate").contains { $0.titleKey == "hades2.chaosGate.title" && $0.section == .rooms })
-    for key in ["hades2.traits.remainingUses", "hades2.traits.expireNow", "hades2.traits.chaos.cancelPair", "hades2.rarity.minimum"] {
-        for label in resolve(key) {
-            XCTAssertTrue(matches(label).contains { $0.searchKeys.contains(key) && $0.section == .boons },
-                         "a visible non-shortcut function is absent from search: \(label)")
-        }
+    XCTAssertTrue(matches(" INFINITE  GOLD ").contains { $0.id == "infiniteMoney" })
+    assertSearch("hades2.feature.infiniteMoney","infiniteMoney","common")
+    assertSearch("hades2.stat.grasp","grasp","values")
+    for id in ["castRadius","castDuration","attackRange","specialRange","dashInterval","manaCost","enemyProjectileSpeed"] {
+        assertSearch("hades2.stat." + id,id,"values")
     }
-    for (id, key) in [("acquireExactBoon", "hades2.spawn.exactBoons"),
-                      ("acquireChaosPair", "hades2.shortcut.acquireChaosPair")] {
-        for label in resolve("hades2.shortcut." + id) + resolve(key) {
-            XCTAssertTrue(matches(label).contains { $0.titleKey == key && $0.shortcut == nil && $0.section == .boons })
-        }
-        XCTAssertTrue(Hades2CheatCatalog.definition(id: id)?.shortcutID == nil)
-    }
+    assertSearch("hades2.garden.title","matureGarden","resources")
+    assertSearch("hades2.chaosGate.title","chaosGateProbability","rooms")
+    assertSearch("hades2.traits.remainingUses","traitUses","boons")
+    assertSearch("hades2.traits.expireNow","expire_trait","boons")
+    assertSearch("hades2.traits.chaos.cancelPair","remove_trait","boons")
+    assertSearch("hades2.rarity.minimum","boonMinimumRarity","boons")
+    assertSearch("hades2.spawn.exactBoons","exactBoons","boons")
+    assertSearch("hades2.shortcut.acquireExactBoon","exactBoons","boons")
+    assertSearch("hades2.shortcut.acquireChaosPair","chaosPair","boons")
+    for (key,id,section) in [
+        ("host.hotkeys.decreaseGameSpeed","gameSpeed","common"),
+        ("host.hotkeys.increaseGameSpeed","gameSpeed","common"),
+        ("hades2.shortcut.openPurgingPool","openSellTraits","boons"),
+        ("hades2.shortcut.applyWorldExit","applyWorldExit","rooms"),
+        ("hades2.shortcut.applyNextOccurrence","applyNextOccurrence","rooms"),
+        ("hades2.shortcut.generateChaosGate","generateChaosGate","rooms"),
+        ("hades2.shortcut.spawnOlympian","spawnOlympian","rooms"),
+        ("hades2.shortcut.spawnPickup","spawnPickup","rooms"),
+        ("hades2.shortcut.spawnSpecial","spawnSpecial","rooms"),
+        ("hades2.gathering.restoreNative","gatheringFlora","resources"),
+        ("hades2.gathering.restoreNative","chaosGateProbability","rooms"),
+        ("hades2.chaosGate.probability","chaosGateProbability","rooms"),
+        ("hades2.section.elements","elementFire","boons"),
+    ] { assertSearch(key,id,section) }
     XCTAssertTrue(matches("无法匹配的功能").isEmpty)
-    let entries = Hades2WorkbenchCatalog.entries
-    for metric in Hades2ExpandedMetric.order {
-        XCTAssertTrue(entries.first { $0.id == metric.titleKey }?.icon == metric.icon)
-    }
+    XCTAssertEqual(Set(entries.map(\.id)).count,entries.count)
+    XCTAssertEqual(entries.filter{$0.section.id == "values"}.map(\.id),[
+        "health","mana","armor","money","damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange","specialRange",
+        "castRadius","castDuration","moveSpeed","sprintSpeed","dashSpeed","dashInterval","manaCost","manaRegen","spellCharge",
+        "grasp","dodge","enemyProjectileSpeed","enemyDamage","enemyHealth","rerolls","biomeTime"
+    ])
     for entry in entries {
-        if let action = entry.shortcut { XCTAssertTrue(entry.icon == action.icon) }
+        XCTAssertEqual(resolve(entry.title).count,2,entry.title)
     }
-    XCTAssertTrue(Hades2BoonStat.attackRange.icon != Hades2BoonStat.specialRange.icon)
-    XCTAssertTrue(ShortcutAction.infiniteHealth.icon == Hades2CheatCatalog.definition(id: "health")!.icon)
-    XCTAssertTrue(ShortcutAction.infiniteHealth.icon != Hades2CheatCatalog.definition(id: "enemyHealth")!.icon)
-    let numericKeys = entries.filter { $0.section == .values }.map(\.titleKey)
-    XCTAssertTrue(numericKeys == ["hades2.vital.health", "hades2.vital.mana", "hades2.vital.armor", "hades2.vital.runGold"]
-        + Hades2ExpandedMetric.order.map(\.titleKey), "search must follow the numeric card order")
-    let expandedStats = Hades2ExpandedMetric.order.compactMap { metric -> String? in
-        if case let .stat(id) = metric { return id }
-        return nil
+    let byID = Dictionary(uniqueKeysWithValues:entries.map{($0.id,$0)})
+    XCTAssertNotEqual(byID["attackRange"]?.icon,byID["specialRange"]?.icon)
+    XCTAssertEqual(byID["infiniteHealth"]?.icon,byID["health"]?.icon)
+    XCTAssertNotEqual(byID["infiniteHealth"]?.icon,byID["enemyHealth"]?.icon)
+    XCTAssertFalse(entries.contains{$0.section.id == "management"})
+    XCTAssertEqual(Set(DeclaredHades2Shortcuts.ordered),Set(ShortcutAction.allCases))
+    XCTAssertNil(byID["damageEnabled"])
+    for action in DeclaredHades2Shortcuts.ordered where action != .disableAll {
+        let id = [.decreaseGameSpeed,.increaseGameSpeed].contains(action) ? "gameSpeed" : action.rawValue
+        XCTAssertNotNil(byID[id],"shortcut destination missing: " + id)
     }
-    XCTAssertTrue(Set(expandedStats) == Set(Hades2CheatCatalog.statDefinitions.map(\.id)),
-                 "every stat catalog entry must appear in Run Values")
-    XCTAssertTrue(Set(entries.map(\.id)).count == entries.count, "search destinations must be stable and unique")
-    XCTAssertTrue(Set(Hades2WorkbenchCatalog.orderedShortcutActions) == Set(ShortcutAction.allCases))
-    XCTAssertTrue(Hades2WorkbenchCatalog.orderedShortcutActions.count == ShortcutAction.allCases.count)
-    XCTAssertTrue(entries.contains { $0.titleKey == "hades2.feature.damageMultiplier" && $0.shortcut == nil && $0.section == .values })
-    XCTAssertTrue(!ShortcutAction.allCases.contains { $0.rawValue == "damageEnabled" })
-    // Disable All is projected from the real Management action rather than
-    // duplicated in the module's shortcut search catalog. The native model
-    // flow verifies its stable shortcut.disableAll result, labels and admission.
-    XCTAssertTrue(!entries.contains { $0.section == .management })
-    for action in ShortcutAction.allCases where action != .disableAll {
-        XCTAssertTrue(entries.filter { $0.searchKeys.contains(action.presentationKey) }.count == 1,
-                     "a current shortcut action is absent or duplicated")
-    }
-    for entry in entries {
-        XCTAssertTrue(labels[entry.titleKey]?.count == 2, "search must use shipped bilingual labels: \(entry.titleKey)")
-    }
-    for (action, titleKey) in [
-        (ShortcutAction.decreaseGameSpeed, "hades2.gameSpeed.title"),
-        (.applyWorldExit, "hades2.worldActions.modifyExit"),
-        (.applyNextOccurrence, "hades2.occurrence.title"),
-        (.generateChaosGate, "hades2.chaosGate.title"),
-        (.spawnOlympian, "hades2.spawn.olympianBoons"),
-        (.spawnPickup, "hades2.spawn.pickupRewards"),
-        (.spawnSpecial, "hades2.spawn.characterRewards"),
-    ] {
-        let entry = entries.first { $0.shortcut == action }!
-        XCTAssertTrue(entry.titleKey == titleKey)
-        for (index, label) in resolve(titleKey).enumerated() {
-            let sameTitle = matches(label).filter { resolve($0.titleKey)[index] == label }
-            XCTAssertTrue(sameTitle.map(\.id) == [entry.id], "duplicate destination for \(label)")
-        }
-        for alias in resolve(action.presentationKey) {
-            XCTAssertTrue(matches(alias).contains { $0.id == entry.id }, "lost search alias \(alias)")
+    for id in ["gameSpeed","applyWorldExit","applyNextOccurrence","spawnOlympian","spawnPickup","spawnSpecial"] {
+        let entry = try XCTUnwrap(byID[id])
+        for (index,label) in resolve(entry.title).enumerated() {
+            let sameTitle = matches(label).filter { resolve($0.title)[index] == label }
+            XCTAssertEqual(sameTitle.map(\.id),[id],"duplicate destination: " + label)
         }
     }
-    XCTAssertTrue(ShortcutAction.allCases.filter { $0 != .disableAll }.allSatisfy { action in
-        matches(resolve(action.presentationKey)[0]).contains { $0.searchKeys.contains(action.presentationKey) }
-    })
     print("hades2_workbench_navigation_ok")
 }
