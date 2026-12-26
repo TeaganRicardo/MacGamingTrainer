@@ -16,6 +16,12 @@ final class HadesWorker: WorkerAdapter {
     private var session: HadesWorkerSession?
     private var last = HadesPresence.Observation()
     private var committedShortcuts: Any?
+    private struct TraitSelection {
+        let hero: String
+        let name: String
+        let instance: String
+    }
+    private var traitSelection: TraitSelection?
     private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
@@ -54,18 +60,10 @@ final class HadesWorker: WorkerAdapter {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
         let params = request.moduleParameters()
+        let selection = declaredWorkbench ? selectedTrait(command: request.command, params: params) : nil
         let received = try dispatch(request.command, params: params, requestID: request.id)
-        let reply: WorkerReply
-        if declaredWorkbench,
-           var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards, gainChoices: catalog.gainResourceChoices, chamberObjects: catalog.chamberObjects) {
-            catalog.addPackTraits(to: &report, receipt: received.payload)
-            report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(request.command, params: params, receipt: received.payload)
-            var fields = received.payload
-            fields["workbench"] = report
-            reply = WorkerReply(fields, target: received.target)
-        } else {
-            reply = received
-        }
+        if let selection { traitSelection = selection }
+        let reply = projected(received, command: request.command, params: params)
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
@@ -75,6 +73,45 @@ final class HadesWorker: WorkerAdapter {
             return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
+    }
+
+    private func selectedTrait(command: String, params: [String: Any]) -> TraitSelection? {
+        guard ["update_trait", "set_trait_level", "set_trait_rarity", "remove_trait",
+               "set_trait_uses", "expire_trait", "refresh_trait"].contains(command),
+              let id = params["instanceId"] as? String, let observation = session?.observation,
+              let traits = observation.fields["traits"] as? [[String: Any]],
+              let selected = traits.first(where: { ($0["instanceId"] as? String)?.utf8.elementsEqual(id.utf8) == true }),
+              let name = selected["name"] as? String else { return nil }
+        return TraitSelection(hero: observation.heroID, name: name, instance: id)
+    }
+
+    /// Current-effect updates can rebuild a physical instance. The newly
+    /// observed row is selected only for display, never used to retarget a write.
+    private func preferredTrait(in receipt: [String: Any]) -> String? {
+        guard let hint = traitSelection else { return nil }
+        guard receipt["connected"] as? Bool == true, receipt["heroReady"] as? Bool == true,
+              (receipt["target"] as? [String: String])?["heroId"] == hint.hero,
+              let traits = receipt["traits"] as? [[String: Any]],
+              let selected = traits.first(where: { $0["instanceId"] as? String == hint.instance })
+                ?? traits.first(where: { $0["name"] as? String == hint.name }),
+              let id = selected["instanceId"] as? String else {
+            traitSelection = nil
+            return nil
+        }
+        traitSelection = TraitSelection(hero: hint.hero, name: hint.name, instance: id)
+        return id
+    }
+
+    /// Both a successful response and a definite failure can contain an
+    /// authoritative readback. Never attach shortcut-success feedback to failure.
+    private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:]) -> WorkerReply {
+        guard declaredWorkbench, var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards,
+            gainChoices: catalog.gainResourceChoices, chamberObjects: catalog.chamberObjects) else { return received }
+        catalog.addPackTraits(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
+        if let command { report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(command, params: params, receipt: received.payload) }
+        var fields = received.payload
+        fields["workbench"] = report
+        return WorkerReply(fields, target: received.target)
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
@@ -381,11 +418,11 @@ final class HadesWorker: WorkerAdapter {
 
     private func moduleErrorState() -> WorkerReply? {
         let reply = failureState()
-        guard let shortcuts = committedShortcuts else { return reply }
+        guard let shortcuts = committedShortcuts else { return projected(reply) }
         committedShortcuts = nil
         var state = reply.payload
         state["shortcuts"] = shortcuts
-        return WorkerReply(state, target: reply.target)
+        return projected(WorkerReply(state, target: reply.target))
     }
 
     private func failureState() -> WorkerReply {

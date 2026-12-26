@@ -448,7 +448,10 @@ enum HadesPackReadings {
         } else {
             detail = ["key": "host.status.awaitingDetect"]
         }
-        return ["connected": connected, "waiting": receipt["status"] as? String == "waiting", "status": ["key": status],
-                "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
+        var report: Fields = ["connected": connected, "waiting": receipt["status"] as? String == "waiting", "status": ["key": status],
+                              "detail": detail, "controls": controls(receipt, rewards: rewards, gainChoices: gainChoices, chamberObjects: chamberObjects)]
+        report["gameVersion"] = receipt["version"] as? String
+        report["runtimeRevision"] = receipt["runtimeRevision"] as? String
+        return report
     }
 }

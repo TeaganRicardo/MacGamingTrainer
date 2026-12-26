@@ -24,7 +24,8 @@
     },
     "reacquire": {
       "command": "reload_preferences"
-    }
+    },
+    "deferAutomaticConnectUntilReady": true
   },
   "management": {
     "profiles": {
@@ -92,7 +93,8 @@
                     "field": "maxHealth"
                   },
                   "valueParam": "value"
-                }
+                },
+                "title": "hades.maxHealth"
               },
               "lock": {
                 "id": "healthLock",
@@ -1146,7 +1148,10 @@
                 "help": "hades.fishingHelp",
                 "shortcut": true,
                 "shortcutTitle": "hades.generateFishing"
-              }
+              },
+              "searchTerms": [
+                "hades.fishing.probability"
+              ]
             }
           ]
         }
@@ -1254,7 +1259,10 @@
                 "help": "hades.chaosGateHelp",
                 "shortcut": true,
                 "shortcutTitle": "hades.generateChaosGate"
-              }
+              },
+              "searchTerms": [
+                "hades.chaosGate.probability"
+              ]
             },
             {
               "kind": "action",
@@ -1274,7 +1282,10 @@
               "action": {
                 "command": "spawn_reward"
               },
-              "retainsSelection": true
+              "retainsSelection": true,
+              "searchTerms": [
+                "hades.spawn.olympianBoons"
+              ]
             },
             {
               "kind": "action",
@@ -1294,7 +1305,10 @@
               "action": {
                 "command": "spawn_reward"
               },
-              "retainsSelection": true
+              "retainsSelection": true,
+              "searchTerms": [
+                "hades.spawn.pickupRewards"
+              ]
             },
             {
               "kind": "action",
@@ -1314,7 +1328,10 @@
               "action": {
                 "command": "spawn_reward"
               },
-              "retainsSelection": true
+              "retainsSelection": true,
+              "searchTerms": [
+                "hades.spawn.characterRewards"
+              ]
             }
           ]
         }

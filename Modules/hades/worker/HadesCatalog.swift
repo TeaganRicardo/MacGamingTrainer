@@ -97,11 +97,11 @@ struct HadesCatalog {
                   "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
     }
 
-    func addPackTraits(to report: inout Row, receipt: Row) {
+    func addPackTraits(to report: inout Row, receipt: Row, selectedTraitID: String? = nil) {
         guard let packTraits else { return }
         report["lists"] = packTraits.lists
         var controls = report["controls"] as! [String: Row]
-        controls.merge(packTraits.controls(receipt)) { _, new in new }
+        controls.merge(packTraits.controls(receipt, selectedTraitID: selectedTraitID)) { _, new in new }
         report["controls"] = controls
     }
 
@@ -306,7 +306,7 @@ private struct HadesPackTraitCatalog {
         self.lists = lists
     }
 
-    func controls(_ receipt: Row) -> [String: Row] {
+    func controls(_ receipt: Row, selectedTraitID: String?) -> [String: Row] {
         var result = acquisition
         let connected = receipt["connected"] as? Bool == true
         let target = receipt["target"] as? [String: String]
@@ -317,7 +317,16 @@ private struct HadesPackTraitCatalog {
             result[operation]!.merge(authority) { _, new in new }
         }
 
-        let traits = ready ? receipt["traits"] as? [Row] ?? [] : []
+        let reported = ready ? receipt["traits"] as? [Row] ?? [] : []
+        // The resident's instance IDs, not display names, must identify each
+        // editable effect. A partial/malformed list authorizes none of them.
+        var instances = Set<Data>()
+        let knownTraits = reported.allSatisfy { row in
+            guard let id = row["instanceId"] as? String, !id.isEmpty, let name = row["name"] as? String, !name.isEmpty,
+                  row["rarity"] is String, row["level"] is Int else { return false }
+            return instances.insert(Data(id.utf8)).inserted
+        }
+        let traits = knownTraits ? reported : []
         var options: [Row] = []
         var levels = [String: Row](), rarities = [String: Row](), uses = [String: Row]()
         var permitted = [String: [String]](), subjectActions = [String: [String: Row]]()
@@ -385,7 +394,7 @@ private struct HadesPackTraitCatalog {
             }
         }
         var selection: Row = ["choices": options]
-        selection["selected"] = options.first?["id"]
+        selection["selected"] = options.first(where: { $0["id"] as? String == selectedTraitID })?["id"] ?? options.first?["id"]
         result["currentTrait"] = selection
         result["currentLevel"] = ["variants": levels]
         result["currentRarity"] = ["variants": rarities]
