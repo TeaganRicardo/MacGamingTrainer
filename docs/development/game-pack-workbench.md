@@ -9,7 +9,7 @@ A game pack carries no Swift UI. It declares its workbench as data, its Worker r
 | Rendering, focus, unsubmitted text, search, requests in flight | Core | [`Sources/Core/Pack`](../../Sources/Core/Pack) |
 | Timeout, target trust and ownership of each command | Pack: `commands.json`, enforced by Core | [`TrainerCommandAdmission`](../../Sources/Core/Runtime/TrainerCommandAdmission.swift) |
 
-Version 1 is still being built out and has not shipped in a released pack. Stage 4 of #2077 extends it with what Dead Cells still needs. It is frozen when the first pack is released; from then on, a change that an older Core cannot show needs a new `workbenchVersion`.
+Version 1 covers all four games but has not shipped in a released pack. It is frozen when the first pack is released; from then on, a change that an older Core cannot show needs a new `workbenchVersion`.
 
 ## Declare a workbench
 
@@ -58,7 +58,7 @@ The sheets and windows of the management group are Core's own. `management` says
 | `maintenance` | Actions on the files of a stopped game | The command of each `action` |
 | `saveEditor` | Optional `icons` by domain ID | `save_editor_` + `inventory`, `open`, `target`, `query`, `detail`, `stage`, `unstage`, `review`, `cancel`, `apply`, `close` |
 
-Except for `maintenance`, these commands have the names, parameters and replies of the built-in games. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. If the Worker committed the durable profile but native replay failed, it returns that committed shortcut object beside its error-state workbench. Core applies this independent part even when the old target is no longer current; an ordinary refused load carries no committed shortcut object and leaves edits and keys alone. Core ignores a `shortcuts` object in the reply to any other command. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
+Except for `maintenance`, these commands have the same names, parameters and replies in every pack. The Worker answers them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`. Only `load_profile` changes what the page shows, so its reply also carries the complete `workbench`, next to the `profiles` and the `shortcuts` that were saved with the profile. If the Worker committed the durable profile but native replay failed, it returns that committed shortcut object beside its error-state workbench. Core applies this independent part even when the old target is no longer current; an ordinary refused load carries no committed shortcut object and leaves edits and keys alone. Core ignores a `shortcuts` object in the reply to any other command. Core keeps the player's shortcuts, hands them over when a profile is saved and applies them when it is loaded.
 
 An entry can be used when the session would accept its first command: `list_profiles`, `diagnostics` or `save_editor_inventory`. The buttons of the profile sheet follow their own commands. So after an unknown outcome, commands that `commands.json` ties to the trusted game wait with their reason, and commands that only touch files stay. A loaded profile ends the edits, captured actions and held shortcuts that started before it.
 

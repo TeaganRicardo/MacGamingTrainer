@@ -4,8 +4,7 @@ import SwiftUI
 import TrainerCore
 
 /// Exercise the actual native editors against the independently built signed
-/// Worker. The old gated journey remains until ordered/unknown receipts have
-/// equivalent end-to-end coverage in the pure-pack fixture.
+/// Worker.
 @MainActor
 enum DeadCellsPackOfflineNumeric {
     static func run(model: TrainerPackModel, context: TrainerGameContext<TrainerPackGame>,
