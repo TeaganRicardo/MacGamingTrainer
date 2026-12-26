@@ -143,9 +143,12 @@ def check_declared_read_ownership(root):
                     resources=[dict(id="Leaf", count=count, locked=False)], elements=[], currentRunTraits=[],
                     __trainerObservation=dict(generation=generation, revision=revision, retained=[]))
 
-    def status(before, generation, revision, count, command="status"):
+    def status(before, generation, revision, count, command="status", outcome=None):
         request(command)
-        frames.extend([[f"status:{before}", json.dumps(observation(generation, revision, count))], ["ack", ""]])
+        state = observation(generation, revision, count)
+        if outcome:
+            state["lastAction"] = dict(requestId="modal-observed", command="open_sell_traits", outcome=outcome)
+        frames.extend([[f"status:{before}", json.dumps(state)], ["ack", ""]])
 
     def catalog(generation, identifier):
         reward = dict(id=identifier, trait="Leaf", kind="trait", group="exact", acquisitionMode="ordinaryNative",
@@ -155,10 +158,10 @@ def check_declared_read_ownership(root):
                         boons=[], occurrenceTargets=[], nativeRarityOrder=["Common"]))], ["ack", ""]])
 
     request("hello")
-    status(0, "A", 1, 0); catalog("A", "exact-A")
+    status(0, "A", 1, 0, outcome="accepted"); catalog("A", "exact-A")
     request("observe_status"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
-    status(1, "A", 2, 9)
-    status(2, "A", 3, 9, "resource_status")
+    status(1, "A", 2, 9, outcome="failed")
+    status(2, "A", 3, 9, "resource_status", outcome="failed")
     request("runtime_reset"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
     status(0, "B", 1, 4); catalog("B", "exact-B")
     transcript = dict(pid=4242, identity="birth-A", declaredWorkbench=True,
@@ -167,7 +170,13 @@ def check_declared_read_ownership(root):
     (root / "requests.json").write_text(json.dumps(requests))
     replies = run(root, "swift", journey="hades2.declared_read_ownership")
     assert all(reply["ok"] for reply in replies), replies
-    reports = [reply["result"]["workbench"]["controls"] for reply in replies[1:]]
+    workbenches = [reply["result"]["workbench"] for reply in replies[1:]]
+    reports = [report["controls"] for report in workbenches]
+    assert workbenches[0]["notice"]["text"]["key"] == "hades2.receipt.accepted"
+    assert "notice" not in workbenches[1]  # No stale modal notice from passive observation.
+    assert workbenches[2]["notice"]["text"]["key"] == "hades2.receipt.failed"
+    assert workbenches[2]["notice"]["tone"] == "warning"
+    assert "notice" not in workbenches[3]
     first, passive, second, refreshed, reset, replacement = [row["materials"]["resource"] for row in reports]
     assert first["items"]["Leaf"]["value"] == 0 and first["catalog"]["items"]
     version = first["catalogVersion"]
@@ -175,6 +184,8 @@ def check_declared_read_ownership(root):
     assert "catalog" not in passive and "catalog" not in second and second["items"]["Leaf"]["value"] == 9
     assert refreshed["catalog"] == first["catalog"] and refreshed["items"]["Leaf"]["value"] == 9
     assert not reset["items"] and "binding" not in reports[-2]["acquireExactBoon"]
+    assert reports[-2]["exactReward"]["variants"]["source"]["choices"][0]["id"] == "exact-A"
+    assert not reports[-2]["acquireExactBoon"]["allowedSubjects"]
     assert replacement["catalogVersion"] != version and replacement["items"]["Leaf"]["value"] == 4
     assert reports[0]["acquireExactBoon"]["allowedSubjects"] == ["exact-A"]
     assert reports[-1]["acquireExactBoon"]["allowedSubjects"] == ["exact-B"]

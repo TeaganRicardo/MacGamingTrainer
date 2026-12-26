@@ -202,13 +202,14 @@ enum Hades2PackScenes {
     }
     private static func catalog(_ state: BackendFields, ready: Bool) -> [String:Control] {
         func ordered(_ input:[BackendFields]) -> [BackendFields] { input.sorted { l,r in for key in ["sortSection","sortGroup","sortOrder"] { let a=l[key]?.number ?? .infinity,b=r[key]?.number ?? .infinity; if a != b { return a<b } }; return (text(l["id"]) ?? "") < (text(r["id"]) ?? "") } }
-        let raw = ordered(rows(state["rewards"] ?? state["boons"])), cap = fields(state["capabilities"]), generation = text(state["catalogGeneration"])
+        let browseOnly = state["workbenchCatalogBrowsableOnly"] == .bool(true)
+        let raw = ordered(rows(state["rewards"] ?? state["boons"])), cap = fields(state["capabilities"]), generation = browseOnly ? nil : text(state["catalogGeneration"])
         var special = raw.filter{$0["group"] == .string("special")}, seen=Set<String>(), c:[String:Control]=[:]
         for item in raw where item["nativeChoice"] == .bool(true) { guard let source=text(item["sourceId"]),seen.insert(source).inserted else {continue}; var row=item;row["id"] = .string("native-choice:"+source);row["kind"] = .string("native_choice");row["name"] = item["nativeChoiceTitle"] ?? item["sectionTitle"];row["englishName"] = item["nativeChoiceEnglishTitle"] ?? item["englishSectionTitle"];row["officialDescription"] = nil;row["sortOrder"] = .integer(.min);special.append(row) }
         for (rowID,inputID,items) in [("spawnOlympian","olympianReward",raw.filter{$0["group"] == .string("olympian")}), ("spawnPickup","pickupReward",raw.filter{$0["group"] == .string("pickup")}), ("spawnSpecial","specialReward",ordered(special))] {
             var options:[Choice]=[], targets:BackendFields=[:]
             for row in items {guard let id=text(row["id"]) else{continue};let modal=row["kind"] == .string("native_choice"), admitted=ready && generation != nil && cap[modal ? "specialChoice" : "spawnReward"] == .bool(true)
-                var choice=Choice(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"name"]) ?? text(row[lang == "en" ? "name":"englishName"]) ?? localized("hades2.spawn.rewardChoice",lang)},enabled:!ready || admitted,help:description(row));choice.button = .init(modal ? "hades2.spawn.open":"hades2.spawn.generate");options.append(choice)
+                var choice=Choice(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"name"]) ?? text(row[lang == "en" ? "name":"englishName"]) ?? localized("hades2.spawn.rewardChoice",lang)},enabled:!ready || browseOnly || admitted,help:description(row));choice.button = .init(modal ? "hades2.spawn.open":"hades2.spawn.generate");choice.repeatable = admitted && !modal;options.append(choice)
                 if admitted { targets[id] = native(modal ? "open_special_choice":"spawn_reward",params:modal ? ["source":row["sourceId"]!] : ["reward":.string(id)],generation:generation) }
             };c[inputID] = .init(choices:options,selected:options.first(where:{$0.enabled != false}).map{.string($0.id)}); c[rowID]=action(targets,reason:options.isEmpty ? "hades2.spawn.noItems":"host.workbench.unavailable")
         }

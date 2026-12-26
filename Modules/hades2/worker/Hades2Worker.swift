@@ -392,7 +392,12 @@ final class Hades2Worker: WorkerAdapter {
         if let browsable = workbenchBrowsableCatalog {
             let version = state["version"] as? String ?? ""
             if !version.isEmpty && version != browsable.version { workbenchBrowsableCatalog = nil }
-            else if (state["connected"] as? NSNumber) !== kCFBooleanTrue { var display = state; display["rewards"] = browsable.rows; return display }
+            else {
+                var display = state
+                display["rewards"] = browsable.rows
+                display["workbenchCatalogBrowsableOnly"] = true
+                return display
+            }
         }
         return state
     }
@@ -1238,7 +1243,10 @@ final class Hades2Worker: WorkerAdapter {
         let observation = completeWorkbenchObservation(reply)
         guard let input = try? Hades2PackWorkbench.inputFields(observation.payload) else { return nil }
         let materials = workbenchMaterials.observe(input, ownerToken: workbenchMaterialOwner)
-        guard let fields = try? Hades2PackWorkbench.fields(input, materials: materials),
+        let outcome = Hades2PackWorkbench.string(Hades2PackWorkbench.object(input["lastAction"])["outcome"])
+        let notice = ["failed", "outcome_unknown"].contains(outcome ?? "")
+            ? Hades2PackWorkbench.actionNotice(input["lastAction"], previous: &workbenchLastNotice) : nil
+        guard let fields = try? Hades2PackWorkbench.fields(input, materials: materials, notice: notice),
               (try? JSONEncoder().encode(fields)) != nil else { return nil }
         return WorkerErrorObservation(fields: fields, target: .init(evidence: observation.target))
     }

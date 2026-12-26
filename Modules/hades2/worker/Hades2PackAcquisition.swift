@@ -88,7 +88,7 @@ enum Hades2PackAcquisition {
     }
 
     static func project(_ state: BackendFields, ready: Bool) -> [String:Control] {
-        let rows = ordered(state), generation = ready ? text(state["catalogGeneration"]) : nil
+        let rows = ordered(state), generation = ready && state["workbenchCatalogBrowsableOnly"] != .bool(true) ? text(state["catalogGeneration"]) : nil
         let capabilities = fields(state["capabilities"]), order = strings(state["nativeRarityOrder"])
         let issue = fields(state["catalogIssue"])
         let unavailable = text(issue["key"]).map { WorkbenchState.Text($0, arguments: strings(issue["arguments"])) } ?? Self.unavailable

@@ -91,6 +91,13 @@ extension FixtureContracts {
         let native = try Hades2PackAcquisition.parameters(command:"spawn_reward",params:exact,state:state)
         XCTAssertEqual(native["reward"] as? String, "A")
         XCTAssertEqual(native["level"] as? Int, 8)
+        var cached = state
+        cached["workbenchCatalogBrowsableOnly"] = .bool(true)
+        let browseable = Hades2PackAcquisition.project(cached, ready:true)
+        XCTAssertEqual(browseable["exactReward"]?.variants?["god"]?.choices?.map(\.id), ["A"])
+        XCTAssertEqual(browseable["acquireExactBoon"]?.allowedSubjects, [])
+        XCTAssertNil(browseable["acquireExactBoon"]?.binding)
+        XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:exact,state:cached))
         var bad = exact
         bad["rarity"] = "Heroic"
         XCTAssertThrowsError(try Hades2PackAcquisition.parameters(command:"spawn_reward",params:bad,state:state))
@@ -143,6 +150,23 @@ extension FixtureContracts {
         XCTAssertEqual(c["traitLevel"]?.variants?[subject]?.minimum,.integer(4))
         let edit = try XCTUnwrap(c["set_trait_level"]?.binding).mapValues(\.foundation).merging(["subject":subject,"targetLevel":4]){_,n in n}
         XCTAssertEqual(try Hades2PackScenes.parameters("set_trait_level",params:edit,current:state).1["instanceId"] as? String,"i1")
+        var rewardState = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"G","capabilities":{"spawnReward":true,"specialChoice":true},
+         "rewards":[{"id":"reward","group":"special","kind":"loot","name":"奖励","englishName":"Reward"},
+                    {"id":"spell","group":"exact","kind":"trait","nativeChoice":true,"sourceId":"Source","nativeChoiceTitle":"弹框","nativeChoiceEnglishTitle":"Modal","acquisitionMode":"direct"}]}
+        """)
+        let rewards = Hades2PackScenes.project(rewardState)
+        XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="reward"})?.repeatable,true)
+        XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="native-choice:Source"})?.repeatable,false)
+        let spawn = try XCTUnwrap(rewards["spawnSpecial"]?.binding).mapValues(\.foundation).merging(
+            ["packGroup":"special","selection":"reward"]) {_,new in new}
+        XCTAssertEqual(try Hades2PackScenes.parameters("spawn_reward",params:spawn,current:rewardState).0,"spawn_reward")
+        rewardState["workbenchCatalogBrowsableOnly"] = .bool(true)
+        let cachedRewards = Hades2PackScenes.project(rewardState)
+        XCTAssertEqual(cachedRewards["specialReward"]?.choices?.count,2)
+        XCTAssertTrue(cachedRewards["specialReward"]?.choices?.allSatisfy {$0.enabled != false && $0.repeatable != true} == true)
+        XCTAssertNil(cachedRewards["spawnSpecial"]?.binding)
+        XCTAssertThrowsError(try Hades2PackScenes.parameters("spawn_reward",params:spawn,current:rewardState))
         state["catalogGeneration"] = .string("B")
         XCTAssertThrowsError(try Hades2PackScenes.parameters("set_trait_level",params:edit,current:state))
         XCTAssertThrowsError(try Hades2PackScenes.parameters("apply_world_exit",params:cancel,current:state))
@@ -180,6 +204,26 @@ extension FixtureContracts {
         XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
         receipt["outcome"] = .string("opened")
         XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.receipt.opened")
+        XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
+        receipt["requestId"] = .string("another-modal")
+        receipt["outcome"] = .string("accepted")
+        XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.tone,.information)
+        receipt["outcome"] = .string("failed")
+        let failed = Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)
+        XCTAssertEqual(failed?.text.key,"hades2.receipt.failed")
+        XCTAssertEqual(failed?.tone,.warning)
+        XCTAssertEqual(failed?.text.arguments,["hades2.spawn.purgingPool"])
+        XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
+        let failedReport = try Hades2PackWorkbench.fields(state,notice:failed)
+        XCTAssertEqual(Hades2PackWorkbench.object(Hades2PackWorkbench.object(failedReport["workbench"])["notice"])["tone"],.string("warning"))
+        receipt["requestId"] = .string("gather")
+        receipt["command"] = .string("generate_gathering")
+        receipt["error"] = .string("hades2.gathering.unavailable.scene")
+        XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.gathering.unavailable.scene")
+        receipt["outcome"] = .string("outcome_unknown")
+        let unknown = Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)
+        XCTAssertEqual(unknown?.text.key,"hades2.receipt.outcomeUnknown")
+        XCTAssertEqual(unknown?.tone,.warning)
         XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
         state["featureErrorPresentations"] = .object(["gameSpeed":.object(["presentation":.string("hades2.error.runtimeActionFailed"),"arguments":.array([])])])
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.currentIssues?.first {$0.id=="runtime.gameSpeed"}?.title?.key,"hades2.gameSpeed.title")

@@ -1506,6 +1506,7 @@
             "actions": [
               {
                 "id": "acquireExactBoon",
+                "repeatable": true,
                 "button": "hades2.spawn.acquire",
                 "action": {
                   "command": "spawn_reward",
@@ -1524,6 +1525,7 @@
               },
               {
                 "id": "forceExactBoon",
+                "repeatable": true,
                 "button": "hades2.spawn.forceEquipment",
                 "action": {
                   "command": "spawn_reward",
@@ -2136,6 +2138,7 @@
             {
               "kind": "action",
               "id": "spawnOlympian",
+              "repeatable": true,
               "title": "hades2.spawn.olympianBoons",
               "icon": "starBase",
               "action": {
@@ -2159,6 +2162,7 @@
             {
               "kind": "action",
               "id": "spawnPickup",
+              "repeatable": true,
               "title": "hades2.spawn.pickupRewards",
               "icon": "crystal",
               "action": {
@@ -2182,6 +2186,7 @@
             {
               "kind": "action",
               "id": "spawnSpecial",
+              "repeatableChoice": "specialReward",
               "title": "hades2.spawn.characterRewards",
               "icon": "people",
               "action": {
