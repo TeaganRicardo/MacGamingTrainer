@@ -816,6 +816,8 @@ def check_pack_workbench(binary, work):
         assert not offline["calls"] and not state["connected"]
         assert "value" not in state["controls"]["health"]
         assert "value" not in state["controls"]["gold"]
+        assert state["controls"]["spawnLevel"]["selected"] == 1 and state["controls"]["spawnLevel"]["issue"]
+        assert state["controls"]["spawnQuality"]["selected"] == "0" and state["controls"]["spawnQuality"]["issue"]
         assert state["controls"]["infiniteHealth"]["value"] is False
         state = report(h.ok("pack_set_desired", control="infiniteHealth", value=True))
         assert state["controls"]["infiniteHealth"]["value"] is True and state["controls"]["infiniteHealth"]["active"] is False
@@ -847,6 +849,8 @@ def check_pack_workbench(binary, work):
         assert state["controls"]["ammo"]["value"] == 7 and state["controls"]["ammo"]["capacity"] == 12
         assert "value" not in state["controls"]["ammoSecondary"]
         assert state["controls"]["equippedSlot"]["value"] == "weapon1"
+        assert state["controls"]["spawnChoice"]["choices"]
+        assert "issue" not in state["controls"]["spawnLevel"] and "issue" not in state["controls"]["spawnQuality"]
         # Two identical equipped copies have separate native slots and labels;
         # a menu captured for the old inventory cannot acquire the new one.
         old_slot_owner = state["controls"]["equippedSlot"]["binding"]

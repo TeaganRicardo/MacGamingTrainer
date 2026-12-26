@@ -1,5 +1,13 @@
 {
   "workbenchVersion": 1,
+  "shortcuts": {
+    "storageVersion": 1,
+    "slots": [
+      "invincibility", "infiniteHealth", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer",
+      "decreaseGameSpeed", "increaseGameSpeed", "infiniteFlasks", "unlimitedJumps", "revealHidden", "oneHitKills", "noKnockback", "freeMovement", "ignoreDoorConditions",
+      "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop", "teleportToExit", "restockShop", "disableAll"
+    ]
+  },
   "session": {
     "refresh": {"command": "pack_status"},
     "connect": {"command": "pack_connect"},
@@ -11,7 +19,7 @@
   },
   "management": {
     "fileTransform": {
-      "labels": "deadcells.workshop", "icon": "workshop",
+      "labels": "deadcells.workshop.", "icon": "workshop",
       "catalog": "workshop_catalog", "export": "export_workshop",
       "categories": [
         {"id": "combat", "title": "deadcells.category.combat", "icon": "burst"},
@@ -76,13 +84,13 @@
           {"id": "flasks", "title": "deadcells.metric.flasks", "icon": "flask", "tint": "recovery", "feature": "infiniteFlasks", "edit": {"count": {"minimum": 0, "maximum": 99}, "action": {"command": "pack_action", "params": {"control": "flasks"}, "valueParam": "value"}}}
         ]},
         {"kind": "metrics", "collapsed": true, "metrics": [
-          {"id": "brutality", "title": "deadcells.stat.brutality", "icon": "claws", "tint": "impact", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "brutality"}, "valueParam": "value"}}},
-          {"id": "tactics", "title": "deadcells.stat.tactics", "icon": "fork", "tint": "precision", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "tactics"}, "valueParam": "value"}}},
-          {"id": "survival", "title": "deadcells.stat.survival", "icon": "leafShield", "tint": "resistance", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "survival"}, "valueParam": "value"}}},
+          {"id": "brutality", "style": "stat", "title": "deadcells.stat.brutality", "icon": "claws", "tint": "impact", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "brutality"}, "valueParam": "value"}}},
+          {"id": "tactics", "style": "stat", "title": "deadcells.stat.tactics", "icon": "fork", "tint": "precision", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "tactics"}, "valueParam": "value"}}},
+          {"id": "survival", "style": "stat", "title": "deadcells.stat.survival", "icon": "leafShield", "tint": "resistance", "edit": {"count": {"minimum": 1, "maximum": 75}, "action": {"command": "pack_action", "params": {"control": "survival"}, "valueParam": "value"}}},
           {"id": "curse", "title": "deadcells.metric.curse", "icon": "mask", "tint": "charge", "edit": {"count": {"minimum": 0, "maximum": 99999}, "action": {"command": "pack_action", "params": {"control": "curse"}, "valueParam": "value"}}},
           {"id": "malaise", "title": "deadcells.metric.malaise", "icon": "microbe", "tint": "duration", "feature": "noMalaise", "edit": {"count": {"minimum": 0, "maximum": 500, "whole": false}, "action": {"command": "pack_action", "params": {"control": "malaise"}, "valueParam": "value"}}},
-          {"id": "ammo", "title": "deadcells.metric.ammo.primary", "icon": "charges", "tint": "reach", "edit": {"count": {"minimum": 0, "maximum": 2147483647}, "action": {"command": "pack_action", "params": {"control": "ammo"}, "valueParam": "value"}}},
-          {"id": "ammoSecondary", "title": "deadcells.metric.ammo.secondary", "icon": "charges", "tint": "reach", "edit": {"count": {"minimum": 0, "maximum": 2147483647}, "action": {"command": "pack_action", "params": {"control": "ammoSecondary"}, "valueParam": "value"}}},
+          {"id": "ammo", "style": "stat", "title": "deadcells.metric.ammo.primary", "icon": "charges", "tint": "reach", "edit": {"count": {"minimum": 0, "maximum": 2147483647}, "action": {"command": "pack_action", "params": {"control": "ammo"}, "valueParam": "value"}}},
+          {"id": "ammoSecondary", "style": "stat", "title": "deadcells.metric.ammo.secondary", "icon": "charges", "tint": "reach", "edit": {"count": {"minimum": 0, "maximum": 2147483647}, "action": {"command": "pack_action", "params": {"control": "ammoSecondary"}, "valueParam": "value"}}},
           {"id": "scrollFragments", "title": "deadcells.field.scrollFragments", "icon": "scroll", "tint": "economy", "edit": {"count": {"minimum": 0, "maximum": 3}, "action": {"command": "pack_action", "params": {"control": "scrollFragments"}, "valueParam": "value"}}},
           {"id": "levelTime", "title": "deadcells.metric.levelTime", "icon": "timer", "tint": "tempo", "feature": "freezeTimer", "edit": {"count": {"minimum": 0, "maximum": 604800, "whole": false}, "action": {"command": "pack_action", "params": {"control": "levelTime"}, "valueParam": "value"}}},
           {"id": "areaKills", "title": "deadcells.field.areaKills", "icon": "skull", "tint": "impact"},
@@ -155,9 +163,9 @@
       "icon": "twinStars",
       "groups": [
         {"kind": "rows", "rows": [
-          {"kind": "action", "id": "removeMutation", "title": "deadcells.feature.removeMutation", "icon": "prune", "button": "deadcells.feature.removeMutation.action", "action": {"command": "pack_action", "params": {"control": "removeMutation"}}, "inputs": [{"id": "removeMutationChoice", "kind": "choice", "title": "deadcells.feature.removeMutation", "param": "id"}], "destructive": true},
+          {"kind": "action", "id": "removeMutation", "title": "deadcells.feature.removeMutation", "icon": "prune", "button": "deadcells.feature.removeMutation.action", "action": {"command": "pack_action", "params": {"control": "removeMutation"}}, "inputs": [{"id": "removeMutationChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.removeMutation", "param": "id"}], "destructive": true},
           {"kind": "action", "id": "resetMutations", "title": "deadcells.feature.resetMutations", "icon": "undo", "button": "deadcells.feature.resetMutations.action", "action": {"command": "pack_action", "params": {"control": "resetMutations"}}, "help": "deadcells.feature.resetMutations.help"},
-          {"kind": "action", "id": "acquireMutation", "title": "deadcells.feature.acquireMutation", "icon": "branches", "button": "deadcells.feature.acquireMutation.action", "action": {"command": "pack_action", "params": {"control": "acquireMutation"}}, "inputs": [{"id": "mutationGroup", "kind": "choice", "title": "deadcells.feature.acquireMutation.group", "param": "group"}, {"id": "mutationChoice", "kind": "choice", "title": "deadcells.feature.acquireMutation.mutation", "param": "id"}], "sorted": true, "retainsSelection": true}
+          {"kind": "action", "id": "acquireMutation", "title": "deadcells.feature.acquireMutation", "icon": "branches", "button": "deadcells.feature.acquireMutation.action", "action": {"command": "pack_action", "params": {"control": "acquireMutation"}}, "inputs": [{"id": "mutationGroup", "kind": "choice", "title": "deadcells.feature.acquireMutation.group", "param": "group"}, {"id": "mutationChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.acquireMutation.mutation", "param": "id"}], "retainsSelection": true}
         ]}
       ]
     },
@@ -171,10 +179,10 @@
           {"kind": "action", "id": "gearLevel", "title": "deadcells.feature.gearLevel", "icon": "level", "button": "deadcells.feature.gearLevel.action", "action": {"command": "pack_action", "params": {"control": "gearLevel"}}, "inputs": [{"id": "gearLevelInput", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}]},
           {"kind": "action", "id": "quality", "title": "deadcells.feature.quality", "icon": "gem", "button": "deadcells.feature.quality.action", "action": {"command": "pack_action", "params": {"control": "quality"}}, "inputs": [{"id": "gearQualityInput", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}]},
           {"kind": "action", "id": "makeLegendary", "title": "deadcells.feature.makeLegendary", "icon": "crown", "button": "deadcells.feature.makeLegendary.action", "action": {"command": "pack_action", "params": {"control": "makeLegendary"}}, "help": "deadcells.feature.makeLegendary.help"},
-          {"kind": "action", "id": "setModifier", "title": "deadcells.feature.setModifier", "icon": "hexStar", "button": "deadcells.feature.setModifier.action", "action": {"command": "pack_action", "params": {"control": "setModifier"}}, "inputs": [{"id": "modifierChoice", "kind": "choice", "title": "deadcells.feature.setModifier", "param": "id"}]},
+          {"kind": "action", "id": "setModifier", "title": "deadcells.feature.setModifier", "icon": "hexStar", "button": "deadcells.feature.setModifier.action", "action": {"command": "pack_action", "params": {"control": "setModifier"}}, "inputs": [{"id": "modifierChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.setModifier", "param": "id"}]},
           {"kind": "action", "id": "reforge", "title": "deadcells.feature.reforge", "icon": "hammer", "button": "deadcells.feature.reforge.action", "action": {"command": "pack_action", "params": {"control": "reforge"}}, "help": "deadcells.feature.reforge.help"}
         ]},
-        {"kind": "acquisition", "row": {"kind": "action", "id": "acquireEquipment", "title": "deadcells.feature.acquireEquipment", "icon": "gift", "button": "deadcells.feature.acquireEquipment.action", "action": {"command": "pack_action", "params": {"control": "acquireEquipment"}}, "inputs": [{"id": "spawnLevel", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}, {"id": "spawnQuality", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}, {"id": "spawnChoice", "kind": "choice", "title": "deadcells.feature.acquireEquipment.item", "param": "id"}], "sorted": true}},
+        {"kind": "acquisition", "row": {"kind": "action", "id": "acquireEquipment", "title": "deadcells.feature.acquireEquipment", "icon": "gift", "button": "deadcells.feature.acquireEquipment.action", "action": {"command": "pack_action", "params": {"control": "acquireEquipment"}}, "inputs": [{"id": "spawnLevel", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}, {"id": "spawnQuality", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}, {"id": "spawnChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.acquireEquipment.item", "param": "id"}]}},
         {"kind": "rows", "rows": [
           {"kind": "action", "id": "wearOutfit", "title": "deadcells.feature.wearOutfit", "icon": "outfit", "button": "deadcells.feature.wearOutfit.action", "action": {"command": "pack_action", "params": {"control": "wearOutfit"}}, "help": "deadcells.feature.wearOutfit.help", "inputs": [{"id": "wearOutfitChoice", "kind": "choice", "title": "deadcells.feature.wearOutfit", "param": "id"}]},
           {"kind": "action", "id": "wearHead", "title": "deadcells.feature.wearHead", "icon": "head", "button": "deadcells.feature.wearHead.action", "action": {"command": "pack_action", "params": {"control": "wearHead"}}, "help": "deadcells.feature.wearHead.help", "inputs": [{"id": "wearHeadChoice", "kind": "choice", "title": "deadcells.feature.wearHead", "param": "id"}]}
