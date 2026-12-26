@@ -183,6 +183,9 @@ enum DavePackParity: MountedPackParityOwner {
             journey.require(gold?.title == localization.string(goldKey) && gold?.isAvailable == false &&
                             gold?.canNavigate == true && gold?.unavailableReason?.isEmpty == false,
                             "offline Gold lost its navigable reason")
+            let diagnosticsHelp = search.search(language == .en ? "cache" : "缓存", localization)
+            journey.require(diagnosticsHelp.count == 1 && diagnosticsHelp[0].id == "management.diagnostics" &&
+                            diagnosticsHelp[0].canNavigate, "declared diagnostic help disappeared from bilingual search")
             let actions = context.managementGroups(localization: localization).flatMap(\.actions)
             let projected = results.filter { $0.sectionID == "management" }
             journey.require(projected.map(\.id) == actions.map { "management." + $0.id },

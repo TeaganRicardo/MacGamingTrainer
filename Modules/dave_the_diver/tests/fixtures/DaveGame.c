@@ -35,7 +35,7 @@ static DaveFrame readFrame(DaveFlags locks) {
 static DaveFrame readSave(void) {
     return (DaveFrame){.profile = frame.profile, .saveObject = frame.saveObject, .saveUnloaded = frame.saveUnloaded};
 }
-static int switches;
+static int switches, valueEdits;
 static bool refuseProtection;
 static bool protect(uint64_t diver, DaveFlags bit, bool enabled) {
     if (enabled && refuseProtection) return false;
@@ -51,6 +51,7 @@ static bool edit(DaveFrame expected, DaveMetric key, float value) {
     assert(diver == frame.actor && key != SPEED && key < METRIC_COUNT);
     if (key == ROUNDS || key == MAGAZINE) assert(weapon == frame.weapon);
     frame.value[key] = value;
+    ++valueEdits;
     return true;
 }
 static bool scale(float speed) {
@@ -237,6 +238,11 @@ int fixtureStep(int step) {
             }
             break;
         case 39: return (int)frame.value[ITEMS];
+        case 41: return valueEdits;
+        case 42: frame.metrics &= ~(1u << SWIM); frame.value[SWIM] = 0; break;
+        case 43: daveRecord(&frame, SWIM, 1.3f); break;
+        case 44: frame.speedBlocked = true; break;
+        case 45: frame.speedBlocked = false; break;
         case 40: return (running & DAVE_MENU) ? menuPortions : --menuPortions;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }

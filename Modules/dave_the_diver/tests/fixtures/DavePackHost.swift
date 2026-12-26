@@ -107,7 +107,7 @@ private struct DavePackHost {
         let log = URL(fileURLWithPath: args[3])
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         let session = TrainerBackendSession.fixturePack(pack: pack, ownedWorker: URL(fileURLWithPath: args[2]))
-        if args.count == 4 {
+        if args.count == 4 || args.last == "numeric" {
             let step = serveDaveFixture()
             let monitor = TrainerTargetProcessMonitor(snapshot: {
                 TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: getpid())
@@ -117,6 +117,11 @@ private struct DavePackHost {
                 makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
             defer { session.stop() }
             let model = DavePackProbe(context: context)
+            if args.last == "numeric" {
+                try verifyNativeWorkbench(model, localization, step: step, log: log)
+                print("dave_workbench_ok")
+                return
+            }
             waitFor("live discovery") { model.actual.state != nil && model.ready }
             precondition(model.connectionMode == .attachable)
             // The compatible game was started externally. Only Core may request the initial connection.
@@ -524,4 +529,261 @@ private struct DavePackHost {
         waitFor("restart and rescan") { model.state != nil && model.transportActionsEnabled }
         precondition(!model.connected)
     }
+    private static func verifyNativeWorkbench(_ probe: DavePackProbe, _ strings: TrainerLocalizationStore,
+                                              step: (Int32) -> Int32, log: URL) throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        enableNativeAccessibility()
+        let model = probe.actual
+        waitFor("actual native Pack page connected") { probe.connected && probe.ready }
+        let theme = TrainerTheme.standard
+        let width = theme.contentMinWidth - 2 * theme.pagePadding
+        let view = TrainerPackGame.makeContent(model: model).frame(width: width)
+            .trainerTheme(theme).environmentObject(strings)
+            .environment(\.trainerGamePageVisibility, probe.context.pageVisibility)
+        let host = NSHostingView(rootView: view)
+        let collapsedSize = host.fittingSize
+        model.expandedSections.insert("values")
+        let expanded = NSHostingView(rootView: view)
+        let size = expanded.fittingSize
+        precondition(abs(size.width - width) < 1 && size.height > collapsedSize.height)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = expanded
+        defer { window.contentView = nil; window.close() }
+
+        func descendants(_ root: NSView) -> [NSView] {
+            if root.isHiddenOrHasHiddenAncestor { return [] }
+            return [root] + root.subviews.flatMap(descendants)
+        }
+        func fields() -> [NSTextField] {
+            expanded.layoutSubtreeIfNeeded()
+            return descendants(expanded).compactMap { $0 as? NSTextField }
+        }
+        func fieldID(_ field: DavePackProbe.Field) -> String {
+            if let card = probe.metrics.first(where: { $0.maximumEdit?.id == field.rawValue }) {
+                return strings.string(card.title) + ".maximum"
+            }
+            let metric = probe.metric(field)
+            switch metric.style {
+            case .vital: return strings.string(metric.title) + ".current"
+            case .count: return strings.string(metric.title)
+            default: return "trainer.metric." + metric.id
+            }
+        }
+        func field(_ id: String) -> NSTextField? {
+            let matching = fields().filter { $0.accessibilityIdentifier() == id }
+            return matching.count == 1 ? matching[0] : nil
+        }
+        func nativeButton(_ id: String) -> NativeAccessibilityControl? {
+            expanded.layoutSubtreeIfNeeded()
+            let matching = nativeAccessibilityControls(expanded).filter { $0.identifier == id }
+            return matching.count == 1 ? matching[0] : nil
+        }
+        func press(_ id: String) {
+            waitFor("native button " + id) { nativeButton(id).map { $0.enabled && $0.press() } == true }
+        }
+        func draft(_ text: String, in id: String) -> NSTextView {
+            waitFor("native field " + id) { field(id)?.isEnabled == true }
+            let target = field(id)!
+            precondition(window.makeFirstResponder(target))
+            let editor = target.currentEditor() as! NSTextView
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            return editor
+        }
+        func enter(_ text: String, in id: String) {
+            draft(text, in: id).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            waitFor("settled native field " + id) { probe.ready }
+        }
+
+        // Actual declarations yield exactly the original 27 cards, 29 fields,
+        // 19 independent locks and seven feature-linked controls; the two tool
+        // readings share one native padlock, not a second checkbox.
+        let features = ["oxygen", "ammo", "infiniteDrones", "infiniteTraps", "infiniteWasabi", "infiniteStamina", "infiniteItems"]
+        let amounts = probe.metrics.compactMap(\.lock).map(\.id)
+        precondition(amounts.count == 19 && probe.metrics.count == 27)
+        let lockIDs = Set((features + amounts).map { "trainer.lock." + $0 })
+        for language in TrainerPresentationLanguage.allCases {
+            strings.language = language
+            let metricIDs = Set(DavePackProbe.Field.allCases.filter { $0 != .gameSpeed }.map(fieldID))
+            waitFor("native metric and padlock inventory in " + language.rawValue) {
+                expanded.layoutSubtreeIfNeeded()
+                let nodes = nativeAccessibilityControls(expanded)
+                let locks = nodes.filter { $0.role == "AXButton" }.compactMap(\.identifier).filter { $0.hasPrefix("trainer.lock.") }
+                let toggles = nodes.filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }.compactMap(\.identifier)
+                let declared = Set(model.workbench.rows.filter { $0.kind == .toggle }.map { "trainer.toggle." + $0.id })
+                let metrics = fields().filter { input in metricIDs.contains(where: { $0 == input.accessibilityIdentifier() }) }
+                return locks.count == lockIDs.count && Set(locks) == lockIDs &&
+                    Set(toggles) == declared && toggles.count == declared.count && metrics.count == 29
+            }
+            let numeric = fields().filter { input in metricIDs.contains(where: { $0 == input.accessibilityIdentifier() }) }
+            let centers = numeric.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
+            var index = 0
+            for count in [6, 4, 4, 4, 4, 4, 3] {
+                precondition(centers[index + count - 1] - centers[index] <= 1, "Misaligned Dave metric fields")
+                index += count
+            }
+        }
+        strings.language = .en
+        verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .neutral)
+        press("trainer.lock.oxygen")
+        waitFor("actual oxygen protection") { probe.active.contains("oxygen") && probe.ready }
+        verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .purple)
+        press("trainer.lock.goldLock")
+        waitFor("actual native gold lock") { probe.locked.contains(.gold) && probe.ready }
+        verifyPaint(in: expanded, identifier: "trainer.lock.goldLock", expected: .purple)
+        press("trainer.lock.goldLock")
+        waitFor("gold unlocked") { probe.locked.isEmpty && probe.ready }
+        let writesBefore = step(41)
+        for invalid in ["598.5", "598.0", "598.00000000000000001", "1e2", "10000000", "inf", "150%"] {
+            enter(invalid, in: fieldID(.gold))
+            precondition(step(41) == writesBefore && step(20) == 100)
+        }
+        enter("150%", in: fieldID(.battery))
+        enter("2×", in: fieldID(.swimSpeed))
+        precondition(step(41) == writesBefore)
+        enter(" ５９８ ", in: fieldID(.gold))
+        waitFor("actual whole value entered") { probe.values[.gold] == 598 && probe.ready }
+        precondition(step(20) == 598)
+        enter("175%", in: fieldID(.damageMultiplier))
+        waitFor("actual damage rate entered") { probe.values[.damageMultiplier] == 1.75 && probe.ready }
+        enter("50%", in: fieldID(.battery))
+        waitFor("actual battery percentage entered") { probe.values[.battery] == 50 && probe.ready }
+        let writes = step(41)
+        precondition(writes == writesBefore + 3)
+        enter("50", in: fieldID(.battery))
+        enter("175", in: fieldID(.damageMultiplier))
+        precondition(step(41) == writes, "equivalent native values dispatched a second mutation")
+        press("trainer.lock.infiniteItems")
+        waitFor("active tool control reports a positive floor") {
+            probe.active.contains("infiniteItems") && probe.control("battery")?.minimum?.number == 0.01 && probe.ready
+        }
+        enter("0%", in: fieldID(.battery))
+        precondition(step(41) == writes && step(24) == 50)
+        press("trainer.lock.infiniteItems")
+        waitFor("tool released") { !probe.active.contains("infiniteItems") && probe.ready }
+
+        // A focused input belongs to one actual tool and one observed field.
+        _ = draft("88", in: fieldID(.battery))
+        _ = step(37)
+        model.refreshFromHost()
+        waitFor("tool replacement drops the old draft") {
+            probe.values[.battery] == nil && probe.values[.itemCount] == 1 &&
+                field(fieldID(.battery))?.currentEditor() == nil && probe.ready
+        }
+        precondition(window.makeFirstResponder(nil) && step(41) == writes && step(39) == 1)
+        precondition(nativeButton("trainer.lock.infiniteItems") != nil)
+        _ = draft("250", in: fieldID(.swimSpeed))
+        _ = step(42)
+        model.refreshFromHost()
+        waitFor("same-scene reading withdrawal drops focus") {
+            probe.values[.swimSpeed] == nil && field(fieldID(.swimSpeed))?.currentEditor() == nil && probe.ready
+        }
+        _ = step(43)
+        model.refreshFromHost()
+        waitFor("new observed swim speed") { probe.values[.swimSpeed] == 1.3 && field(fieldID(.swimSpeed))?.stringValue == "130" }
+        precondition(window.makeFirstResponder(nil) && step(41) == writes)
+
+        // Real resource picker and save ownership, not a test-injected count.
+        let prefix = "trainer.resource.ownedItems"
+        waitFor("actual owned item editor") {
+            descendants(expanded).contains { ($0 as? NSPopUpButton)?.accessibilityIdentifier() == prefix + ".item" }
+        }
+        let popup = descendants(expanded).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityIdentifier() == prefix + ".item" }!
+        let ore = popup.itemArray.first { $0.representedObject as? String == "inventory/1015001" }!
+        precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
+        waitFor("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
+        _ = draft("99", in: prefix + ".amount")
+        _ = step(34)
+        model.refreshFromHost()
+        waitFor("replacement save owns the item") {
+            field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.currentEditor() == nil && probe.ready
+        }
+        precondition(window.makeFirstResponder(nil) && step(29) == 9 && step(41) == writes)
+
+        // The configuration is separate from measured speed while a game
+        // script owns the clock, then the native keep plan reapplies it.
+        enter("150", in: "trainer.speed.gameSpeed.field")
+        waitFor("actual speed set") { probe.values[.gameSpeed] == 1.5 && probe.ready }
+        _ = step(44)
+        enter("125", in: "trainer.speed.gameSpeed.field")
+        waitFor("desired speed while clock is blocked") {
+            model.number("gameSpeed") == 1.25 && probe.control("gameSpeed")?.readback?.value == nil && probe.ready
+        }
+        precondition(step(0) % 100 == 15)
+        _ = step(45)
+        model.refreshFromHost()
+        waitFor("game releases its clock") { probe.values[.gameSpeed] == 1.25 && probe.ready }
+        let speedRequests = try requestCount(log, "set_game_speed")
+        enter("125%", in: "trainer.speed.gameSpeed.field")
+        let unchanged = try requestCount(log, "set_game_speed")
+        precondition(unchanged == speedRequests)
+        enter("", in: "trainer.speed.gameSpeed.field")
+        waitFor("empty speed restores game time") { probe.values[.gameSpeed] == 1 && probe.ready }
+
+        // Explicit receipts, not old cached availability, own shortcut feedback.
+        probe.disableAll()
+        waitFor("disable all native features") { probe.active.isEmpty && probe.ready }
+        var sounds: [TrainerHotkeyFeedback] = []
+        model.performShortcut("oxygen", play: { sounds.append($0) })
+        waitFor("native shortcut receipt") { sounds == [.completed] && probe.active.contains("oxygen") && probe.ready }
+        let statusReads = try requestCount(log, "status")
+        RunLoop.current.run(until: Date().addingTimeInterval(1.8))
+        let idleReads = try requestCount(log, "status")
+        precondition(idleReads == statusReads, "connected-idle Host polling returned")
+        probe.disableAll()
+        waitFor("clear before restaurant") { probe.active.isEmpty && probe.ready }
+        _ = step(14)
+        _ = step(15)
+        model.refreshFromHost()
+        waitFor("real restaurant stamina") { probe.values[.stamina] == 1 && probe.ready }
+        let beforeService = step(41)
+        enter("150%", in: fieldID(.stamina))
+        precondition(step(41) == beforeService)
+        enter("50", in: fieldID(.stamina))
+        waitFor("actual restaurant percentage") { probe.values[.stamina] == 0.5 && probe.ready }
+        precondition(step(17) == 5050 && step(41) == beforeService + 1)
+        press("trainer.lock.infiniteStamina")
+        waitFor("active stamina control floor") {
+            probe.active.contains("infiniteStamina") && probe.control("stamina")?.minimum?.number == 0.01 && probe.ready
+        }
+        enter("0%", in: fieldID(.stamina))
+        precondition(step(17) == 5050 && step(41) == beforeService + 1)
+        sounds.removeAll()
+        model.performShortcut("oxygen", play: { sounds.append($0) })
+        waitFor("scene-ineligible shortcut is a confirmed deferred setting") {
+            sounds == [.deferred] && probe.desired("oxygen") && !probe.active.contains("oxygen") && probe.ready
+        }
+    }
+
+    enum LockPaint { case neutral, orange, purple }
+
+    // Sample only the production padlock's frame, not the metric's colorful icon.
+    static func verifyPaint(in host: NSView, identifier: String, expected: LockPaint) {
+        waitFor("Incorrect rendered lock color: \(identifier), expected \(expected)") {
+            host.layoutSubtreeIfNeeded()
+            guard let window = host.window,
+                  let control = nativeAccessibilityControls(host).first(where: { $0.role == "AXButton" && $0.identifier == identifier }) else { return false }
+            let rect = host.convert(window.convertFromScreen(control.frame), from: nil).integral
+            guard !rect.isEmpty, host.bounds.contains(rect),
+                  let bitmap = host.bitmapImageRepForCachingDisplay(in: rect) else { return false }
+            host.cacheDisplay(in: rect, to: bitmap)
+            var purple = 0, orange = 0, neutral = 0
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.4 else { continue }
+                    let r = pixel.redComponent, g = pixel.greenComponent, b = pixel.blueComponent
+                    if b - r > 0.10 && r - g > 0.04 { purple += 1 }
+                    if r - g > 0.15 && g - b > 0.14 { orange += 1 }
+                    if max(r, max(g, b)) - min(r, min(g, b)) < 0.06 { neutral += 1 }
+                }
+            }
+            switch expected {
+            case .neutral: return neutral >= 4 && purple < 4 && orange < 4
+            case .orange: return orange >= 4 && purple < 4
+            case .purple: return purple >= 4 && orange < 4
+            }
+        }
+    }
+
 }
