@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
     binary = directory / "DaveWorkbenchHost"
     worker = directory / "DaveWorkbenchWorker"
     build_fixture_worker(ROOT, MODULE.name, worker, optimize=False)
-    build_pack_host(directory, binary, "dave_the_diver_pack_mounted")
+    build_pack_host(directory, binary, "dave_the_diver_pack_mounted", legacy_mode="workbench")
     if has_legacy_frontend():
         from dave_legacy_workbench_fixture import run_legacy_workbench
         run_legacy_workbench(directory / "legacy-home", binary, MATRIX, NATIVE_NUMERIC_COVERAGE[1])
