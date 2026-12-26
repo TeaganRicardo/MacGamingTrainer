@@ -127,7 +127,7 @@ Core connects when the game appears or the player asks. `session.deferAutomaticC
 
 ## Install, update and remove
 
-The player drops a pack on the window or copies it into `~/Library/Application Support/MacGamingTrainer/Modules`. That folder is what is installed. Core never runs a pack from there: [`TrainerPackStore`](../../Sources/Core/Pack/TrainerPackStore.swift) verifies an item, copies it to `Modules/.active` and verifies the copy, so replacing or deleting an item cannot change a version in use.
+The player drops a pack on the window or copies it into `~/Library/Application Support/MacGamingTrainer/Modules`. That folder is what is installed. Core never runs a pack from there: [`TrainerPackStore`](../../Sources/Core/Pack/TrainerPackStore.swift) verifies an item, copies it to `Modules/.active` and verifies the copy, so replacing or deleting an item cannot change a version in use. A ZIP is refused with a note to open it in Finder: Core does not unpack anything, because files that Finder unpacks stay marked as downloaded.
 
 [`TrainerPackLibrary`](../../Sources/Core/Pack/TrainerPackLibrary.swift) follows the folder. A change waits for its own game only, and the Modules sheet says for what:
 

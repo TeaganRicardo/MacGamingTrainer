@@ -8,7 +8,7 @@ import Foundation
 package struct TrainerPackStore: Sendable {
     /// Why a folder item cannot be used, in the player's terms and for the log.
     package struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
-        package enum Kind: Sendable { case incompatible, damaged, notSaved }
+        package enum Kind: Sendable { case incompatible, damaged, archive, notSaved }
         package let kind: Kind
         package let description: String
 
@@ -18,6 +18,7 @@ package struct TrainerPackStore: Sendable {
             case GamePackValidationError.unsupportedSchemaVersion, GamePackValidationError.unsupportedWorkbenchVersion,
                  GamePackValidationError.incompatibleHostProtocol, GamePackValidationError.missingCoreCapability, is NewerRecord:
                 kind = .incompatible
+            case is Archive: kind = .archive
             case is GamePackValidationError, is DecodingError: kind = .damaged
             default: kind = error is CocoaError || error is POSIXError ? .notSaved : .damaged
             }
@@ -76,6 +77,12 @@ package struct TrainerPackStore: Sendable {
     /// A newer App wrote this game's record, so this one leaves it as it is.
     struct NewerRecord: Error {}
 
+    /// Released modules come as ZIPs. Finder unpacks them, so macOS still treats
+    /// their files as downloaded.
+    private struct Archive: Error {}
+    /// What the player wants to remove is no longer in its place.
+    private struct Replaced: Error {}
+
     static let itemExtension = "mgtpack"
     let directory: URL
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
@@ -95,12 +102,18 @@ package struct TrainerPackStore: Sendable {
         let names: [String]
         do { names = try files.contentsOfDirectory(atPath: directory.path) }
         catch CocoaError.fileReadNoSuchFile { names = [] }
-        return try names.sorted().compactMap { name in
-            guard !name.hasPrefix(".") else { return nil }
-            let source = directory.appendingPathComponent(name, isDirectory: true)
-            guard try isFolder(source) else { return nil }
-            return Item(name: name, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
-        }
+        return try names.sorted().compactMap { try item($0) }
+    }
+
+    private func item(_ name: String) throws -> Item? {
+        guard !name.hasPrefix(".") else { return nil }
+        let source = directory.appendingPathComponent(name, isDirectory: true)
+        guard try isFolder(source) else { return isArchive(source) ? Item(name: name, result: .failure(Problem(Archive()))) : nil }
+        return Item(name: name, result: Result { try candidate(at: source, item: name) }.mapError(Problem.init))
+    }
+
+    private func isArchive(_ source: URL) -> Bool {
+        source.pathExtension.lowercased() == "zip" && GamePackValidator.nodeKind(atPath: source.path) == .regular
     }
 
     /// An item that cannot be looked at may still be a pack, so that is an error. A link is no folder.
@@ -123,6 +136,7 @@ package struct TrainerPackStore: Sendable {
     /// The previous item stays until the new one is complete and verified.
     func install(from source: URL) throws {
         let source = source.standardizedFileURL
+        guard !isArchive(source) else { throw Archive() }
         let offered = try candidate(at: source, item: source.lastPathComponent)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
@@ -144,9 +158,17 @@ package struct TrainerPackStore: Sendable {
         }
     }
 
-    func removeItem(_ name: String) throws {
-        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/") else { return }
-        try files.removeItem(at: directory.appendingPathComponent(name, isDirectory: true))
+    /// Remove an item unless another one has taken its place since it was listed.
+    /// Nothing but its name is known about an unusable one.
+    func remove(_ listed: Item) throws {
+        guard let current = try item(listed.name) else { return }
+        switch (listed.result, current.result) {
+        case (.success(let old), .success(let new)):
+            guard old.isSameContent(as: new) else { throw Replaced() }
+        case (.failure, .failure): break
+        default: throw Replaced()
+        }
+        try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
     }
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {

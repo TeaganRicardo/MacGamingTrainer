@@ -8,6 +8,7 @@
 "host.modules.hold.toolWindow" = "This happens after you close this game's tool windows.";
 "host.modules.installed" = "Installed";
 "host.modules.menu" = "Game Modules…";
+"host.modules.refused.archive" = "{0} is a ZIP archive. Open it in Finder, then drop the module from it here.";
 "host.modules.refused.builtIn" = "This game is already built into the App.";
 "host.modules.refused.conflict" = "This module conflicts with another game.";
 "host.modules.refused.damaged" = "{0} is not a complete game module. Nothing was changed.";

@@ -267,6 +267,23 @@ private func coldStart(_ packs: URL) throws {
     try allow(0o755)
     app.becomeActive()
     checkBoth(since: seen)
+    // A downloaded module is still packed, whether the player drops it or saves it in the folder.
+    let zip = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ZIP")
+    try Data("PK".utf8).write(to: zip)
+    app.library.install([zip])
+    app.wait("the dropped ZIP") { app.library.notice == TrainerTextToken(key: "host.modules.refused.archive", arguments: [zip.lastPathComponent]) }
+    let saved = store.directory.appendingPathComponent("saved.zip")
+    try FileManager.default.moveItem(at: zip, to: saved)
+    app.wait("the ZIP in the folder") { app.status("saved.zip") == app.refused("archive", "saved.zip") }
+    app.library.remove(app.row("saved.zip")!)
+    app.wait("the removed ZIP") { app.row("saved.zip") == nil && !FileManager.default.fileExists(atPath: saved.path) }
+    // The player removes version 1 in the moment that version 2 takes its place.
+    try FileManager.default.removeItem(at: item)
+    try FileManager.default.copyItem(at: packs.appendingPathComponent("v2"), to: item)
+    app.remove()
+    app.wait("the refused removal") { app.library.notice?.key == "host.modules.removeFailed" }
+    app.wait("the version that took its place") { app.version() == "2.0.0" && app.status() == .installed }
+    guard FileManager.default.fileExists(atPath: item.path) else { fail("The removal took another version") }
     app.quit()
 }
 
