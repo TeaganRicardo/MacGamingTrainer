@@ -46,7 +46,7 @@ class CoreContract(SwiftSaveCase):
         for row in page["rows"]:
             self.check(row, ROW)
             assert row["domain"] == domain and row["baselineGeneration"] == page["baselineGeneration"], row
-            assert row["valueType"] in VALUE_TYPES and set(row["operations"]) <= {"set", "unset"}, row
+            assert row["valueType"] in VALUE_TYPES and set(row["operations"]) <= {"set", "unset", "append"}, row
             assert bool(row["operations"]) == row["editable"], row
             assert all(set(choice) == {"value", "name"} for choice in row["choices"]), row
             # Only a detail reply carries a raw value: a table can be arbitrarily large.
@@ -110,8 +110,49 @@ class CoreContract(SwiftSaveCase):
         assert result["displayValue"] == next(c["name"] for c in result["choices"] if c["value"] == "2")
         assert result["owner"] and rows["history:run:1:GameplayTime"]["ownerId"] == result["ownerId"]
         assert rows[GIFT]["value"] == 7 and rows[GIFT]["constraints"] == {"min": 0, "max": 2**53 - 1}
-        self.refused(self.call, "query", domain="advanced")
+        assert self.page("advanced")["breadcrumbs"]
         self.refused(self.call, "query", domain="resources", limit=201)
+
+    def test_advanced_navigation_and_typed_append_are_owned_by_the_baseline(self):
+        self.open()
+        root = self.page("advanced")
+        state, = [row for row in root["rows"] if row["name"] == "GameState"]
+        assert state["navigation"] and state["value"] is None
+        state_page = self.page("advanced", navigation=state["navigation"], limit=200)
+        assert state_page["breadcrumbs"][-1]["navigation"] == state["navigation"]
+        advance, = [row for row in state_page["rows"] if row["name"] == "AdvancedFixture"]
+        parent_page = self.page("advanced", navigation=advance["navigation"], limit=200)
+        members, = [row for row in parent_page["rows"] if row["name"] == "Members"]
+        assert members["appendDefaults"] == {"key": {"luaType": "string", "value": ""}, "value": {"luaType": "string", "value": ""}}
+        assert "append" in members["operations"] and members["value"] is None
+        detail = self.call("detail", entryId=members["id"])["row"]
+        assert "append" in detail["operations"] and json.loads(detail["value"])["luaType"] == "table"
+        child_page = self.page("advanced", navigation=members["navigation"], limit=200)
+        assert [crumb["navigation"] for crumb in child_page["breadcrumbs"][1:]] == [
+            state["navigation"], advance["navigation"], members["navigation"]
+        ]
+        assert len(child_page["rows"]) == 4
+        key = {"luaType": "string", "encoding": "base64", "value": "/gA="}
+        value = {"luaType": "number", "encoding": "ieee754", "value": "0000000000000080"}
+        self.checked(self.stage(members["id"], "append", {"key": key, "value": value}))
+        self.apply()
+        saved = read_save(self.target).roots[0]["GameState"]["AdvancedFixture"]["Members"]
+        added = [entry for entry in saved.pairs if entry[0] == "\udcfe\x00"]
+        assert len(added) == 1 and struct.pack("<d", added[0][1]).hex() == "0000000000000080"
+        assert self.path.read_bytes() == self.original
+        self.refused(self.call, "query", domain="advanced", navigation=members["navigation"])
+        self.refused(self.call, "query", domain="resources", navigation=state["navigation"])
+        self.open()
+        self.refused(self.call, "query", domain="advanced", navigation=members["navigation"])
+
+    def test_semantic_entity_scopes_keep_exact_actor_identity(self):
+        self.open()
+        for scope in ("records", "resources", "story", "growth"):
+            page = self.page(scope, limit=200)
+            assert page["rows"] and all(row["ownerId"] for row in page["rows"])
+        records = {row["id"]: row for row in self.page("records", limit=200)["rows"]}
+        assert "history:run:1:RunResult" in records
+        assert records["history:run:1:RunResult"]["ownerId"] == records["history:run:1:GameplayTime"]["ownerId"]
 
     def test_typed_text_survives_what_a_json_number_cannot_hold(self):
         self.open()
