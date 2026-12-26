@@ -270,7 +270,11 @@ private struct HadesPackTraitCatalog {
         for source in sources {
             let options = bySource[source]!
             let key = "exact:" + source
-            lists[key] = options.map { choice($0) }
+            lists[key] = options.map { entry in
+                var row = choice(entry)
+                row["sectionNames"] = Self.groupNames(entry)
+                return row
+            }
             var variant: Row = ["list": key]
             if source == sources.first { variant["selected"] = options.first?["id"] }
             exactVariants[source] = variant
@@ -285,11 +289,11 @@ private struct HadesPackTraitCatalog {
         var controls: [String: Row] = [
             "exactSource": ["list": "exactSources"],
             "exactTrait": ["variants": exactVariants],
-            "exactRarity": ["variants": rarityVariants(exact)],
+            "exactRarity": ["variants": rarityVariants(exact), "choiceOrder": ["Common", "Rare", "Epic", "Heroic", "Duo", "Legendary"]],
             "exactLevel": ["variants": levelVariants],
             "chaosBlessing": ["list": "chaosBlessings"],
             "chaosCurse": ["list": "chaosCurses"],
-            "chaosRarity": ["variants": rarityVariants(blessings)],
+            "chaosRarity": ["variants": rarityVariants(blessings), "choiceOrder": ["Common", "Rare", "Epic", "Heroic", "Duo", "Legendary"]],
             "chaosEncounters": ["selected": 3],
             "acquireExact": ["allowedSubjects": exact.filter { $0["acquirable"] as? Bool != false }.map { $0["id"]! }],
             "acquireChaos": ["allowedSubjects": blessings.filter { $0["acquirable"] as? Bool != false }.map { $0["id"]! }],
