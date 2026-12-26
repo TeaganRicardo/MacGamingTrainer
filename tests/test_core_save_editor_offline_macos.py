@@ -58,6 +58,8 @@ for line in sys.stdin:
     if command == "save_editor_inventory":
         result = {"sources": slots, "targets": slots, "defaultSource": slots[0],
                   "recoveryTargets": [damaged], "sourceIssues": [dict(damaged, presentation="host.saveEditor.invalidResponse")]}
+        if Path(__file__).with_name("omit-default").exists():
+            del result["defaultSource"]
     elif command in ("save_editor_open", "save_editor_target"):
         gate = Path(__file__).with_name("hold-target")
         if command == "save_editor_target":
@@ -159,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     first_apply = next(i for i, r in enumerate(commands) if r["command"] == "save_editor_apply")
     pending = commands[first_apply - 1]
     assert pending["command"] == "save_editor_query" and pending["params"]["query"] == "old"
-    assert [r["params"]["workspaceId"] for r in commands if r["command"] == "save_editor_close"] == ["editor"]
+    assert [r["params"]["workspaceId"] for r in commands if r["command"] == "save_editor_close"] == ["editor", "editor"]
     recovery = [r for r in commands if r["command"].startswith("save_editor_") and r["command"].endswith("_recovery")]
     assert [r["command"] for r in recovery] == ["save_editor_preview_recovery", "save_editor_confirm_recovery"] * 2
     assert [r["params"]["confirmationId"] for r in recovery if r["command"] == "save_editor_confirm_recovery"] == ["recovery-0", "recovery-1"]

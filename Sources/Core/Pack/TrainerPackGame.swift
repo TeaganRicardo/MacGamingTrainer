@@ -25,56 +25,25 @@ enum TrainerPackGame: TrainerGameWorkbench {
                                             "diagnostics": ["host.diagnostics.export"]])
             }
         ) { query, localization in
-            typealias Entry = (result: TrainerWorkbenchSearchCatalog.Result, keys: [String])
-            @MainActor func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?, _ terms: [String],
-                                  _ icon: String, _ reason: TrainerTextToken?) -> Entry {
-                return (.init(id: "control." + id, title: localization.string(title), detail: localization.string(section.title),
-                              icon: .declared(icon), sectionID: section.id, isAvailable: reason == nil, canNavigate: true,
-                              unavailableReason: reason.map { localization.string($0) }, onNavigate: {}),
-                        [title, section.title] + (help.map { [$0] } ?? []) + terms)
-            }
-            @MainActor func entry(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row) -> Entry {
-                entry(section, row.id, row.title, row.help, row.searchTerms, row.icon, model.unavailableReason(row))
-            }
-            var entries: [Entry] = []
-            for section in model.workbench.sections {
-                for group in section.groups {
-                    switch group {
-                    case .metrics(let metrics, _, _):
-                        for metric in metrics {
-                            entries.append(entry(section, metric.id, metric.title, metric.help, metric.searchTerms, metric.icon, model.unavailableReason(metric)))
-                            if let maximum = metric.maximumEdit, let title = maximum.title {
-                                entries.append(entry(section, maximum.id, title, maximum.help, maximum.searchTerms, metric.icon, model.maximumIssue(maximum)))
-                            }
-                        }
-                    case .rows(let rows):
-                        for row in rows {
-                            entries.append(entry(section, row))
-                            entries += (row.options ?? []).map { entry(section, $0) }
-                            if let multiplier = row.multiplier, let title = multiplier.title {
-                                entries.append(entry(section, multiplier.id, title, multiplier.help, multiplier.searchTerms, row.icon, model.multiplierIssue(multiplier)))
-                            }
-                            if let paired = row.pairedAction {
-                                entries.append(entry(section, paired.id, paired.shortcutTitle ?? row.title, paired.help, [paired.button], row.icon, model.pairedIssue(paired)))
-                            }
-                        }
-                    case .acquisition(let row): entries.append(entry(section, row))
-                    case .resourceEditor(let editor): entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, model.resourcePanelIssue(editor)))
-                    case .editor(let editor):
-                        entries.append(entry(section, editor.id, editor.title, nil, [], editor.icon, nil))
-                        // A local choice is a navigation destination even without a live lease.
-                        entries += editor.inputs.map { entry(section, $0.id, $0.title, nil, [], editor.icon, nil) }
-                        entries += editor.rows.map { entry(section, $0) }
-                    case .management: break
-                    }
+            TrainerPackSearchEntry.matches(query, workbench: model.workbench) { key in
+                TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+            }.map { entry in
+                let reason: TrainerTextToken?
+                switch entry.source {
+                case .metric(let value): reason = model.unavailableReason(value)
+                case .maximum(let value): reason = model.maximumIssue(value)
+                case .row(let value): reason = model.unavailableReason(value)
+                case .multiplier(let value): reason = model.multiplierIssue(value)
+                case .paired(let value): reason = model.pairedIssue(value)
+                case .resource(let value): reason = model.resourcePanelIssue(value)
+                case .navigation: reason = nil
                 }
+                return .init(id: "control." + entry.id, title: localization.string(entry.title),
+                             detail: localization.string(entry.section.title), icon: .declared(entry.icon), sectionID: entry.section.id,
+                             isAvailable: reason == nil, canNavigate: true,
+                             unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
             }
-            guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries.map(\.result) }
-            return TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
-                entry.keys.flatMap { key in
-                    TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
-                }
-            }.map(\.result)
+
         }
     }
 

@@ -798,18 +798,21 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
 
 def check_native_speed_preview_routing(root: Path) -> None:
     _git, write, commit = fixture_repository(root)
-    write("app.json", '{"modules":["alpha","beta"]}')
+    write("app.json", '{"modules":["beta"]}')
     for game in ("alpha", "beta"):
-        write(f"Modules/{game}/module.json", json.dumps({
-            "id": game, "frontend": {"sourceDirectory": "frontend"},
-            "appResources": [{"source": "data/catalog.json", "destination": "data/catalog.json"}],
-        }))
+        raw = {"id": game, "commandContract": {"metadata": "commands.json"},
+               "appResources": [{"source": "data/catalog.json", "destination": "data/catalog.json"}]}
+        if game == "beta":
+            raw["frontend"] = {"sourceDirectory": "frontend"}
+        else:
+            raw["buildRequirements"] = {"minimumMacOS": "26.0"}
+        write(f"Modules/{game}/module.json", json.dumps(raw))
+        write(f"Modules/{game}/commands.json", "[]")
         write(f"Modules/{game}/data/catalog.json", "{}")
         write(f"Modules/{game}/tests/test_model.py", '# mgt-test: macos\n')
     write("tests/test_core_model.py", "# mgt-test: macos\n")
-    write("tests/native_speed_preview/fixture_scenarios.json", '[{"module":"alpha","worker":"test_peer.py"}]')
-    # Even a Linux-only reusable peer must trigger the independent preview
-    # when scenario metadata selects it.
+    write("tests/native_speed_preview/fixture_scenarios.json", '[{"id":"alpha-preview","module":"alpha","start":2,"away":1,"readback":"setting"}]')
+    # Old Python peers and frontends are no longer preview inputs.
     write("Modules/alpha/tests/test_peer.py", "pass\n")
     base = commit()
 
@@ -818,20 +821,28 @@ def check_native_speed_preview_routing(root: Path) -> None:
 
     cases = [
         ("Sources/Core/Slider.swift", "class Slider {}", True),
-        ("Modules/alpha/frontend/Speed.swift", "class Speed {}", True),
+        ("Modules/alpha/frontend/Speed.swift", "class Speed {}", False),
         ("Modules/beta/frontend/Speed.swift", "class Speed {}", False),
-        ("Modules/alpha/tests/test_peer.py", "print('changed preview peer')\n", True),
+        ("Modules/alpha/tests/test_peer.py", "print('changed preview peer')\n", False),
         ("Modules/alpha/tests/test_unrelated.py", "pass\n", False),
         ("Modules/alpha/data/catalog.json", '{"new":1}', True),
+        ("Modules/beta/data/catalog.json", '{"new":1}', False),
+        ("Modules/alpha/commands.json", '[{"name":"status"}]', True),
+        ("Modules/beta/commands.json", '[{"name":"status"}]', False),
         ("Modules/alpha/worker/Unrelated.swift", "class Worker {}", False),
-        ("tests/fixtures/swift/NativeAccessibility.swift", "struct Probe {}", True),
-        ("Tools/BindingGenerator/Renderer.swift", "enum Renderer {}", True),
+        ("tests/fixtures/swift/NativeAccessibility.swift", "struct Probe {}", False),
+        ("tests/fixtures/swift/TrainerBackendFixture.swift", "struct Probe {}", False),
+        ("tests/fixtures/swift/InMemoryDefaults.swift", "class Defaults {}", True),
+        ("Tools/BindingGenerator/Renderer.swift", "enum Renderer {}", False),
+        ("Tools/BindingGenerator/Validation.swift", "enum Validation {}", True),
         ("Tools/BuildSupport/BuildIO.swift", "enum IO {}", True),
         ("Tools/BuildSupport/ModuleManifestContract.swift", "enum Contract {}", True),
-        (".github/actions/macos-python/action.yml", "name: pinned Python", True),
-        ("Tools/python_runtime.json", "{}", True),
-        ("Tools/ci_prerequisites/python.sh", "#!/bin/bash\ntrue\n", True),
-        ("Tools/BuildSupport/Signing.swift", "enum Signing {}", False),
+        (".github/actions/macos-python/action.yml", "name: pinned Python", False),
+        ("Tools/python_runtime.json", "{}", False),
+        ("Tools/ci_prerequisites/python.sh", "#!/bin/bash\ntrue\n", False),
+        ("Tools/BuildSupport/PackManifest.swift", "enum PackManifest {}", True),
+        ("Tools/BuildSupport/run.sh", "#!/bin/bash\ntrue\n", True),
+        ("Info.plist", "<plist/>", False),
         ("Tools/CIRouting/PreviewInputs.swift", "struct Routing {}", True),
         ("Tools/CIRouting/main.swift", "struct Plan {}", True),
         ("Tools/ci_scope.sh", "#!/bin/bash\ntrue\n", True),
@@ -875,30 +886,65 @@ def check_native_speed_preview_routing(root: Path) -> None:
 
 
 def check_native_preview_deployment(work: Path) -> None:
-    # Exercise the real native staging tools, not a hard-coded deployment
-    # constant or a macOS/Xcode build. This remains a Linux-side contract.
+    # Run the actual Core-only fixture staging and native pack integrity tools
+    # without compiling a Mac App on the Linux runner.
+    from build_support_fixture import compile_build_tool
+
     preview = REPO / "tests/native_speed_preview"
     declarations = [
         REPO / "Tools/BuildSupport" / f"{name}.swift"
         for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")
     ]
-    bindings, prepare = work / "bindings", work / "prepare"
-    subprocess.run([
-        "swiftc", *declarations, REPO / "Tools/BuildSupport/BuildManifest.swift",
-        *sorted((REPO / "Tools/BindingGenerator").glob("*.swift")), "-o", bindings,
-    ], check=True, timeout=120)
-    subprocess.run([
-        "swiftc", *declarations, REPO / "Tools/BuildSupport/BuildIO.swift",
-        preview / "prepare_workbench.swift", "-o", prepare,
-    ], check=True, timeout=120)
+    prepare = work / "prepare"
+    subprocess.run(["swiftc", *declarations, REPO / "Tools/BuildSupport/BuildIO.swift",
+                    preview / "prepare_workbench.swift", "-o", prepare], check=True, timeout=120)
     staged = work / "fixture"
     staged.mkdir()
-    subprocess.run([prepare, REPO, staged, bindings], check=True, timeout=120)
-    subprocess.run(["swift", preview / "prepare_project.swift", staged, sys.executable], check=True, timeout=60)
+    subprocess.run([prepare, REPO, staged], check=True, timeout=120)
+    subprocess.run(["swift", preview / "prepare_project.swift", staged], check=True, timeout=60)
     scenarios = json.loads((preview / "fixture_scenarios.json").read_text())
+    assert len(scenarios) == 3 and len({row["module"] for row in scenarios}) == 3
     floors = [json.loads((REPO / "app.json").read_text())["minimumMacOS"]]
-    floors.extend(json.loads((REPO / f"Modules/{row['module']}/module.json").read_text())["frontend"]["minimumMacOS"]
-                  for row in scenarios)
+    tool = compile_build_tool(work / "verify-pack")
+    for scenario in scenarios:
+        module = REPO / "Modules" / scenario["module"]
+        actual = json.loads((module / "module.json").read_bytes())
+        floor = (actual.get("frontend") or actual.get("buildRequirements", {})).get("minimumMacOS", "26.0")
+        floors.append(floor)
+        folder = staged / "peers" / scenario["id"]
+        source, pack = folder / "source", folder / "pack"
+        declaration = json.loads((source / "module.json").read_bytes())
+        assert "frontend" not in declaration and declaration["buildRequirements"]["minimumMacOS"] == floor
+        assert declaration["hostCapabilities"]["workbench"] == actual["hostCapabilities"]["workbench"]
+        assert (source / "commands.json").read_bytes() == (module / actual["commandContract"]["metadata"]).read_bytes()
+        assert json.loads((pack / "preview-seed.json").read_bytes()) == scenario
+        expected = {"preview-seed.json"}
+        for resource in actual["appResources"]:
+            relative = resource["source"]
+            if relative.startswith("@supportedBuild/"):
+                relative = actual["supportedBuild"]["referenceDirectory"] + "/" + relative.removeprefix("@supportedBuild/")
+            src = module / relative
+            dest = resource["destination"]
+            expected.add(dest)
+            if src.is_dir():
+                for asset in src.rglob("*"):
+                    if asset.is_file():
+                        assert (pack / dest / asset.relative_to(src)).read_bytes() == asset.read_bytes()
+            else:
+                assert (pack / dest).read_bytes() == src.read_bytes()
+        assert {entry["destination"] for entry in declaration["appResources"]} == expected
+        worker = pack / "worker/preview-worker"
+        worker.parent.mkdir()
+        worker.write_bytes(b"#!/bin/sh\nexit 0\n")
+        worker.chmod(0o755)
+        subprocess.run([tool, "emit-pack-manifest", "--manifest", source / "module.json", "--pack-dir", pack,
+                        "--worker", "worker/preview-worker"], cwd=REPO, check=True, capture_output=True)
+        subprocess.run([tool, "verify-pack", pack], cwd=REPO, check=True, capture_output=True)
+        sealed = json.loads((pack / "pack.json").read_bytes())
+        assert sealed["id"] == scenario["module"] and sealed["worker"]["path"] == "worker/preview-worker"
+        assert sealed["capabilities"]["workbench"] == actual["hostCapabilities"]["workbench"]
+        assert not sealed["capabilities"]["recoversLostOutcomes"]
+
     minimum = max(floors, key=lambda value: tuple(map(int, value.split("."))))
     plist = plistlib.loads((staged / "WorkbenchPreview.app/Contents/Info.plist").read_bytes())
     package = (staged / "staged-workbench/MacGamingTrainer/Package.swift").read_text()
@@ -907,7 +953,11 @@ def check_native_preview_deployment(work: Path) -> None:
     assert f'.macOS("{minimum}")' in package
     assert re.findall(r'MACOSX_DEPLOYMENT_TARGET = "([^"]+)"', project) == [minimum] * 3
     assert "__MGT_PREVIEW_MINIMUM_MACOS__" not in project
-    print("native_preview_deployment_ok", minimum)
+    graph = json.loads(subprocess.check_output(["swift", "package", "--package-path",
+                        str(staged / "staged-workbench/MacGamingTrainer"), "dump-package"], text=True, timeout=60))
+    assert {target["name"] for target in graph["targets"]} == {"TrainerCore", "WorkbenchPreview"}
+    assert not (staged / "staged-workbench/MacGamingTrainer/Modules").exists()
+    print("native_preview_deployment_ok", minimum, "three verified packs, fixed Core-only graph")
 
 
 def discovered(root: Path, *args: str) -> list[str]:
