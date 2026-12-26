@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from hades2_test_resources import localization_files
 from concurrent.futures import ThreadPoolExecutor, wait
 import fcntl
 import hashlib
@@ -31,6 +32,7 @@ from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from worker_lifecycle_contract import LifecycleScenario, check_worker_lifecycle  # noqa: E402
 from fixture_worker_build import build_fixture_worker  # noqa: E402
 from build_module_native import build_process_time_warp  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from macho_uuid import MH_DYLIB, macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 from direct_peer_session import (direct_session_environment, start_direct_worker,
@@ -76,8 +78,9 @@ def _entitlements(binary: Path) -> dict[str, Any]:
 def _compile_fixture(root: Path) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
-    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["frontend"]["minimumMacOS"]
+    declaration = load_manifest("hades2")
+    manifest = declaration.raw
+    minimum_macos = declaration.requirements.minimum_macos
     supported = manifest["supportedBuild"]
 
     tag = "".join(ch for ch in root.name[-8:] if ch.isalnum()) or "fixture"
@@ -266,7 +269,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     manifest["supportedBuild"]["originalExecutableSHA256"] = hashlib.sha256(exe_path.read_bytes()).hexdigest()
     manifest_path = module_dir / "module.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+    for table in localization_files(MODULE):
         shutil.copyfile(table, module_dir / table.name)
 
     no_app_id_manifest = dict(manifest)

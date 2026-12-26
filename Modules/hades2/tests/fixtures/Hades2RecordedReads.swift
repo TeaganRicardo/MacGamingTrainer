@@ -10,6 +10,8 @@ private final class RecordedReads: Hades2ResidentSource {
         let identity: String?
         let refused: Bool?
         let connect: String?
+        let profiles: Bool?
+        let declaredWorkbench: Bool?
         let resultLimit: Int
         let seconds: Int
         let frames: [[String]]
@@ -101,6 +103,17 @@ private final class RecordedReads: Hades2ResidentSource {
         }
     }
 
+    /// The event names the features the saved settings turn on.
+    func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
+                   acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
+        guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+        let enabled = calls.filter { $0.command == "set_feature" && $0.params["value"] as? Bool == true }
+            .compactMap { $0.params["feature"] as? String }.sorted().joined(separator: ",")
+        return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
+            read("replay:\(generation):\(acknowledgedRevision ?? 0):\(enabled)")
+        }
+    }
+
     func acknowledge(_ receipt: [String: Any]?) throws {
         func release() throws {
             let detail = read("ack")
@@ -113,6 +126,8 @@ private final class RecordedReads: Hades2ResidentSource {
 
 extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     var scripted: Bool { transcript.connect != nil }
+    var includesProfiles: Bool { transcript.profiles == true }
+    var projectsWorkbench: Bool { transcript.declaredWorkbench == true }
     var socketPath: String { "/fixture/recorded" }
     var target: BackendTarget {
         BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable("/fixture/Hades II"))
@@ -246,7 +261,9 @@ extension Hades2Worker {
             let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
             recorded.resourceRecovery = Hades2ResourceRecovery(journal: journal, lifetime: recorded.lifetime)
             let attempt = Hades2Connection(peer: recorded, journal: journal, text: text, now: { recorded.now(journal: journal) })
-            self.init(reader: nil, presence: presence, connection: attempt)
+            let profiles = try recorded.includesProfiles
+                ? Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()) : nil
+            self.init(reader: nil, presence: presence, profiles: profiles, connection: attempt)
             return
         }
         let source: any Hades2ResidentSource
@@ -260,7 +277,8 @@ extension Hades2Worker {
             return
         }
         let text = Hades2InstalledText(game: root.appendingPathComponent("Fixture.app"))
-        self.init(reader: Hades2SnapshotReader(source: source, text: text), presence: presence)
+        self.init(reader: Hades2SnapshotReader(source: source, text: text), presence: presence,
+                  declaredWorkbench: recorded?.projectsWorkbench == true)
     }
 
     private static func ownedMailbox(_ root: URL) throws -> Hades2Mailbox {

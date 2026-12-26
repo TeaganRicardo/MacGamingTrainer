@@ -21,7 +21,11 @@ def replay(binary, root):
     entries = [item("Pet", "companion", "伙伴"), item("Badge", "keepsake", "信物"), item("Buff", "temporary", "临时")]
     (root / "catalog.json").write_text(json.dumps(dict(entries=entries, traitNames={}, traitDescriptions={})))
     (root / "world_catalog.json").write_text(json.dumps(dict(rewards={}, rewardOrder=[], terms={}, descriptions={})))
-    (root / "resource_catalog.json").write_text(json.dumps([item("MetaPoints", "resource", "黑暗")]))
+    (root / "resource_catalog.json").write_text(json.dumps({
+        "groups": [{"id": "currencies", "names": {"en": "Currencies", "zh-CN": "基础资源"}}],
+        "items": [{"id": "MetaPoints", "group": "currencies", "icon": "shard", "params": {"resource": "MetaPoints"},
+                   "names": {"en": "MetaPoints", "zh-CN": "黑暗"}, "descriptions": {"en": "", "zh-CN": ""}}]
+    }))
     rows = []
 
     def receipt(method, scene, hero, status, **fields):
@@ -31,7 +35,7 @@ def replay(binary, root):
     receipt("configure", "house", "first", "ready", roomName="DeathArea", resources={"MetaPoints": 5})
     receipt("status", "courtyard", "court", "ready", roomName="RoomPreRun")
     receipt("status", "loading", "", "waiting", resources={"MetaPoints": 23})
-    receipt("status", "run", "runner", "ready", roomName="RoomOpening", world={"room": "RoomOpening"},
+    receipt("status", "run", "runner", "ready", roomName="RoomOpening", world={"room": "RoomOpening", "roomId": "fixture-room"},
             features={"moneyNoDecrease": True}, moneyLocked=True, moneyLock=71)
     receipt("status", "loading", "runner", "waiting", roomName="RoomOpening")
     receipt("status", "house", "returned", "ready")

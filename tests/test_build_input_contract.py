@@ -11,11 +11,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from build_support_fixture import compile_build_tool
+from dev.app_batch_products import check_app_batch
 import mounted_core_save_build as mounted_save
 from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
+from command_metadata import parse_command_contract
+from module_inventory import discover_module_ids
 from package_app import app_build_identity
 from verify_module_build import _verify_linked_host_modules
 
@@ -129,16 +132,22 @@ def test_static_development_package():
     config = json.loads((ROOT / "app.json").read_text())
     manifests = [json.loads((ROOT / "Modules" / game / "module.json").read_text()) for game in config["modules"]]
     targets = {target["name"]: target for target in plan["targets"]}
-    products = {product["name"] for product in plan["products"]}
+    products = {product["name"]: product for product in plan["products"]}
+    worker_ids = discover_module_ids(ROOT)
     assert {name for name in products if name.endswith("-worker")} == {
-        "reference_fixture-worker", *(module["id"] + "-worker" for module in manifests),
+        "reference_fixture-worker", *(game + "-worker" for game in worker_ids),
     }
+    worker_targets = []
+    for game in worker_ids:
+        target, = products[game + "-worker"]["targets"]
+        assert targets[target]["path"] == f"Modules/{game}/worker"
+        worker_targets.append(target)
     assert plan["platforms"][0]["version"] == config["minimumMacOS"]
     expected = [module["frontend"]["swiftModule"] for module in manifests]
     assert [dependency["target"][0] for dependency in targets["TrainerApp"]["dependencies"] if "target" in dependency] == expected
     assert all(targets[name]["path"] == f"Modules/{module['id']}/frontend" for name, module in zip(expected, manifests))
     for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *expected,
-                 *(game + "Worker" for game in expected)]:
+                 *worker_targets]:
         flags = {flag for setting in targets[name]["settings"] if setting["tool"] == "swift"
                  for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
         assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= flags, name
@@ -146,7 +155,7 @@ def test_static_development_package():
     # ownership, and rejected inputs are exercised through the shipping CLI below.
 
 
-def test_product_typecheck_entry(native: Path, work: Path):
+def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path):
     """Run the actual build.sh option, selection and compiler dispatch without a macOS SDK."""
     tools = work / "typecheck-tools"
     tools.mkdir()
@@ -164,20 +173,24 @@ def test_product_typecheck_entry(native: Path, work: Path):
     output = work / "not-published"
     env = dict(os.environ, MGT_BUILD_TOOL=str(native), MGT_BUILD_OUTPUT_DIR=str(output),
                PATH=str(tools) + os.pathsep + os.environ["PATH"], FIXTURE_TOOLS=str(tools))
-    run = subprocess.run(["bash", ROOT / "build.sh", "--typecheck", "--core-only"], env=env,
-                         capture_output=True, text=True, check=True)
-    assert "MGT_BUILD_TIMING mode=typecheck selection=:core phase=swift-typecheck" in run.stdout
-    calls = (tools / "invocations").read_text().splitlines()
-    assert len(calls) == 2 and "-emit-module" in calls[0] and "-module-name TrainerCore" in calls[0]
-    assert "-typecheck" in calls[1] and "-module-name TrainerApp" in calls[1]
-    assert not output.exists()
+    for checkout, args, selected in [(ROOT, ["--core-only"], ":core"),
+                                     (empty_checkout, ["--all"], "all"),
+                                     (empty_checkout, [], "all")]:
+        run = subprocess.run(["bash", checkout / "build.sh", "--typecheck", *args], env=env,
+                             capture_output=True, text=True, check=True)
+        assert f"MGT_BUILD_TIMING mode=typecheck selection={selected} phase=swift-typecheck" in run.stdout
+        calls = (tools / "invocations").read_text().splitlines()
+        assert len(calls) == 2 and "-emit-module" in calls[0] and "-module-name TrainerCore" in calls[0]
+        assert "-typecheck" in calls[1] and "-module-name TrainerApp" in calls[1]
+        assert not output.exists()
+        (tools / "invocations").unlink()
     for retired in ("--swiftpm", "--direct"):
         assert subprocess.run(["bash", ROOT / "build.sh", retired], env=env, capture_output=True).returncode == 2
 
 
 def test_packaged_worker_build_slots(native):
     """Check the real native product worker route with a deterministic compiler peer."""
-    workers = json.loads((ROOT / "app.json").read_text())["modules"][:2]
+    workers = list(discover_module_ids(ROOT)[:2])
     assert len(workers) == 2
     selection = {
         "swiftWorkerIDs": workers,
@@ -556,16 +569,23 @@ def test_command_codegen_without_legacy_backend() -> None:
             shutil.copyfile(ROOT / "Tools" / name, tools / name)
         modules = bare / "Modules"
         sources = [*sorted((ROOT / "Modules").glob("*/module.json")),
-                   ROOT / "ContractFixtures/reference_module/module.json"]
+                   ROOT / "ContractFixtures/reference_module/module.json", ROOT / "ContractFixtures/reference_pack/module.json"]
         checked_in = {}
+        pure = {}
         for manifest in sources:
             raw = json.loads(manifest.read_text())
             module = modules / raw["id"]
-            frontend = Path(raw["frontend"]["sourceDirectory"])
-            filename = raw["commandContract"]["enumName"] + ".generated.swift"
-            target = module / frontend / "Generated" / filename
-            target.parent.mkdir(parents=True)
-            checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
+            module.mkdir(parents=True)
+            contract = parse_command_contract(raw)
+            assert contract is not None
+            if "frontend" in raw:
+                frontend = Path(raw["frontend"]["sourceDirectory"])
+                filename = contract.enum_name + ".generated.swift"
+                target = module / frontend / "Generated" / filename
+                target.parent.mkdir(parents=True)
+                checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
+            else:
+                pure[raw["id"]] = contract.enum_name
             shutil.copyfile(manifest, module / "module.json")
             shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
             locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
@@ -584,6 +604,16 @@ def test_command_codegen_without_legacy_backend() -> None:
         assert result.returncode == 0, result.stderr
         assert {path: path.read_bytes() for path in checked_in} == checked_in
         assert generate("--check").returncode == 0
+        for game, command in pure.items():
+            # The Worker contract is generated by the native tool in the real
+            # compile. A pure source checkout does not have an idle frontend
+            # enum to recreate merely because the portable oracle runs.
+            assert not list((modules / game).rglob("*.swift"))
+            target = bare / (game + "-binding.swift")
+            generated = generate(game, str(target))
+            assert generated.returncode == 0, generated.stderr
+            body = target.read_text()
+            assert f"enum {command}" in body and "import TrainerCore" not in body
 
         # Reject obsolete executable metadata in every module, including shipping ones.
         other = next(path for path in modules.glob("*/module.json") if path.parent.name != MODULE_ID)
@@ -662,8 +692,7 @@ def test_native_direct_inputs_and_worker_routes():
             assert (result.returncode == 0) == success, result.stderr + result.stdout
             return result.stdout
 
-        subprocess.run([sys.executable, ROOT / "tests/dev/app_batch_products.py", native], check=True)
-        test_product_typecheck_entry(native, work)
+        check_app_batch(native, ROOT)
         test_packaged_worker_build_slots(native)
 
         def oracle(root, tool_name, *args):
@@ -688,9 +717,56 @@ def test_native_direct_inputs_and_worker_routes():
         exported = work / "module-only export"
         reference = create_swift_project(exported)
         assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
-        games = json.loads((ROOT / "app.json").read_text())["modules"]
-        cases = [(ROOT, selection, ()) for selection in ("all", *games, ":core", ",".join(reversed(games)))]
-        cases += [(ROOT, "all", ("--swift-worker", games[0])), (exported, MODULE_ID, ())]
+        # The actual final product has an empty list of bundled modules, not
+        # a dummy module or a second compiler path. Exercise it in a disposable
+        # checkout and keep every existing nonempty-product control.
+        config = json.loads((ROOT / "app.json").read_text())
+        exported_config = exported / "app.json"
+        exported_config.write_text(json.dumps({**config, "modules": []}))
+        try:
+            empty_plan = work / "empty-product.json"
+            empty = plan(exported, "all", empty_plan)
+            explicit = plan(exported, ":core", work / "explicit-core.json")
+            assert empty == explicit and empty["id"] == "core-only"
+            assert empty["moduleIDs"] == empty["swiftWorkerIDs"] == empty["appResources"] == []
+            assert [module["role"] for module in empty["frontend"]["swift"]["modules"]] == ["core", "app"]
+            assert json.loads(call(exported, "product-selection", "--all")) == json.loads(
+                oracle(exported, "product_support.py", "--", "--all")) == empty
+            test_product_typecheck_entry(native, work, exported)
+            if config["modules"]:
+                check_app_batch(native, exported)
+
+            bad_dist = work / "invalid-app"
+            bad_dist.mkdir()
+            (bad_dist / (empty["app"]["displayName"] + ".app")).write_text("not an App directory")
+            def verify_empty(selector, *args):
+                return subprocess.run([native, "verify-module-build", selector,
+                                       "--dist-dir", bad_dist, *args], cwd=exported,
+                                      env={**native_env, "MGT_BUILD_ROOT": str(exported)},
+                                      capture_output=True, text=True, timeout=30)
+
+            equivalent = [verify_empty(selector) for selector in ("all", ":core", "core-only")]
+            assert all(result.returncode == 2 for result in equivalent)
+            assert len({result.stderr for result in equivalent}) == 1, [r.stderr for r in equivalent]
+            assert "Expected directory" in equivalent[0].stderr, equivalent[0].stderr
+            assert verify_empty("all", "--manifest", empty_plan).stderr == equivalent[0].stderr
+            call(exported, "product-selection", "all", "--swift-worker", MODULE_ID, success=False)
+            exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
+            assert "Selection mismatch" in verify_empty("all", "--manifest", empty_plan).stderr
+            for bad in [None, [MODULE_ID, MODULE_ID], [""]]:
+                exported_config.write_text(json.dumps({**config, "modules": bad}))
+                call(exported, "product-selection", "all", success=False)
+                assert tool(exported, "product_support.py", "all", check=False).returncode != 0
+        finally:
+            exported_config.unlink()
+        games = config["modules"]
+        selections = ["all", *games, ":core"]
+        if len(games) > 1:
+            selections.append(",".join(reversed(games)))
+        cases = [(ROOT, selection, ()) for selection in selections]
+        if games:
+            cases.append((ROOT, "all", ("--swift-worker", games[0])))
+        cases.append((exported, MODULE_ID, ()))
         for index, (root, selection, options) in enumerate(cases):
             case = work / str(index)
             case.mkdir()
@@ -710,8 +786,12 @@ def test_native_direct_inputs_and_worker_routes():
             if options:
                 assert selected["swiftWorkerIDs"] == games
 
-        for selection in (":core", games[0]):
-            call(ROOT, "product-selection", selection, "--swift-worker", games[1], success=False)
+        first, second, *_ = discover_module_ids(ROOT)
+        call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
+        if len(games) > 1:
+            call(ROOT, "product-selection", games[0], "--swift-worker", games[1], success=False)
+        if not games:
+            call(ROOT, "product-selection", "all", "--swift-worker", second, success=False)
         # Index discovery is real, even on an exported module later put under Git.
         frontend = reference / "frontend"
         indexed = frontend / "IndexedFixture.swift"
@@ -860,8 +940,68 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
         call(ROOT, "build-swift-workers", core_plan, work / "core-contents", compiler, extra_env=env)
         assert not (capture / "args").exists() and not (work / "core-contents").exists()
 
+        # Move the disposable module's build platform and shipped resources out
+        # of the retired frontend. Worker and app-independent validation share
+        # the same declaration, and the real build below has no frontend files.
+        declaration = reference / "module.json"
+        original = json.loads(declaration.read_text())
+        pure = dict(original)
+        old_frontend = pure.pop("frontend")
+        minimum = "26.1"
+        pure["buildRequirements"] = {**pure["buildRequirements"],
+                                     "minimumMacOS": minimum, "architectures": ["arm64"]}
+        pure["commandContract"] = dict(pure["commandContract"])
+        pure["commandContract"].pop("sharedNumericEditorInventory")
+        for resource in pure["appResources"]:
+            source = Path(resource["source"])
+            if source.parts[0] == old_frontend["sourceDirectory"]:
+                destination = Path("resources", *source.parts[1:])
+                (reference / destination).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(reference / source, reference / destination)
+                resource["source"] = destination.as_posix()
+        shutil.rmtree(frontend)
+
+        def source_manifest(raw, *, success=True):
+            declaration.write_text(json.dumps(raw))
+            actual = subprocess.run([native, "validate-module", MODULE_ID, "--json"], cwd=exported,
+                                    capture_output=True, text=True, env={**native_env, "MGT_BUILD_ROOT": str(exported)},
+                                    timeout=30)
+            expected = tool(exported, "validate_game_module.py", MODULE_ID, "--json", check=False)
+            assert (actual.returncode == expected.returncode == 0) == success, (actual.stderr, expected.stderr)
+            if success:
+                value = json.loads(actual.stdout)
+                assert value == json.loads(expected.stdout), (value, expected.stdout)
+                return value
+            assert actual.returncode == expected.returncode == 2, (actual.stderr, expected.stderr)
+
+        value = source_manifest(pure)
+        assert "frontend" not in value
+        assert value["buildRequirements"]["minimumMacOS"] == minimum
+        assert value["buildRequirements"]["architectures"] == ["arm64"]
+        # A standalone source pack must never masquerade as a bundled App.
+        call(exported, "product-selection", MODULE_ID, success=False)
+        assert tool(exported, "product_support.py", MODULE_ID, check=False).returncode == 2
+        exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
+        try:
+            call(exported, "product-selection", "all", success=False)
+            assert tool(exported, "product_support.py", "all", check=False).returncode == 2
+            source_manifest(pure, success=False)
+        finally:
+            exported_config.unlink()
+        for change in ({"minimumMacOS": "invalid"}, {"architectures": ["arm64", "arm64"]}, {"architectures": ["i386"]}):
+            source_manifest({**pure, "buildRequirements": {**pure["buildRequirements"], **change}}, success=False)
+        source_manifest({**pure, "frontend": old_frontend}, success=False)
+        missing_capability = dict(pure)
+        del missing_capability["hostCapabilities"]
+        source_manifest(missing_capability, success=False)
+        value = source_manifest(pure)
+        args = worker()
+        if sys.platform == "darwin":
+            assert args[args.index("-target") + 1] == f"{os.uname().machine}-apple-macosx{minimum}"
+        assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
+
         # Build the real Reference worker through the same native direct route,
-        # with no app.json or SwiftPM package. The fixture never targets a game.
+        # with no frontend, app.json or SwiftPM package. The fixture never targets a game.
         subprocess.run(["git", "-C", exported, "rm", "-f", str(probe.relative_to(exported)),
                         str(duplicate.relative_to(exported))], check=True, stdout=subprocess.DEVNULL)
         real = work / "reference-direct-worker"

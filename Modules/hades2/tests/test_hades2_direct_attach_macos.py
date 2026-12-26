@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from hades2_test_resources import localization_files
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 import build_swift_worker  # noqa: E402
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
+from module_support import load_manifest  # noqa: E402
 from macho_uuid import macho_slice_uuid  # noqa: E402
 from macos_fixture_policy import launch_fixture, read_fixture_line  # noqa: E402
 
@@ -245,8 +247,9 @@ def _compile_mailbox_dylib(
 def _prepare(root: Path) -> dict[str, Any]:
     clang = _tool("clang")
     sdk = _sdk()
-    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
-    minimum_macos = manifest["frontend"]["minimumMacOS"]
+    declaration = load_manifest("hades2")
+    manifest = declaration.raw
+    minimum_macos = declaration.requirements.minimum_macos
 
     target_bin = root / "Hades2DirectFixture"
     subprocess.run(
@@ -325,7 +328,7 @@ def _prepare(root: Path) -> dict[str, Any]:
     manifest["supportedBuild"]["uuid"] = target_uuid
     manifest_path = root / "module.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-    for table in (MODULE / "frontend/Presentation/Localization").glob("*.json"):
+    for table in localization_files(MODULE):
         shutil.copyfile(table, root / table.name)
 
     unsigned_worker = root / "hades2-worker-unsigned"

@@ -470,6 +470,70 @@ let title = "6 × 4"
     assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
     git("add", "-A")
 
+    # The migrated source pack no longer has an authored SwiftUI binding or
+    # source reference inventory. The actual Worker binding and same selected
+    # portable test still run; a stale frontend count cannot replace them.
+    pure = manifest("unbundled", portable_test=fixture)
+    pure.pop("frontend")
+    pure["hostCapabilities"] = {"recoversLostOutcomes": False, "quitResetSettingsPaths": [],
+                                "presentationKeyPrefix": "unbundled.", "workbench": "workbench.json"}
+    pure["buildRequirements"] = {"swiftWorker": True, "minimumMacOS": "26.0"}
+    declaration = root / "Modules/unbundled/module.json"
+    declaration.write_text(json.dumps(pure))
+    generated = root / "Modules/unbundled/frontend/Generated/FixtureCommand.generated.swift"
+    generated.unlink()
+    rejected = linux_runner("unbundled")
+    assert rejected.returncode != 0 and "no unique tracked native Pack parity owner and mounted driver" in rejected.stderr, rejected
+    # This synthetic checkout tests discovery registration, not execution of a
+    # mounted pack. Preserve the production gate's required tracked owner and
+    # two shared driver paths rather than bypassing it for this fixture.
+    paths = (
+        "Modules/unbundled/tests/pack_parity/FixturePackParity.swift",
+        "tests/fixtures/swift/pack_parity/MountedPackParity.swift",
+        "tests/stage5_pack_parity.py",
+    )
+    for path in paths:
+        write(path, "// Synthetic discovery fixture\n" if path.endswith(".swift") else "# Synthetic discovery fixture\n")
+    git("add", *paths)
+    coverage = discover(root, "macos", "--scope", "unbundled", "--native-numeric-coverage")
+    assert coverage.returncode == 0 and (
+        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled"
+        in coverage.stdout.splitlines()
+    ), coverage
+    result = linux_runner("unbundled")
+    assert result.returncode == 0, result
+    assert check_scoped_bindings(root, "unbundled", require_portable_numeric=True) == ["unbundled"]
+    assert not generated.exists()
+    explicit = root / "pure-generated.swift"
+    out = subprocess.run([str(command_binary), "--command-contract", str(root), "unbundled", str(explicit)],
+                         cwd=root, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    expected = render_manifest_commands(declaration, pure, parse_command_contract(pure), worker=True)
+    assert explicit.read_text() == expected
+    # Retain strict portable admission, including native-only declarations.
+    write(portable, "# mgt-test: macos\n")
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "got platform 'macos'" in result.stderr, result
+    write(portable, "# mgt-test: both\n")
+    invalid = deepcopy(pure)
+    invalid["commandContract"]["sharedNumericEditorInventory"] = {}
+    declaration.write_text(json.dumps(invalid))
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "must not declare a frontend numeric editor inventory" in result.stderr, result
+    with CASE.assertRaisesRegex(CommandMetadataError, "must not declare a frontend numeric editor inventory"):
+        check_scoped_bindings(root, "unbundled")
+    # A declared workbench can use a generic command with no generated value
+    # row. It still needs its independent portable proof.
+    invalid = deepcopy(pure)
+    invalid["commandContract"]["portableNumericTest"] = None
+    declaration.write_text(json.dumps(invalid))
+    write("Modules/unbundled/commands.json", json.dumps(non_numeric))
+    result = linux_runner("unbundled")
+    assert result.returncode == 1 and "declared workbench requires commandContract.portableNumericTest" in result.stderr, result
+    with CASE.assertRaisesRegex(CommandMetadataError, "declared workbench requires commandContract.portableNumericTest"):
+        check_scoped_bindings(root, "unbundled", require_portable_numeric=True)
+    declare("Modules/unbundled", "unbundled", fixed, portable_test=fixture)
+
     # Manifest identity is independent of app.json and of the generated binding.
     wrong = write("Modules/unbundled/module.json", json.dumps(manifest("mistyped")))
     rejected = cli("unbundled")
@@ -606,6 +670,49 @@ elif MODE == "verified":
     stale = runner("run_macos_checks.sh", dict(base_env, NUMERIC_FIXTURE_MODE="verified"))
     assert stale.returncode == 1 and f"PASS: {path.relative_to(root)}" in stale.stdout, stale
     assert f"ERROR: {second.relative_to(root)} did not complete required native numeric journey" in stale.stderr, stale
+
+    # A pure declared pack belongs to the existing artifact job, never a
+    # synthetic or duplicate macOS test discovery entry. Missing, untracked,
+    # or ambiguous owner code cannot satisfy its native coverage registration.
+    path.write_text("print('portable only')\n")
+    second.write_text("print('portable only')\n")
+    (module / "module.json").write_text(json.dumps({
+        "id": "unbundled", "hostCapabilities": {"workbench": "workbench.json"},
+    }))
+    driver = root / "tests/stage5_pack_parity.py"
+    shared = root / "tests/fixtures/swift/pack_parity/MountedPackParity.swift"
+    owner = module / "tests/pack_parity/UnbundledPackParity.swift"
+    for file in (driver, shared, owner):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("fixture\n")
+    subprocess.run(["git", "-C", root, "add", str(driver), str(shared)], check=True)
+    untracked_owner = coverage()
+    assert untracked_owner.returncode == 2 and "no unique tracked native Pack parity owner" in untracked_owner.stderr, untracked_owner
+    subprocess.run(["git", "-C", root, "add", str(owner)], check=True)
+    registered = coverage()
+    assert registered.returncode == 0 and registered.stdout == (
+        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
+    ), registered
+    assert selected(root, "macos", "unbundled") == []
+    # The temporary bundled coexistence stage preserves the old native test
+    # registration as well; the verified candidate driver isn't discovered.
+    (module / "module.json").write_text(json.dumps({
+        "id": "unbundled", "frontend": {"swiftModule": "Legacy"},
+        "hostCapabilities": {"workbench": "workbench.json"},
+    }))
+    (root / "app.json").write_text(json.dumps({"modules": ["unbundled"]}))
+    path.write_text(mac_code)
+    both = coverage()
+    assert both.returncode == 0 and both.stdout == (
+        "Modules/unbundled/tests/test_unbundled_model_flow.py\tunbundled.numeric\tnative_numeric_ok\n"
+        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
+    ), both
+    assert selected(root, "macos", "unbundled") == ["Modules/unbundled/tests/test_unbundled_model_flow.py"]
+    extra = owner.with_name("OtherPackParity.swift")
+    extra.write_text("fixture\n")
+    subprocess.run(["git", "-C", root, "add", str(extra)], check=True)
+    ambiguous = coverage()
+    assert ambiguous.returncode == 2 and "no unique tracked native Pack parity owner" in ambiguous.stderr, ambiguous
 
 
 def check_failed_binding_bootstrap(root, tools, path, base_env):

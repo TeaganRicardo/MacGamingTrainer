@@ -131,10 +131,11 @@ enum BuildIndependentRelease {
             try MGTBuildManifest.check(old.split(separator: ".").map { Int($0)! }.lexicographicallyPrecedes(next),
                                        "Pack version \(version) is not higher than \(previous).")
         }
+        let platform = try MGTBuildManifest.workerPlatform(raw)
         return Plan(kind: "pack", id: target.id, displayName: try MGTBuildManifest.string(metadata["displayName"], "displayName"),
                     version: version, build: "", revision: revision, shortRevision: short, tag: tag,
-                    minimumMacOS: try BuildPackBuilder.minimumMacOS(frontend: [:], requested: nil),
-                    architectures: [BuildIO.hostArchitecture])
+                    minimumMacOS: platform.minimumMacOS,
+                    architectures: try platform.resolvedArchitectures([]))
     }
 
     private static func requireSource(_ revision: String) throws {

@@ -1,5 +1,6 @@
 """The pinned native Save identity generator must remain executable/reproducible."""
 
+from hades2_test_resources import localization_file
 import hashlib
 import json
 import subprocess
@@ -14,7 +15,7 @@ for family in ("Resources", "History", "Arcana", "Equipment", "Relationships", "
     assert generated == (MODULE / f"worker/Hades2Save{family}.generated.swift").read_bytes(), family
 localized = json.loads(subprocess.check_output([sys.executable, "-I", "-S", GENERATOR, "--worker-localizations"]))
 for language, entries in localized.items():
-    table = json.loads((MODULE / f"frontend/Presentation/Localization/hades2.{language}.json").read_text())["entries"]
+    table = json.loads((localization_file(language, MODULE)).read_text())["entries"]
     assert {key: value for key, value in table.items() if key.startswith("hades2.worker.generated.")} == entries
 
 catalog = json.loads((MODULE / "data/save_native_ids.json").read_bytes())

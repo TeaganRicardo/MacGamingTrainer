@@ -5,6 +5,7 @@ typealias SelectedWorkerAdapter = HadesWorker
 /// One Swift worker, one selected process and at most one Direct lease.
 final class HadesWorker: WorkerAdapter {
     private let saves: WorkerSave<HadesSaveResources>
+    private let declaredWorkbench: Bool
     private let catalog: HadesCatalog
     private let profiles: ProfileStore
     private let preferenceStore: VersionedDocumentStore
@@ -15,6 +16,12 @@ final class HadesWorker: WorkerAdapter {
     private var session: HadesWorkerSession?
     private var last = HadesPresence.Observation()
     private var committedShortcuts: Any?
+    private struct TraitSelection {
+        let hero: String
+        let name: String
+        let instance: String
+    }
+    private var traitSelection: TraitSelection?
     private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
@@ -22,8 +29,11 @@ final class HadesWorker: WorkerAdapter {
 
     init(dataDirectory: URL) throws {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-        catalog = try HadesCatalog(directory: module.appendingPathComponent("data"))
-        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
+        let manifest = try BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)
+        declaredWorkbench = manifest["packSchemaVersion"] != nil &&
+            (manifest["capabilities"] as? [String: Any])?["workbench"] is String
+        catalog = try HadesCatalog(directory: module.appendingPathComponent("data"), declaredPack: declaredWorkbench)
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog, answersContract: declaredWorkbench),
                                provider: HadesSaveProvider())
         profiles = HadesPreferences.profiles(in: dataDirectory.appendingPathComponent("profiles"))
         preferenceStore = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
@@ -49,27 +59,100 @@ final class HadesWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
+        var params = request.moduleParameters()
+        if declaredWorkbench, request.command == "set_boon_rarity" {
+            // The page sends the one setting that changed. A quick second click must not undo the first.
+            if loadedPreferences == nil { loadedPreferences = try HadesPreferences.load(from: preferenceStore) }
+            params = ["target": preferences["boonRarityTarget"]!, "forceLegendary": preferences["boonForceLegendary"]!,
+                      "forceDuo": preferences["boonForceDuo"]!].merging(params) { $1 }
+        }
+        let selection = declaredWorkbench ? selectedTrait(command: request.command, params: params) : nil
+        let hub: [String: Any]? = declaredWorkbench ? session?.observation.flatMap { observation in
+            ["house", "courtyard"].contains(observation.scene) ? observation.sceneReply().payload : nil
+        } : nil
+        let received = try dispatch(request.command, params: params, requestID: request.id)
+        if let selection { traitSelection = selection }
+        let warning = hub.flatMap { before in
+            HadesPackReadings.successWarning(request.command, params: params, before: before, receipt: received.payload) { id in
+                ["keepsake", "companion"].contains(catalog.traitEntry(id)?["kind"] as? String ?? "")
+            }
+        }
+        let reply = projected(received, command: request.command, params: params, warning: warning)
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
         case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
         case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
+        case .observeStatus where params["diagnostics"] as? Bool == true:
+            return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
     }
 
+    private func selectedTrait(command: String, params: [String: Any]) -> TraitSelection? {
+        guard ["update_trait", "set_trait_level", "set_trait_rarity", "remove_trait",
+               "set_trait_uses", "expire_trait", "refresh_trait"].contains(command),
+              let id = params["instanceId"] as? String, let observation = session?.observation,
+              let traits = observation.fields["traits"] as? [[String: Any]],
+              let selected = traits.first(where: { ($0["instanceId"] as? String)?.utf8.elementsEqual(id.utf8) == true }),
+              let name = selected["name"] as? String else { return nil }
+        return TraitSelection(hero: observation.heroID, name: name, instance: id)
+    }
+
+    /// Current-effect updates can rebuild a physical instance. The newly
+    /// observed row is selected only for display, never used to retarget a write.
+    private func preferredTrait(in receipt: [String: Any]) -> String? {
+        guard let hint = traitSelection else { return nil }
+        guard receipt["connected"] as? Bool == true, receipt["heroReady"] as? Bool == true,
+              (receipt["target"] as? [String: String])?["heroId"] == hint.hero,
+              let traits = receipt["traits"] as? [[String: Any]],
+              let selected = traits.first(where: { $0["instanceId"] as? String == hint.instance })
+                ?? traits.first(where: { $0["name"] as? String == hint.name }),
+              let id = selected["instanceId"] as? String else {
+            traitSelection = nil
+            return nil
+        }
+        traitSelection = TraitSelection(hero: hint.hero, name: hint.name, instance: id)
+        return id
+    }
+
+    /// Both a successful response and a definite failure can contain an
+    /// authoritative readback. Never attach shortcut-success feedback to failure.
+    private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:], warning: String? = nil) -> WorkerReply {
+        guard declaredWorkbench, var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards,
+            gainChoices: catalog.gainResourceChoices, chamberObjects: catalog.chamberObjects) else { return received }
+        catalog.addPackTraits(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
+        if let command { report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(command, params: params, receipt: received.payload) }
+        if let warning { report["notice"] = ["text": ["key": warning], "tone": "warning"] as [String: Any] }
+        var fields = received.payload
+        fields["workbench"] = report
+        return WorkerReply(fields, target: received.target)
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
-            return WorkerReply(try saves.hades(command, params: params))
+            return WorkerReply(try saves.hades(command, params: params, declaredPack: declaredWorkbench))
         }
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
         }
-        if let session, action.supportsOfflineIntent {
+        if let session, action.supportsOfflineIntent && action != .finishSession {
             return try change(session, action: action, params: params, id: requestID)
         }
         switch action {
+        case .finishSession:
+            // The replacement process must not inherit a reset meant for the old one.
+            if let session, !session.matches(try presence.observe()) {
+                return try dispatch("disconnect", params: [:], requestID: requestID)
+            }
+            do {
+                _ = try dispatch("disable_all", params: [:], requestID: requestID)
+            } catch let resetFailure {
+                // Release the captured lease even when persisting the reset failed.
+                try disconnect(disableEffects: true)
+                throw resetFailure
+            }
+            return try dispatch("disconnect", params: [:], requestID: requestID)
         case .catalog: return WorkerReply(try catalog.reply(params))
         case .launch:
             try presence.steamLaunch.open()
@@ -92,6 +175,17 @@ final class HadesWorker: WorkerAdapter {
             return try commitDetached(HadesPreferences.defaults, reset: true)
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profileCommand(action, params)
+        case .setTraitLevel, .setTraitRarity:
+            guard let session else { throw WorkerFailure("not_connected", "hades.error.notConnected") }
+            let traits = session.observation?.fields["traits"] as? [[String: Any]] ?? []
+            let request = try HadesPackReadings.traitComponentRequest(params, traits: traits, levelEdit: action == .setTraitLevel)
+            return try change(session, action: .updateTrait, params: request, id: requestID)
+        case .toggleWorldExit:
+            let operation = try HadesPackReadings.exitRequest(params)
+            return try dispatch(operation.command, params: operation.params, requestID: requestID)
+        case .toggleWorldOccurrence:
+            let operation = HadesPackReadings.occurrenceRequest(params)
+            return try dispatch(operation.command, params: operation.params, requestID: requestID)
         case .lockVital, .lockResource, .lockRerolls, .setValue, .setResource, .gainResource,
              .spawnReward, .generateFishing, .generateChaosGate, .generateChamberObject,
              .applyWorldExit, .cancelWorldExit, .applyWorldOccurrence, .cancelWorldOccurrence,
@@ -339,11 +433,11 @@ final class HadesWorker: WorkerAdapter {
 
     private func moduleErrorState() -> WorkerReply? {
         let reply = failureState()
-        guard let shortcuts = committedShortcuts else { return reply }
+        guard let shortcuts = committedShortcuts else { return projected(reply) }
         committedShortcuts = nil
         var state = reply.payload
         state["shortcuts"] = shortcuts
-        return WorkerReply(state, target: reply.target)
+        return projected(WorkerReply(state, target: reply.target))
     }
 
     private func failureState() -> WorkerReply {

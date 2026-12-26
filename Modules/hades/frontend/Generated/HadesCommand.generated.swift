@@ -21,6 +21,7 @@ enum HadesCommand: String, TrainerCommandContract {
     case setFishingChance = "set_fishing_chance"
     case setChaosGateChance = "set_chaos_gate_chance"
     case disableAll = "disable_all"
+    case finishSession = "finish_session"
     case lockVital = "lock_vital"
     case lockResource = "lock_resource"
     case lockRerolls = "lock_rerolls"
@@ -33,10 +34,14 @@ enum HadesCommand: String, TrainerCommandContract {
     case generateChamberObject = "generate_chamber_object"
     case applyWorldExit = "apply_world_exit"
     case cancelWorldExit = "cancel_world_exit"
+    case toggleWorldExit = "toggle_world_exit"
     case applyWorldOccurrence = "apply_world_occurrence"
     case cancelWorldOccurrence = "cancel_world_occurrence"
+    case toggleWorldOccurrence = "toggle_world_occurrence"
     case addTrait = "add_trait"
     case updateTrait = "update_trait"
+    case setTraitLevel = "set_trait_level"
+    case setTraitRarity = "set_trait_rarity"
     case removeTrait = "remove_trait"
     case setTraitUses = "set_trait_uses"
     case expireTrait = "expire_trait"
@@ -64,6 +69,7 @@ enum HadesCommand: String, TrainerCommandContract {
         case .loadProfile: return 120.0
         case .setFeature: return 55.0
         case .disableAll: return 55.0
+        case .finishSession: return 90.0
         case .lockVital: return 55.0
         case .lockResource: return 55.0
         case .lockRerolls: return 55.0
@@ -76,8 +82,11 @@ enum HadesCommand: String, TrainerCommandContract {
         case .generateChamberObject: return 60.0
         case .applyWorldExit: return 60.0
         case .cancelWorldExit: return 60.0
+        case .toggleWorldExit: return 60.0
         case .addTrait: return 60.0
         case .updateTrait: return 60.0
+        case .setTraitLevel: return 60.0
+        case .setTraitRarity: return 60.0
         case .removeTrait: return 60.0
         case .setTraitUses: return 60.0
         case .expireTrait: return 60.0
@@ -89,14 +98,14 @@ enum HadesCommand: String, TrainerCommandContract {
 
     var supportsOfflineIntent: Bool {
         switch self {
-        case .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll: return true
+        case .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll, .finishSession: return true
         default: return false
         }
     }
 
     var requiresTargetOwnership: Bool {
         switch self {
-        case .reloadPreferences, .launch, .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll: return true
+        case .reloadPreferences, .launch, .loadProfile, .setFeature, .setBoonRarity, .setFishingChance, .setChaosGateChance, .disableAll, .finishSession: return true
         default: return false
         }
     }

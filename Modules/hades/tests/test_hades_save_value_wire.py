@@ -4,7 +4,8 @@
 
 import json
 from pathlib import Path
-import shutil
+import os
+import subprocess
 import struct
 import sys
 import tempfile
@@ -16,12 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
 
 from hades_save import Entries, RawNumber
 from hades_save_deep_details import verify_deep_details, wire, write_deep_details
-from offline_xctest import run_offline_xctest
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
 
-SWIFTC = shutil.which('swiftc')
-if not SWIFTC:
-    raise SystemExit('swiftc required')
 
 
 def verify_wire(output):
@@ -53,22 +49,13 @@ def verify_wire(output):
 
 with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as temporary:
     base = Path(temporary)
-    # Compile the product's value and row types without the AppKit/Combine
-    # editor model; the same XCTest target runs the wire and depth cases.
-    source = (ROOT / 'Modules/hades/frontend/HadesSaveEditorModel.swift').read_text()
-    value_source = source.split('\nenum HadesSaveEditorDomain', 1)[0].replace('import Combine\n', '')
-    row_source = source.split('struct HadesSaveEditorRow:', 1)[1].split('\nstruct HadesSaveEditorReview:', 1)[0]
-    values_file = base / 'HadesSaveValue.swift'
-    main = Path(__file__).parent / 'fixtures/HadesSaveValueTests.swift'
-    values_file.write_text(value_source + '\nstruct HadesSaveEditorRow:' + row_source)
+    # Real Core structured values and actual Worker Lua codec, in the
+    # existing Linux/macOS test entry. A static package supplies the native
+    # digest dependency and compiles these same production source files.
     write_deep_details(base)
-    run_offline_xctest("hades_save_value_wire",
-        modules=[SwiftModule(SWIFT_CORE_MODULE, [ROOT / 'Sources/Core/Runtime/TrainerJSON.swift',
-                                                 ROOT / 'Sources/Core/Input/TrainerJSONNumericInput.swift']),
-                 SwiftModule('Hades', [values_file], (SWIFT_CORE_MODULE,))],
-        test_sources=[main], methods=["testWirePrecision", "testDeepDetails"], inputs={"DIRECTORY": base},
-        swiftc=SWIFTC, cwd=ROOT,
-    )
+    subprocess.run(["swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPMValueWire")),
+                    "--scratch-path", str(base / "build"), "--filter", "FixtureContracts"],
+                   env=dict(os.environ, MGT_XCTEST_DIRECTORY=str(base)), check=True)
 
     failures = []
     for name, file, verify in (

@@ -743,6 +743,12 @@ class PackRootResolutionTests(unittest.TestCase):
             builds = {
                 "v1": source("v1", "1.0.0", observed | older),
                 "v2": source("v2", "2.0.0", observed | second),
+                # WorkerBinding embeds backendVersion. Build the changed code
+                # at the same declared version, rather than relabel a v2 binary.
+                # A development replacement keeps v1's settings format. Only
+                # the actual executable behavior changes at the same version.
+                "dev-same": source("dev-same", "1.0.0", observed | older | {
+                    "gifts += 1": "gifts += 2", '"Add Gold"': '"Add More Gold"'}),
                 "other": source("other", "1.0.0", launching | {"reference_pack": "other_pack", "referencePack.": "otherPack.",
                                                                game.name: "mgt-othergame"}),
             }
@@ -762,6 +768,15 @@ class PackRootResolutionTests(unittest.TestCase):
             (packs / "incompatible/pack.json").write_text(json.dumps(newer), encoding="utf-8")
             (packs / "broken/worker/reference_pack-worker").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             variant("broken", source("broken", "3.0.0", {'"Add Gold"': '"Add More Gold"'}))
+            # Development uses the ordinary verified pack replacement.
+            # The freshly built same-version Worker has different bytes;
+            # reuse the existing broken peer for the failed same-version offer.
+            self.assertNotEqual((packs / "v1/worker/reference_pack-worker").read_bytes(),
+                                (packs / "dev-same/worker/reference_pack-worker").read_bytes())
+            shutil.copytree(packs / "broken", packs / "dev-broken")
+            variant("dev-broken", source("dev-broken", "1.0.0", {'"Add Gold"': '"Add More Gold"'}))
+            for name in ("dev-same", "dev-broken"):
+                run("verify-pack", packs / name)
             # Real Worker lifecycle with a new shortcut layout, using the
             # existing broken and working binaries. No new Worker builds.
             for name, base, version in (("broken_shortcuts", "broken", "3.0.0"), ("good_shortcuts", "v2", "5.0.0")):
@@ -847,7 +862,17 @@ class PackRootResolutionTests(unittest.TestCase):
             self.assertEqual(instrumented.count(speed_assignment), 1)
             instrumented = instrumented.replace(speed_assignment, speed_assignment +
                 '\n            if field == "speed" && value == 1.7 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }'
-                '\n            if field == "speed" && fixtureConnected { return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .observation) }')
+                '\n            if field == "speed" && fixtureConnected { return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .observation) }'
+                '\n            if field == "power" && value == 1.6 { return TypedWorkerReply(body: ["accepted": true], target: .independent) }'
+                '\n            if field == "power" && fixtureConnected {'
+                '\n                return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: value == 1.75 ? .independent : .observation)'
+                '\n            }'
+                '\n            if field == "power" && value == 1.5 {'
+                '\n                let gate = commandTrace.deletingLastPathComponent().appendingPathComponent("hold-power-receipt")'
+                '\n                let deadline = Date().addingTimeInterval(8)'
+                '\n                while FileManager.default.fileExists(atPath: gate.path) && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }'
+                '\n                guard !FileManager.default.fileExists(atPath: gate.path) else { throw WorkerFailure.invalid("held power receipt was not released") }'
+                '\n            }')
             enabled_assignment = "            enabled = value"
             self.assertEqual(instrumented.count(enabled_assignment), 1)
             instrumented = instrumented.replace(enabled_assignment, enabled_assignment +
@@ -1131,7 +1156,10 @@ class PackRootResolutionTests(unittest.TestCase):
                               "clearTitle": "referencePack.health",
                               "clear": {"id": "clearRelative", "action": {"command": "clear_relative"}}}},
             ])
-            next(card for card in metrics if card["id"] == "power")["feature"] = "enabled"
+            power = next(card for card in metrics if card["id"] == "power")
+            power["feature"] = "enabled"
+            power["edit"]["receiptFeedback"] = {
+                "waiting": "referencePack.power.waiting", "saved": "referencePack.power.saved", "applied": "referencePack.power.applied"}
             metrics.append({
                 "id": "itemVital", "style": "vital", "title": "referencePack.slot", "icon": "heart",
                 "maximumEdit": {"id": "itemMaximum", "title": "referencePack.health",
@@ -1149,6 +1177,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 table["entries"].update(dict(zip(
                     ["referencePack.lease." + part for part in ("title", "apply", "cancel", "choice", "amount")]
                     + ["referencePack.repeat." + part for part in ("title", "button", "group", "target")], texts)))
+                table["entries"].update({f"referencePack.power.{kind}": value for kind, value in zip(
+                    ("waiting", "saved", "applied"), (
+                        ("Waiting for {0}: {1}", "{0} target saved: {1}", "{0} applied: {1}") if language == "en"
+                        else ("等待确认{0}：{1}", "{0}目标已保存：{1}", "{0}已生效：{1}")))})
                 strings.write_text(json.dumps(table), encoding="utf-8")
             commands = source / "commands.json"
             rows = json.loads(commands.read_bytes())

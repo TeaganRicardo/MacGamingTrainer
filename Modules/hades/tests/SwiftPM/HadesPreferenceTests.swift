@@ -1,9 +1,379 @@
 import Foundation
-import TrainerCore
+@testable import TrainerCore
 import XCTest
-@testable import HadesPercentFixture
 
 final class HadesPreferenceTests: XCTestCase {
+    func testPackReadingsFollowTheirOwnerNotDetachedPlaceholders() throws {
+        var prefs = HadesPreferences.defaults
+        prefs["invincibility"] = true
+        prefs["moneyLock"] = 17
+        var receipt = HadesPreferences.detached(prefs)
+        var controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["invincibility"]?["value"] as? Bool, true)
+        XCTAssertEqual(controls["invincibility"]?["active"] as? Bool, false)
+        XCTAssertEqual(controls["gameSpeed"]?["readback"] as? [String: String], ["kind": "setting"])
+        XCTAssertNil(controls["money"]?["value"])
+        XCTAssertNil(controls["health"]?["maximum"])
+        XCTAssertEqual(controls["moneyLock"]?["value"] as? Bool, true)
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
+
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "first"]
+        receipt["activeFeatures"] = ["invincibility": true]
+        receipt["money"] = 17
+        receipt["health"] = 3
+        receipt["maxHealth"] = 22
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["invincibility"]?["active"] as? Bool, true)
+        XCTAssertEqual(controls["health"]?["maximum"] as? Int, 22)
+        XCTAssertEqual(controls["maxHealth"]?["value"] as? Int, 22)
+        XCTAssertEqual(controls["money"]?["value"] as? Int, 17)
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, true)
+        XCTAssertEqual(controls["money"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "first"]])
+        receipt.removeValue(forKey: "target")
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertNil(controls["money"]?["value"])
+        XCTAssertNil(controls["money"]?["binding"])
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
+    }
+
+    func testPackAcquisitionAndCurrentEffectsUseActualCatalogAndPhysicalInstance() throws {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try! FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(at: module.appendingPathComponent("data"), to: root.appendingPathComponent("data"))
+        for language in ["en", "zh-CN"] {
+            let file = "hades.\(language).json"
+            try FileManager.default.copyItem(at: module.appendingPathComponent("presentation/Localization/" + file),
+                                             to: root.appendingPathComponent(file))
+        }
+        let catalog = try HadesCatalog(directory: root.appendingPathComponent("data"), declaredPack: true)
+        var report: [String: Any] = ["controls": [String: [String: Any]]()]
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
+        let lists = try XCTUnwrap(report["lists"] as? [String: [[String: Any]]])
+        let initial = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        let sources = try XCTUnwrap(lists["exactSources"])
+        XCTAssertGreaterThan(sources.count, 5)
+        let exact = try XCTUnwrap(initial["exactTrait"]?["variants"] as? [String: [String: Any]])
+        let found = exact.values.flatMap { lists[$0["list"] as! String]! }
+        let equipment = try XCTUnwrap(found.first { $0["id"] as? String == "AchillesPatroclusAssistTrait" })
+        XCTAssertTrue((equipment["help"] as? [String: String])?["en"]?.contains("… marks values") == true)
+        XCTAssertEqual(lists["chaosCurses"]?.count, 13)
+        let curse = try XCTUnwrap(lists["chaosCurses"]?.first)
+        XCTAssertNotEqual(curse["enabled"] as? Bool, false)
+        XCTAssertNotNil(initial["acquireExact"]?["issue"])
+        XCTAssertEqual(initial["acquireExact"]?["allowedSubjects"] as? [String], [])
+        XCTAssertEqual(initial["acquireChaos"]?["allowedSubjects"] as? [String], [])
+        let levels = try XCTUnwrap(initial["exactLevel"]?["variants"] as? [String: [String: Any]])
+        XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["value"] as? Int, 1)
+        XCTAssertEqual(levels["AchillesPatroclusAssistTrait"]?["inputEnabled"] as? Bool, false)
+
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "hero-A"]
+        let a: [String: Any] = ["instanceId": "one", "name": "AmmoReclaimTrait", "rarity": "Common",
+            "level": 2, "canEdit": true, "canRemove": true, "remainingUses": 4, "canSetUses": true, "limitation": ""]
+        let b: [String: Any] = ["instanceId": "two", "name": "AmmoReclaimTrait", "rarity": "Rare",
+            "level": 3, "canEdit": false, "canRemove": false, "limitation": "duplicateName"]
+        receipt["traits"] = [a, b]
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        let live = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertFalse((live["acquireExact"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
+        XCTAssertFalse((live["acquireChaos"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
+        let choices = try XCTUnwrap(live["currentTrait"]?["choices"] as? [[String: Any]])
+        XCTAssertEqual(choices.map { $0["id"] as! String }, ["one", "two"])
+        XCTAssertEqual(live["setTraitLevel"]?["allowedSubjects"] as? [String], ["one"])
+        XCTAssertEqual(live["setTraitUses"]?["allowedSubjects"] as? [String], ["one"])
+        let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
+        XCTAssertEqual(current["one"]?["value"] as? Int, 4)
+        XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)
+        catalog.addPackTraits(to: &report, receipt: receipt, selectedTraitID: "two")
+        let preferred = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual(preferred["currentTrait"]?["selected"] as? String, "two")
+        receipt["traits"] = [a, a]
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        let malformed = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual((malformed["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
+        XCTAssertEqual(malformed["setTraitLevel"]?["allowedSubjects"] as? [String], [])
+        receipt["traits"] = [a, b]
+        let levelChange = try HadesPackReadings.traitComponentRequest(
+            ["instanceId": "one", "level": 5, "rarity": "Legendary"], traits: [a, b], levelEdit: true)
+        XCTAssertEqual(levelChange["rarity"] as? String, "Common")
+        XCTAssertEqual(levelChange["level"] as? Int, 5)
+        let rarityChange = try HadesPackReadings.traitComponentRequest(
+            ["instanceId": "two", "rarity": "Epic", "level": 99], traits: [a, b], levelEdit: false)
+        XCTAssertEqual(rarityChange["level"] as? Int, 3)
+        XCTAssertEqual(rarityChange["rarity"] as? String, "Epic")
+        XCTAssertThrowsError(try HadesPackReadings.traitComponentRequest(["instanceId": "retired", "level": 5], traits: [a, b], levelEdit: true))
+
+        receipt["heroReady"] = false
+        catalog.addPackTraits(to: &report, receipt: receipt)
+        let retired = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual((retired["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
+        XCTAssertNil(retired["setTraitLevel"]?["binding"])
+        XCTAssertEqual(retired["setTraitLevel"]?["allowedSubjects"] as? [String], [])
+    }
+
+    func testPackNativeProbabilityAndWaitingAreDistinctReadbacks() throws {
+        var prefs = HadesPreferences.defaults
+        prefs["fishingChance"] = 0
+        var receipt = HadesPreferences.detached(prefs)
+        let controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["fishingChance"]?["value"] as? Int, 0)
+        XCTAssertTrue(controls["chaosGateChance"]?["value"] is NSNull)
+        XCTAssertNil(controls["fishingChance"]?["issue"])
+        XCTAssertNotNil(controls["generateFishing"]?["issue"])
+        receipt["status"] = "waiting"
+        let waiting = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual(waiting["waiting"] as? Bool, true)
+        receipt["connected"] = true
+        let connectedWaiting = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual(connectedWaiting["waiting"] as? Bool, false)
+        XCTAssertEqual((connectedWaiting["status"] as? [String: Any])?["key"] as? String, "host.status.awaitingScene")
+        receipt["connected"] = false
+        receipt["status"] = "not_running"
+        let stopped = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual(stopped["waiting"] as? Bool, false)
+        XCTAssertEqual((stopped["detail"] as? [String: Any])?["key"] as? String, "host.status.awaitingDetect")
+        receipt["version"] = "38284"
+        receipt["pid"] = 123
+        receipt["runtimeRevision"] = "rev:12"
+        let detected = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual((detected["detail"] as? [String: Any])?["key"] as? String, "host.status.buildDetailWithPID")
+        XCTAssertEqual((detected["detail"] as? [String: Any])?["arguments"] as? [String], ["38284", "123"])
+        XCTAssertEqual(detected["gameVersion"] as? String, "38284")
+        XCTAssertEqual(detected["runtimeRevision"] as? String, "rev:12")
+        receipt["releaseMetadataWarnings"] = ["steam-build"]
+        var features = receipt["features"] as! [String: Any]
+        var speed = features["gameSpeed"] as! [String: Any]
+        speed["errorPresentation"] = "host.timeWarp.error.verifyFailed"
+        speed["errorArguments"] = ["1.5", "-"]
+        features["gameSpeed"] = speed
+        receipt["features"] = features
+        receipt["recovery"] = ["outcome": "confirmed", "pid": 123]
+        let current = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        let issues = current["currentIssues"] as! [[String: Any]]
+        XCTAssertEqual(issues.compactMap { $0["id"] as? String }, ["release-metadata", "runtime.gameSpeed", "recovery"])
+        XCTAssertEqual((issues[0]["text"] as? [String: Any])?["arguments"] as? [String], ["steam-build"])
+        XCTAssertEqual((issues[1]["title"] as? [String: Any])?["key"] as? String, "hades.gameSpeed")
+        XCTAssertEqual((issues[2]["text"] as? [String: Any])?["key"] as? String, "hades.error.commandResultConnectionLost")
+        receipt["recovery"] = ["outcome": "confirmed", "pid": 456]
+        let retired = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual((retired["currentIssues"] as! [[String: Any]]).count, 2)
+        receipt.removeValue(forKey: "releaseMetadataWarnings")
+        receipt["features"] = HadesPreferences.detached(prefs)["features"]
+        receipt["recovery"] = NSNull()
+        XCTAssertNil(HadesPackReadings.report(receipt, rewards: [:])?["currentIssues"])
+    }
+
+    func testPackRoomAndBoonControlsReturnExistingActionArguments() throws {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["status"] = "ready"
+        receipt["scene"] = "run"
+        receipt["target"] = ["heroId": "one"]
+        receipt["world"] = ["roomId": "room-A", "canFish": true, "canChaos": false, "chaosReason": "occupied", "objects": ["well"],
+            "objectReasons": ["trove": "hades.chamberObject.empty"]] as [String: Any]
+        let rewards: [String: [[String: Any]]] = ["olympian": [
+            ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
+        ]]
+        let gains: [[String: Any]] = [["id": "Money", "title": ["key": "hades.money"]], ["id": "MetaPoints"]]
+        let objects: [[String: Any]] = [["id": "trove"], ["id": "well"], ["id": "purge"]]
+        let report = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: rewards, gainChoices: gains, chamberObjects: objects))
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
+        let controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual(controls["chamberObjectChoice"]?["selected"] as? String, "well")
+        let offered = controls["chamberObjectChoice"]?["choices"] as? [[String: Any]]
+        XCTAssertEqual(offered?.compactMap { $0["id"] as? String }, ["trove", "well"])
+        XCTAssertEqual(offered?.first?["enabled"] as? Bool, false)
+        XCTAssertEqual((controls["generateChamberObject"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
+        XCTAssertEqual(controls["gainAmount"]?["value"] as? Int, 100)
+        XCTAssertEqual(controls["gainResourceChoice"]?["selected"] as? String, "MetaPoints")
+        XCTAssertEqual(controls["gainResource"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "one"]])
+        XCTAssertEqual((controls["generateFishing"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
+        XCTAssertEqual((controls["generateChaosGate"]?["issue"] as? [String: String])?["key"], "hades.chaosGate.unavailable.occupied")
+        XCTAssertEqual(controls["rewardOlympian"]?["selected"] as? String, "ZeusUpgrade")
+        XCTAssertEqual((controls["spawnOlympian"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
+        XCTAssertNotNil(controls["spawnPickup"]?["issue"])
+        // Another rarity setting in the request would undo a click that is still queued.
+        XCTAssertNil(controls["forceLegendary"]?["binding"])
+        XCTAssertNotNil(controls["forceLegendary"]?["issue"])
+        XCTAssertNotNil(controls["forceDuo"]?["issue"])
+        XCTAssertNil(controls["boonRarityTarget"]?["issue"])
+        var enabledFeatures = receipt["features"] as! [String: Any]
+        enabledFeatures["boonRarityEnabled"] = true
+        receipt["features"] = enabledFeatures
+        XCTAssertNil(HadesPackReadings.controls(receipt)["forceLegendary"]?["issue"])
+        receipt["scene"] = "loading"
+        receipt["heroReady"] = false
+        let loading = HadesPackReadings.controls(receipt, rewards: rewards)
+        XCTAssertNil(loading["gainResource"]?["binding"])
+        XCTAssertNotNil(loading["gainResource"]?["issue"])
+        XCTAssertNil(loading["spawnOlympian"]?["binding"])
+        XCTAssertNil(loading["generateFishing"]?["binding"])
+        XCTAssertNotNil(loading["rewardOlympian"]?["choices"])
+        XCTAssertNil(HadesPackReadings.report(["profiles": []], rewards: rewards))
+    }
+
+    func testPackExitChoicesKeepPerDoorDefaultsAndOpaqueLease() throws {
+        let targets: [[String: Any]] = [
+            ["kind": "roomCategory", "id": "current", "acceptsReward": true],
+            ["kind": "roomCategory", "id": "shop", "acceptsReward": false],
+            ["kind": "reward", "id": "ZeusUpgrade"],
+            ["kind": "reward", "id": "AresUpgrade"],
+        ]
+        let room: [String: Any] = ["doors": [
+            ["doorToken": "old-door", "roomKind": "combat", "reward": "ZeusUpgrade", "targets": targets],
+            ["doorToken": "installed-door", "roomKind": "combat", "reward": "AresUpgrade", "targets": targets,
+             "activeLease": ["leaseToken": "exit:verified", "room": "current", "reward": "AresUpgrade"]],
+        ]]
+        let rewards: [String: [[String: Any]]] = ["olympian": [
+            ["id": "ZeusUpgrade", "names": ["en": "Zeus", "zh-CN": "宙斯"]],
+            ["id": "AresUpgrade", "names": ["en": "Ares", "zh-CN": "阿瑞斯"]]
+        ]]
+        let projected = HadesPackReadings.exitControls(room, rewards: rewards)
+        XCTAssertEqual(projected.doors["selected"] as? String, "old-door")
+        let doors = try XCTUnwrap(projected.doors["choices"] as? [[String: Any]])
+        let firstDoor = try XCTUnwrap(doors.first)
+        XCTAssertEqual(firstDoor["id"] as? String, "old-door")
+        XCTAssertEqual(firstDoor["names"] as? [String: String], ["en": "Exit 1", "zh-CN": "出口 1"])
+        XCTAssertEqual(firstDoor["detailNames"] as? [String: [String]], ["en": ["Combat", "Zeus"], "zh-CN": ["战斗", "宙斯"]])
+        let choices = try XCTUnwrap(projected.targets["choices"] as? [[String: Any]])
+        let first = choices.filter { $0["group"] as? String == "old-door" }
+        XCTAssertEqual(first.filter { $0["selected"] as? Bool == true }.map { $0["id"] as! String }, ["current>AresUpgrade"])
+        let chosen = try XCTUnwrap(first.first { $0["id"] as? String == "current>AresUpgrade" })
+        XCTAssertEqual(chosen["names"] as? [String: String], ["en": "This Room", "zh-CN": "当前房间"])
+        XCTAssertEqual(chosen["detailNames"] as? [String: [String]], ["en": ["Ares"], "zh-CN": ["阿瑞斯"]])
+        let lease = try XCTUnwrap(choices.first { $0["group"] as? String == "installed-door" })
+        XCTAssertEqual(lease["names"] as? [String: String], chosen["names"] as? [String: String])
+        XCTAssertEqual(lease["detailNames"] as? [String: [String]], chosen["detailNames"] as? [String: [String]])
+        XCTAssertEqual(lease["inputEnabled"] as? Bool, false)
+        XCTAssertEqual(lease["latched"] as? Bool, true)
+        let owner: [String: Any] = ["doorToken": "installed-door", "target": ["heroId": "hero"], "roomId": "room"]
+        let cancel = try HadesPackReadings.exitRequest(owner.merging(["choice": lease["id"]!]) { _, v in v })
+        XCTAssertEqual(cancel.command, "cancel_world_exit")
+        XCTAssertEqual(cancel.params["leaseToken"] as? String, "exit:verified")
+        XCTAssertEqual(cancel.params["doorToken"] as? String, "installed-door")
+        XCTAssertNil(cancel.params["choice"])
+        let apply = try HadesPackReadings.exitRequest(["doorToken": "old-door", "choice": "current>AresUpgrade"])
+        XCTAssertEqual(apply.command, "apply_world_exit")
+        XCTAssertEqual(apply.params["reward"] as? String, "AresUpgrade")
+    }
+
+    func testPackOccurrenceRetainsAndCancelsTheExactReportedLease() throws {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "one"]
+        receipt["world"] = ["roomId": "room-A", "occurrenceTargets": [
+            ["id": "npc:Sisyphus", "sourceId": "Sisyphus"], ["id": "shop:Charon", "sourceId": "Charon"]
+        ]] as [String: Any]
+        var controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["occurrenceChoice"]?["selected"] as? String, "npc:Sisyphus")
+        XCTAssertEqual(controls["applyWorldOccurrence"]?["latched"] as? Bool, false)
+        var world = try XCTUnwrap(receipt["world"] as? [String: Any])
+        world["occurrence"] = ["target": "shop:Charon", "leaseToken": "lease-A"]
+        receipt["world"] = world
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertEqual(controls["occurrenceChoice"]?["value"] as? String, "shop:Charon")
+        XCTAssertEqual(controls["occurrenceChoice"]?["inputEnabled"] as? Bool, false)
+        XCTAssertEqual(controls["applyWorldOccurrence"]?["latched"] as? Bool, true)
+        let binding = try XCTUnwrap(controls["applyWorldOccurrence"]?["binding"] as? [String: Any])
+        XCTAssertEqual(binding["leaseToken"] as? String, "lease-A")
+        let cancel = HadesPackReadings.occurrenceRequest(binding.merging(["targetID": "shop:Charon"]) { _, v in v })
+        XCTAssertEqual(cancel.command, "cancel_world_occurrence")
+        XCTAssertNil(cancel.params["targetID"])
+        XCTAssertEqual(cancel.params["leaseToken"] as? String, "lease-A")
+        XCTAssertEqual(cancel.params["roomId"] as? String, "room-A")
+        XCTAssertEqual(HadesPackReadings.occurrenceRequest(["targetID": "npc:Sisyphus"]).command, "apply_world_occurrence")
+        receipt["heroReady"] = false
+        XCTAssertNil(HadesPackReadings.controls(receipt)["applyWorldOccurrence"]?["binding"])
+    }
+
+    func testPackShortcutFeedbackUsesReceiptOwnerAndEffect() {
+        var preferences = HadesPreferences.defaults
+        preferences["resourceMultiplierEnabled"] = true
+        var receipt = HadesPreferences.detached(preferences)
+        let request: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
+        receipt["connected"] = true
+        receipt["resourcesReady"] = true
+        receipt["activeFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "enabled")
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["active"] as? Bool, true)
+        receipt["activeFeatures"] = ["resourceMultiplierEnabled": false]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "unconfirmed")
+        receipt["dormantFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
+        var disabled = HadesPreferences.detached(HadesPreferences.defaults)
+        let disable: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": false]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: disabled), "disabled")
+        disabled["connected"] = true
+        disabled["dormantFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: disabled), "disabled")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: receipt), "unconfirmed")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "unconfirmed")
+        var fields = receipt["features"] as! [String: Any]
+        fields["gameSpeed"] = ["desired": 1.0, "actual": 1.0]
+        receipt["features"] = fields
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "completed")
+    }
+
+    func testPackSuccessfulHubWarningUsesExactHeroAndOwnedEffect() {
+        let target = ["heroId": "hero-A"]
+        var before: [String: Any] = ["scene": "house", "target": target, "connected": true,
+            "traits": [
+                ["instanceId": "equip", "name": "Keepsake", "canExpire": true],
+                ["instanceId": "boon", "name": "Boon", "canExpire": true],
+            ]]
+        let after: [String: Any] = ["connected": true, "target": target]
+        func warning(_ command: String, _ params: [String: Any], receipt: [String: Any]? = nil) -> String? {
+            HadesPackReadings.successWarning(command, params: params.merging(["target": target]) { a, _ in a },
+                                            before: before, receipt: receipt ?? after, isEquipment: { $0 == "Keepsake" })
+        }
+        XCTAssertEqual(warning("set_value", ["field": "health"]), "hades.warning.runOwnedReset")
+        before["healthLocked"] = true
+        XCTAssertNil(warning("set_value", ["field": "maxHealth"]))
+        XCTAssertEqual(warning("spawn_reward", [:]), "hades.warning.spawnedRewardReset")
+        XCTAssertNil(warning("spawn_reward", ["roomId": "run-room"]))
+        XCTAssertNil(warning("add_trait", ["trait": "Keepsake"]))
+        XCTAssertEqual(warning("add_trait", ["trait": "Boon"]), "hades.warning.runOwnedReset")
+        XCTAssertNil(warning("set_trait_level", ["instanceId": "equip"]))
+        XCTAssertEqual(warning("set_trait_level", ["instanceId": "boon"]), "hades.warning.runOwnedReset")
+        XCTAssertNil(warning("set_trait_uses", ["instanceId": "equip", "uses": 0]))
+        XCTAssertEqual(warning("set_trait_uses", ["instanceId": "equip", "uses": 2]), "hades.warning.runOwnedReset")
+        XCTAssertNil(warning("remove_trait", ["instanceId": "missing"]))
+        XCTAssertNil(warning("gain_resource", ["resource": "Money"], receipt: ["connected": true, "target": ["heroId": "hero-B"]]))
+        before["scene"] = "run"
+        XCTAssertNil(warning("gain_resource", ["resource": "Money"]))
+    }
+
+    func testPermanentResourceStateBelongsToTheLoadedSaveNotTheActiveHero() {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["resourcesReady"] = true
+        receipt["resources"] = ["Gems": 0, "LockKeys": 3, "Money": 90]
+        receipt["resourceLocks"] = ["Gems": 0, "SuperGems": 5]
+        let projected = HadesPackReadings.permanentResources(receipt)
+        XCTAssertEqual(projected, ["Gems": .init(amount: 0, lockedAt: 0),
+                                   "LockKeys": .init(amount: 3, lockedAt: nil)])
+        let observed = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(observed?["Gems"]?["locked"] as? Bool, true)
+        XCTAssertEqual(observed?["Gems"]?["value"] as? Double, 0)
+        receipt["resourcesReady"] = false
+        receipt["lastRuntimeObservation"] = ["resources": ["Gems": 0]]
+        XCTAssertTrue(HadesPackReadings.permanentResources(receipt).isEmpty)
+        let previous = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(previous?["Gems"]?["value"] as? Double, 0)
+        XCTAssertEqual((previous?["Gems"]?["issue"] as? [String: String])?["key"], "hades.error.resourcesNotReady")
+        XCTAssertNil(previous?["Gems"]?["locked"])
+    }
+
     func testOfflineCatalogAndLegacyPreferenceFactors() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("mgt-hades-workbench-percent-\(UUID().uuidString)", isDirectory: true)
@@ -20,39 +390,68 @@ final class HadesPreferenceTests: XCTestCase {
         ]
         let gains: Set<String> = ["moneyMultiplier", "resourceMultiplier"]
         let bonus: Set<String> = ["criticalBonus", "dodgeBonus"]
-        let fields = HadesWorkbenchPercent.fields
-        let percent = fields.merging(["gameSpeed": .gameSpeed]) { _, speed in speed }
-        let other: [String: NumericCatalogUnit] = [
-            "dashBonus": .count, "health": .count, "maxHealth": .count,
-            "money": .count, "rerolls": .count, "godGauge": .count,
-        ]
-        let catalog = HadesCheatCatalog.catalog
-        checkNumericCatalog("hades", catalog, percent: percent, other: other)
-        let hostSettings = Set(catalog.definitions(ofKind: .value)
-            .filter { $0.action.command == "set_feature" }.map(\.id))
-        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).union(["gameSpeed"])
-        XCTAssertTrue(hostSettings == workerSettings,
-                     "hades: numeric settings; Host \(hostSettings.sorted()), Worker \(workerSettings.sorted()).")
-
-        // Removing either side must fail even though the remaining fields agree.
-        let unclassified = other.filter { $0.key != "dashBonus" }
-        XCTAssertTrue(numericCatalogIssues("hades", catalog, percent: percent, other: unclassified)
-            == ["hades: dashBonus: numeric classification; expected exactly one, got none."])
-        let orphan = TrainerCheatCatalog(definitions: catalog.definitions.filter { $0.id != "dashBonus" })
-        XCTAssertTrue(numericCatalogIssues("hades", orphan, percent: percent, other: other)
-            == ["hades: dashBonus: Host numeric definition; expected value, got missing."])
-        XCTAssertTrue(Set(fields.keys) == combat.union(gains).union(bonus))
+        let workbench = try declaredWorkbench()
+        let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let metrics, _, _) = group { return metrics }; return []
+        }
+        var fields: [String: TrainerPercentField] = [:]
+        var specs: [String: GamePackWorkbench.Percent] = [:]
+        var actions: [String: GamePackWorkbench.Action] = [:]
+        var counts = Set<String>()
+        for metric in metrics {
+            let edit = try XCTUnwrap(metric.edit)
+            actions[metric.id] = edit.action
+            switch edit.bounds {
+            case .count: counts.insert(metric.id)
+            case .percent(let percent):
+                specs[metric.id] = percent
+                fields[metric.id] = try XCTUnwrap(percent.editor)
+            }
+            if let maximum = metric.maximumEdit {
+                counts.insert(maximum.id)
+                actions[maximum.id] = maximum.action
+            }
+        }
         let expectedToggles = ["moneyMultiplier": "moneyMultiplierEnabled", "resourceMultiplier": "resourceMultiplierEnabled"]
-        for (valueID, field) in fields {
-            XCTAssertTrue(field.binding?.valueID == valueID)
-            XCTAssertTrue(field.binding?.toggleID == expectedToggles[valueID])
+        var actualToggles: [String: String] = [:]
+        for row in workbench.rows {
+            if let multiplier = row.multiplier {
+                specs[multiplier.id] = multiplier.percent
+                fields[multiplier.id] = try XCTUnwrap(multiplier.percent.editor)
+                actions[multiplier.id] = multiplier.action
+                actualToggles[multiplier.id] = row.id
+                XCTAssertEqual(multiplier.preset, 2)
+                XCTAssertEqual(multiplier.resetTitle, "hades.percent.restoreOriginal")
+            }
+        }
+        XCTAssertEqual(actualToggles, expectedToggles)
+        XCTAssertEqual(counts, ["dashBonus", "health", "maxHealth", "money", "rerolls", "godGauge"])
+        XCTAssertEqual(Set(fields.keys), combat.union(gains).union(bonus))
+        XCTAssertEqual(Set(metrics.compactMap { $0.lock?.id }), ["healthLock", "moneyLock", "rerollsLock"])
+        XCTAssertEqual(metrics.first(where: { $0.id == "godGauge" })?.feature, "fullGodGauge")
+        let speedRow = try XCTUnwrap(workbench.speed)
+        let speedField = speedRow.speedField
+        actions[speedRow.id] = speedRow.action
+        let hostSettings = Set(actions.filter { $0.value.live.command == "set_feature" }.keys)
+        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).union(["gameSpeed"])
+        XCTAssertEqual(hostSettings, workerSettings)
+        XCTAssertEqual(hostSettings.subtracting(["dashBonus"]).subtracting(workerSettings), [])
+        XCTAssertNotEqual(hostSettings.subtracting(["dashBonus"]), workerSettings)
+        XCTAssertNotEqual(hostSettings, workerSettings.subtracting(["dashBonus"]))
+        for (id, action) in actions {
+            XCTAssertEqual(action.live.valueParam, "value")
+            let name = action.live.command == "set_feature" ? "feature" : "field"
+            XCTAssertEqual(action.live.params[name], .string(id))
         }
         for id in combat.union(gains).sorted() {
             let field = fields[id]!
             let minimum = gains.contains(id) ? 100 : 10
-            let restore = HadesWorkbenchPercent.originalText(for: id)
+            let spec = try XCTUnwrap(specs[id])
+            XCTAssertEqual(spec.reset, 1)
+            XCTAssertFalse(spec.resetsToNative)
+            let restore = field.display(try XCTUnwrap(spec.reset))
             XCTAssertTrue(restore == "100%" && field.reset == nil)
-            let original = try field.parse(restore!)
+            let original = try field.parse(restore)
             XCTAssertTrue(original == 1)
             do { _ = try field.parse(""); XCTFail("\(id): blank silently restored") }
             catch TrainerPercentField.InputError.invalid {}
@@ -75,13 +474,19 @@ final class HadesPreferenceTests: XCTestCase {
             catch TrainerPercentField.InputError.legacyFactor(let correction) { XCTAssertTrue(correction == "200") }
         }
         for id in bonus {
-            XCTAssertTrue(HadesWorkbenchPercent.originalText(for: id) == nil)
+            XCTAssertNil(specs[id]?.reset)
+            XCTAssertEqual(specs[id]?.meaning, .addedPoints)
             let field = fields[id]!
             let increase = try field.parse("10")
             XCTAssertTrue(increase == 10 && 20 + increase == 30)
         }
-        XCTAssertTrue(HadesWorkbenchPercent.originalText(for: "fishingChance") == nil)
-        XCTAssertTrue(HadesWorkbenchPercent.originalText(for: "chaosGateChance") == nil)
+        for id in ["fishingChance", "chaosGateChance"] {
+            guard let row = workbench.rows.first(where: { $0.id == id }), case .percent(let spec) = row.kind else {
+                XCTFail("missing declared probability \(id)"); continue
+            }
+            XCTAssertNil(spec.reset)
+            XCTAssertTrue(spec.resetsToNative)
+        }
         // Independent synthetic outcome checks; no real game or runtime dispatch.
         let stock = HadesPreferences.defaults
         for (valueID, toggleID) in expectedToggles {
@@ -113,9 +518,124 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertTrue(interval * 2 == 3 && duration * 5 == 4)
         XCTAssertTrue((3 * gain).rounded(.toNearestOrAwayFromZero) == 5)
         var migrated = fields.filter { !bonus.contains($0.key) }
-        migrated["gameSpeed"] = .gameSpeed
-        try checkWorkbenchMatrix("hades", fields: migrated, matrixPath: matrix)
+        migrated["gameSpeed"] = speedField
+        // The old matrix's basis labels described the native field, not a UI
+        // setting. Keep that independent native mapping and check the actual
+        // Worker command owner above; the common renderer no longer embeds it.
+        let nativeBasis = ["gameSpeed": "normal game time", "damageMultiplier": "outgoingDamage",
+            "incomingDamageMultiplier": "incomingDamage", "moveSpeedMultiplier": "moveSpeed",
+            "attackSpeedMultiplier": "inverseAttackPeriod", "dashIntervalMultiplier": "dashRecoveryInterval",
+            "enemyProjectileSpeedMultiplier": "enemyProjectileSpeed", "enemyHealthMultiplier": "enemyHealth",
+            "attackHitboxMultiplier": "attackHitbox", "specialHitboxMultiplier": "specialHitbox",
+            "castDurationMultiplier": "castEffectDuration", "moneyMultiplier": "eligibleObolGain",
+            "resourceMultiplier": "eligiblePermanentResourceGain"]
+        let matrixRows = try String(contentsOfFile: matrix, encoding: .utf8).split(separator: "\n").dropFirst()
+            .map { $0.components(separatedBy: "\t") }.filter { $0[0] == "hades" && $0[1] == "workbench" }
+        XCTAssertEqual(nativeBasis, Dictionary(uniqueKeysWithValues: matrixRows.map { ($0[2], $0[5]) }))
+        try checkWorkbenchMatrix("hades", fields: migrated, matrixPath: matrix) { valid, message in
+            if message.hasSuffix(": basis") {
+                let id = String(message.split(separator: ":")[0].dropFirst("hades.".count))
+                XCTAssertNotNil(nativeBasis[id])
+                XCTAssertEqual(actions[id]?.live.params["feature"], .string(id))
+            } else {
+                XCTAssertTrue(valid, message)
+            }
+        }
         print("hades_workbench_percent_ok")
+    }
+
+    private func declaredWorkbench() throws -> GamePackWorkbench {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let commands = try JSONSerialization.jsonObject(with: Data(contentsOf: module.appendingPathComponent("commands.json"))) as! [[String: Any]]
+        let localization = try JSONSerialization.jsonObject(with: Data(contentsOf: module.appendingPathComponent("presentation/Localization/hades.en.json"))) as! [String: Any]
+        let texts = localization["entries"] as! [String: String]
+        return try GamePackWorkbench.validated(Data(contentsOf: module.appendingPathComponent("workbench.json")),
+            commands: Set(commands.map { $0["name"] as! String }), prefix: "hades.", texts: Set(texts.keys))
+    }
+
+    func testBilingualGlobalResourceSearchUsesActualDeclaredCatalog() throws {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let workbench = try declaredWorkbench()
+        let editor = try XCTUnwrap(workbench.resourceEditors.first { $0.id == "permanentResources" })
+        let catalog = try GamePackWorkbench.ResourceCatalog.validated(
+            Data(contentsOf: module.appendingPathComponent(try XCTUnwrap(editor.catalog))), editor: editor)
+        func matches(_ query: String, available: Bool = true) -> [TrainerPackSearchEntry.ResourceMatch] {
+            TrainerPackSearchEntry.resources(query, workbench: workbench, catalog: { $0.id == editor.id && available ? catalog : nil },
+                                             resolving: { [$0] })
+        }
+        let all = matches("")
+        XCTAssertEqual(all.map { $0.item.id }, ["MetaPoints", "Gems", "LockKeys", "GiftPoints", "SuperGems", "SuperGiftPoints", "SuperLockKeys"])
+        XCTAssertEqual(Set(all.map(\.id)).count, all.count)
+        XCTAssertTrue(all.allSatisfy { $0.section.id == "resources" && $0.editor.id == editor.id })
+        XCTAssertTrue(matches("钥匙").contains { $0.item.id == "LockKeys" })
+        XCTAssertTrue(matches("Gem").contains { $0.item.id == "Gems" })
+        XCTAssertEqual(matches("LockKeys 钥匙").first { $0.item.id == "LockKeys" }?.id,
+                       all.first { $0.item.id == "LockKeys" }?.id)
+        XCTAssertTrue(matches("钥匙", available: false).isEmpty)
+    }
+
+    func testReleasedShortcutSlotsConflictsAndPersistenceOnDeclaredPack() throws {
+        let workbench = try declaredWorkbench()
+        let defaults = InMemoryDefaults()
+        defaults.set(1, forKey: "hades.shortcut.heal")
+        var shortcuts = TrainerPackShortcuts(workbench, gameID: "hades", defaults: defaults)
+        let ordered = ["invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "fullGodGauge",
+            "infiniteAmmo", "forceEnableRerolls", "autoFishing", "freezeTightDeadline", "decreaseGameSpeed",
+            "increaseGameSpeed", "boonRarityEnabled", "openSellTraits", "moneyMultiplierEnabled",
+            "resourceMultiplierEnabled", "generateFishing", "applyWorldExit", "applyWorldOccurrence",
+            "generateChamberObject", "generateChaosGate", "spawnOlympian", "spawnPickup", "spawnSpecial", "disableAll"]
+        XCTAssertEqual(shortcuts.entries.map { $0.action.rawValue }, ordered)
+        XCTAssertEqual(workbench.sections.map(\.id), ["values", "common", "boons", "resources", "rooms", "management"])
+        func action(_ id: String) -> TrainerPackShortcut { .init(rawValue: id) }
+        let invincibility = action("invincibility"), health = action("infiniteHealth"), disable = action("disableAll")
+        XCTAssertNil(defaults.object(forKey: "hades.shortcut.heal"))
+        XCTAssertEqual(shortcuts.store.chord(action("spawnOlympian")).displayText, "⌃⌥A")
+        XCTAssertEqual(shortcuts.store.chord(action("spawnPickup")).displayText, "⌃⌥S")
+        XCTAssertEqual(shortcuts.store.chord(action("spawnSpecial")).displayText, "⌃⌥D")
+        let clash = shortcuts.store.chord(health)
+        let original = shortcuts.store.chord(invincibility)
+        XCTAssertEqual(shortcuts.store.set(invincibility, chord: HotkeyChord(keyCode: clash.keyCode,
+            modifiers: clash.modifiers, keyLabel: "different")), .conflict(health))
+        let custom = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.controlModifier | HotkeyChord.commandModifier, keyLabel: "F3")
+        XCTAssertEqual(shortcuts.store.set(invincibility, chord: custom), .applied)
+        XCTAssertEqual(TrainerPackShortcuts(workbench, gameID: "hades", defaults: defaults).store.chord(invincibility), custom)
+        let panic = TrainerHotkeyLayout.disableAllChord
+        XCTAssertEqual(shortcuts.store.chord(disable), panic)
+        XCTAssertEqual(shortcuts.store.set(disable, chord: custom), .conflict(disable))
+        XCTAssertEqual(shortcuts.store.set(disable, chord: panic), .applied)
+        let altPanic = HotkeyChord(keyCode: 51, modifiers: panic.modifiers, keyLabel: "Backspace")
+        XCTAssertEqual(shortcuts.store.set(health, chord: altPanic), .conflict(disable))
+        let saved = InMemoryDefaults()
+        saved.set(HotkeyChord(keyCode: 98, modifiers: HotkeyChord.commandModifier, keyLabel: "F4").payload, forKey: "hades.shortcut.disableAll")
+        saved.set(altPanic.payload, forKey: "hades.shortcut.infiniteHealth")
+        saved.set(custom.payload, forKey: "hades.shortcut.invincibility")
+        let reloaded = TrainerPackShortcuts(workbench, gameID: "hades", defaults: saved)
+        XCTAssertEqual(reloaded.store.chord(disable), panic)
+        XCTAssertEqual(reloaded.store.chord(invincibility), custom)
+        XCTAssertEqual(reloaded.store.chord(health), clash)
+        XCTAssertNil(saved.object(forKey: "hades.shortcut.disableAll"))
+        XCTAssertNil(saved.object(forKey: "hades.shortcut.infiniteHealth"))
+        let identities = ordered.map { TrainerHotkeyLayout.identity(reloaded.store.chord(action($0))) }
+        XCTAssertEqual(Set(identities).count, identities.count)
+        XCTAssertTrue(shortcuts.store.reset())
+        XCTAssertEqual(TrainerPackShortcuts(workbench, gameID: "hades", defaults: defaults).store.chord(invincibility), original)
+    }
+
+    func testCommandFlags() throws {
+        XCTAssertTrue(HadesCommand.setFeature.offlineIntent(connected: false))
+        XCTAssertTrue(!HadesCommand.setFeature.offlineIntent(connected: true))
+        XCTAssertTrue(!HadesCommand.setFeature.requiresTrustedTarget(connected: false))
+        XCTAssertTrue(HadesCommand.setFeature.requiresTrustedTarget(connected: true))
+        XCTAssertTrue(!HadesCommand.catalog.requiresTrustedTarget(connected: true))
+        XCTAssertTrue(!HadesCommand.saveEditorOpen.requiresTrustedTarget(connected: true))
+        XCTAssertTrue(HadesCommand.addTrait.requiresTrustedTarget(connected: false))
+        XCTAssertTrue(HadesCommand.connect.timeout == 190.0)
+        XCTAssertTrue(HadesCommand.loadProfile.timeout == 120.0)
+        XCTAssertTrue(HadesCommand.setFeature.timeout == 55.0)
+        XCTAssertTrue(HadesCommand.launch.timeout > 32.0)
+        XCTAssertTrue(HadesCommand.launch.requiresTargetOwnership && HadesCommand.reloadPreferences.requiresTargetOwnership)
+        XCTAssertTrue(HadesCommand.setFeature.requiresTargetOwnership && HadesCommand.loadProfile.requiresTargetOwnership)
+        XCTAssertTrue(!HadesCommand.diagnostics.requiresTargetOwnership && !HadesCommand.addTrait.requiresTargetOwnership)
     }
 
     private func checkUneditedFactors(_ defaults: HadesPreferences.Fields, fields: [String: TrainerPercentField],

@@ -420,7 +420,19 @@ enum BuildVerify {
         // The build selector (:core) and packaged identity (core-only) designate
         // the same explicit empty product. Never treat either as a module ID.
         let selectionInput = selectionID == "core-only" ? ":core" : selectionID
-        let expectedID = selectionInput == ":core" ? "core-only" : selectionID
+        let expectedID: String
+        if selectionInput == ":core" {
+            expectedID = "core-only"
+        } else if selectionInput == "all" {
+            // The source product owns whether "all" is the legacy bundled
+            // App or the empty Core. Even an explicit normalized manifest
+            // cannot redefine this identity.
+            let product = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
+            try MGTBuildManifest.validateProductSchema(product)
+            expectedID = try BuildIO.strings(product["modules"]).isEmpty ? "core-only" : "all"
+        } else {
+            expectedID = selectionID
+        }
         let selection = try manifest.map { try json(URL(fileURLWithPath: $0)) } ?? MGTBuildManifest.normalizedSelection(root: root, selection: selectionInput, swiftWorker: worker)
         try check(selection["id"] as? String == expectedID && (selection["pythonModuleIDs"] as? [String] ?? []).isEmpty, "Selection mismatch or Python module remains")
         if expectedID == "core-only" {

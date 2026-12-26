@@ -198,4 +198,23 @@ def test_hades2_management_views_contract() -> None:
 
 test_hades2_management_views_contract()
 
+# Stage both the incumbent App and the independent Pack. The original
+# frontend assertions above remain required until the atomic source cutover.
+module = ROOT / "Modules/hades2"
+raw = json.loads((module / "module.json").read_bytes())
+if raw.get("hostCapabilities", {}).get("workbench"):
+    # The generic profile/diagnostic and Save views now consume this declaration;
+    # their actual management journeys are covered by Hades2PackParity.
+    workbench = json.loads((module / "workbench.json").read_bytes())
+    management = workbench["management"]
+    assert {"profiles", "diagnostics", "saveEditor"} <= management.keys()
+    assert {item["action"]["command"] for item in management["maintenance"]} == {"prepare", "restore"}
+    assert all(route in declared for route in ("list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"))
+    rows = [row for section in workbench["sections"] for group in section["groups"] for row in group.get("rows", [])]
+    rarity = next(row for row in rows if row["id"] == "boonRarityEnabled")
+    assert rarity["action"]["command"] == "set_desired"
+    assert {row["id"] for row in rarity["options"]} == {"boonForceLegendary", "boonForceDuo", "boonMinimumRarity"}
+    assert all(row["action"]["command"] == "set_boon_rarity_desired" and "multiplier" not in row["action"].get("params", {})
+               and row["action"]["valueParam"] != "multiplier" for row in rarity["options"])
+
 print("hades2_module_contracts_ok")
