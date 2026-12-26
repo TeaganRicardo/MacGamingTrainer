@@ -1866,6 +1866,11 @@ struct DeclaredPackJourney {
         // The page still shows 19 while an edit to 20 is on its way. Generate must not use the 20.
         model.set(probabilityRow, to: 20, generation: model.controlGeneration(probabilityRow.id))
         submitPaired(19)
+        // Untouched native button and shortcut entry points must use the same fence.
+        var directPaired: Bool?
+        model.performPaired(pair, generation: model.controlGeneration(pair.id), completion: { directPaired = $0 })
+        model.performShortcut(pair.id)
+        guard directPaired == false else { fail("A direct Generate was queued behind a competing edit") }
         wait("the edit beside an unchanged paired value") { value("luck") == .integer(20) && !context.session.currentStatus.busy }
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         guard value("generateLuck") == .integer(4), !context.session.currentStatus.busy else { fail("An unchanged paired value ran behind a competing edit") }
@@ -1881,7 +1886,16 @@ struct DeclaredPackJourney {
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         guard value("generateLuck") == .integer(5), !context.session.currentStatus.busy else { fail("The game's own paired chance ran behind a competing edit") }
         model.resetNative(probabilityRow, generation: model.controlGeneration(probabilityRow.id))
-        wait("the native chance again") { value("luck") == .null }
+        wait("the native chance again") { value("luck") == .null && context.session.hasNothingPending }
+        // The actual untouched Generate button works once this same native reading owns an idle queue.
+        let beforeNativeGenerate = sent("generate_luck"), beforeNativeSetter = sent("set_value")
+        press("trainer.percent.luck.action")
+        wait("native Generate uses the confirmed idle chance") {
+            value("luck") == .null && value("generateLuck") == .integer(6) && context.session.hasNothingPending
+        }
+        guard sent("generate_luck") == beforeNativeGenerate + 1, sent("set_value") == beforeNativeSetter else {
+            fail("An idle native Generate did not use exactly its confirmed chance")
+        }
         // Native compact option row: each subcontrol retains its own receipt and availability.
         let rarity = row("rarityEnabled"), forceOne = row("forceOne"), forceTwo = row("forceTwo")
         let selector = row("rarityChoice")

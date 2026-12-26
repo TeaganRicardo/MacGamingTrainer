@@ -176,7 +176,7 @@ package final class TrainerPackLibrary: ObservableObject {
             let version = last.version
             if candidates[id] != nil || items.contains(where: { $0.name == version.item })
                 || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
-                do { guard try open(version, pack(version)) else { continue } }
+                do { guard try open(version, pack(version), allowShortcutPersistence: !last.onTrial) else { continue } }
                 catch { fail(version.fingerprint, version.item, error); continue }
                 if last.onTrial { tryOut(id, returningTo: last.previous) }
                 else { store.discardCopies(id: id, keeping: version) }
@@ -279,7 +279,7 @@ package final class TrainerPackLibrary: ObservableObject {
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
             try store.recordTrial(next, previous: nil)
-            if open(next, pack) { tryOut(id, returningTo: nil) }
+            if open(next, pack, allowShortcutPersistence: false) { tryOut(id, returningTo: nil) }
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
@@ -292,9 +292,9 @@ package final class TrainerPackLibrary: ObservableObject {
         return pack
     }
 
-    private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack) -> Bool {
+    private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack, allowShortcutPersistence: Bool) -> Bool {
         let id = version.manifest.id
-        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults)) {
+        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults, allowShortcutPersistence: allowShortcutPersistence)) {
             log("Game pack \(version.item) not opened: \(id) \(version.manifest.packVersion), \(refusal).")
             return false
         }
@@ -312,7 +312,7 @@ package final class TrainerPackLibrary: ObservableObject {
         let previous = trials[id]?.phase == .failed ? trials[id]!.previous : current
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
-            change(id, to: pack, "updated from \(current.name) to \(next.name)", record: { [self] in
+            change(id, to: pack, "updated from \(current.name) to \(next.name)", allowShortcutPersistence: false, record: { [self] in
                 do { try store.recordTrial(next, previous: previous); return true }
                 catch { fail(candidate.fingerprint, candidate.item, error); return false }
             }) { [self] in
@@ -323,10 +323,10 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     /// The new version may reach the game as soon as it opens, so `record` comes first.
-    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, record: @escaping () -> Bool,
-                        completion: @escaping () -> Void) {
+    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, allowShortcutPersistence: Bool,
+                        record: @escaping () -> Bool, completion: @escaping () -> Void) {
         changing = true
-        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults), record: record) { [self] refusal in
+        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults, allowShortcutPersistence: allowShortcutPersistence), record: record) { [self] refusal in
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
@@ -377,6 +377,7 @@ package final class TrainerPackLibrary: ObservableObject {
             logOnce("Game pack \(id) \(version.name) still recorded as on trial: \(error.localizedDescription)")
             return
         }
+        application.context(id: id)?.typed(as: TrainerPackGame.self)?.model.activateShortcutPersistence(defaults: defaults)
         trials[id] = nil
         store.discardCopies(id: id, keeping: version)
     }
@@ -393,7 +394,7 @@ package final class TrainerPackLibrary: ObservableObject {
             trials[id]!.previous = nil
             return
         }
-        change(id, to: pack, "returned to \(previous.name)", record: { [self] in
+        change(id, to: pack, "returned to \(previous.name)", allowShortcutPersistence: true, record: { [self] in
             do { try store.recordActive(previous); return true } catch { wait(error.localizedDescription); return false }
         }) { [self] in
             active[id] = previous
