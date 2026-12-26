@@ -138,6 +138,38 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         cleanupLegacy()
     }
 
+    /// A pack declares its released namespace/version. Historical aliases
+    /// cannot reach outside that namespace or override a canonical binding.
+    package init(orderedActions: [Action], defaultLayout: [Action: HotkeyChord], lockedActions: [Action: HotkeyChord],
+                 moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
+                 aliases: [String: Action], retired: [String]) {
+        let versionKey = "\(moduleID).shortcut.layoutVersion"
+        let prefix = "\(moduleID).\(actionPrefix)"
+        let version = { TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: versionKey) }
+        let canAccess = { version().map { $0 <= storageVersion } == true }
+        let finalize: () -> Void = {
+            guard canAccess() else { return }
+            defaults.set(storageVersion, forKey: versionKey)
+            for id in Array(aliases.keys) + retired { defaults.removeObject(forKey: prefix + id) }
+        }
+        let migrate: () -> [Action: HotkeyChord]? = {
+            guard canAccess(), version() != storageVersion else { return nil }
+            var result: [Action: HotkeyChord] = [:], occupied = Set(lockedActions.values.map(TrainerHotkeyLayout.identity))
+            for action in orderedActions where lockedActions[action] == nil {
+                let keys = [action.rawValue] + aliases.keys.filter { aliases[$0] == action }.sorted()
+                guard let raw = keys.lazy.compactMap({ defaults.object(forKey: prefix + $0) }).first,
+                      let chord = HotkeyChord(payload: raw),
+                      occupied.insert(TrainerHotkeyLayout.identity(chord)).inserted else { continue }
+                result[action] = chord
+            }
+            return result
+        }
+        self.init(orderedActions: orderedActions, defaultLayout: defaultLayout, lockedActions: lockedActions,
+            storage: TrainerShortcutStorage(moduleID: moduleID, defaults: defaults,
+                actionPrefix: actionPrefix, canRead: canAccess, canWrite: canAccess, finalizePersistence: finalize),
+            cleanupLegacy: finalize, migrateOverrides: migrate)
+    }
+
     package func chord(_ action: Action) -> HotkeyChord {
         chords[action] ?? defaultLayout[action]!
     }

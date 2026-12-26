@@ -606,6 +606,34 @@ class PackManifestContractTests(unittest.TestCase):
                 self.assertNotEqual(refused.returncode, 0, refused.stdout)
                 self.assertIn(reason, refused.stderr)
 
+            layout = {"slots": ["addGold", None, "enabled", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+                      "storageVersion": 6, "aliases": {"oldGold": "addGold"}, "retired": ["oldGift"],
+                      "legacyProfileDefaults": [{"oldGold": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"},
+                                                 "oldGift": {"keyCode": 19, "modifiers": 6144, "keyLabel": "2"}}]}
+            sample = json.loads(original)
+            sample["shortcuts"] = layout
+            reseal(workbench, json.dumps(sample))
+            self.run_tool("verify-pack", pack)
+            original_layout = layout.copy()
+            for change, reason in [
+                ({"slots": ["addGold", "addGold", "enabled", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"]},
+                 "shortcut slots must name every canonical action exactly once."),
+                ({"slots": original_layout["slots"] + [None] * 144}, "shortcut slots exceed physical capacity."),
+                ({"aliases": {"enabled": "addGold"}}, "invalid shortcut aliases or retired IDs."),
+                ({"storageVersion": 0}, "invalid shortcut storage version."),
+                ({"storageVersion": 6.0}, "shortcut storageVersion must be an integer token."),
+                ({"legacyProfileDefaults": [{"oldGold": {"keyCode": 18.0, "modifiers": 6144, "keyLabel": "1"}}]},
+                 "shortcut keyCode must be an integer token."),
+                ({"legacyProfileDefaults": [{"alien": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"}}]},
+                 "invalid legacy Profile shortcut table."),
+                ({"actionPrefix": "another."}, "invalid shortcut storage prefix."),
+            ]:
+                sample["shortcuts"] = {**original_layout, **change}
+                reseal(workbench, json.dumps(sample))
+                verify_refused(reason)
+
+            reseal(workbench, original)
+
             for reason, change in refusals.items():
                 with self.subTest(reason=reason):
                     plan = json.loads(original)

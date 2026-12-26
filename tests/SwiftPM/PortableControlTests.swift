@@ -3,6 +3,35 @@ import XCTest
 @testable import TrainerCore
 
 final class PortableControlTests: XCTestCase {
+    func testExplicitShortcutSlotsRetainPhysicalVacancies() {
+        let dedicated = ["slow": TrainerHotkeyLayout.decreaseSpeedChord, "reset": TrainerHotkeyLayout.disableAllChord]
+        let slots: [String?] = ["first", "slow", nil, "second", nil, "reset", "third"]
+        let layout = TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated)
+        XCTAssertEqual(layout["first"], HotkeyChord.defaultShortcut(index: 0))
+        XCTAssertEqual(layout["second"], HotkeyChord.defaultShortcut(index: 2))
+        XCTAssertEqual(layout["third"], HotkeyChord.defaultShortcut(index: 4))
+        XCTAssertEqual(layout["reset"], TrainerHotkeyLayout.disableAllChord)
+        XCTAssertEqual(layout.count, 5)
+    }
+
+    func testShortcutFeedbackBelongsToAcceptedReceipt() {
+        typealias Feedback = WorkbenchState.ShortcutFeedback
+        let active: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": true]]]
+        let inactive: [String: Any] = ["connected": true, "controls": ["flag": ["value": true, "active": false]]]
+        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true), .completed)
+        XCTAssertEqual(Feedback.confirm(inactive, controlID: "flag", expectedToggle: true), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(inactive.merging(["shortcutFeedback": "deferred"]) { _, value in value },
+                                        controlID: "flag", expectedToggle: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(active), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(nil), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"]), .enabled)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], independent: true), .completed)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "not_known"]), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
+    }
+
     func testCountInputUsesExactBoundedNumericValues() {
         let en = Locale(identifier: "en_US"), de = Locale(identifier: "de_DE")
         let bounds: ClosedRange<Double> = 0...9999

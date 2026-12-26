@@ -397,12 +397,49 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
+    /// The released physical shortcut order, independent of section layout.
+    public struct Shortcuts: Decodable, Hashable, Sendable {
+        public let slots: [String?]
+        public let storageVersion: Int
+        public let actionPrefix: String
+        public let aliases: [String: String]
+        public let retired: [String]
+        /// Frozen defaults in old unversioned Profile snapshots (not new layout allocation).
+        public struct Chord: Decodable, Hashable, Sendable {
+            public let keyCode: UInt32
+            public let modifiers: UInt32
+            public let keyLabel: String
+
+            private enum CodingKeys: String, CodingKey, CaseIterable { case keyCode, modifiers, keyLabel }
+            public init(from decoder: Decoder) throws {
+                let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                keyCode = try fields.decode(UInt32.self, forKey: .keyCode)
+                modifiers = try fields.decode(UInt32.self, forKey: .modifiers)
+                keyLabel = try fields.decode(String.self, forKey: .keyLabel)
+            }
+        }
+        public let legacyProfileDefaults: [[String: Chord]]
+
+        private enum CodingKeys: String, CodingKey, CaseIterable { case slots, storageVersion, actionPrefix, aliases, retired, legacyProfileDefaults }
+
+        public init(from decoder: Decoder) throws {
+            let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
+            slots = try fields.decode([String?].self, forKey: .slots)
+            storageVersion = try fields.decode(Int.self, forKey: .storageVersion)
+            actionPrefix = try fields.decodeStrictOptional(String.self, forKey: .actionPrefix) ?? "shortcut."
+            aliases = try fields.decodeStrictOptional([String: String].self, forKey: .aliases) ?? [:]
+            retired = try fields.decodeStrictOptional([String].self, forKey: .retired) ?? []
+            legacyProfileDefaults = try fields.decodeStrictOptional([[String: Chord]].self, forKey: .legacyProfileDefaults) ?? []
+        }
+    }
+
     public let workbenchVersion: Int
     public let session: Session
     public let management: Management?
     public let sections: [Section]
+    public let shortcuts: Shortcuts?
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case workbenchVersion, session, management, sections }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case workbenchVersion, session, management, sections, shortcuts }
 
     public init(from decoder: Decoder) throws {
         let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -410,6 +447,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         session = try fields.decode(Session.self, forKey: .session)
         management = try fields.decodeStrictOptional(Management.self, forKey: .management)
         sections = try fields.decode([Section].self, forKey: .sections)
+        shortcuts = try fields.decodeStrictOptional(Shortcuts.self, forKey: .shortcuts)
     }
 
     /// Every row in the order the player sees them, an acquisition's too.
@@ -497,6 +535,22 @@ extension GamePackWorkbench {
         }
         guard version == currentVersion else {
             throw GamePackValidationError.unsupportedWorkbenchVersion(version)
+        }
+        if let layoutSlot = root["shortcuts"], case .object(let layout) = index.nodes[layoutSlot] {
+            func integerField(_ fields: [String: Int], _ key: String) throws {
+                guard let field = fields[key], case .number(let ordinal) = index.nodes[field], Int(token(ordinal)) != nil else {
+                    throw GamePackValidationError.invalidField("shortcut \(key) must be an integer token.")
+                }
+            }
+            try integerField(layout, "storageVersion")
+            if let profiles = layout["legacyProfileDefaults"], case .array(let tables) = index.nodes[profiles] {
+                for case .object(let table) in tables.map({ index.nodes[$0] }) {
+                    for case .object(let chord) in table.values.map({ index.nodes[$0] }) {
+                        try integerField(chord, "keyCode")
+                        try integerField(chord, "modifiers")
+                    }
+                }
+            }
         }
         // The declaration allows exact integer constants, not decimal or
         // exponent tokens that Codable might round to an integer. Count bounds
@@ -672,6 +726,34 @@ extension GamePackWorkbench {
             }
         }
         try require(speeds <= 1, "declare game speed once.")
+        if let layout = self.shortcuts {
+            var canonical = Set(rows.filter(\.shortcut).map(\.id))
+            if speeds == 1 { canonical.formUnion(["decreaseGameSpeed", "increaseGameSpeed"]) }
+            if session.disableAll != nil { canonical.insert("disableAll") }
+            let actual = layout.slots.compactMap { $0 }
+            let dedicated = Set(ReservedShortcut.allCases.map(\.rawValue))
+            try require(Set(actual) == canonical && actual.count == canonical.count,
+                        "shortcut slots must name every canonical action exactly once.")
+            try require(layout.slots.count - actual.filter(dedicated.contains).count <= 144,
+                        "shortcut slots exceed physical capacity.")
+            try require(layout.storageVersion > 0, "invalid shortcut storage version.")
+            try require(layout.actionPrefix == "shortcut." || layout.actionPrefix == "shortcut.action.", "invalid shortcut storage prefix.")
+            let legacy = Array(layout.aliases.keys) + layout.retired
+            try require(Set(legacy).count == legacy.count && Set(legacy).isDisjoint(with: canonical)
+                        && legacy.allSatisfy { MGTModuleManifestContract.matches($0, identifier) }
+                        && layout.aliases.values.allSatisfy { canonical.contains($0) && !dedicated.contains($0) },
+                        "invalid shortcut aliases or retired IDs.")
+            let understood = canonical.union(layout.aliases.keys).union(layout.retired)
+            for table in layout.legacyProfileDefaults {
+                try require(!table.isEmpty && Set(table.keys).isSubset(of: understood)
+                            && table.values.allSatisfy { chord in
+                                chord.keyCode <= 65535 && chord.modifiers & ~UInt32(0x1B00) == 0
+                                    && chord.modifiers != 0 && !chord.keyLabel.isEmpty && chord.keyLabel.count <= 16
+                                    && chord.keyLabel.unicodeScalars.allSatisfy { $0.value >= 32 }
+                            }, "invalid legacy Profile shortcut table.")
+            }
+        }
+
         // Core has 144 key combinations to assign.
         try require(shortcuts <= 100, "declare at most 100 shortcuts.")
         try require(management == 1, "declare the management group once.")

@@ -16,6 +16,44 @@ final class CatalogAndShortcutTests: XCTestCase {
         case infiniteHealth, infiniteMoney, disableAll
     }
 
+    func testDeclaredShortcutMigrationPreservesCanonicalAndScopedDefaults() {
+        let prefs = ShortcutMemoryDefaults()
+        let actions = TestAction.allCases
+        let fixed = [TestAction.disableAll: TrainerHotkeyLayout.disableAllChord]
+        let physical = TrainerHotkeyLayout.explicitLayout(slots: [.infiniteHealth, nil, .infiniteMoney, .disableAll], dedicated: fixed)
+        let canonical = HotkeyChord.defaultShortcut(index: 6)!
+        let old = HotkeyChord.defaultShortcut(index: 7)!
+        let foreign = HotkeyChord.defaultShortcut(index: 8)!
+        prefs.set(5, forKey: "sample.shortcut.layoutVersion")
+        prefs.set(canonical.payload, forKey: "sample.shortcut.infiniteHealth")
+        prefs.set(old.payload, forKey: "sample.shortcut.oldHealth")
+        prefs.set(old.payload, forKey: "sample.shortcut.oldMoney")
+        prefs.set(foreign.payload, forKey: "sample.shortcut.retired")
+        prefs.set(foreign.payload, forKey: "other.shortcut.oldMoney")
+        prefs.set(foreign.payload, forKey: "shortcut.action.oldMoney")
+        func open() -> TrainerShortcutStore<TestAction> {
+            TrainerShortcutStore(orderedActions: actions, defaultLayout: physical, lockedActions: fixed,
+                moduleID: "sample", defaults: prefs, storageVersion: 6, actionPrefix: "shortcut.",
+                aliases: ["oldHealth": .infiniteHealth, "oldMoney": .infiniteMoney], retired: ["retired"])
+        }
+        var store = open()
+        XCTAssertEqual(store.chord(.infiniteHealth), canonical)
+        XCTAssertEqual(store.chord(.infiniteMoney), old)
+        XCTAssertEqual(prefs.object(forKey: "sample.shortcut.layoutVersion") as? Int, 6)
+        XCTAssertNil(prefs.object(forKey: "sample.shortcut.oldHealth"))
+        XCTAssertNil(prefs.object(forKey: "sample.shortcut.retired"))
+        XCTAssertNotNil(prefs.object(forKey: "other.shortcut.oldMoney"))
+        XCTAssertNotNil(prefs.object(forKey: "shortcut.action.oldMoney"))
+        XCTAssertTrue(store.reset())
+        XCTAssertEqual(store.chord(.infiniteMoney), HotkeyChord.defaultShortcut(index: 2))
+        prefs.set(7, forKey: "sample.shortcut.layoutVersion")
+        prefs.set(old.payload, forKey: "sample.shortcut.oldHealth")
+        store = open()
+        XCTAssertFalse(store.canEdit)
+        XCTAssertNotNil(prefs.object(forKey: "sample.shortcut.oldHealth"))
+        XCTAssertFalse(store.reset())
+    }
+
     func testValidCatalogResolvesAliasesAndKeepsOrder() throws {
         let valid = try TrainerCheatCatalog.validated(definitions: [
             TrainerCheatDefinition(

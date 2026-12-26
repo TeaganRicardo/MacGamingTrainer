@@ -5,6 +5,31 @@ import Foundation
 /// patch: a control that is missing here has no reading.
 struct WorkbenchState: Codable, Equatable {
     static let payloadKey = "workbench"
+    enum ShortcutFeedback: String {
+        case completed, enabled, disabled, deferred, unconfirmed
+
+        /// The received result, not the most recent mutable page state, owns the sound.
+        static func confirm(_ report: [String: Any]?, controlID: String? = nil,
+                            expectedToggle: Bool? = nil, independent: Bool = false) -> Self {
+            if let tag = report?["shortcutFeedback"] as? String {
+                guard let declared = Self(rawValue: tag) else { return .unconfirmed }
+                // An independent toggle can change durable intent, never a live effect.
+                if independent, expectedToggle != nil, [.enabled, .disabled, .completed].contains(declared) { return .deferred }
+                return declared
+            }
+            if independent { return .deferred }
+            guard let report else { return .unconfirmed }
+            if let reportConnected = report["connected"], (try? BackendValue(reportConnected)) == .bool(false) { return .deferred }
+            guard let controlID, let expectedToggle,
+                  let control = (report["controls"] as? [String: [String: Any]])?[controlID],
+                  let choice = control["value"], (try? BackendValue(choice)) == .bool(expectedToggle),
+                  let active = control["active"], (try? BackendValue(active)) == .bool(expectedToggle) else {
+                return .unconfirmed
+            }
+            return .completed
+        }
+    }
+
 
     /// A key of the pack's string tables, or one the Host owns.
     struct Text: Codable, Equatable {

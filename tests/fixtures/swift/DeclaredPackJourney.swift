@@ -552,7 +552,10 @@ struct DeclaredPackJourney {
 
         // A profile keeps the Worker's settings together with Core's shortcuts.
         func shortcut(_ digit: Int) { if model.setShortcut("addGold", chord: .controlOptionDigit(digit)!) != .applied { fail("No shortcut \(digit)") } }
-        press("trainer.toggle.enabled")
+        var heard: [TrainerHotkeyFeedback] = []
+        model.performShortcut("enabled", play: { heard.append($0) })
+        wait("the acknowledged detached shortcut") { value("enabled") == .bool(true) && !context.session.currentStatus.busy && heard.count == 1 }
+        guard case .deferred? = heard.last else { fail("A durable offline setting was announced as active") }
         type("50", "trainer.speed.speed.field")
         wait("the settings to save") { value("enabled") == .bool(true) && value("speed") == .real(0.5) }
         press("trainer.management.profiles")

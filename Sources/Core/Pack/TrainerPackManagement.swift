@@ -39,7 +39,7 @@ extension TrainerPackModel {
         if command == .loadProfile, reply.success { retireEdits() }
         if command == .loadProfile, let result = reply.result,
            let shortcuts = reply.decodeManagementResult(BackendProfileLoadMetadata.self)?.shortcutPayload(from: result) {
-            let outcome = self.shortcuts.store.applyProfile(shortcuts)
+            let outcome = self.shortcuts.applyProfile(shortcuts)
             management.profileWarning = outcome.warningToken
             if outcome == .applied { installShortcuts() }
         }
