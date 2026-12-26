@@ -26,14 +26,17 @@ def configure_readiness_fixture(source: Path) -> None:
     plan["session"].update(observedReadiness=True,
                            connect={"command": "fixture_connect"}, disconnect={"command": "fixture_disconnect"},
                            launch={"command": "fixture_launch"}, reacquire={"command": "fixture_reacquire"})
-    plan["session"]["deferAutomaticConnectUntilReady"] = True
+    plan["session"]["deferAutomaticConnectUntilReady"] = {
+        "ready": ["bootReady", "mainMenu", "roomLoaded"],
+        "reset": ["runtimeReset", "roomTransitionStarted"],
+    }
     plan["session"]["refreshAfterSaveRestore"] = True
     plan["session"]["passiveRefresh"] = {"command": "fixture_observe"}
     plan["management"]["diagnostics"]["passive"] = {"command": "fixture_observe", "params": {"diagnostics": True}}
     declaration.write_text(json.dumps(plan), encoding="utf-8")
     commands = source / "commands.json"
     rows = json.loads(commands.read_bytes())
-    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness", "fixture_reacquire", "fixture_observe", "fixture_lifecycle_signal"]:
+    for name in ["fixture_connect", "fixture_disconnect", "fixture_launch", "fixture_readiness", "fixture_reacquire", "fixture_observe", "fixture_lifecycle_signal", "fixture_runtime_reset"]:
         rows.append({**next(row for row in rows if row["name"] == "status"), "name": name})
         if name == "fixture_reacquire":
             rows[-1]["requiresTargetOwnership"] = True
@@ -51,6 +54,7 @@ def configure_readiness_fixture(source: Path) -> None:
     for old, new in [
         ("    private var enabled = false", """    private var fixtureMode = WorkbenchState.ConnectionMode.offlineOnly
     private var fixtureHideLock = false
+    private var fixtureConnected = false
     private var fixtureBlocker = true
     private var fixtureNotice: WorkbenchState.ReceiptNotice?
     private var fixtureLifecycle: FixtureReadyLifecycle?
@@ -68,6 +72,7 @@ def configure_readiness_fixture(source: Path) -> None:
     }
     private var enabled = false"""),
         ("        return WorkbenchState(\n", '        controls["gold"]?.lockVisible = !fixtureHideLock\n        return WorkbenchState(\n'),
+        ("connected: false, status: .init(\"referencePack.status.offline\")", "connected: fixtureConnected, status: .init(\"referencePack.status.offline\")"),
         ('"enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]\n',
          '''"enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))],
             connectionMode: fixtureMode, sessionIssues: fixtureSessionIssues,
@@ -85,6 +90,7 @@ def configure_readiness_fixture(source: Path) -> None:
                   case .bool(let hide)? = params["hide"] else { throw WorkerFailure.invalid("readiness") }
             fixtureMode = state
             fixtureHideLock = hide
+            if case .bool(let connected)? = params["connected"] { fixtureConnected = connected }
             fixtureBlocker = false
             if state == .attachable {
                 fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
@@ -92,9 +98,13 @@ def configure_readiness_fixture(source: Path) -> None:
         case .fixtureReacquire:
             fixtureNotice = .init(text: .init("referencePack.readinessChanged"), tone: .information)
         case .fixtureLifecycleSignal:
-            guard case .string(let name)? = params["signal"], let signal = BackendLifecycleSignal(rawValue: name),
-                  let fixtureLifecycle else { throw WorkerFailure.invalid("lifecycle") }
-            fixtureLifecycle.signal(signal)
+            guard let fixtureLifecycle, case .array(let inputs)? = params["signals"] else { throw WorkerFailure.invalid("lifecycle") }
+            for input in inputs {
+                guard case .string(let name) = input, let signal = BackendLifecycleSignal(rawValue: name) else { throw WorkerFailure.invalid("signal") }
+                fixtureLifecycle.signal(signal)
+            }
+        case .fixtureRuntimeReset:
+            guard fixtureConnected else { throw WorkerFailure.invalid("unexpected runtime reset") }
         case .fixtureConnect:
             guard fixtureMode == .attachable else { throw WorkerFailure.invalid("unexpected connect") }
         case .fixtureDisconnect:
@@ -1101,6 +1111,15 @@ class PackRootResolutionTests(unittest.TestCase):
             for file in [path for path in other.rglob("*") if path.is_file()]:
                 file.write_text(file.read_text(encoding="utf-8").replace("reference_pack", "second_pack"), encoding="utf-8")
                 file.rename(file.with_name(file.name.replace("reference_pack", "second_pack")))
+            # The existing second genuine independently built pack declares
+            # different ready/reset signals. No extra build or Core process.
+            otherPlan = other / "workbench.json"
+            policy = json.loads(otherPlan.read_bytes())
+            policy["session"]["deferAutomaticConnectUntilReady"] = {
+                "ready": ["runtimeReady"], "reset": ["mainMenu", "runtimeReset"],
+            }
+            policy["session"]["runtimeReset"] = {"command": "fixture_runtime_reset"}
+            otherPlan.write_text(json.dumps(policy), encoding="utf-8")
             build(other, modules / "same-keys")
             shutil.copytree(pack, modules / "second-copy")
             shutil.copytree(pack, modules / "damaged")

@@ -127,6 +127,99 @@ struct DeclaredPackJourney {
             nativeAccessibilityControls(host).contains { $0.role == "AXStaticText" && $0.text == key }
         }
 
+        wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
+        guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
+            fail("The declared page was not rendered")
+        }
+
+        // The mounted page uses readiness from the actual Worker, not merely
+        // the presence of declaration commands. No fake game is launched.
+        let readinessTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        func readinessCommands(_ name: String) -> Int {
+            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
+        }
+        guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
+            fail("An occupied startup used the ordinary live status route")
+        }
+        // Startup still applies a staged save; a request refused as busy is never sent.
+        wait("the startup requests are done") { !context.session.currentStatus.busy }
+        let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
+        model.runDiagnostics()
+        wait("passive diagnostics during real ownership conflict") {
+            model.management.checks.count == 2 && readinessCommands("fixture_observe") == passiveBefore + 1 &&
+                !context.session.currentStatus.busy
+        }
+        guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
+        let ownedGeneration = model.controlGeneration("enabled")
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("Startup acquired an occupied session or ran its reacquire handler")
+        }
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
+            fail("An unsuccessful ownership attempt sent the reacquire command")
+        }
+        // This independent blocker has never started a Worker.
+        blocker.releaseTargetOwnership()
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard model.controlGeneration("enabled") != ownedGeneration else {
+            fail("Reacquiring ownership left stale edits authorized")
+        }
+        wait("actual target ownership reacquisition receipt") {
+            context.session.hasTargetOwnership && readinessCommands("fixture_reacquire") == 1 &&
+                model.state != nil && !context.session.currentStatus.busy
+        }
+        let beforeOrdinaryRefresh = readinessCommands("status")
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        wait("ordinary refresh after owning the target") {
+            readinessCommands("status") == beforeOrdinaryRefresh + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_reacquire") == 1 else { fail("Ordinary refresh repeated reacquisition") }
+
+        let ordinaryDiagnostics = readinessCommands("diagnostics"), passiveAfter = readinessCommands("fixture_observe")
+        model.runDiagnostics()
+        wait("normal diagnostics with actual ownership") {
+            readinessCommands("diagnostics") == ordinaryDiagnostics + 1 && !context.session.currentStatus.busy
+        }
+        guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
+
+        guard model.hostCurrentIssues.map(\.id) == ["reference.ready"], !model.hostActionsEnabled,
+              model.canRefreshFromHost, model.launchActionFromHost == nil, model.primaryConnectionAction == nil else { fail("Observed readiness or current issue was not applied") }
+        model.connectFromHost(reason: .manual)
+        model.disconnectFromHost()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        guard readinessCommands("fixture_connect") == 0, readinessCommands("fixture_disconnect") == 0,
+              readinessCommands("fixture_launch") == 0 else { fail("Unready session action dispatched") }
+        // The gold and the power card both show this lock. Only gold's is hidden.
+        func featureLocks() -> Int {
+            nativeAccessibilityControls(host).filter { $0.role == "AXButton" && $0.identifier == "trainer.lock.enabled" }.count
+        }
+        model.send("fixture_readiness", params: ["mode": "launchOwned", "hide": true], operation: "readiness fixture")
+        wait("observed owned launch and hidden numeric lock") {
+            model.connectionMode == .launchOwned && model.launchActionFromHost != nil &&
+            featureLocks() == 1 && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        model.launchActionFromHost?()
+        wait("the admitted launch reached only the fixture Worker") {
+            readinessCommands("fixture_launch") == 1 && !context.services.launch.isPending &&
+            context.session.currentStatus.errorCode == "fixture_launch_refused"
+        }
+        guard readinessCommands("fixture_connect") == 0 else { fail("Launch-owned state admitted an attachment") }
+
+        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "readiness fixture")
+        wait("exact Worker notice, restored single lock, attachable session") {
+            model.connectionMode == .attachable && featureLocks() == 2 &&
+            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
+            context.services.feedback.notice?.tone == .information && !context.session.currentStatus.busy
+        }
+        model.connectFromHost(reason: .manual)
+        wait("actual newly admitted connection request") { readinessCommands("fixture_connect") == 1 && !context.session.currentStatus.busy }
+        guard model.launchActionFromHost == nil else { fail("Attachable-only receipt offered launch") }
+        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
+        wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
+        context.services.feedback.clearNotice()
+
         // These reads and edits use the actual installed fixture Worker.
         let resource = model.workbench.resourceEditors.first { $0.id == "resources" }!
         let dynamic = model.workbench.resourceEditors.first { $0.id == "dynamicResources" }!
@@ -242,99 +335,6 @@ struct DeclaredPackJourney {
             resourceCommands("set_resource") == beforeReplacementEdits + 1
         }
         try! FileManager.default.removeItem(at: replacement)
-
-        wait("the Worker's first report") { shows(gold: "100", gifts: "0") }
-        guard text("Sample Switch"), context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
-            fail("The declared page was not rendered")
-        }
-
-        // The mounted page uses readiness from the actual Worker, not merely
-        // the presence of declaration commands. No fake game is launched.
-        let readinessTrace = BackendDataLayout.directory(gameID: "reference_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
-            .appendingPathComponent("admission-commands.txt")
-        func readinessCommands(_ name: String) -> Int {
-            ((try? String(contentsOf: readinessTrace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == name }.count
-        }
-        guard readinessCommands("fixture_observe") > 0, readinessCommands("status") == 0 else {
-            fail("An occupied startup used the ordinary live status route")
-        }
-        // Startup still applies a staged save; a request refused as busy is never sent.
-        wait("the startup requests are done") { !context.session.currentStatus.busy }
-        let passiveBefore = readinessCommands("fixture_observe"), diagnosticsBefore = readinessCommands("diagnostics")
-        model.runDiagnostics()
-        wait("passive diagnostics during real ownership conflict") {
-            model.management.checks.count == 2 && readinessCommands("fixture_observe") == passiveBefore + 1 &&
-                !context.session.currentStatus.busy
-        }
-        guard readinessCommands("diagnostics") == diagnosticsBefore else { fail("Locked diagnostics dispatched its live command") }
-        let ownedGeneration = model.controlGeneration("enabled")
-        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
-            fail("Startup acquired an occupied session or ran its reacquire handler")
-        }
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        guard !context.session.hasTargetOwnership, readinessCommands("fixture_reacquire") == 0 else {
-            fail("An unsuccessful ownership attempt sent the reacquire command")
-        }
-        // This independent blocker has never started a Worker.
-        blocker.releaseTargetOwnership()
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        guard model.controlGeneration("enabled") != ownedGeneration else {
-            fail("Reacquiring ownership left stale edits authorized")
-        }
-        wait("actual target ownership reacquisition receipt") {
-            context.session.hasTargetOwnership && readinessCommands("fixture_reacquire") == 1 &&
-                model.state != nil && !context.session.currentStatus.busy
-        }
-        let beforeOrdinaryRefresh = readinessCommands("status")
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        wait("ordinary refresh after owning the target") {
-            readinessCommands("status") == beforeOrdinaryRefresh + 1 && !context.session.currentStatus.busy
-        }
-        guard readinessCommands("fixture_reacquire") == 1 else { fail("Ordinary refresh repeated reacquisition") }
-
-        let ordinaryDiagnostics = readinessCommands("diagnostics"), passiveAfter = readinessCommands("fixture_observe")
-        model.runDiagnostics()
-        wait("normal diagnostics with actual ownership") {
-            readinessCommands("diagnostics") == ordinaryDiagnostics + 1 && !context.session.currentStatus.busy
-        }
-        guard readinessCommands("fixture_observe") == passiveAfter else { fail("Normal diagnostics used the passive route") }
-
-        guard model.hostCurrentIssues.map(\.id) == ["reference.ready"], !model.hostActionsEnabled,
-              model.canRefreshFromHost, model.launchActionFromHost == nil, model.primaryConnectionAction == nil else { fail("Observed readiness or current issue was not applied") }
-        model.connectFromHost(reason: .manual)
-        model.disconnectFromHost()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-        guard readinessCommands("fixture_connect") == 0, readinessCommands("fixture_disconnect") == 0,
-              readinessCommands("fixture_launch") == 0 else { fail("Unready session action dispatched") }
-        // The gold and the power card both show this lock. Only gold's is hidden.
-        func featureLocks() -> Int {
-            nativeAccessibilityControls(host).filter { $0.role == "AXButton" && $0.identifier == "trainer.lock.enabled" }.count
-        }
-        model.send("fixture_readiness", params: ["mode": "launchOwned", "hide": true], operation: "readiness fixture")
-        wait("observed owned launch and hidden numeric lock") {
-            model.connectionMode == .launchOwned && model.launchActionFromHost != nil &&
-            featureLocks() == 1 && model.hostCurrentIssues.isEmpty && !context.session.currentStatus.busy
-        }
-        model.connectFromHost(reason: .manual)
-        model.launchActionFromHost?()
-        wait("the admitted launch reached only the fixture Worker") {
-            readinessCommands("fixture_launch") == 1 && !context.services.launch.isPending &&
-            context.session.currentStatus.errorCode == "fixture_launch_refused"
-        }
-        guard readinessCommands("fixture_connect") == 0 else { fail("Launch-owned state admitted an attachment") }
-
-        model.send("fixture_readiness", params: ["mode": "attachable", "hide": false], operation: "readiness fixture")
-        wait("exact Worker notice, restored single lock, attachable session") {
-            model.connectionMode == .attachable && featureLocks() == 2 &&
-            context.services.feedback.notice?.text.key == "referencePack.readinessChanged" &&
-            context.services.feedback.notice?.tone == .information && !context.session.currentStatus.busy
-        }
-        model.connectFromHost(reason: .manual)
-        wait("actual newly admitted connection request") { readinessCommands("fixture_connect") == 1 && !context.session.currentStatus.busy }
-        guard model.launchActionFromHost == nil else { fail("Attachable-only receipt offered launch") }
-        model.send("fixture_readiness", params: ["mode": "offlineOnly", "hide": false], operation: "readiness fixture")
-        wait("the original offline sample") { model.connectionMode == .offlineOnly && !context.session.currentStatus.busy }
-        context.services.feedback.clearNotice()
 
         // An action goes to the Worker, and only its report changes the page. The Worker
         // refuses the live request of this switch, so this one was the offline request.
@@ -2033,6 +2033,13 @@ struct DeclaredPackJourney {
             !context.saveManager.busy && context.saveManager.snapshots.contains(where: \.valid) && !context.session.currentStatus.busy
         }
         let snapshotToRestore = context.saveManager.snapshots.first(where: \.valid)!
+        let beforeRefusedRestore = sent("core.save.restore"), beforeRefusedStatus = sent("status")
+        context.saveManager.restore(id: "missing-readiness-fixture-snapshot", preserveCurrent: true)
+        wait("an actual refused restore settles") {
+            sent("core.save.restore") == beforeRefusedRestore + 1 && !context.saveManager.busy &&
+                !context.session.currentStatus.busy && !context.saveManager.error.isEmpty
+        }
+        guard sent("status") == beforeRefusedStatus else { fail("A refused restore refreshed the module") }
         let beforeRestore = sent("core.save.restore"), beforeRestoreStatus = sent("status")
         context.saveManager.restore(id: snapshotToRestore.id, preserveCurrent: true)
         wait("one observation after the successful real restore") {
@@ -2063,13 +2070,17 @@ struct DeclaredPackJourney {
         // without launching any game or invoking a native attachment.
         context.release(localization)
         try verifyAutomaticLaunchBarrier(installed: installed, localization: localization,
-                                         defaults: defaults, trace: readinessTrace)
+                                         defaults: defaults, trace: readinessTrace, runtimeOnly: false)
+        let secondTrace = BackendDataLayout.directory(gameID: "second_pack", home: URL(fileURLWithPath: NSHomeDirectory()))
+            .appendingPathComponent("admission-commands.txt")
+        try verifyAutomaticLaunchBarrier(installed: installed.deletingLastPathComponent().appendingPathComponent("same-keys"),
+                                         localization: localization, defaults: defaults, trace: secondTrace, runtimeOnly: true)
         print("declared_pack_journey_ok")
     }
 
     @MainActor
     private static func verifyAutomaticLaunchBarrier(installed: URL, localization: TrainerLocalizationStore,
-                                                    defaults: UserDefaults, trace: URL) throws {
+                                                    defaults: UserDefaults, trace: URL, runtimeOnly: Bool) throws {
         let pack = try TrainerGamePack(verifying: installed)
         var target = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
         let monitor = TrainerTargetProcessMonitor { target }
@@ -2089,8 +2100,8 @@ struct DeclaredPackJourney {
         func count() -> Int {
             ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0 == "fixture_connect" }.count
         }
-        func signal(_ value: String) {
-            model.send("fixture_lifecycle_signal", params: ["signal": value], operation: "native lifecycle fixture")
+        func signal(_ values: String...) {
+            model.send("fixture_lifecycle_signal", params: ["signals": values], operation: "native lifecycle fixture")
         }
         context.startBackendIfNeeded()
         wait("installed launch fixture's real Worker and observation channel") {
@@ -2109,7 +2120,20 @@ struct DeclaredPackJourney {
         signal("initialMenu")
         wait("initial menu is not new native readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
         guard count() == before else { fail("An old initial menu released the startup gate") }
-        signal("bootReady")
+        if runtimeOnly {
+            signal("mainMenu")
+            wait("loading the native menu is not runtime readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+            guard count() == before else { fail("Menu-load signal admitted a runtime-only Connect") }
+            signal("runtimeReady", "mainMenu")
+            wait("a same-batch menu reset retires runtime readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+            guard count() == before else { fail("A retired runtime readiness spent the pending Connect") }
+            signal("runtimeReady")
+        } else {
+            signal("bootReady", "roomTransitionStarted")
+            wait("a same-batch room transition retires boot readiness") { !context.session.currentStatus.busy && model.launchReadiness.isPending }
+            guard count() == before else { fail("An already-retired boot proof sent a native Connect") }
+            signal("roomLoaded")
+        }
         wait("real Worker readiness spends exactly one deferred Connect") {
             count() == before + 1 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
         }
@@ -2125,14 +2149,52 @@ struct DeclaredPackJourney {
             count() == before + 2 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
         }
 
+        target = .init(isRunning: false, launchGeneration: 2)
+        monitor.refresh()
+        wait("old process ended") { !context.session.currentStatus.busy && !model.launchReadiness.isPending }
+        target = .init(isRunning: true, launchGeneration: 2, processIdentifier: 44)
+        monitor.refresh()
+        wait("native discovery subscribed before definitive application launch") {
+            model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
+        }
+        let discovered = count()
+        // Discovery may legally connect, so isolate proof retention from
+        // any already-admitted discovery attempt by recording its baseline.
+        signal(runtimeOnly ? "runtimeReady" : "mainMenu")
+        wait("same-process native readiness arrives before the launch notice") { !context.session.currentStatus.busy }
         target = .init(isRunning: true, launchGeneration: 3, processIdentifier: 44)
+        monitor.refresh()
+        wait("late definitive launch uses same-process readiness") {
+            !context.session.currentStatus.busy && !model.launchReadiness.isPending && count() == discovered + 1
+        }
+        target = .init(isRunning: true, launchGeneration: 4, processIdentifier: 45)
         monitor.refresh()
         wait("new pending launch while observation is available") {
             model.launchReadiness.isPending && model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy
         }
+        let pending = count()
         signal("observationUnavailable")
         wait("unavailable lifecycle falls back to the normal one-shot Connect") {
-            count() == before + 3 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+            count() == pending + 1 && !model.launchReadiness.isPending && !context.session.currentStatus.busy
+        }
+        if runtimeOnly {
+            model.send("fixture_readiness", params: ["mode": "attachable", "hide": false, "connected": true], operation: "fixture live")
+            wait("connected fixture native reset admission") { model.connected && !context.session.currentStatus.busy }
+            func commandHistory() -> [String] {
+                ((try? String(contentsOf: trace, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            }
+            let beforeReset = commandHistory().count
+            // Availability was deliberately disabled above; establish the
+            // existing event channel again before the native reset.
+            signal("observationAvailable")
+            wait("actual lifecycle available again") { model.lifecycle?.canObserveLifecycle == true && !context.session.currentStatus.busy }
+            signal("runtimeReset")
+            wait("Worker reset precedes its following Status read") {
+                let recent = Array(commandHistory().dropFirst(beforeReset))
+                guard let reset = recent.firstIndex(of: "fixture_runtime_reset"),
+                      let status = recent.lastIndex(of: "status") else { return false }
+                return reset < status && recent.filter { $0 == "fixture_runtime_reset" }.count == 1 && !context.session.currentStatus.busy
+            }
         }
     }
 }

@@ -80,7 +80,7 @@ final class TrainerPackModel: TrainerHostModel {
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in
-            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: true)
+            TrainerWorkerLifecycleSource(session: services.session, preserveTargetPID: workbench.session.deferAutomaticConnectUntilReady == nil)
         }
         statusObserver = services.session.observeStatus { [weak self] previous, current in
             guard let self else { return }
@@ -98,14 +98,7 @@ final class TrainerPackModel: TrainerHostModel {
                     self.refreshFromHost()
                 }
             }
-            if !current.busy {
-                if self.launchReadiness.isPending {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        if !self.consumeDeferredLaunchConnect() { self.askAfterSignal() }
-                    }
-                } else { self.askAfterSignal() }
-            }
+            if !current.busy { self.askAfterSignal() }
         }
         followGame()
         installShortcuts()
@@ -191,11 +184,11 @@ final class TrainerPackModel: TrainerHostModel {
         }
         // macOS can report a launch late, after the player has connected and disconnected.
         if isHeld { return }
-        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady,
+        if case .automatic(let targetJustLaunched) = reason, workbench.session.deferAutomaticConnectUntilReady != nil,
            let lifecycle, launchReadiness.deferUntilReady(targetJustLaunched: targetJustLaunched,
                                                                     canObserveLifecycle: lifecycle.canObserveLifecycle != false) {
             lifecycle.start()
-            _ = consumeDeferredLaunchConnect()
+            askAfterSignal()
             return
         }
         send(connect, operation: "host.connectGame", announceSuccess: false)
