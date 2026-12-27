@@ -1002,6 +1002,18 @@ def check_discovery(root: Path) -> None:
         assert discovered(root, platform, "--scope", "core") == [shared]
         assert discovered(root, platform, "--scope", "alpha") == alpha
     assert weights(root, "core", "alpha") == {"alpha": 5, "core": 40}
+    # Both routes must inspect the fixture's modified checkout, not the
+    # source directory from which the native tool was compiled.
+    compiled = dict(os.environ)
+    if not compiled.get("MGT_TEST_PLATFORM_TOOL"):
+        tool = root / "test-platform"
+        subprocess.run(["bash", REPO / "Tools/test_platform.sh", "--compile", tool], check=True, timeout=90)
+        compiled["MGT_TEST_PLATFORM_TOOL"] = str(tool)
+    interpreted = {key: value for key, value in compiled.items() if key != "MGT_TEST_PLATFORM_TOOL"}
+    args = ["bash", root / "Tools/test_platform.sh", "macos", "--scope", "all"]
+    assert subprocess.check_output(args, text=True, env=interpreted) == subprocess.check_output(
+        args, text=True, env=compiled,
+    )
 
 
 def check_independent_pack_routes(root: Path) -> None:
@@ -1176,10 +1188,11 @@ def check_linux_event_policy(root: Path) -> None:
     run(initial, all_scopes, event="workflow_dispatch")
     run("", [], event="pull_request", full=False)
     run("", all_scopes, event="pull_request", full=True)
-    # A classifier failure retains full checks rather than inventing a docs skip.
-    write("Tools/ci_scope.sh", '[ "$3" != --documentation-only ] || exit 2\n' + wrapper)
-    run(initial, all_scopes)
-    write("Tools/ci_scope.sh", wrapper)
+    # A real classifier failure (raw changed symlink) retains full checks.
+    (root / "docs/link.md").symlink_to("guide.md")
+    commit()
+    run(second_docs, all_scopes)
+    git("reset", "--hard", second_docs)
     # Fetch the actual event base when checkout's depth does not include it.
     git("branch", "docs-push", second_docs)
     with tempfile.TemporaryDirectory(prefix="mgt-ci-shallow-") as temporary:
