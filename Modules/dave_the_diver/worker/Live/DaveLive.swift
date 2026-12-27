@@ -188,10 +188,14 @@ final class DaveLive {
 
     /// The journal did not admit a request, so nothing was sent. Only an
     /// earlier request that is still unresolved makes the outcome unknown.
-    private func notAdmitted(_ error: Error) -> WorkerFailure {
+    private func notAdmitted(_ error: Error, requestID: String? = nil) -> WorkerFailure {
         switch error {
         case RecoveryFailure.unknown:
             let owner = session.binding?.lifetime
+            if let owner, (try? journal.requireClear(owner)) != nil,
+               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: owner) {
+                return Self.unknown.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
+            }
             close()
             if let owner, let id = try? journal.unresolvedRequestID(for: owner) {
                 return Self.unknown.aboutEarlierAction(requestID: id)
@@ -496,7 +500,7 @@ final class DaveLive {
         do {
             request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
         } catch {
-            let failure = notAdmitted(error)
+            let failure = notAdmitted(error, requestID: requestID)
             if resetting || disconnecting { throw failure }
             try rejectUnsent(failure, previous: previous)
         }

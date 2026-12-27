@@ -476,6 +476,16 @@ final class RuntimeRecoveryJournal {
         return document.requests.filter { $0.outcome == .unconfirmed }
     }
 
+    /// A repeated original action is refused without inventing a new native
+    /// fence. Match request IDs by bytes, just as the retained transport does.
+    func earlierUnconfirmedRequestID(_ requestID: String?, for lifetime: ProcessLifetime) throws -> String? {
+        guard let requestID, let document = try read(), lifetime.same(document.lifetime),
+              !document.requests.contains(where: { $0.outcome != .unconfirmed }) else { return nil }
+        return document.requests.first {
+            $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
+        }?.requestID
+    }
+
     /// The reservation's identity, never that of a subsequent rejected request.
     func unresolvedRequestID(for lifetime: ProcessLifetime) throws -> String? {
         guard let document = try read(), lifetime.same(document.lifetime) else { return nil }

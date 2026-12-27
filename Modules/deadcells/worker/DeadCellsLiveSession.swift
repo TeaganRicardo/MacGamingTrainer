@@ -440,10 +440,15 @@ final class DeadCellsLiveSession {
             if (try? journal.finish(pending)) == true { return error }
             return unknown("Cannot withdraw the \(method) record")
         }
+        func retireReadTransport() -> WorkerFailure {
+            // A lost read did not mutate gameplay. If its same native
+            // lifetime really is poisoned, report that route limitation.
+            retire(endpoint.isCurrent() ? Self.restartRequired : Self.observationUnavailable)
+        }
         func transportFailure(_ detail: String) throws -> Never {
             try retireObservation()
             if mutating { throw unknown(detail) }
-            throw retire(Self.observationUnavailable)
+            throw retireReadTransport()
         }
         func completedUnconfirmed(_ ticket: MailboxTicket, _ detail: String) throws -> Never {
             if let pending {
@@ -461,7 +466,13 @@ final class DeadCellsLiveSession {
                                 diagnostic: detail).asCompletedUnconfirmed
                 : Self.observationUnavailable
             do { try lease.acknowledge(ticket) }
-            catch { throw retire(failure) }
+            catch {
+                // Completion is preserved in the journal, but ACK failed:
+                // native transport is no longer safe. Do not mark the
+                // route reusable just because its business result ended.
+                if mutating { throw unknown("Cannot acknowledge completed \(method) receipt") }
+                throw retireReadTransport()
+            }
             try retireObservation()
             throw failure
         }
@@ -532,8 +543,12 @@ final class DeadCellsLiveSession {
                 throw unknown("Cannot record the \(method) receipt")
             }
         }
-        guard valid(owner, deadline) else { throw retire(mutating ? Self.restartRequired : Self.observationUnavailable) }
-        do { try lease.acknowledge(reply.ticket) } catch { throw retire(mutating ? Self.restartRequired : Self.observationUnavailable) }
+        guard valid(owner, deadline) else {
+            throw mutating ? retire(Self.restartRequired) : retireReadTransport()
+        }
+        do { try lease.acknowledge(reply.ticket) } catch {
+            throw mutating ? retire(Self.restartRequired) : retireReadTransport()
+        }
         if let pending, (try? journal.finish(pending)) != true { throw retire(Self.restartRequired) }
         do { try session.observe(receipt, for: owner, verifiedReady: true) }
         catch {

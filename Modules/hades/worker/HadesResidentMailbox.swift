@@ -109,6 +109,16 @@ final class HadesResidentMailbox: HadesDirectMailbox {
                 }
             }
         } catch let failure as MailboxUnconfirmed {
+            // A raw resident ownership/compatibility marker is not a typed
+            // terminal effect witness for this runtime. Its asynchronous or
+            // partially installed state may still be unsafe for any command
+            // using this same lease, including native clock controls.
+            let unsafe = ["hades.error.restartRequired", "hades.error.outcomeUnknown",
+                          "MGT_OUTCOME_UNKNOWN:", "MGT_RESIDENT_RESTART_REQUIRED:"]
+            if unsafe.contains(where: { failure.detail.contains($0) }) {
+                lease.poison()
+                throw MailboxFailure.unknown(failure.detail)
+            }
             throw HadesColdConnect.CompletedFailure(id: id, sequence: failure.sequence,
                                                      acknowledge: { try lease.acknowledge(failure.ticket) })
         } catch MailboxFailure.notStarted(let lost) {

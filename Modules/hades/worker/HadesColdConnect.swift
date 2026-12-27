@@ -146,8 +146,16 @@ final class HadesColdConnect {
         }
     }
 
-    private func checkingRecovery<T>(_ lifetime: ProcessLifetime, _ action: () throws -> T) throws -> T {
-        do { return try action() } catch { throw Self.refusal(error, by: journal, for: lifetime) }
+    private func checkingRecovery<T>(_ lifetime: ProcessLifetime, requestID: String? = nil,
+                                     _ action: () throws -> T) throws -> T {
+        do { return try action() }
+        catch RecoveryFailure.unknown {
+            if (try? journal.requireClear(lifetime)) != nil,
+               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
+                throw Self.earlierUnknown.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
+            }
+            throw Self.refusal(RecoveryFailure.unknown, by: journal, for: lifetime)
+        } catch { throw Self.refusal(error, by: journal, for: lifetime) }
     }
 
     func requireClear() throws {
@@ -304,7 +312,7 @@ final class HadesColdConnect {
         let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
-        let pending = try checkingRecovery(owner.lifetime) {
+        let pending = try checkingRecovery(owner.lifetime, requestID: requestID) {
             try journal.begin(owner.lifetime, method: read.method, requestID: requestID, receiptKey: receiptKey)
         }
         guard valid() else {
@@ -318,6 +326,9 @@ final class HadesColdConnect {
             var evidence: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": sequence]
             if let requestID { evidence["requestId"] = requestID }
             guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else { throw unknown }
+            // The old snapshot cannot authorize a subsequent command, even
+            // while the native terminal ticket is being released.
+            detach()
             do { try acknowledge() } catch { throw unknown }
             throw unknown.asCompletedUnconfirmed
         }

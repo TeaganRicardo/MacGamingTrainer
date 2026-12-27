@@ -117,8 +117,12 @@ final class Hades2ResourceRecovery {
         do {
             request = try journal.begin(lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-                .aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
+            let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            if (try? journal.requireClear(lifetime)) != nil,
+               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
+                throw failure.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
+            }
+            throw failure.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         }
@@ -135,9 +139,9 @@ final class Hades2ResourceRecovery {
         } catch {
             // Core proves refusal or cancellation before claim. A lost/ambiguous result remains durable.
             if !tainted(), try !journal.finish(request) { throw RecoveryFailure.lifetime }
-            if let failure = error as? WorkerFailure, failure.earlierAction {
-                throw failure.aboutEarlierAction(requestID: try? journal.recoveryRequestID(for: lifetime))
-            }
+            // A native preflight may race an asynchronous prior action.
+            // Never substitute the latest journal row for an unreported ID;
+            // the next valid status supplies the actual original action.
             throw error
         }
     }
@@ -309,12 +313,18 @@ final class Hades2Mailbox: Hades2ConnectingSource {
                     if pieces.count == 2 && pieces[1].isEmpty &&
                        !pieces[0].contains("MGT_OUTCOME_UNKNOWN:") {
                         return .refusal(WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-                            .aboutEarlierAction)
+                            .aboutEarlierAction.asCompletedUnconfirmed)
                     }
                     return .unknown(detail)
                 }
                 if detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
-                    return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))
+                    // Only the explicit history preflight proves that this
+                    // request did not start. Failed native cleanup may have
+                    // altered resident owners and is not a clean refusal.
+                    if detail.contains("MGT_RESIDENT_RESTART_REQUIRED: previous resident action history may have discarded pending callbacks") {
+                        return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))
+                    }
+                    return .unknown(detail)
                 }
                 if Int(status) == MGT_LUA_GENERATION_CHANGED || detail == "Hades II generation changed"
                     || (detail.contains("__MacGamingTrainerV1") && detail.contains("nil value"))
@@ -332,6 +342,15 @@ final class Hades2Mailbox: Hades2ConnectingSource {
                                               diagnostic: detail.isEmpty ? nil : detail))
             }
         } catch let failure as MailboxUnconfirmed {
+            // Unlike a typed action receipt, raw Lua error text cannot bind
+            // earlier/current asynchronous actions and their owners. Do not
+            // release an unsafe shared route solely because pcall ended.
+            if failure.detail.contains("MGT_OUTCOME_UNKNOWN:") ||
+                failure.detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
+                activeMailbox.poison()
+                stickyTainted = true
+                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: failure.detail)
+            }
             throw Hades2CompletedFailure(sequence: failure.sequence,
                                          acknowledge: { try activeMailbox.acknowledge(failure.ticket) })
         } catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
@@ -516,8 +535,12 @@ extension Hades2Mailbox {
             pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
                                                                         requestID: requestID)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-                .aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
+            let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            if (try? journal.requireClear(lifetime)) != nil,
+               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
+                throw failure.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
+            }
+            throw failure.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         } catch RecoveryFailure.lifetime {

@@ -201,7 +201,12 @@ final class Hades2SnapshotReader {
             // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
             if failure.earlierAction {
-                throw failure.aboutEarlierAction(requestID: try? journal?.recoveryRequestID(for: source.lifetime))
+                // Bootstrap of an older resident may actually be unable to
+                // establish a compatible baseline. Do not advertise that route.
+                if initial != nil {
+                    throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+                }
+                throw failure
             }
             throw failure.code == "lua_error"
                 ? Hades2RuntimeErrorPresentation.present(command: "status", failure: failure)
@@ -389,8 +394,10 @@ final class Hades2SnapshotReader {
         guard residentMutationUnavailable else { return }
         let action = lastObservation?["lastAction"] as? Object
         let id = action?["outcome"] as? String == "outcome_unknown" ? action?["requestId"] as? String : nil
+        // Only the Lua resident's mutation owner is closed. The exact
+        // earlier terminal action does not taint native Time Warp or reads.
         throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-            .aboutEarlierAction(requestID: id)
+            .aboutEarlierAction(requestID: id).asCompletedUnconfirmed
     }
 
     func reconcile(calls: [(command: String, params: Object)]) throws -> WorkerReply {

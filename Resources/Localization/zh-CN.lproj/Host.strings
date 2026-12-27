@@ -86,6 +86,7 @@
 "host.backend.admission.earlierOutcomeUnresolved" = "影响此操作的此前改动尚未确认。";
 "host.backend.error.effectsUnconfirmed" = "无法确认当前游戏内效果已关闭。";
 "host.backend.error.intentClearedEffectsUnconfirmed" = "已清除后续启用设置，但无法确认当前游戏内效果已关闭。";
+"host.backend.error.intentClearUnconfirmed" = "无法确认后续启用设置已清除。请再次禁用全部，再重新连接。";
 "host.preparation.error.newerRecord" = "此游戏的签名备份记录采用较新或无法读取的格式。请使用支持此记录格式的修改器版本，或换回受支持的原始游戏文件。未更改任何文件。";
 "host.preparation.error.installationUnverified" = "签名操作期间无法验证游戏可执行文件。原始备份已保留，请检查游戏安装后再试。";
 "host.preparation.error.missingDebugPermission" = "已准备的游戏文件缺少连接所需权限。";

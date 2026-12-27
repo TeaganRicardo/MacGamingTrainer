@@ -57,10 +57,14 @@ extension RuntimeRecoveryJournal {
         let complete = receipt.key == key.retained &&
             (receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue && receipt.status == 0 ||
              receipt.outcome == MGT_MAILBOX_ERROR.rawValue && receipt.status != 0)
-        if complete, row.outcome == .confirmed, let recorded = row.receipt,
+        if complete, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, row.outcome == .confirmed, let recorded = row.receipt,
            try settleOwnedMailbox(owner, key: key, receipt: recorded, release: {
                try Self.accept(key.retained, on: lease, until: deadline, now: now)
            }) { return true }
+        if row.outcome == .confirmed {
+            try Self.unsettled { try lease.resolveRetained(key.retained, accept: false) }
+            return false
+        }
         if receipt.key == key.retained, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
            let proven = prove(row, receipt),
            try settleOwnedMailbox(owner, key: key, receipt: proven, release: {

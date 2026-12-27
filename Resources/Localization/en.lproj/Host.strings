@@ -86,6 +86,7 @@
 "host.backend.admission.earlierOutcomeUnresolved" = "A previous game change affecting this operation is still unconfirmed.";
 "host.backend.error.effectsUnconfirmed" = "The active game effects could not be confirmed off.";
 "host.backend.error.intentClearedEffectsUnconfirmed" = "Saved enable settings were cleared, but active game effects could not be confirmed off.";
+"host.backend.error.intentClearUnconfirmed" = "Saved enable settings could not be confirmed cleared. Retry Disable All before reconnecting.";
 "host.preparation.error.newerRecord" = "A signature backup record uses a newer or unreadable format. Use a Trainer version that supports the record, or bring back the supported original game file. No files were changed.";
 "host.preparation.error.installationUnverified" = "The game executable could not be verified during the signature operation. The original backup was kept. Check the installation before trying again.";
 "host.preparation.error.missingDebugPermission" = "The prepared game file is missing the required connection permissions.";

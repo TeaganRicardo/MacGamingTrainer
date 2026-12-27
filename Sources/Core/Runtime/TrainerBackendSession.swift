@@ -251,6 +251,7 @@ package final class TrainerBackendSession {
     private var completedUncertainty: (failure: BackendFailure, operation: TrainerTextToken?)?
     private var outcomeRevision: UInt64 = 0
     private var lastRecoveryAttempt: (worker: UUID, lifetime: UUID, request: String)?
+    private var interruptedRecoveryID: String?
     private var untrustedTargetLifetimeID: UUID?
     /// The one request whose unknown outcome set the trust gate, while it is the
     /// only one. A restarted worker may prove that request's outcome from the
@@ -837,6 +838,7 @@ package final class TrainerBackendSession {
         untrustedTargetLifetimeID = nil
         unknownOutcomeRequestID = nil
         lastRecoveryAttempt = nil
+        interruptedRecoveryID = nil
         let hadCompleted = completedUncertainty != nil
         completedUncertainty = nil
         if uncertainFailure != nil || hadCompleted {
@@ -913,6 +915,7 @@ package final class TrainerBackendSession {
     private func recoverUnknownOutcome(attempt: Int = 0) {
         guard !terminationRequested, configuration?.recoversLostOutcomes == true,
               let requestID = unknownOutcomeRequestID,
+              interruptedRecoveryID?.utf8.elementsEqual(requestID.utf8) != true,
               untrustedTargetLifetimeID == targetLifetimeID else { return }
         let lockedTargetLifetimeID = targetLifetimeID
         let worker = lifecycleID
@@ -924,7 +927,7 @@ package final class TrainerBackendSession {
         send(BackendOutcomeRecovery.command, params: ["requestId": requestID],
              operation: "host.backend.operation.recover", announceSuccess: false,
              timeout: BackendOutcomeRecovery.hostTimeout,
-             requiresTrustedTarget: false, requiresTargetOwnership: true,
+             pureObservation: true, requiresTrustedTarget: false, requiresTargetOwnership: true,
              reply: { [weak self] reply in
                  guard let self else { return }
                  let result = reply.result
@@ -971,11 +974,14 @@ package final class TrainerBackendSession {
                  }
              },
              failed: { [weak self] failure in
-                 // Only a request the worker received and never answered ends unknown.
-                 guard let self, failure.outcomeUnknown,
+                 // Recovery itself only reads existing evidence. Do not turn
+                 // an interrupted recovery into an endless Worker restart loop.
+                 guard let self, ["backend_timeout", "backend_interrupted", "backend_protocol_error",
+                                  "protocol_mismatch", "backend_send_failed"].contains(failure.code),
                        self.untrustedTargetLifetimeID == lockedTargetLifetimeID,
                        self.targetLifetimeID == lockedTargetLifetimeID,
                        self.unknownOutcomeRequestID?.utf8.elementsEqual(requestID.utf8) == true else { return }
+                 self.interruptedRecoveryID = requestID
                  self.configuration?.log(
                      "Outcome recovery for request \(requestID) was lost with the worker; the game route remains unavailable.")
              })
