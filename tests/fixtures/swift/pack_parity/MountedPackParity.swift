@@ -325,6 +325,7 @@ extension MountedPackParity {
                     let bottom = latest[index].map { $0.frame.maxY }.max()!, next = latest[index + 1].map { $0.frame.minY }.min()!
                     if next - bottom < 2 * padding - 1 { found.append("runs out of its card into \(editors[index + 1].id)") }
                 }
+<<<<<<< HEAD
                 if let pictures {
                     let shown = latest[index].reduce(NSRect.null) { $0.union($1.frame) }
                     let area = NSRect(x: card.minX - padding, y: shown.minY - 30, width: width, height: shown.height + 60).intersection(host.bounds).integral
@@ -334,6 +335,8 @@ extension MountedPackParity {
                     try! bitmap.representation(using: .png, properties: [:])!
                         .write(to: URL(fileURLWithPath: pictures).appendingPathComponent(name + ".png"))
                 }
+=======
+>>>>>>> fix/2281-compact-pack-editors
                 layoutViolations += found.map { "\(editor.id), \(state), \(localization.language.rawValue), \(Int(width)): \($0)" }
             }
         }
@@ -344,6 +347,7 @@ extension MountedPackParity {
         }
     }
 
+<<<<<<< HEAD
     /// The folder for a picture of every checked editor. With it, violations are listed and the run goes on.
     private var pictures: String? { ProcessInfo.processInfo.environment["MGT_LAYOUT_PICTURES"] }
 
@@ -354,6 +358,10 @@ extension MountedPackParity {
             layoutViolations.forEach { print("LAYOUT \(activeGame), \($0)") }
             layoutViolations = []
         }
+=======
+    /// One run on the hosted Mac is expensive, so it reports the violations of every editor, state and width.
+    func reportLayouts() {
+>>>>>>> fix/2281-compact-pack-editors
         if !layoutViolations.isEmpty { fail("\(layoutViolations.count) editor layout violations\n" + layoutViolations.joined(separator: "\n")) }
     }
 }

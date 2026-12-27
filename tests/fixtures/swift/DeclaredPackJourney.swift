@@ -18,6 +18,77 @@ private func wait(_ message: String, _ ready: () -> Bool) {
     fail("timed out: " + message)
 }
 
+/// Core draws a declared editor over the pack's own controls: they share the
+/// declared lines, and a narrow page wraps them without ending a live edit.
+@MainActor
+private func verifyEditorLines(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    func input(_ id: String, number: Bool = false) -> [String: Any] {
+        var fields: [String: Any] = ["kind": number ? "number" : "choice", "id": id, "title": "referencePack.quality", "param": id]
+        if number { fields["count"] = ["minimum": 1, "maximum": 50] }
+        return fields
+    }
+    func action(_ id: String, changes: [String] = []) -> [String: Any] {
+        ["id": id, "button": "referencePack.apply", "action": ["command": "status"],
+         "inputIDs": ["slot", "charm", "takeLevel"] + changes, "subject": "slot", "changes": changes]
+    }
+    let layout: [String: Any] = [
+        "header": ["takeLevel"],
+        "rows": [["slot", "charm", "changeCharm"], ["level", "setLevel", "quality", "setQuality", "forgetSkills"]],
+    ]
+    let declaration: [String: Any] = [
+        "id": "lines", "title": "referencePack.slot", "icon": "controls", "layout": layout,
+        "inputs": [input("slot"), input("charm"), input("takeLevel", number: true), input("level", number: true), input("quality")],
+        "actions": [action("changeCharm"), action("setLevel", changes: ["level"]),
+                    action("setQuality", changes: ["quality"]), action("forgetSkills")],
+    ]
+    let editor = try JSONDecoder().decode(GamePackWorkbench.ChoiceEditor.self, from: JSONSerialization.data(withJSONObject: declaration))
+    let page = NSHostingView(rootView: TrainerPackChoiceEditor(model: model, editor: editor)
+        .trainerTheme(.standard).environmentObject(localization))
+    page.sizingOptions = []
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 760, height: 400),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = page
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func native(_ id: String, in view: NSView) -> NSControl? {
+        if let control = view as? NSControl, control.accessibilityIdentifier() == id { return control }
+        return view.subviews.lazy.compactMap { native(id, in: $0) }.first
+    }
+    func frame(_ id: String) -> NSRect {
+        if let control = native(id, in: page) {
+            return window.convertToScreen(control.convert(control.alignmentRect(forFrame: control.bounds), to: nil))
+        }
+        return nativeAccessibilityControls(page).first { $0.identifier == id && !$0.frame.isEmpty }?.frame ?? .zero
+    }
+    /// In this order on one line, without overlap and inside the page.
+    func share(_ ids: ArraySlice<String>) -> Bool {
+        let frames = ids.map { frame($0) }
+        let bounds = window.convertToScreen(page.convert(page.bounds, to: nil)), middle = frames[0].midY
+        return frames.allSatisfy { !$0.isEmpty && bounds.contains($0) && abs($0.midY - middle) < 4 }
+            && zip(frames, frames.dropFirst()).allSatisfy { $0.0.maxX <= $0.1.minX + 2 }
+    }
+    let pair = ["trainer.input.slot", "trainer.input.charm", "trainer.action.changeCharm"]
+    let edits = ["trainer.input.level", "trainer.action.setLevel", "trainer.input.quality", "trainer.action.setQuality",
+                 "trainer.action.forgetSkills"]
+    wait("the declared lines") { share(pair[...]) && share(edits[...]) && frame(pair[0]).minY > frame(edits[0]).maxY }
+    guard frame("trainer.input.takeLevel").minY > frame(pair[0]).maxY else { fail("The setting is not beside the title") }
+
+    guard let level = native(edits[0], in: page) as? NSTextField, window.makeFirstResponder(level),
+          let typing = level.currentEditor() as? NSTextView else { fail("Could not edit the declared number") }
+    typing.insertText("9", replacementRange: NSRange(location: 0, length: typing.string.utf16.count))
+    window.setContentSize(NSSize(width: 460, height: 400))
+    wait("whole units on their own lines in a narrow page") {
+        page.layoutSubtreeIfNeeded()
+        return !share(pair[...]) && share(pair[1...]) && !share(edits[0...2]) && share(edits[0...1]) && share(edits[2...3])
+            && share(edits[4...])
+    }
+    guard level.currentEditor() === typing, typing.string == "9" else { fail("Wrapping ended a live edit") }
+    _ = window.makeFirstResponder(nil)
+    model.drafts["level"] = nil
+}
+
 /// A Core with no game compiled in opens a genuine, separately built pack,
 /// renders its declared native page, receives a real Worker action result, and quits.
 @main
@@ -106,6 +177,7 @@ struct DeclaredPackJourney {
         guard refusal?.code == "stale_action", shows(gold: "125", gifts: "1") else {
             fail("A stale action was not refused: \(String(describing: refusal))")
         }
+        try verifyEditorLines(model, localization)
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true && !context.session.isStarted }

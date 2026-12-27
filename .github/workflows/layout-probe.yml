@@ -5,7 +5,8 @@ on:
     branches: [claude/2281-layout-probe]
 
 permissions:
-  contents: read
+  contents: write # only the picture branch below
+  actions: read
 
 concurrency:
   group: layout-probe
@@ -55,3 +56,26 @@ jobs:
           name: layout-probe
           path: ${{ runner.temp }}/layout/
           retention-days: 14
+      # The pictures for the pull request, on a branch of their own.
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: layout-probe
+          path: ${{ runner.temp }}/old
+          run-id: 52146299868
+          github-token: ${{ github.token }}
+      - name: Publish the compared pictures
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          out="$RUNNER_TEMP/publish"
+          mkdir -p "$out/before" "$out/after"
+          cp "$RUNNER_TEMP"/old/pictures/*-760.png "$out/before/"
+          cp "$RUNNER_TEMP"/layout/pictures/*-760.png "$out/after/"
+          cd "$out"
+          git init -q -b claude/2281-pictures
+          git add .
+          git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m "Pictures of the compound editors before and after #2281"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" claude/2281-pictures

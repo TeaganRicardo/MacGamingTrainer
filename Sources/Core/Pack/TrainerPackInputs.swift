@@ -164,9 +164,13 @@ extension TrainerPackModel {
     }
 
     func selectedSubjectAction(_ row: Row) -> WorkbenchState.SubjectAction? {
+        selectedSubject(row).flatMap { state?.controls[row.id]?.subjectActions?[$0] }
+    }
+
+    func selectedSubject(_ row: Row) -> String? {
         guard let subject = row.subjectInput, let input = row.inputs.first(where: { $0.id == subject }),
               case .string(let choice) = value(of: input, in: row) else { return nil }
-        return state?.controls[row.id]?.subjectActions?[choice]
+        return choice
     }
 
     func actionIntent(_ row: Row) -> ActionIntent {
