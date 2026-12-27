@@ -46,6 +46,42 @@ struct DeadCellsLiveObservation: Equatable {
         }
     }
 
+    /// The readback that must follow a Legendary conversion. The exact same
+    /// predicate checks the immediate and retained receipts; the latter cannot
+    /// rely on the lost worker's captured loadout.
+    struct LegendaryProof: Codable, Equatable {
+        struct Binding: Codable, Equatable {
+            let slot: String
+            let token: Int
+            let itemID: String
+            let level: Int
+
+            init(_ item: LoadoutItem) {
+                slot = item.slot
+                token = item.token
+                itemID = item.itemID
+                level = item.level
+            }
+        }
+
+        let runID: Int
+        let selected: Binding
+        let others: [Binding]
+
+        init(runID: Int, selected: LoadoutItem, loadout: [LoadoutItem]) {
+            self.runID = runID
+            self.selected = Binding(selected)
+            others = loadout.filter { $0.slot != selected.slot }.map(Binding.init)
+        }
+
+        func proves(_ observation: DeadCellsLiveObservation) -> Bool {
+            guard observation.runID == runID,
+                  let converted = observation.loadout.first(where: { $0.slot == selected.slot }),
+                  Binding(converted) == selected, converted.isLegendary else { return false }
+            return observation.loadout.filter { $0.slot != selected.slot }.map(Binding.init) == others
+        }
+    }
+
     struct Ammunition: Equatable {
         let current: Int
         let capacity: Int
@@ -344,9 +380,9 @@ extension DeadCellsLiveObservation {
     /// say whether the game kept the change.
     var isPlainWrite: Bool { outcome == "blocked" || outcome == "-" }
 
-    /// Whether an "ok" receipt has what every successful `method` reports, no
-    /// matter which target or value was asked for.
-    func reportsSuccess(of method: String) -> Bool {
+    /// Whether an "ok" receipt contains the operation's successful readback.
+    /// Legendary also needs the issued loadout, not merely some Legendary item.
+    func reportsSuccess(of method: String, legendaryProof: LegendaryProof? = nil) -> Bool {
         switch method {
         case "live_complete_collector":
             guard let collectorSelection else { return false }
@@ -356,7 +392,7 @@ extension DeadCellsLiveObservation {
         case "live_restock_shop": return ["1", "2", "3"].contains(detail)
         case "live_spawn_equipment":
             return spawnedItem != nil && spawnedLevel != nil && ["0", "1", "2", "3"].contains(detail)
-        case "live_make_legendary": return loadout.contains(where: \.isLegendary)
+        case "live_make_legendary": return legendaryProof?.proves(self) == true
         case "live_grant_rune": return permanentRunes.grants.contains { $0.owned && $0.active }
         case "live_outfit", "live_head": return wardrobeWitness != nil
         default: return true
@@ -374,11 +410,19 @@ extension DeadCellsLiveObservation {
     /// receipt does not show how the command ended. "-" names no outcome, so it
     /// proves no action.
     static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
-                                      sequence: UInt64) -> [String: Any]? {
+                                      sequence: UInt64, proofContext: Data? = nil) -> [String: Any]? {
         guard let text = String(validating: bytes, as: UTF8.self),
               let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
               let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: sequence) else { return nil }
-        let action = observation.outcome == "ok" ? observation.reportsSuccess(of: method)
+        var legendaryProof: LegendaryProof?
+        if method == "live_make_legendary" {
+            // Old keyed rows lack the target and the before-loadout and cannot
+            // prove the requested conversion.
+            guard let proofContext, let proof = try? JSONDecoder().decode(LegendaryProof.self, from: proofContext),
+                  observation.runID == proof.runID else { return nil }
+            legendaryProof = proof
+        }
+        let action = observation.outcome == "ok" ? observation.reportsSuccess(of: method, legendaryProof: legendaryProof)
             : refusals[observation.outcome] != nil
         let shown: Bool
         switch method {

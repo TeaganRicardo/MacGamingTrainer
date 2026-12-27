@@ -646,18 +646,26 @@ def check_lost_command_proofs(binary, work):
     ):
         assert perform(harness.ok(command, **params))["recoverable"] is recoverable, (command, params)
 
-    def proven(method, outcome, detail="-", sequence=3, **changes):
+    def proven(method, outcome, detail="-", sequence=3, proof_context=None, **changes):
         overlay = Overlay()
         overlay.spawned, overlay.outcome, overlay.detail = ["-", "0"], outcome, detail
         for name, value in changes.items():
             setattr(overlay, name, value)
-        record = harness.send("prove", method=method, receipt=overlay.receipt(sequence))["proven"]
+        record = harness.send("prove", method=method, receipt=overlay.receipt(sequence),
+                              proofContext=proof_context)["proven"]
         if record is not None:
             assert record == dict(method=method, requestId="lost", ackSequence=3, runId=12, outcome=outcome), record
         return record is not None
 
     rune = {"LadderKey": {"available": False, "owned": True, "active": True}}
-    legendary = [dict(overlay.loadout[0], affixes=["Legendary", "Colorless"]), None, None, None, None, None]
+    # The live conversion records the exact witness before its packet, not
+    # the receipt after the command. Keep all other slots' bindings intact.
+    original = Overlay().loadout
+    legendary = original.copy()
+    legendary[0] = dict(original[0], affixes=["Legendary", "Colorless"])
+    conversion = perform(harness.ok("live_make_legendary", runId=12, slot="weapon1", token=2))
+    proof = conversion["proofContext"]
+    assert conversion["recoverable"] and proof
     locked = Overlay().runes
     locked["TeleportKey"] = dict(locked["TeleportKey"], active=False)
     for method, accepted, rejected in (
@@ -675,7 +683,26 @@ def check_lost_command_proofs(binary, work):
             assert not proven(method, *case), (method, case)
     assert proven("live_spawn_equipment", "ok", "1", spawned=["QuickSword", "3"])
     assert not proven("live_spawn_equipment", "ok", "1")
-    assert proven("live_make_legendary", "ok", loadout=legendary) and not proven("live_make_legendary", "ok")
+    # Same exact predicate and issued run on live and retained paths.
+    assert proven("live_make_legendary", "ok", loadout=legendary, proof_context=proof)
+    assert not proven("live_make_legendary", "ok", loadout=legendary)  # legacy keyed row
+    assert not proven("live_make_legendary", "ok", loadout=legendary, proof_context="bm90LWpzb24=")
+    assert proven("live_make_legendary", "stale_item", proof_context=proof)
+    assert not proven("live_make_legendary", "ok", loadout=legendary, run_id=13, proof_context=proof)
+    other_legendary = original.copy()
+    other_legendary[2] = dict(original[2], affixes=["Legendary", "Colorless"])
+    assert not proven("live_make_legendary", "ok", loadout=other_legendary, proof_context=proof)
+    for changed in ({"token": 20}, {"itemId": "BeginnerBow"}, {"level": 3},
+                    {"affixes": ["Legendary", "Colorless", "QualityUp"]}):
+        wrong = legendary.copy()
+        wrong[0] = dict(legendary[0], **changed)
+        assert not proven("live_make_legendary", "ok", loadout=wrong, proof_context=proof), changed
+    wrong = legendary.copy()
+    wrong[2] = dict(legendary[2], token=21)
+    assert not proven("live_make_legendary", "ok", loadout=wrong, proof_context=proof)
+    wrong = legendary.copy()
+    wrong[2] = None
+    assert not proven("live_make_legendary", "ok", loadout=wrong, proof_context=proof)
     assert proven("live_grant_rune", "ok", runes=locked | rune)
     assert not proven("live_grant_rune", "ok", runes=locked)
     assert proven("live_outfit", "ok") and not proven("live_outfit", "ok", wardrobe=None)

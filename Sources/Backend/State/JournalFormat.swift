@@ -6,7 +6,7 @@ import Foundation
 /// have no mailbox key and so prove nothing. The next write uses its own version.
 enum JournalFormat: RecoveryCodec {
     case singleRequest(version: Int)
-    case ownedMailboxRequest(version: Int, migratesRequest: Int? = nil)
+    case ownedMailboxRequest(version: Int, migratesRequest: Int? = nil, migratesOwnedRequest: Int? = nil)
     case receipts(version: Int)
     case ownedMailboxReceipts(version: Int, migratesReceipts: Int? = nil)
 
@@ -27,9 +27,15 @@ enum JournalFormat: RecoveryCodec {
     /// The previous version this format still reads.
     private var migratedVersion: Int? {
         switch self {
-        case .ownedMailboxRequest(_, let previous), .ownedMailboxReceipts(_, let previous): return previous
+        case .ownedMailboxRequest(_, let previous, _), .ownedMailboxReceipts(_, let previous): return previous
         case .singleRequest, .receipts: return nil
         }
+    }
+
+    /// A previously keyed exclusive format retains its keys, but has no recorded proof context.
+    private var migratedOwnedRequest: Int? {
+        if case .ownedMailboxRequest(_, _, let previous) = self { return previous }
+        return nil
     }
 
     func decode(_ document: [String: Any]) throws -> RecoveryDocument {
@@ -41,12 +47,12 @@ enum JournalFormat: RecoveryCodec {
         let version = try BackendFiles.schemaVersion(document)
         let rows: [RecoveryDocument.Entry]
         switch self {
-        case .singleRequest(let current), .ownedMailboxRequest(let current, _):
+        case .singleRequest(let current), .ownedMailboxRequest(let current, _, _):
             let legacy = document["schemaVersion"] == nil
-            guard legacy || version == current || version == migratedVersion else {
+            guard legacy || version == current || version == migratedVersion || version == migratedOwnedRequest else {
                 throw BackendStorageError.unsupportedVersion(version)
             }
-            let withMailbox = !legacy && supportsOwnedMailbox && version == current && document["ownedMailbox"] != nil
+            let withMailbox = !legacy && supportsOwnedMailbox && (version == current || version == migratedOwnedRequest) && document["ownedMailbox"] != nil
             var keys: Set<String> = ["pid", "identity", "method"]
             if !legacy { keys.formUnion(["schemaVersion", "outcome", "receipt"]) }
             if withMailbox { keys.formUnion(["requestId", "ownedMailbox"]) }
@@ -66,7 +72,8 @@ enum JournalFormat: RecoveryCodec {
                 if withMailbox {
                     requestID = document["requestId"] as? String
                     ownedMailbox = document["ownedMailbox"].flatMap {
-                        OwnedMailboxReceiptKey(storedGeneration: $0, requestID: requestID)
+                        OwnedMailboxReceiptKey(storedGeneration: $0, requestID: requestID,
+                                               allowsProofContext: version == current && migratedOwnedRequest != nil)
                     }
                     guard ownedMailbox != nil else { throw BackendStorageError.malformed }
                 }
@@ -113,7 +120,7 @@ enum JournalFormat: RecoveryCodec {
     func encode(_ document: RecoveryDocument) -> [String: Any] {
         var raw: [String: Any] = ["pid": document.lifetime.pid, "identity": document.lifetime.identity as Any]
         switch self {
-        case .singleRequest(let version), .ownedMailboxRequest(let version, _):
+        case .singleRequest(let version), .ownedMailboxRequest(let version, _, _):
             let row = document.requests[0]
             let ownedMailbox = supportsOwnedMailbox ? row.ownedMailbox : nil
             raw["method"] = row.method

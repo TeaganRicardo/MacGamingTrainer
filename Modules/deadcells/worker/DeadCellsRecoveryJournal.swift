@@ -1,8 +1,8 @@
 import Foundation
 
-/// Dead Cells's runtime recovery journal. A version 2 row may carry the mailbox
-/// key that a lost worker's retained receipt must match. Version 1 rows load
-/// without a key, so they stay unknown and can never be proven.
+/// Version 3 records the Legendary conversion's expected readback beside its
+/// mailbox key. A version 2 row retains its key but has no conversion proof;
+/// version 1 rows had neither. Loading never rewrites an unresolved row.
 enum DeadCellsRecoveryJournal {
-    static let format = JournalFormat.ownedMailboxRequest(version: 2, migratesRequest: 1)
+    static let format = JournalFormat.ownedMailboxRequest(version: 3, migratesRequest: 1, migratesOwnedRequest: 2)
 }
