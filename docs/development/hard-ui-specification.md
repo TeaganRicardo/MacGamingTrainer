@@ -372,7 +372,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
    - The page root stacks the sections, presents sheets and observes page visibility. It reads nothing else from the model. Pass the model to each section; never pass values read at the root, since that redraws every section whenever one of those values changes.
    - Read `trainerManagementGroups` only in the Management section, and pass it to `TrainerManagementGroups`. The Host rebuilds those groups whenever its own state changes, and only that view follows it.
    - The page frame (`TrainerHostView`) does not observe the Host context. The context publishes several times per setting edit, and a rebuilt page environment updates every control on the page, even when no section body runs.
-   - The [reference template](../../ContractFixtures/reference_module/frontend/ReferenceFixtureView.swift) shows the shape.
+   - The [Core pack renderer](../../Sources/Core/Pack/TrainerPackView.swift) owns this structure.
 
 ---
 
@@ -407,7 +407,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
 
 ## 11. Choosing a UI Reference
 
-Use Hades II as a worked example for game-shaped choices such as section placement, control choice, and wording. Start module code from the [reference fixture](../../ContractFixtures/reference_module) and use Core's shared UI. Follow the rules above rather than copying a shipped page wholesale.
+Use Hades II as a worked example for game-shaped choices such as section placement, control choice, and wording. Start module code from the [declared Reference pack](../../ContractFixtures/reference_pack) and use Core's shared UI. Follow the rules above rather than copying a shipped page wholesale.
 
 [Reference Grade #1232](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1232) records the completed fixes and native fixture results. Rendered-App acceptance remains the owner check in [§12](#12-ui-verification-matrix).
 

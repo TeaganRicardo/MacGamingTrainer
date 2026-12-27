@@ -231,10 +231,12 @@ def main() -> None:
         shutil.copytree(exported / "ContractFixtures/reference_module", reference)
         trial = work / "standalone"
         trial.mkdir()
-        count += comparison(binary, exported, trial, ("reference_fixture",), env)
+        refused = subprocess.run([str(binary), "--fixture-layout", str(exported), str(trial), "reference_fixture"],
+                                 env=env, capture_output=True, text=True)
+        assert refused.returncode != 0 and "swiftModule" in refused.stderr, refused
         indexed_controls(binary, work, env)
         assert not touched.exists()
-        print(f"{len(selections)+3} layouts / {count} byte-identical generated files; native-only, indexed, warm-tool, and GraphBuilder checks passed")
+        print(f"{len(selections)+2} layouts / {count} byte-identical generated files; native-only, indexed, warm-tool, and GraphBuilder checks passed")
 
 
 if __name__ == "__main__":

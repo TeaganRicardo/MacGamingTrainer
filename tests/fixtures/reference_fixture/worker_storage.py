@@ -131,7 +131,7 @@ if __name__ == "__main__":
     probe = Path(sys.argv[2]).resolve()
 
     def run(home, action, expected=0):
-        tables = Path(__file__).resolve().parents[3] / "ContractFixtures/reference_module/frontend/Presentation/Localization"
+        tables = Path(__file__).resolve().parents[3] / "ContractFixtures/reference_module/resources/Localization"
         result = subprocess.run([probe, home, action], timeout=15, cwd=home,
                                 env=dict(HOME=str(home), CFFIXED_USER_HOME=str(home), PATH=os.defpath,
                                          MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in tables.glob("*.json")])))

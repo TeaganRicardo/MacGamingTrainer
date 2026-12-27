@@ -7,22 +7,13 @@
   "commandContract": {
     "metadata": "commands.json",
     "portableNumericTest": "test_reference_swift_worker.py",
-    "sharedNumericEditorInventory": {
-      "ReferenceFixtureTypes.swift": {"TrainerPercentField": 1},
-      "Views/ReferenceFixtureValuesSection.swift": {"TrainerCheatMultiplierCard": 1, "TrainerCounterMetricCard": 2}
-    },
     "enumName": "ReferenceFixtureCommand",
     "defaultTimeoutSeconds": 6.0
   },
-  "frontend": {
-    "sourceDirectory": "frontend",
-    "swiftModule": "ReferenceFixture",
-    "moduleType": "ReferenceFixtureGameModule",
-    "architectures": [],
-    "minimumMacOS": "26.0"
-  },
   "buildRequirements": {
-    "swiftWorker": true
+    "swiftWorker": true,
+    "minimumMacOS": "26.0",
+    "architectures": []
   },
   "app": {
     "bundleIdentifier": "com.gao.macgamingtrainer.reference-fixture",
@@ -54,11 +45,11 @@
   },
   "appResources": [
     {
-      "source": "frontend/Presentation/Localization/reference_fixture.zh-CN.json",
+      "source": "resources/Localization/reference_fixture.zh-CN.json",
       "destination": "reference_fixture.zh-CN.json"
     },
     {
-      "source": "frontend/Presentation/Localization/reference_fixture.en.json",
+      "source": "resources/Localization/reference_fixture.en.json",
       "destination": "reference_fixture.en.json"
     },
     {
@@ -66,7 +57,7 @@
       "destination": "commands.json"
     },
     {
-      "source": "frontend/Presentation/SidebarIcon.icns",
+      "source": "resources/SidebarIcon.icns",
       "destination": "SidebarIcon.icns"
     }
   ]

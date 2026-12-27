@@ -57,12 +57,12 @@ final class GamePackLocationTests: XCTestCase {
         }
 
         let resources: [(source: URL, destination: String)] = [
-            (fixtureRoot.appendingPathComponent("frontend/Presentation/Localization/reference_fixture.en.json"),
+            (fixtureRoot.appendingPathComponent("resources/Localization/reference_fixture.en.json"),
              "reference_fixture.en.json"),
-            (fixtureRoot.appendingPathComponent("frontend/Presentation/Localization/reference_fixture.zh-CN.json"),
+            (fixtureRoot.appendingPathComponent("resources/Localization/reference_fixture.zh-CN.json"),
              "reference_fixture.zh-CN.json"),
             (cmdURL, "commands.json"),
-            (fixtureRoot.appendingPathComponent("frontend/Presentation/SidebarIcon.icns"), "SidebarIcon.icns"),
+            (fixtureRoot.appendingPathComponent("resources/SidebarIcon.icns"), "SidebarIcon.icns"),
         ]
 
         let workerData = try Data(contentsOf: workerDest)

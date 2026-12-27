@@ -97,7 +97,7 @@ enum Cache {
         for scope in scopes {
             elements.append(scope)
             let base = scope == "core" ? "ContractFixtures/reference_module" : "Modules/" + scope
-            for sub in ["module.json", "frontend", "worker", "commands.json", "tests"] {
+            for sub in ["module.json", "frontend", "worker", "commands.json", "resources", "tests"] {
                 let path = base + "/" + sub
                 let entries = isFile(path) ? [path] : try walk(path).sorted(by: pathOrder)
                 elements += entries
