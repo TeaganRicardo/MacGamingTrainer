@@ -377,9 +377,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         try exchange(.setSelectedItemCount, value: value, binding: binding, selectedNonce: nonce, requestID: requestID)
     }
 
-    func refill(binding: String, requestID: String) throws -> LiesOfPObservation {
-        try exchange(.refill, binding: binding, requestID: requestID)
-    }
+
 
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
         try exchange(.ergo, value: value, binding: binding, requestID: requestID)

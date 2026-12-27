@@ -401,7 +401,6 @@ protocol LiesOfPTransporting: AnyObject {
     func grantWheel(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
     func querySelectedItem(binding: String, requestID: String) throws -> LiesOfPObservation
     func setSelectedItemCount(_ value: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
-    func refill(binding: String, requestID: String) throws -> LiesOfPObservation
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     func disconnect(requestID: String) throws

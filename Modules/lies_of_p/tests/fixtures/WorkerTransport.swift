@@ -7,7 +7,6 @@ import Foundation
 final class LiesOfPTransport: LiesOfPTransporting {
     private var session = LiesOfPObservation(state: .notRunning)
     private var desired = LiesOfPSettings()
-    private var refills = 0
     private var scene = 0
     private var selectedNonce: UInt64 = 4294967300
     private var selectedCount = 4
@@ -94,12 +93,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.health = .init(current: 20, maximum: 100)
         session.stamina = .init(current: -2, maximum: 80)
         session.fable = .init(current: 0, maximum: 300)
-        session.legion = scenario == "missing-legion" ? nil : .init(current: 35, maximum: 100)
+        session.legion = .init(current: 35, maximum: 100)
         // The partial direct durability policy needs a current verified
         // positive point balance; no weapon or a broken weapon is dormant.
         session.hasWeapon = ["eligible-durability", "zero-durability"].contains(scenario)
         session.durability = session.hasWeapon ? .init(current: scenario == "zero-durability" ? 0 : 30, maximum: 50) : nil
-        session.ergo = 4321
+        session.ergo = scenario == "missing-ergo" ? nil : 4321
         session.level = 10
         session.nextLevelErgo = 500
         session.humanity = scenario.hasPrefix("acq-") ? humanityPoints : 2
@@ -422,26 +421,13 @@ final class LiesOfPTransport: LiesOfPTransporting {
         return reported()
     }
 
-    func refill(binding: String, requestID: String) throws -> LiesOfPObservation {
+    func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
         try checkOwner(binding, requestID: requestID)
-        if requestID == "gauge-race" {
-            session.legion = nil
+        if requestID == "ergo-race" { session.ergo = nil }
+        guard session.ergo != nil else {
             record("refused:\(requestID)")
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         }
-        record("refill:\(requestID):\(binding)")
-        clearCaptures()
-        refills += 1
-        for field in [\LiesOfPObservation.health, \.stamina, \.fable, \.legion] {
-            guard let reading = session[keyPath: field] else { continue }
-            session[keyPath: field] = .init(current: reading.maximum, maximum: reading.maximum)
-        }
-        session.runtimeRevision = "refill-\(refills)"
-        return reported()
-    }
-
-    func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
-        try checkOwner(binding, requestID: requestID)
         record("ergo:\(requestID):\(binding):\(value)")
         clearCaptures()
         session.ergo = value

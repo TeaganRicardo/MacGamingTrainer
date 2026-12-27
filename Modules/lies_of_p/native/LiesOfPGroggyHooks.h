@@ -16,8 +16,8 @@ enum {LOP_GROGGY_EFFECT_BIT=1u<<18,LOP_GROGGY_HIT_RVA=0x18cb8e8,
       LOP_GROGGY_EXACT_FLOAT_INT=16777216};
 typedef enum {LOP_GROGGY_NPC,LOP_GROGGY_HIT_PROC,LOP_GROGGY_CONTEXT} LOPGroggyKind;
 typedef struct {
-    bool (*kind)(void *,LOPGroggyKind),(*story)(void),(*world)(void *,void *),(*enemy)(void *,void *),
-         (*living)(void *),(*protected_state)(void *),(*not_groggy)(void *);
+    bool (*kind)(void *,LOPGroggyKind),(*world)(void *,void *),(*enemy)(void *,void *),
+         (*living)(void *),(*not_groggy)(void *);
     void *(*hit_proc)(void *);
     bool (*remaining)(void *,int32_t *,int32_t *);
 } LOPGroggyBindings;
@@ -31,7 +31,7 @@ typedef struct {
     LOPStatHookScope local;
     const LOPGroggyBindings *b;
     void *attacker,*victim,*component,*context;
-    const void *info,*npc_row;
+    const void *info;
     uint64_t victim_id,component_id,context_id;
     LOPGroggyHitKey hit;
     bool used,invalidated;
@@ -42,7 +42,7 @@ static inline bool lop_groggy_id(void *p,uint64_t id){
     return p&&id&&w.index>=0&&w.serial>0&&api.ue.weak_get(&w)==p;
 }
 static inline bool lop_groggy_bindings(const LOPGroggyBindings *b){
-    return b&&b->kind&&b->story&&b->world&&b->enemy&&b->living&&b->protected_state&&b->not_groggy&&b->hit_proc&&b->remaining;
+    return b&&b->kind&&b->world&&b->enemy&&b->living&&b->not_groggy&&b->hit_proc&&b->remaining;
 }
 static inline bool lop_groggy_key(const void *info,LOPGroggyHitKey *key){
     uint8_t guard=1,perfect=1,paralyze=1,flags=3,crit=1,parts=1;
@@ -64,14 +64,10 @@ static inline bool lop_groggy_key_equal(LOPGroggyHitKey a,LOPGroggyHitKey b){
        a.attacker==b.attacker&&a.component==b.component;
 }
 static inline bool lop_groggy_npc(const LOPGroggyScope *s){
-    const void *row=NULL,*stats=NULL;uint64_t immune=1,phase=1;int32_t native_groggy=0;
-    uint8_t grade=0,faction=0,respawn=0,kind=0;
+    const void *stats=NULL;int32_t native_groggy=0;
+    // The native TryGroggy path uses current state and NPCStatInfo's
+    // resistance capacity, not grade, respawn, ImmuneCodeName or InitPhase.
     return s->b->kind(s->victim,LOP_GROGGY_NPC)&&
-      lop_item_field(s->victim,0xf38,&row,sizeof row)&&row&&row==s->npc_row&&
-      lop_item_field(row,0x128,&grade,1)&&grade==1&&lop_item_field(row,0x129,&faction,1)&&
-      lop_item_field(row,0x12a,&respawn,1)&&respawn==1&&lop_item_field(row,0x20d,&kind,1)&&
-      ((kind==1&&faction==6)||(kind==2&&faction==7))&&
-      lop_item_field(row,0x12c,&immune,8)&&!immune&&lop_item_field(s->victim,0x1334,&phase,8)&&!phase&&
       lop_item_field(s->victim,0xf40,&stats,sizeof stats)&&stats&&
       lop_item_field(stats,0xc8,&native_groggy,4)&&native_groggy>0;
 }
@@ -91,8 +87,8 @@ static inline bool lop_groggy_current(LOPGroggyScope *s){
        lop_groggy_id(s->victim,s->victim_id)&&lop_groggy_id(s->component,s->component_id)&&
        lop_groggy_id(s->context,s->context_id)&&lop_groggy_component(s)&&lop_groggy_npc(s)&&
        s->b->world(s->attacker,s->local.scope.world)&&s->b->world(s->victim,s->local.scope.world)&&
-       s->b->story()&&s->b->enemy(s->attacker,s->victim)&&s->b->living(s->victim)&&
-       !s->b->protected_state(s->attacker)&&!s->b->protected_state(s->victim)&&s->b->not_groggy(s->victim)&&
+       s->b->enemy(s->attacker,s->victim)&&s->b->living(s->victim)&&
+       s->b->not_groggy(s->victim)&&
        lop_groggy_id(s->victim,s->victim_id)&&lop_groggy_id(s->component,s->component_id)&&
        lop_groggy_id(s->context,s->context_id)&&lop_stat_hook_current(&s->local);
 }
@@ -121,7 +117,7 @@ static inline bool lop_groggy_capture(const LOPGroggyBindings *b,void *component
     if(!lop_groggy_bindings(b)||!component||!attacker||!victim||attacker==victim||!hit_result||!info||
        !lop_item_base_scope(&s->local,&owner)||owner.player!=attacker||!b->kind(victim,LOP_GROGGY_NPC)||
        !b->kind(component,LOP_GROGGY_HIT_PROC)||!lop_item_field(component,0x128,&s->context,sizeof s->context)||
-       !b->kind(s->context,LOP_GROGGY_CONTEXT)||!lop_item_field(victim,0xf38,&s->npc_row,sizeof s->npc_row)||
+       !b->kind(s->context,LOP_GROGGY_CONTEXT)||
        !lop_groggy_key(info,&s->hit)||s->hit.attacker!=attacker)return false;
     s->victim_id=mgt_unreal_identity(&api.ue,victim);s->component_id=mgt_unreal_identity(&api.ue,component);
     s->context_id=mgt_unreal_identity(&api.ue,s->context);
@@ -183,7 +179,6 @@ static bool lop_groggy_native_kind(void *p,LOPGroggyKind k){
     if(k==LOP_GROGGY_CONTEXT)return lop_groggy_exact_bp(p,0x18cd518,"BP_HitProcContext_C","/Game/Blueprints/BP_HitProcContext");
     return false;
 }
-static bool lop_groggy_native_story(void){return lop_item_native_story(&lop_item_native_bindings);}
 static void *lop_groggy_native_hitproc(void *actor){return ((void *(*)(void *))(lop_groggy_image+0x13020cc))(actor);}
 static bool lop_groggy_native_not_groggy(void *npc){
     void *act=((void *(*)(void *))(lop_groggy_image+0x12eec20))(npc);
@@ -217,8 +212,8 @@ static bool lop_groggy_native_remaining(void *npc,int32_t *current,int32_t *maxi
       lop_item_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&again,sizeof again)&&again==component&&
       lop_item_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&again,sizeof again)&&again==list;
 }
-static const LOPGroggyBindings lop_groggy_native={lop_groggy_native_kind,lop_groggy_native_story,lop_damage_world,
-    lop_damage_enemy,lop_damage_living,lop_damage_protected,lop_groggy_native_not_groggy,
+static const LOPGroggyBindings lop_groggy_native={lop_groggy_native_kind,lop_damage_world,
+    lop_damage_enemy,lop_damage_living,lop_groggy_native_not_groggy,
     lop_groggy_native_hitproc,lop_groggy_native_remaining};
 __attribute__((used,naked,noinline)) static void lop_groggy_hit_trampoline(void *self,void *a,void *v,const void *hit,const void *info){
     __asm__ volatile(".long 0xa9bb6ffc\n.long 0xa9015ff8\n.long 0xa90257f6\n.long 0xa9034ff4\n"

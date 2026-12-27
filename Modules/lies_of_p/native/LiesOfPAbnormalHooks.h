@@ -40,6 +40,7 @@ typedef struct {
     const LOPAbnormalBindings *b;
     void *component,*manager,*save;
     uint64_t component_id,manager_id;
+    bool invincibility; // independent harmful-status owner, not story-only policy
 } LOPAbnormalScope;
 static inline bool lop_abnormal_bindings(const LOPAbnormalBindings *b) {
     return b&&b->read&&b->kind&&b->story&&b->weak_is&&b->resolve&&b->actor_world&&b->manager&&
@@ -57,7 +58,7 @@ static inline bool lop_abnormal_scope_current(void *raw) {
     LOPAbnormalScope *s=raw;const LOPAbnormalBindings *b=s->b;
     void *component=NULL,*manager=NULL,*save=NULL;
     void *player=s->stats.scope.player;
-    return lop_stat_hook_current(&s->stats) && b->story() &&
+    return lop_stat_hook_current(&s->stats) && (s->invincibility||b->story()) &&
         b->read(player,0x8c8,&component,sizeof component) && component==s->component &&
         lop_abnormal_component_owner(b,component,LOP_ABNORMAL_COMPONENT_RVA,player,s->component_id) &&
         b->weak_is(component,0xc0,player) && b->read(player,0x900,&manager,sizeof manager) &&
@@ -66,10 +67,10 @@ static inline bool lop_abnormal_scope_current(void *raw) {
         save==s->save && mgt_unreal_identity(&api.ue,save)==s->stats.binding.save &&
         lop_stat_hook_current(&s->stats);
 }
-static inline bool lop_abnormal_scope(const LOPAbnormalBindings *b,void *component,LOPAbnormalScope *s) {
+static inline bool lop_abnormal_scope_mode(const LOPAbnormalBindings *b,void *component,LOPAbnormalScope *s,bool invincibility) {
     if(!lop_abnormal_bindings(b)||!s||!MGT_MAILBOX_ON_GAME_THREAD())return false;
-    *s=(LOPAbnormalScope){.b=b};LOPEventOwner owner;
-    if(!lop_item_base_scope(&s->stats,&owner)||!b->story() ||
+    *s=(LOPAbnormalScope){.b=b,.invincibility=invincibility};LOPEventOwner owner;
+    if(!lop_item_base_scope(&s->stats,&owner)||(!invincibility&&!b->story()) ||
        !b->read(owner.player,0x8c8,&s->component,sizeof s->component) || !s->component ||
        (component && component!=s->component) || !b->kind(s->component,LOP_ABNORMAL_COMPONENT_RVA) ||
        !b->read(owner.player,0x900,&s->manager,sizeof s->manager) || !b->kind(s->manager,LOP_ABNORMAL_MANAGER_RVA) ||
@@ -77,6 +78,9 @@ static inline bool lop_abnormal_scope(const LOPAbnormalBindings *b,void *compone
     s->component_id=mgt_unreal_identity(&api.ue,s->component);
     s->manager_id=mgt_unreal_identity(&api.ue,s->manager);
     return lop_abnormal_scope_current(s);
+}
+static inline bool lop_abnormal_scope(const LOPAbnormalBindings *b,void *component,LOPAbnormalScope *s) {
+    return lop_abnormal_scope_mode(b,component,s,false);
 }
 static inline LOPAbnormalPolicyOwner lop_abnormal_policy_owner(LOPAbnormalScope *s,LOPOwnerFence fence) {
     return (LOPAbnormalPolicyOwner){s->stats.scope.player,s->component,s->manager,s->save,fence};

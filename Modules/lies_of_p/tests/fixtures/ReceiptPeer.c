@@ -241,18 +241,6 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         }
         if (!strcmp(mode, "binding")) binding = 99;
         if (!strcmp(mode, "value")) returned++;
-    } else if (words[0] == 3) {
-        if (words[3] || words[4] != binding) _exit(76);
-        reservation("refill", "refill-1");
-        if (!strcmp(mode, "refill-not-ready")) {
-            mark("not-ready");
-            finishRequest(lease, request, MGT_MAILBOX_ERROR, -44, "not ready", 9, started);
-            return;
-        }
-        mark("refill");
-        health = 100; stamina = 80; legion = 100;
-        if (strcmp(mode, "refill-partial")) fable = 300;
-        if (!strcmp(mode, "refill-missing")) valid &= ~UINT32_C(4);
     } else {
         _exit(78);
     }

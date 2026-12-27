@@ -252,7 +252,6 @@ static inline const LOPAcqCommandOps *lop_acq_command_ops(void){
 #include "LiesOfPInvulnerabilityHooks.h"
 #include "LiesOfPAbnormalInvulnerabilityHooks.h"
 #include "LiesOfPInvulnerabilityDeathHooks.h"
-#define MGT_LOP_ABNORMAL_INVUL_BRIDGE 1
 #include "LiesOfPDeathErgoHooks.h"
 #include "LiesOfPLightDashHooks.h"
 #define MGT_LOP_INV_STATUS_BRIDGE 1
@@ -283,7 +282,7 @@ static float lop_damage_desired=1,lop_defense_desired=1; // game-thread lease in
 static bool lop_current_movement_verified,lop_current_guard_verified,lop_current_attack_speed_verified,lop_current_weight_verified;
 static bool lop_current_visual_verified,lop_current_death_verified,lop_current_light_dash_verified,lop_current_durability_bp_verified;
 static bool lop_current_abnormal_immunity_verified,lop_current_abnormal_duration_verified,lop_current_groggy_verified,lop_current_enemy_anim_verified;
-static bool lop_current_invul_verified,lop_current_abnormal_invul_verified,lop_current_invul_death_verified;
+static bool lop_current_invul_verified,lop_current_abnormal_invul_verified,lop_current_invul_receive_verified,lop_current_invul_death_verified;
 static bool lop_current_inv_status_verified;
 static bool lop_current_reinforce_verified,lop_current_grindstone_verified;
 static float lop_enemy_anim_desired=1;
@@ -395,7 +394,7 @@ static inline void lop_clear_optional_admission(void) {
     lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=lop_current_weight_verified=false;
     lop_current_visual_verified=lop_current_death_verified=lop_current_light_dash_verified=lop_current_durability_bp_verified=false;
     lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=lop_current_groggy_verified=lop_current_enemy_anim_verified=false;
-    lop_current_invul_verified=lop_current_abnormal_invul_verified=lop_current_invul_death_verified=false;
+    lop_current_invul_verified=lop_current_abnormal_invul_verified=lop_current_invul_receive_verified=lop_current_invul_death_verified=false;
     lop_current_inv_status_verified=false;
     lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
     lop_current_reinforce_verified=false;lop_reinforce_invalidate();
@@ -427,7 +426,8 @@ static inline bool lop_keep_health_verified(void){
     return false;
 #else
     return lop_current_damage_verified&&lop_damage_hook_ready()&&
-        lop_current_abnormal_invul_verified&&lop_abnormal_invul_entry_ready();
+        lop_current_abnormal_invul_verified&&lop_abnormal_invul_entry_ready()&&
+        lop_current_invul_receive_verified&&lop_invulnerability_receive_ready();
 #endif
 }
 // Installed, freshly verified pure policy support may accept explicit
@@ -452,9 +452,9 @@ static inline uint32_t lop_intent_capabilities(void) {
          lop_reinforce_gate.generation!=UINT64_MAX?LOP_KEEP_REINFORCEMENT_MATERIALS:0)|
         (lop_current_grindstone_verified&&lop_current_items_verified&&lop_grindstone_hooks_ready()&&
          lop_grindstone_gate.generation!=UINT64_MAX?LOP_KEEP_SPECIAL_GRINDSTONE:0)|
-        (lop_current_invul_verified&&lop_current_abnormal_invul_verified&&lop_current_death_verified&&
-         lop_current_invul_death_verified&&lop_invulnerability_death_ready()&&lop_inv_status_admitted()&&
-         lop_invul_hook_ready()&&lop_abnormal_invul_entry_ready()&&lop_death_ergo_hooks_ready()?LOP_INVULNERABILITY:0);
+        (lop_current_invul_verified&&lop_current_abnormal_invul_verified&&
+         lop_current_invul_receive_verified&&lop_current_invul_death_verified&&lop_invulnerability_death_ready()&&lop_inv_status_admitted()&&
+         lop_invul_hook_ready()&&lop_abnormal_invul_entry_ready()?LOP_INVULNERABILITY:0);
 }
 static inline uint32_t lop_event_capabilities(void) {
     if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
@@ -993,12 +993,17 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             int optional=lop_install_invul_entry(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_invul_verified);
         }
-        if(!hooks&&lop_current_invul_verified&&lop_current_death_verified) {
+        if(!hooks) {
             bool previous=lop_abnormal_invul_installed;
             int optional=lop_install_abnormal_invul_entry(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_abnormal_invul_verified);
         }
-        if(!hooks&&lop_current_invul_verified&&lop_current_abnormal_invul_verified&&lop_current_death_verified) {
+        if(!hooks) {
+            bool previous=lop_invul_environment_installed;
+            int optional=lop_install_invulnerability_receive_entry(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous||lop_invul_environment_installed,&lop_current_invul_receive_verified);
+        }
+        if(!hooks) {
             bool previous=lop_invulnerability_death_partially_installed();
             int optional=lop_install_invulnerability_death_entries(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous||lop_invulnerability_death_partially_installed(),&lop_current_invul_death_verified);
@@ -1020,7 +1025,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         }
         if(!hooks) {
             bool dependencies=lop_current_invul_verified&&lop_current_abnormal_invul_verified&&
-                lop_current_death_verified&&lop_current_invul_death_verified&&
+                lop_current_invul_receive_verified&&lop_current_invul_death_verified&&
                 lop_current_abnormal_immunity_verified&&lop_current_abnormal_duration_verified;
             bool previous=lop_inv_status_partially_installed();
             if(dependencies||previous) {

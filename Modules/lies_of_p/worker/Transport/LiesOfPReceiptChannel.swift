@@ -211,14 +211,6 @@ final class LiesOfPReceiptChannel {
             }
             if operation == .disableAll, result.weightArmed || result.weightActive == true { throw BackendStorageError.malformed }
             if operation == .ergo, result.ergo != value { throw BackendStorageError.malformed }
-            if operation == .refill {
-                // A one-shot promises all four gauges, not just whatever
-                // subset happened to remain readable after it was evaluated.
-                let gauges = [result.health, result.stamina, result.fable, result.legion]
-                guard gauges.allSatisfy({ $0.map { $0.current == $0.maximum } == true }) else {
-                    throw BackendStorageError.malformed
-                }
-            }
             // A receipt that arrived from the former owner cannot authorize a
             // report for a replacement target.
             guard try current() else { throw RecoveryFailure.lifetime }

@@ -3,11 +3,12 @@
 
 #include "LiesOfPOwnerFence.h"
 
-// Only NEW ordinary visual detection in the verified native TickPerception
-// path. Stock already scanned its ELAISense::Sight array and found no
-// matching actor; the existing-known branch never calls this predicate.
+// Only NEW visual detection in the verified native TickPerception path.
+// Stock already scanned its ELAISense::Sight array and found no matching
+// actor; the existing-known branch never calls this predicate.
 // The positive native result can be withheld for the exact local player,
-// ordinary hostile NPC and unalerted/untargeted controller. Do not alter
+// hostile NPC and unalerted/untargeted controller regardless of enemy
+// grade, respawn category or challenge mode. Do not alter
 // ProcessSenseEvent (damage/sensitive/warning), SeeThroughPC, forced
 // targets, existing senses, pathfinding, AI state or scripted actors.
 enum {
@@ -20,14 +21,12 @@ typedef struct {
     bool (*kind)(void *,LOPVisualKind);
     void *(*world)(void *);
     bool (*enemy)(void *,void *);
-    bool (*story)(void);
     bool (*target_exists)(void *),(*warning_exists)(void *),(*master_exists)(void *);
 } LOPPerceptionBindings;
 typedef struct {
     LOPStatHookScope local;
     const LOPPerceptionBindings *bindings;
     void *perception,*npc,*controller,*target;
-    const void *npc_info;
     MGTUnrealWeakObject npc_weak,controller_weak;
 } LOPVisualScope;
 
@@ -37,17 +36,6 @@ static inline bool lop_visual_field(const void *object,size_t off,void *out,size
 }
 static inline bool lop_visual_weak_resolves(MGTUnrealWeakObject weak,void *expected) {
     return expected&&weak.index>=0&&weak.serial>0&&api.ue.weak_get(&weak)==expected;
-}
-static inline bool lop_visual_ordinary_npc(LOPVisualScope *s) {
-    const void *info=NULL;
-    uint8_t grade=0,faction=0,respawn=0,kind=0;
-    uint64_t phase=1,immune=1;
-    return lop_visual_field(s->npc,0xf38,&info,sizeof info)&&info&&info==s->npc_info&&
-        lop_visual_field(info,0x128,&grade,1)&&grade==1&&
-        lop_visual_field(info,0x129,&faction,1)&&lop_visual_field(info,0x12a,&respawn,1)&&respawn==1&&
-        lop_visual_field(info,0x20d,&kind,1)&&((kind==1&&faction==6)||(kind==2&&faction==7))&&
-        lop_visual_field(info,0x12c,&immune,sizeof immune)&&!immune&&
-        lop_visual_field(s->npc,0x1334,&phase,sizeof phase)&&!phase;
 }
 static inline bool lop_visual_links(LOPVisualScope *s) {
     MGTUnrealWeakObject controller={-1,0},npc={-1,0},targeting={-1,0},special={-1,0};
@@ -83,11 +71,11 @@ static inline bool lop_visual_links(LOPVisualScope *s) {
 static inline bool lop_visual_current(LOPVisualScope *s) {
     return lop_stat_hook_current(&s->local)&&s->local.scope.player==s->target&&
         lop_visual_weak_resolves(s->controller_weak,s->controller)&&lop_visual_weak_resolves(s->npc_weak,s->npc)&&
-        lop_visual_links(s)&&lop_visual_ordinary_npc(s)&&!api.stats.is_dead(s->npc)&&
+        lop_visual_links(s)&&!api.stats.is_dead(s->npc)&&
         lop_stat_hook_current(&s->local);
 }
 static inline bool lop_visual_capture(const LOPPerceptionBindings *b,void *perception,void *target,LOPVisualScope *s) {
-    if(!b||!b->kind||!b->world||!b->enemy||!b->story||!b->target_exists||!b->warning_exists||!b->master_exists||
+    if(!b||!b->kind||!b->world||!b->enemy||!b->target_exists||!b->warning_exists||!b->master_exists||
        !s||!perception||!target||!lop_stat_lease_current(atomic_load(&active_epoch)))return false;
     void *world=mgt_unreal_world(&api.ue);
     void *player=mgt_unreal_player(&api.ue,world,api.stats.player_class),*component=NULL;
@@ -102,7 +90,6 @@ static inline bool lop_visual_capture(const LOPPerceptionBindings *b,void *perce
     s->controller=api.ue.weak_get(&s->controller_weak);s->npc=api.ue.weak_get(&s->npc_weak);
     if(!s->controller||!s->npc||s->npc==player||
        !b->kind(s->controller,LOP_VISUAL_KIND_CONTROLLER)||!b->kind(s->npc,LOP_VISUAL_KIND_NPC)||
-       !lop_visual_links(s)||!lop_visual_field(s->npc,0xf38,&s->npc_info,sizeof s->npc_info)||
        !lop_visual_current(s))return false;
     return true;
 }
@@ -111,7 +98,7 @@ static inline bool lop_visual_eligible(LOPVisualScope *s) {
     void *world=s->local.scope.world;
     return lop_visual_current(s)&&b->world(s->npc)==world&&lop_visual_current(s)&&
         b->world(s->controller)==world&&lop_visual_current(s)&&
-        b->enemy(s->npc,s->target)&&lop_visual_current(s)&&b->story()&&lop_visual_current(s)&&
+        b->enemy(s->npc,s->target)&&lop_visual_current(s)&&
         !b->target_exists(s->controller)&&lop_visual_current(s)&&
         !b->warning_exists(s->controller)&&lop_visual_current(s)&&
         !b->master_exists(s->controller)&&lop_visual_current(s);
@@ -151,7 +138,6 @@ static bool lop_visual_native_kind(void *object,LOPVisualKind kind) {
     void *actual=api.ue.get_class(object),*expected=((void *(*)(void))(lop_visual_image+0x17f3c80))();
     return expected&&(uintptr_t)actual==raw&&(actual==expected||api.ue.is_child(actual,expected));
 }
-static bool lop_visual_native_story(void) {return lop_item_native_story(&lop_item_native_bindings);}
 __attribute__((used,naked,noinline)) static bool lop_visual_trampoline(void *perception,void *target) {
     __asm__ volatile(".long 0xa9bd57f6\n.long 0xa9014ff4\n.long 0xa9027bfd\n.long 0x910083fd\n"
         "adrp x16, _lop_visual_resume@PAGE\nldr x16, [x16, _lop_visual_resume@PAGEOFF]\nbr x16\n");
@@ -182,7 +168,7 @@ static inline int lop_install_visual_entry(uintptr_t image,uint64_t deadline) {
         return readSelf(image+LOP_VISUAL_CHECK_RVA,observed,sizeof observed)&&!memcmp(expected,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
     }
     lop_visual_native=(LOPPerceptionBindings){lop_visual_native_kind,(void *(*)(void *))(image+0x35edecc),
-        (bool (*)(void *,void *))(image+0x1322948),lop_visual_native_story,(bool (*)(void *))(image+0x151b6fc),
+        (bool (*)(void *,void *))(image+0x1322948),(bool (*)(void *))(image+0x151b6fc),
         (bool (*)(void *))(image+0x151b704),(bool (*)(void *))(image+0x151b70c)};
     lop_visual_image=image;
     const uint32_t words[]={0xa9bd57f6,0xa9014ff4,0xa9027bfd,0x910083fd};

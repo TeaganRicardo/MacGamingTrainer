@@ -213,25 +213,13 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     if (packet->binding && packet->binding != session->token) return LOP_CHANGED;
     LOPExecutionScope scope = lop_scope(api, session, scene);
     LOPOwnerFence fence = {lop_scope_current, &scope};
-    LOPStatsOwner refill_owner = {0};
-    if(packet->binding && (packet->operation==LOP_REFILL || packet->operation==LOP_ERGO) &&
+    if(packet->binding && packet->operation==LOP_ERGO &&
         (!lop_scope_stats(&scope) || scope.component_identity!=session->component ||
          scope.list_identity!=session->list)) return LOP_NOT_READY;
     switch (packet->operation) {
         case LOP_READ: break;
         case LOP_APPLY:
             return LOP_EVENT_UNAVAILABLE; // event policy handled solely by mailbox dispatcher
-        case LOP_REFILL: {
-            // The explicit one-shot binds the ready component/list weak
-            // identities across recovery and final receipt as well. No
-            // current identity means definite refusal before a write.
-            if (!lop_scope_stats(&scope)) return LOP_NOT_READY;
-            LOPGaugeResult result = lop_stats_refill_result(&api->stats, scene->player, LOP_ALL_STATS,
-                                                           &scene->stats, fence, true, &refill_owner);
-            if (result != LOP_GAUGES_CONFIRMED)
-                return result == LOP_GAUGES_NOT_EVALUATED ? LOP_NOT_READY : LOP_UNCONFIRMED;
-            break;
-        }
         case LOP_ERGO:
             if (!lop_set_ergo_checked(&api->economy, scene->data, packet->value, fence)) return LOP_UNCONFIRMED;
             break;
@@ -242,15 +230,6 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
         if (packet->binding != session->token) return LOP_UNCONFIRMED;
     }
     if (!lop_update(api, session, scene, packet->operation == LOP_APPLY, true)) return LOP_UNCONFIRMED;
-    if (packet->operation == LOP_REFILL) {
-        // A later read/report may itself encounter a replaced owner or a
-        // value changed by a game delegate. Confirm all four in the exact
-        // original component/list again before publishing success.
-        if (!lop_owner_current(fence) || !lop_stats_same_owner(&api->stats, scene->player, refill_owner) ||
-            !lop_stats_sample(&api->stats, refill_owner, &scene->stats) || !lop_owner_current(fence) ||
-            !lop_stats_same_owner(&api->stats, scene->player, refill_owner) || !lop_owner_current(fence) || !lop_stats_full(&scene->stats, LOP_ALL_STATS))
-            return LOP_UNCONFIRMED;
-    }
     if (packet->operation == LOP_ERGO && scene->ergo != packet->value) return LOP_UNCONFIRMED;
     return 0;
 }

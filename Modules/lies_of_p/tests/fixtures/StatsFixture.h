@@ -10,8 +10,7 @@ typedef struct {
     void *player, *player_class;
     bool dead;
     LOPStatValue values[4];
-    uint32_t refused;
-    unsigned calls[4], reads[4];
+    unsigned reads[4];
     unsigned char component[0xe8];
 } LOPStatsFixture;
 
@@ -50,16 +49,6 @@ static inline void lop_fixture_info(void *component, uint8_t stat, int32_t *curr
     *ratio = value.maximum > 0 ? (float)value.current / value.maximum : -1;
 }
 
-static inline bool lop_fixture_recover(void *component, uint8_t stat, int32_t amount) {
-    unsigned i = lop_fixture_index(component, stat);
-    lop_fixture.calls[i]++;
-    if (lop_fixture.refused & (1u << i)) return false;
-    LOPStatValue *value = &lop_fixture.values[i];
-    assert(amount > 0 && (int64_t)value->current + amount == value->maximum);
-    value->current += amount;
-    return true;
-}
-
 static inline LOPStatsAPI lop_fixture_stats(void *player) {
     lop_fixture = (LOPStatsFixture){
         .player = player,
@@ -72,7 +61,7 @@ static inline LOPStatsAPI lop_fixture_stats(void *player) {
     memcpy(lop_fixture.component + 0xa0, &player, sizeof player);
     memcpy(lop_fixture.component + 0xe0, &list, sizeof list);
     return (LOPStatsAPI){lop_fixture_class, lop_fixture_dead, lop_fixture_component,
-                         lop_fixture_info, lop_fixture_recover};
+                         lop_fixture_info};
 }
 
 #endif

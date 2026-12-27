@@ -19,7 +19,7 @@ static unsigned char player[0x1100],npc[0x1500],manager[0xe00],mesh[0x900],weapo
 static MGTUnrealWeakObject weapon_slots[2];
 static void *objects[]={player,npc,manager,mesh,weapon,foreign};static uint32_t serial[]={1,2,3,4,5,6};
 static int world,other_world;
-static bool on_thread=true,live=true,story_ok=true,same_world=true,hostile=true,alive=true,protected_state=false;
+static bool on_thread=true,live=true,same_world=true,hostile=true,alive=true;
 static void *weapon_owner=npc,*current_manager=manager;
 static LOPEventBinding binding={1,2,3,4,5,6,7};
 static atomic_uint_fast32_t lop_stat_effects=ATOMIC_VAR_INIT(1u<<19);
@@ -61,20 +61,20 @@ static bool kind(void *p,LOPEnemyAnimKind k){
     return (k==LOP_ENEMY_ANIM_NPC&&p==npc)||(k==LOP_ENEMY_ANIM_ACT_MGR&&p==manager)||
         (k==LOP_ENEMY_ANIM_MESH&&p==mesh)||(k==LOP_ENEMY_ANIM_WEAPON&&p==weapon);
 }
-static bool story(void){return story_ok;}
 static bool actor_world(void *p,void *w){assert(p==npc||p==player||p==weapon);return same_world&&w==&world&&w!=&other_world;}
 static bool enemy(void *n,void *p){assert(n==npc&&p==player);return hostile;}
 static bool living(void *p){assert(p==npc);return alive;}
-static bool protected_npc(void *p){assert(p==npc);return protected_state;}
 static void *mgr(void *p){assert(p==npc);return current_manager;}
 static void *owner(void *p){assert(p==weapon);return weapon_owner;}
-static const LOPEnemyAnimBindings b={kind,story,actor_world,enemy,living,protected_npc,mgr,owner};
+static const LOPEnemyAnimBindings b={kind,actor_world,enemy,living,mgr,owner};
 static void ptr(unsigned char *p,size_t off,void *v){memcpy(p+off,&v,sizeof v);}
 static void u32(unsigned char *p,size_t off,uint32_t v){memcpy(p+off,&v,sizeof v);}
 static void u64(unsigned char *p,size_t off,uint64_t v){memcpy(p+off,&v,sizeof v);}
 static const uintptr_t image=UINT64_C(0x100000000);
 static unsigned outer_calls,compose_calls;
 static float base=2,secondary,duplicate,nested;
+typedef enum {STORY,BOSS_RUSH,BOSS_CHALLENGE} FixtureMode;
+static FixtureMode mode; // fixture-native scene, intentionally not exposed as an adapter gate
 static uintptr_t inner_lr=LOP_ENEMY_ANIM_GLOBAL_LR;
 static void *inner_array=NULL;
 static bool retire_during_original,replace_npc,replace_mesh,replace_weapon,change_factor,disable,wrong_delta,call_nested,do_duplicate;
@@ -85,7 +85,7 @@ static float compose_original(void *m,float d,void *a){(void)m;(void)d;(void)a;c
     if(replace_weapon)serial[4]++;
     if(change_factor)assert(lop_enemy_anim_factor_set(0.25f));
     if(disable)atomic_store(&lop_stat_effects,0);
-    return base;
+    return base*(1+(float)mode);
 }
 static float outer_original(void *m,float d,void *a){(void)a;outer_calls++;
     if(call_nested){call_nested=false;nested=lop_enemy_anim_outer_dispatch(outer_original,&b,image,image+0x13e2720,m,d,player);call_nested=true;}
@@ -119,16 +119,21 @@ int main(void){
     inner_lr=0x126c010;NORMAL();inner_lr=LOP_ENEMY_ANIM_GLOBAL_LR;
     inner_array=manager+0x450;NORMAL();inner_array=NULL;
     wrong_delta=true;NORMAL();wrong_delta=false;
-    story_ok=false;NORMAL();story_ok=true;
     same_world=false;NORMAL();same_world=true;
     hostile=false;NORMAL();hostile=true;
     alive=false;NORMAL();alive=true;
-    protected_state=true;NORMAL();protected_state=false;
-    u64(npc,0x1334,5);NORMAL();u64(npc,0x1334,0);
-    u64(info,0x12c,5);NORMAL();u64(info,0x12c,0);
-    info[0x128]=2;NORMAL();info[0x128]=1;
-    info[0x129]=7;NORMAL();info[0x20d]=2;assert(TICK()==1);info[0x129]=6;info[0x20d]=1;
-    info[0x12a]=0;NORMAL();info[0x12a]=1;
+    // Nonrespawning boss with phase and immunity metadata, but native
+    // owned animation composition, still admits the same rate change.
+    u64(npc,0x1334,5);u64(info,0x12c,5);
+    info[0x128]=5;info[0x129]=11;info[0x20d]=3;info[0x12a]=0;
+    assert(TICK()==1&&secondary==2);
+    for(mode=BOSS_RUSH;mode<=BOSS_CHALLENGE;mode++) {
+        assert(TICK()==1+(float)mode && secondary==2*(1+(float)mode));
+    }
+    mode=STORY;
+    ptr(npc,0xf38,NULL);assert(TICK()==1);ptr(npc,0xf38,info);
+    u64(npc,0x1334,0);u64(info,0x12c,0);
+    info[0x128]=1;info[0x129]=6;info[0x20d]=1;info[0x12a]=1;
     current_manager=foreign;NORMAL();current_manager=manager;
     ptr(npc,0x240,foreign);NORMAL();ptr(npc,0x240,mesh);
     ptr(mesh,LOP_STAT_COMPONENT_OWNER_OFFSET,player);NORMAL();ptr(mesh,LOP_STAT_COMPONENT_OWNER_OFFSET,npc);

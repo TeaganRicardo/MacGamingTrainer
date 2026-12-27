@@ -52,7 +52,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .setErgo, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -199,7 +199,7 @@ final class LiesOfPWorker: WorkerAdapter {
                   let value = params["value"]?.liesOfPCount(in: LiesOfPSettings.attributeRange) else {
                 throw WorkerFailure("invalid_value", "liesOfP.error.attribute")
             }
-            try requireEvent(.legacyAttributes)
+            try requireEvent(.legacyAttributes, allowsOfflineIntent: false)
             var next = settings
             next.boosts[index] = value
             try apply(next, requestID: request.id)
@@ -325,11 +325,6 @@ final class LiesOfPWorker: WorkerAdapter {
             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
             let neutral = [observation.damageFactor,observation.defenseFactor,observation.movementFactor,observation.guardFactor,observation.attackSpeedFactor,observation.enemyAnimationFactor].allSatisfy { $0 == nil || $0 == 1 }
             feedback = !observation.connected ? .deferred : released && neutral && !observation.weightArmed && observation.weightActive != true ? .disabled : .unconfirmed
-        case .refill:
-            guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }
-            let player = try owner(params, available: observation.refillIssue == nil)
-            observation = try native(recoverDefiniteRefusal: true) { try transport.refill(binding: player, requestID: request.id) }
-            feedback = .completed
         default: throw WorkerFailure.invalid("unknown command")
         }
         if acquisitionDraft?.isCurrent(in: observation) != true { acquisitionDraft = nil }
@@ -369,12 +364,13 @@ final class LiesOfPWorker: WorkerAdapter {
     }
 
     /// A failed apply leaves both the previous choices and shortcuts intact.
-    /// A confirmed menu command may be dormant until a character is present.
-    private func requireEvent(_ capability: LiesOfPEventCapabilities) throws {
+    /// Detached edits save intent only. A connected menu command may be
+    /// dormant until a character is present; capability gaps still refuse it.
+    private func requireEvent(_ capability: LiesOfPEventCapabilities, allowsOfflineIntent: Bool = true) throws {
         if observation.state == .restartRequired {
             throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
         }
-        guard observation.policyCapabilities.contains(capability) else {
+        guard (allowsOfflineIntent && !observation.connected) || observation.policyCapabilities.contains(capability) else {
             throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
         }
     }

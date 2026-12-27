@@ -23,32 +23,36 @@ typedef struct {
     bool protected_state;
 } LOPOrdinaryHitWitness;
 
-// Actual stock ELSkillHitType and FNPCInfo native metadata. Only known
-// nonfatal ordinary weapon/arm/character/projectile entries, and normal
-// respawning Puppet/Carcass opponents with no phase or immunity record.
-// Even this scope preserves native settlement and HP/death clamps; it
-// does not establish story-safe forced defeat, which remains unavailable.
+// Accept the proven native nonfatal weapon/arm/character/projectile hit
+// path, regardless of NPC grade / respawn / faction metadata. Hostility
+// and exact local ownership are independently established by the current
+// damage policy. Native active protection and HP/death clamps still apply.
 static inline bool lop_damage_native_ordinary(LOPOrdinaryHitWitness w) {
     if(!w.received_actor || !w.attacker || w.attacker==w.received_actor ||
        w.context_attacker!=w.attacker || w.context_victim!=w.received_actor || (w.processed_guard&0x78u) ||
-       !w.skill || w.skill!=w.context_skill || w.skill!=w.row_skill || w.flags ||
-       w.grade!=1 || !((w.npc_kind==1&&w.npc_faction==6)||(w.npc_kind==2&&w.npc_faction==7)) || w.respawn!=1 ||
-       w.npc_phase || w.npc_immune || w.protected_state)return false;
+       !w.skill || w.skill!=w.context_skill || w.skill!=w.row_skill || (w.flags&0x0fu) ||
+       w.protected_state)return false;
     switch(w.skill_type) {
         case 1:case 2:case 3:case 5:case 7:case 8:case 9:case 13:return true;
         default:return false; // fatal/fatal end/dynamic volume/unknown
     }
 }
-// KeepHealth may preserve an ordinary guarded chip event, unlike the
-// damage multipliers. Stock reflected params+c8 guard=1, skipUI=2,
-// falling=4, regainBlock=8. Context+800 guard-success/perfect=8/16;
-// guard-break/reflect and already observed death results are not admitted.
+// KeepHealth preserves an actual positive HP debit at the exact inner
+// ConsumeStat call. It does not change native hit admission, hit reactions
+// or death state. Known guard, skipUI, falling and regain-block flags are
+// not death proofs; neither are guard break/reflect, invincibility bypass,
+// static NPC metadata or an enemy category.
 static inline bool lop_damage_native_health_hit(LOPOrdinaryHitWitness w){
-    const uint16_t guard=w.processed_guard&0x78u;
-    if((w.flags&~1u)||(w.processed_guard&0x3u)||(guard&~0x18u)||
-       ((w.flags&1u)&&!guard))return false;
-    w.flags=0;w.processed_guard&=(uint16_t)~0x18u;
-    return lop_damage_native_ordinary(w);
+    if(!w.received_actor||!w.attacker||w.context_attacker!=w.attacker||
+       w.context_victim!=w.received_actor||!w.skill||w.skill!=w.context_skill||
+       w.skill!=w.row_skill||(w.processed_guard&0x3u))return false;
+    // Only independently proven direct-hit settlement routes here.
+    // Actorless script death / KillZone and unknown skill paths must not
+    // borrow a health ticket merely because their inner debit LR is shared.
+    switch(w.skill_type){
+        case 1:case 2:case 3:case 5:case 7:case 8:case 9:case 13:return true;
+        default:return false;
+    }
 }
 // The native ReceiveDamage final path loads receiver+ee0 into
 // ConsumeStat's exception parameter. Nonzero keeps HP >=1 on the native
@@ -63,6 +67,29 @@ static inline bool lop_damage_native_base_call(uintptr_t image,uintptr_t lr,bool
 }
 static inline bool lop_damage_native_final_call(uintptr_t image,uintptr_t lr) {
     return image && lr>=image && lr-image==LOP_DAMAGE_FINAL_LR;
+}
+// Actorless health is not a broad ReceiveDamage/ConsumeStat caller allowlist.
+// A separately verified PC virtual-entry source owns one exact
+// DamageVolume/landing parameter packet through its native base call.
+typedef struct {
+    int32_t weak_index,weak_serial,amount;
+    void *attacker,*component;
+    uint64_t cause;
+    uint8_t flags;
+} LOPHealthActorlessParams;
+static inline bool lop_health_actorless_shape(LOPHealthActorlessParams p){
+    return p.weak_index==-1&&!p.weak_serial&&p.amount>0&&!p.attacker&&!p.component&&
+        (uint32_t)p.cause&&((p.flags&0x0fu)==0||(p.flags&0x0fu)==4);
+}
+static inline bool lop_health_actorless_same(LOPHealthActorlessParams a,LOPHealthActorlessParams b){
+    return lop_health_actorless_shape(a)&&lop_health_actorless_shape(b)&&
+        a.amount==b.amount&&a.cause==b.cause&&(a.flags&0x0fu)==(b.flags&0x0fu);
+}
+static inline bool lop_health_actorless_claim_base(bool *claimed,uintptr_t image,uintptr_t lr,
+    void *expected_actor,const void *expected_params,void *actor,const void *params){
+    if(!claimed||*claimed||!actor||!params||actor!=expected_actor||params!=expected_params||
+       !lop_damage_native_base_call(image,lr,false))return false;
+    *claimed=true;return true;
 }
 
 // The stock BP_HitProcComponent default soft class path is
@@ -227,11 +254,6 @@ static bool lop_damage_enemy(void *a,void *b) {
     uintptr_t image=lop_damage_bound_image();
     return image&&((bool (*)(void *,void *))(image+0x1322948))(a,b);
 }
-static bool lop_damage_grade(void *actor,uint8_t *grade) {
-    void *info=NULL;
-    return grade&&lop_damage_npc(actor)&&lop_damage_read(actor,0xf38,&info,sizeof info)&&
-        lop_damage_read(info,0x128,grade,sizeof *grade);
-}
 static bool lop_damage_protected(void *actor) {
     uintptr_t image=lop_damage_bound_image();
     if(!image||!actor)return true;
@@ -265,26 +287,13 @@ static bool lop_damage_read_witness_for(LOPNativeDamageScope *scope,LOPOrdinaryH
        !lop_damage_read(scope->context,0x2e0,&row,sizeof row)||row!=scope->row||
        !lop_damage_read(row,0x28,&w->row_skill,sizeof w->row_skill)||
        !lop_damage_read(row,0x30,&w->skill_type,sizeof w->skill_type)||
-       !lop_damage_read(scope->npc,0xf38,&npc_info,sizeof npc_info)||npc_info!=scope->npc_info||
-       !lop_damage_read(npc_info,0x128,&w->grade,sizeof w->grade)||
-       !lop_damage_read(npc_info,0x129,&w->npc_faction,sizeof w->npc_faction)||
-       !lop_damage_read(npc_info,0x12a,&w->respawn,sizeof w->respawn)||
-       !lop_damage_read(npc_info,0x12c,&w->npc_immune,sizeof w->npc_immune)||
-       !lop_damage_read(npc_info,0x20d,&w->npc_kind,sizeof w->npc_kind)||
-       !lop_damage_read(scope->npc,0x1334,&w->npc_phase,sizeof w->npc_phase))return false;
-    w->protected_state=lop_damage_protected(scope->npc)||lop_damage_protected(scope->local.scope.player);
-    if(w->attacker!=scope->attacker)return false;
-    if(!health)return lop_damage_native_ordinary(*w);
-    uint8_t ignore=1,ignore_dead=1,ignore_grabbed=1,guard=0,perfect=0,paralyze=1,original_flags=3,following_part=1;
-    if(!lop_damage_read(row,0x90,&ignore,1)||ignore||!lop_damage_read(row,0x8f,&ignore_dead,1)||ignore_dead||
-       !lop_damage_read(row,0x96,&ignore_grabbed,1)||ignore_grabbed||
-       !lop_damage_read(scope->context,0x228,&guard,1)||guard>1||
-       !lop_damage_read(scope->context,0x229,&perfect,1)||perfect>1||
-       !lop_damage_read(scope->context,0x22a,&paralyze,1)||paralyze||
-       !lop_damage_read(scope->context,0x230,&original_flags,1)||(original_flags&3)||
-       !lop_damage_read(scope->context,0x270,&following_part,1)||(following_part&1)||
-       ((guard||perfect)&&!(w->processed_guard&0x18u)))return false;
-    return lop_damage_native_health_hit(*w);
+       w->attacker!=scope->attacker)return false;
+    if(health)return lop_damage_native_health_hit(*w);
+    if(!lop_damage_read(scope->npc,0xf38,&npc_info,sizeof npc_info)||npc_info!=scope->npc_info)return false;
+    // Native damage protections belong to the actual receiver. An
+    // invulnerable attacker can still deliver a valid positive hit.
+    w->protected_state=lop_damage_protected(scope->actor);
+    return lop_damage_native_ordinary(*w);
 }
 static bool lop_damage_read_witness(LOPNativeDamageScope *scope,LOPOrdinaryHitWitness *w){
     return lop_damage_read_witness_for(scope,w,false);
@@ -303,12 +312,87 @@ static bool lop_health_no_transition(void *actor){
     if(!image||!actor)return false;
     void *manager=((void *(*)(void *))(image+0x12eec20))(actor);
     if(!lop_stock_act_manager(actor,manager))return false;
-    const uintptr_t states[]={0x6615078,0x6615068,0x6615070,0x6615128,0x6615130,0x66151c0};
+    // Dying / TransitAnimation_Dead are actual death transitions.
+    // Grab, grabbed and fatal-attack animation categories alone are not.
+    const uintptr_t states[]={0x6615078,0x66151c0};
     for(unsigned i=0;i<sizeof states/sizeof states[0];++i){
         uint64_t state=0;if(!readSelf(image+states[i],&state,8)||!state||
             ((bool(*)(void*,uint64_t))(image+0x124729c))(manager,state))return false;
     }
     return lop_stock_act_manager(actor,manager)&&!api.stats.is_dead(actor);
+}
+typedef struct {
+    LOPStatHookScope local;
+    void *actor;
+    const void *params;
+    uint64_t actor_id,generation;
+    LOPHealthActorlessParams expected;
+    bool base_claimed;
+} LOPHealthActorlessScope;
+static LOPHealthActorlessScope *lop_health_actorless_active; // synchronous PC entry only
+static inline bool lop_health_actorless_read(const void *params,LOPHealthActorlessParams *p){
+    *p=(LOPHealthActorlessParams){0};
+    return lop_damage_read(params,0,&p->weak_index,4)&&lop_damage_read(params,4,&p->weak_serial,4)&&
+        lop_damage_read(params,8,&p->amount,4)&&lop_damage_read(params,0x10,&p->attacker,sizeof p->attacker)&&
+        lop_damage_read(params,0x18,&p->cause,8)&&lop_damage_read(params,0x20,&p->component,sizeof p->component)&&
+        lop_damage_read(params,0xc8,&p->flags,1)&&lop_health_actorless_shape(*p);
+}
+static inline bool lop_health_actorless_source_current(LOPHealthActorlessScope *s){
+    LOPHealthActorlessParams now;LOPStatValue hp;uintptr_t vptr=0;
+    return s&&s->generation!=UINT64_MAX&&s->generation==lop_health_source_generation&&
+        lop_damage_hook_ready()&&lop_stat_hook_current(&s->local)&&s->actor==s->local.scope.player&&
+        lop_damage_identity_current(s->actor,s->actor_id)&&
+        lop_damage_read(s->actor,0,&vptr,sizeof vptr)&&vptr==lop_damage_image+LOP_DAMAGE_PC_VPTR&&
+        lop_health_actorless_read(s->params,&now)&&lop_health_actorless_same(s->expected,now)&&
+        lop_health_no_transition(s->actor)&&
+        lop_stats_sample_one(&api.stats,s->local.scope.stat_owner,0,&hp)&&
+        lop_stat_hook_current(&s->local)&&s->generation==lop_health_source_generation&&
+        lop_stat_effect_current(s->local.binding,LOP_EFFECT_KEEP_HEALTH);
+}
+static bool lop_health_actorless_current(void *raw){
+    LOPHealthActorlessScope *s=raw;
+    return s&&s->base_claimed&&lop_health_actorless_source_current(s);
+}
+// Shared finite stack and claim mechanics; only the UE-facing source
+// proof is supplied by the caller. Runtime fixtures exercise these exact
+// functions and the real downstream ConsumeStat dispatcher.
+static inline LOPNativeDamageResult lop_health_actorless_stack_invoke(LOPNativeReceive original,void *actor,
+    const void *params,LOPHealthActorlessScope *source){
+    LOPHealthActorlessScope *prior=lop_health_actorless_active;
+    lop_health_actorless_active=source;
+    LOPNativeDamageResult result=original(actor,params);
+    lop_health_actorless_active=prior;
+    return result;
+}
+static inline LOPHealthSourceTicket *lop_health_actorless_admit_base(LOPHealthActorlessScope *source,uintptr_t image,
+    uintptr_t lr,void *actor,const void *params,LOPOwnerFence current,LOPHealthSourceTicket *ticket){
+    if(!source||!ticket||!lop_health_actorless_claim_base(&source->base_claimed,image,lr,source->actor,
+          source->params,actor,params)||!current.current||!lop_owner_current(current))return NULL;
+    *ticket=lop_health_source_ticket(&source->local,0x13d1c00,source->generation,current);
+    return ticket;
+}
+// Called for EVERY PC virtual entry invocation. verified_source is only
+// supplied by the exact native DamageVolume/landing LR+cause validator.
+// Original executes once; an unrelated/nested original cannot borrow a
+// parent's actorless witness even if it reaches the same inner debit LR.
+static inline LOPNativeDamageResult lop_health_actorless_invoke(LOPNativeReceive original,void *actor,
+    const void *params,bool verified_source){
+    if(!MGT_MAILBOX_ON_GAME_THREAD())return original(actor,params);
+    LOPHealthActorlessScope s,*prior=lop_health_actorless_active;
+    lop_health_actorless_active=NULL;
+    if(verified_source&&actor&&params&&lop_damage_hook_ready()&&
+       (atomic_load(&lop_stat_effects)&LOP_EFFECT_KEEP_HEALTH)){
+        LOPEventOwner owner;void *component=NULL;
+        s=(LOPHealthActorlessScope){.actor=actor,.params=params,.generation=lop_health_source_generation};
+        if(lop_health_actorless_read(params,&s.expected)&&
+           (s.actor_id=mgt_unreal_identity(&api.ue,actor))&&
+           lop_damage_read(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)&&
+           lop_stat_hook_scope(&s.local,component,&owner)&&owner.player==actor&&
+           lop_health_actorless_source_current(&s))lop_health_actorless_active=&s;
+    }
+    LOPNativeDamageResult result=lop_health_actorless_stack_invoke(original,actor,params,lop_health_actorless_active);
+    lop_health_actorless_active=prior;
+    return result;
 }
 static bool lop_damage_scope_current_for(LOPNativeDamageScope *s,bool health) {
     if(!lop_stat_hook_current(&s->local)||
@@ -318,7 +402,7 @@ static bool lop_damage_scope_current_for(LOPNativeDamageScope *s,bool health) {
        !lop_damage_identity_current(s->actor,s->actor_id)||
        !lop_damage_identity_current(s->attacker,s->attacker_id)||
        !lop_damage_identity_current(s->instigator,s->instigator_id)||
-       !lop_damage_identity_current(s->npc,s->npc_id)||
+       (!health&&!lop_damage_identity_current(s->npc,s->npc_id))||
        !lop_damage_identity_current(s->context,s->context_id))return false;
     void *world=s->local.scope.world;
     if(!lop_damage_world(s->actor,world)||!lop_damage_world(s->attacker,world)||
@@ -329,11 +413,11 @@ static bool lop_damage_scope_current_for(LOPNativeDamageScope *s,bool health) {
     if(!lop_damage_read_witness_for(s,&now,health)||now.skill!=s->witness.skill||
        now.skill_type!=s->witness.skill_type||!lop_stat_hook_current(&s->local))return false;
     if(health){
-        return s->actor==s->local.scope.player&&s->npc==s->instigator&&
-            now.flags==s->witness.flags&&now.processed_guard==s->witness.processed_guard&&
-            lop_damage_enemy(s->actor,s->instigator)&&lop_damage_enemy(s->instigator,s->actor)&&
-            !api.stats.is_dead(s->instigator)&&lop_item_bind_native(resident_image)&&
-            lop_item_native_story(&lop_item_native_bindings)&&lop_health_no_transition(s->actor)&&
+        // Source identity is required, not hostility, source grade or an
+        // alive character at the other end of a still-live projectile.
+        return s->actor==s->local.scope.player&&
+            (now.flags&0x0fu)==(s->witness.flags&0x0fu)&&
+            lop_health_no_transition(s->actor)&&
             lop_stat_hook_current(&s->local)&&lop_stat_effect_current(s->local.binding,LOP_EFFECT_KEEP_HEALTH);
     }
     return atomic_load(&lop_damage_attack_bits)==s->attack_bits&&atomic_load(&lop_damage_defense_bits)==s->defense_bits&&
@@ -354,15 +438,18 @@ static bool lop_damage_capture_for(void *actor,const void *params,uintptr_t lr,L
         .one_hit=lop_damage_one_hit_enabled()};
     if(!health&&scope->attack_bits==UINT32_C(0x3f800000)&&scope->defense_bits==UINT32_C(0x3f800000)&&
        (!scope->one_hit||!npc))return false;
-    if(health){int32_t amount=0;if(!lop_damage_read(params,8,&amount,4)||amount<=0)return false;}
+    // For KeepHealth the exact inner ConsumeStat call proves the actual
+    // positive debit. Do not use the precursor amount as a debit verdict.
     void *local=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
     LOPEventOwner owner;
     if(!local||!lop_stat_hook_scope(&scope->local,api.stats.stat_component(local),&owner))return false;
     if(!lop_damage_read(params,0x10,&scope->attacker,sizeof scope->attacker)||!scope->attacker)return false;
     scope->instigator=lop_damage_character(scope->attacker)?scope->attacker:
         lop_damage_projectile_owner(scope->attacker);
-    if(!scope->instigator||!lop_damage_character(actor)||scope->instigator==actor)return false;
-    if(npc&&scope->instigator==local&&lop_damage_npc(actor))scope->npc=actor;
+    if(!scope->instigator||!lop_damage_character(actor))return false;
+    if(health){if(actor!=local)return false;}
+    else if(scope->instigator==actor)return false;
+    else if(npc&&scope->instigator==local&&lop_damage_npc(actor))scope->npc=actor;
     else if(!npc&&actor==local&&lop_damage_npc(scope->instigator))scope->npc=scope->instigator;
     else return false;
     MGTUnrealWeakObject weak={-1,0};
@@ -370,13 +457,13 @@ static bool lop_damage_capture_for(void *actor,const void *params,uintptr_t lr,L
     scope->context=api.ue.weak_get(&weak);
     if(!lop_damage_context_class(scope->context)||
        !lop_damage_read(scope->context,0x2e0,&scope->row,sizeof scope->row)||!scope->row||
-       !lop_damage_read(scope->npc,0xf38,&scope->npc_info,sizeof scope->npc_info)||!scope->npc_info)return false;
+       (!health&&(!lop_damage_read(scope->npc,0xf38,&scope->npc_info,sizeof scope->npc_info)||!scope->npc_info)))return false;
     scope->actor_id=mgt_unreal_identity(&api.ue,actor);
     scope->attacker_id=mgt_unreal_identity(&api.ue,scope->attacker);
     scope->instigator_id=mgt_unreal_identity(&api.ue,scope->instigator);
-    scope->npc_id=mgt_unreal_identity(&api.ue,scope->npc);
+    if(!health)scope->npc_id=mgt_unreal_identity(&api.ue,scope->npc);
     scope->context_id=mgt_unreal_identity(&api.ue,scope->context);
-    if(!scope->actor_id||!scope->attacker_id||!scope->instigator_id||!scope->npc_id||!scope->context_id||
+    if(!scope->actor_id||!scope->attacker_id||!scope->instigator_id||(!health&&!scope->npc_id)||!scope->context_id||
        !lop_damage_read_witness_for(scope,&scope->witness,health))return false;
     return lop_damage_scope_current_for(scope,health);
 }
@@ -417,7 +504,7 @@ static bool lop_damage_defeat_context(void *attacker,void *source,void *victim) 
        !lop_damage_identity_current(component,s->defeat_component_id)||!lop_damage_identity_current(list,s->defeat_list_id)||
        !lop_damage_enemy(source,victim)||!lop_damage_scope_current(s))return false;
     // Recheck the protected floor and blocked stat after all other native
-    // lookups, not just a previously captured normal NPC grade.
+    // lookups, not just a previously captured hit witness.
     void *final_component=NULL,*final_list=NULL;uint64_t final_code=0;
     return lop_damage_read(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)&&final_component==component&&
         lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)&&final_list==list&&
@@ -439,7 +526,7 @@ static bool lop_damage_defeat_hp(void *victim,int32_t *hp,int32_t *maximum) {
 }
 static const LOPDamagePolicyAPI lop_native_damage_policy={
     lop_damage_character,lop_damage_npc,lop_damage_projectile,lop_damage_projectile_owner,
-    lop_damage_living,lop_damage_enemy,lop_damage_grade,lop_damage_ordinary_context,
+    lop_damage_living,lop_damage_enemy,lop_damage_ordinary_context,
     lop_damage_defeat_context,lop_damage_defeat_hp
 };
 __attribute__((used,naked,noinline)) static LOPNativeDamageResult lop_damage_receive_trampoline(void *actor,const void *params) {
@@ -450,17 +537,20 @@ __attribute__((used,noinline)) static LOPNativeDamageResult lop_damage_receive_e
     if(!MGT_MAILBOX_ON_GAME_THREAD())return lop_damage_receive_trampoline(actor,params);
     LOPNativeDamageScope current,health,*prior=lop_damage_context;
     LOPHealthSourceTicket ticket,*old_health=lop_health_source,*admission=NULL;
+    LOPHealthActorlessScope *actorless=lop_health_actorless_active;
     const uintptr_t lr=(uintptr_t)__builtin_return_address(0);
     const uint64_t generation=lop_health_source_generation;
-    // A nested unrelated ReceiveDamage must not inherit either prior scope.
-    lop_damage_context=NULL;lop_health_source=NULL;
-    if(lop_damage_capture_for(actor,params,lr,&health,true)){
+    // A nested unrelated ReceiveDamage must not inherit any prior scope.
+    lop_damage_context=NULL;lop_health_source=NULL;lop_health_actorless_active=NULL;
+    admission=lop_health_actorless_admit_base(actorless,lop_damage_image,lr,actor,params,
+        (LOPOwnerFence){lop_health_actorless_current,actorless},&ticket);
+    if(!admission&&lop_damage_capture_for(actor,params,lr,&health,true)){
         ticket=lop_health_source_ticket(&health.local,0x13d1c00,generation,(LOPOwnerFence){lop_damage_health_current,&health});
         admission=&ticket;
     }
     if(lop_damage_capture(actor,params,lr,&current))lop_damage_context=&current;
     LOPNativeDamageResult original=lop_health_direct_invoke(admission,lop_damage_receive_trampoline,actor,params);
-    lop_damage_context=prior;lop_health_source=old_health;
+    lop_damage_context=prior;lop_health_source=old_health;lop_health_actorless_active=actorless;
     return original; // exact original sret, no post-hit write
 }
 static inline void lop_damage_total_entry(LOPDamageOriginal original,uintptr_t lr,void *self,void *a,void *v,int32_t *total) {

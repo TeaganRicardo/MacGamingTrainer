@@ -16,7 +16,7 @@ typedef struct{void *player;} LOPEventOwner;
 static unsigned char player[0x1100],npc[0x1500],component[0x400],context[0x900],npcrow[0x300],statsrow[0x200],skillrow[0x100],hitinfo[0x1c0],copy[0x1c0];
 static void *objects[]={player,npc,component,context};static uint32_t serial[]={1,2,3,4};
 static int world,hit,part;static float damage;
-static bool on_thread=true,live=true,story_ok=true,world_ok=true,hostile=true,alive=true,protected=false,groggy_ok=true,remaining_ok=true;
+static bool on_thread=true,live=true,world_ok=true,hostile=true,alive=true,groggy_ok=true,remaining_ok=true;
 static int32_t remaining=100,maximum=120;
 static atomic_uint_least32_t lop_stat_effects=ATOMIC_VAR_INIT(1u<<18);
 #define MGT_MAILBOX_ON_GAME_THREAD() (on_thread)
@@ -39,16 +39,18 @@ static bool lop_item_field(const void *obj,size_t off,void *out,size_t n){
 }
 #include "../../native/LiesOfPGroggyHooks.h"
 static bool kind(void *p,LOPGroggyKind k){return (p==npc&&k==LOP_GROGGY_NPC)||(p==component&&k==LOP_GROGGY_HIT_PROC)||(p==context&&k==LOP_GROGGY_CONTEXT);}
-static bool story(void){return story_ok;}static bool in_world(void *p,void *w){assert(p==player||p==npc);return world_ok&&w==&world;}
+static bool in_world(void *p,void *w){assert(p==player||p==npc);return world_ok&&w==&world;}
 static bool enemy(void *p,void *n){assert(p==player&&n==npc);return hostile;}
-static bool living(void *p){assert(p==npc);return alive;}static bool prot(void *p){assert(p==player||p==npc);return protected;}
+static bool living(void *p){assert(p==npc);return alive;}
 static bool not_groggy(void *p){assert(p==npc);return groggy_ok;}
 static void *hp(void *p){assert(p==player);return component;}
 static bool rem(void *p,int32_t *c,int32_t *m){assert(p==npc);*c=remaining;*m=maximum;return remaining_ok;}
-static const LOPGroggyBindings b={kind,story,in_world,enemy,living,prot,not_groggy,hp,rem};
+static const LOPGroggyBindings b={kind,in_world,enemy,living,not_groggy,hp,rem};
 static void ptr(unsigned char *p,size_t off,void *v){memcpy(p+off,&v,sizeof v);}static void u32(unsigned char *p,size_t off,uint32_t v){memcpy(p+off,&v,4);}static void u64(unsigned char *p,size_t off,uint64_t v){memcpy(p+off,&v,8);}
 static const uintptr_t image=UINT64_C(0x100000000);
 static unsigned hit_calls,calc_calls,checks,settles;static float base=6.25f,out_value=3.5f,actual,duplicate;
+typedef enum {STORY,BOSS_RUSH,BOSS_CHALLENGE} FixtureMode;
+static FixtureMode mode; // fixture-native scene, intentionally not exposed as an adapter gate
 static uintptr_t calc_lr=LOP_GROGGY_CALC_LR;static void *parts=NULL;static const void *calc_info=NULL;
 static bool retire,replace_npc,replace_context,disable,change_guard,nested,twice,simulate_native=true,native_protection=false,native_reaction=true;
 static float original_calc(void *a,void *v,const void *i,float *out,void *p){(void)a;(void)v;(void)i;(void)p;calc_calls++;
@@ -58,7 +60,7 @@ static float original_calc(void *a,void *v,const void *i,float *out,void *p){(vo
     if(replace_context)serial[3]++;
     if(disable)atomic_store(&lop_stat_effects,0);
     if(change_guard)context[0x800]=8;
-    return base;
+    return base+(float)mode;
 }
 static bool native_ready(int32_t points,bool check_only){ // stand-in for original eligibility and resistance math
     if(check_only)checks++;else settles++;
@@ -108,10 +110,19 @@ int main(void){
     u64(context,0x2d8,99);NATIVE();u64(context,0x2d8,20);
     skillrow[0x30]=13;NATIVE();skillrow[0x30]=1;
     component[0x305]=1;NATIVE();component[0x305]=0;
-    u64(npc,0x1334,1);NATIVE();u64(npc,0x1334,0);
-    npcrow[0x128]=2;NATIVE();npcrow[0x128]=1;
-    protected=true;NATIVE();protected=false;groggy_ok=false;NATIVE();groggy_ok=true;
-    story_ok=false;NATIVE();story_ok=true;world_ok=false;NATIVE();world_ok=true;
+    // Boss metadata is not native current groggy eligibility.
+    npcrow[0x128]=5;npcrow[0x129]=11;npcrow[0x12a]=0;npcrow[0x20d]=3;
+    u64(npcrow,0x12c,1);u64(npc,0x1334,1);
+    HIT();assert(actual==100&&check_result&&settlement_result);
+    for(mode=BOSS_RUSH;mode<=BOSS_CHALLENGE;mode++) {
+        HIT();assert(actual==100&&check_result&&settlement_result);
+    }
+    mode=STORY;
+    groggy_ok=false;NATIVE();groggy_ok=true;
+    u32(statsrow,0xc8,0);NATIVE();u32(statsrow,0xc8,120);
+    npcrow[0x128]=1;npcrow[0x129]=6;npcrow[0x12a]=1;npcrow[0x20d]=1;
+    u64(npcrow,0x12c,0);u64(npc,0x1334,0);
+    world_ok=false;NATIVE();world_ok=true;
     alive=false;NATIVE();alive=true;hostile=false;NATIVE();hostile=true;
     remaining_ok=false;NATIVE();remaining_ok=true;
     remaining=0;NATIVE();remaining=100;maximum=99;NATIVE();maximum=120;

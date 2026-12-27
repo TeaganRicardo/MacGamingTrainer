@@ -353,15 +353,6 @@ static bool spend(void *data, int32_t n) { assert(data == lop_fighter.data && n 
 
 // The production native runtime, not a duplicate routing model. No game
 // binary, real character files, process discovery or input is involved.
-static bool recover_then_replace_save(void *component, uint8_t stat, int32_t amount) {
-    bool result = lop_fixture_recover(component, stat, amount);
-    if (stat == 1) {
-        lop_combat_fixture_link(lop_fighter.player, 0x1008, &lop_fighter.alternate_save);
-        lop_combat_fixture_link(lop_fighter.data, 0xa0, &lop_fighter.alternate_save);
-    }
-    return result;
-}
-
 static int32_t balance_then_replace_save(void *data) {
     int32_t result = balance(data);
     lop_combat_fixture_link(lop_fighter.player, 0x1008, &lop_fighter.alternate_save);
@@ -384,144 +375,63 @@ static LOPFunctions fixture_runtime(MGTUnrealAPI *ue) {
 
 // Each unknown result here is an independent synthetic scene/session. A
 // production mailbox poisons the lease; it cannot replay that request.
+static void acquire_then_replace_list_serial(void *data, int32_t amount) {
+    acquire(data, amount);
+    ++objects[7].serial;
+}
+
+static void acquire_then_replace_save(void *data, int32_t amount) {
+    acquire(data, amount);
+    lop_combat_fixture_link(lop_fighter.player, 0x1008, &lop_fighter.alternate_save);
+    lop_combat_fixture_link(lop_fighter.data, 0xa0, &lop_fighter.alternate_save);
+}
+
+static LOPSession *fixture_reentry_session;
+static void acquire_then_rotate_token(void *data, int32_t amount) {
+    acquire(data,amount);
+    assert(fixture_reentry_session && fixture_reentry_session->token);
+    uint64_t old=fixture_reentry_session->token;
+    do { arc4random_buf(&fixture_reentry_session->token,sizeof fixture_reentry_session->token); }
+    while(!fixture_reentry_session->token || fixture_reentry_session->token==old);
+}
+
 static void interrupted_native_mutations(MGTUnrealAPI *ue) {
     LOPFunctions api = fixture_runtime(ue);
     LOPSession session = {0};
     LOPScene scene;
     assert(fixture_read_turn(&api, &session, &scene) && session.token);
-    LOPPacket refill = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = session.token};
-    api.stats.recover_stat = recover_then_replace_save;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
-    assert(lop_fixture.calls[0] == 1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
-    assert(lop_fixture.values[0].current == 100 && lop_fixture.values[1].current == 30);
-
-    api = fixture_runtime(ue);
-    session = (LOPSession){0};
-    assert(fixture_read_turn(&api, &session, &scene) && session.token);
     api.economy.balance = balance_then_replace_save;
     unsigned before = economy_writes;
     LOPPacket ergo = {.operation = LOP_ERGO, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .value = current_ergo + 100, .binding = session.token};
     assert(lop_command(&api, &session, &ergo, &scene) == LOP_UNCONFIRMED && economy_writes == before);
+
+    // Same-address component/list replacement after the actual currency
+    // write, or a reentrant token rotation, cannot authorize a success.
+    for (unsigned pass=0;pass<2;++pass) {
+        api=fixture_runtime(ue); session=(LOPSession){0};
+        assert(fixture_read_turn(&api,&session,&scene) && session.token);
+        ergo.binding=session.token; ergo.value=current_ergo+100;
+        fixture_reentry_session=&session;
+        api.economy.acquire=pass==0?acquire_then_replace_list_serial:acquire_then_rotate_token;
+        before=economy_writes;
+        assert(lop_command(&api,&session,&ergo,&scene)==LOP_UNCONFIRMED && economy_writes==before+1);
+        fixture_reentry_session=NULL;
+    }
     player = &objects[1];
 }
 
-static bool recover_then_hide_legion(void *component, uint8_t stat, int32_t amount) {
-    bool result = lop_fixture_recover(component, stat, amount);
-    if (stat == 1) lop_fixture.values[3].maximum = 0;
-    return result;
-}
-
-static bool recover_then_replace_list_serial(void *component, uint8_t stat, int32_t amount) {
-    bool result = lop_fixture_recover(component, stat, amount);
-    if (stat == 1) ++objects[7].serial;
-    return result;
-}
-
-static bool recover_without_change(void *component, uint8_t stat, int32_t amount) {
-    (void)amount;
-    ++lop_fixture.calls[lop_fixture_index(component, stat)];
-    return true;
-}
-
-static int32_t balance_then_drain_stamina(void *data) {
-    int32_t result = balance(data);
-    lop_fixture.values[1].current -= 1;
-    return result;
-}
-
-static int32_t balance_then_replace_list_serial(void *data) {
-    int32_t result = balance(data);
-    ++objects[7].serial;
-    return result;
-}
-
-static LOPSession *fixture_reentry_session;
-static bool recover_then_rotate_token(void *component,uint8_t stat,int32_t amount) {
-    bool result=lop_fixture_recover(component,stat,amount);
-    assert(fixture_reentry_session && fixture_reentry_session->token);
-    uint64_t old=fixture_reentry_session->token;
-    do { arc4random_buf(&fixture_reentry_session->token,sizeof fixture_reentry_session->token); }
-    while(!fixture_reentry_session->token || fixture_reentry_session->token==old);
-    // New event generation with identical physical weak identities.
-    return result;
-}
-static void all_four_refill_journey(MGTUnrealAPI *ue) {
-    LOPFunctions api = fixture_runtime(ue);
-    LOPSession session = {0};
-    LOPScene scene;
-    assert(fixture_read_turn(&api, &session, &scene));
-    LOPPacket refill = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = session.token};
-    objects[7].dying = true;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_CHANGED && !session.token && !scene.stats.valid);
-    for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
-    objects[7].dying = false;
+static void retired_restore_opcode_journey(MGTUnrealAPI *ue) {
+    LOPFunctions api=fixture_runtime(ue); LOPSession session={0}; LOPScene scene;
     assert(fixture_read_turn(&api,&session,&scene) && session.token);
-    refill.binding=session.token;
-    // Missing/invalid one makes the entire one-shot ineligible before any
-    // write. In particular, do not refill HP and then silently omit Legion.
-    lop_fixture.values[3].maximum = 0;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_NOT_READY);
-    for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
-    lop_fixture.values[3] = (LOPStatValue){20, 150};
-    lop_fixture.values[1] = (LOPStatValue){-100, INT32_MAX};
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_NOT_READY);
-    for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
-    lop_fixture.values[1] = (LOPStatValue){-100, 80};
-    // All four actually become full; already-full repeat is a genuine no-op.
-    assert(lop_command(&api, &session, &refill, &scene) == 0 && scene.stats.valid == LOP_ALL_STATS);
-    for (int i = 0; i < 4; ++i) assert(lop_fixture.calls[i] == 1 && scene.stats.values[i].current == scene.stats.values[i].maximum);
-    assert(lop_command(&api, &session, &refill, &scene) == 0);
-    for (int i = 0; i < 4; ++i) assert(lop_fixture.calls[i] == 1);
-
-    api = fixture_runtime(ue);
-    session = (LOPSession){0};
-    assert(fixture_read_turn(&api, &session, &scene));
-    refill.binding = session.token;
-    api.stats.recover_stat = recover_then_hide_legion;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
-    assert(lop_fixture.calls[0] == 1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
-
-    api = fixture_runtime(ue);
-    session = (LOPSession){0};
-    assert(fixture_read_turn(&api, &session, &scene));
-    refill.binding = session.token;
-    api.stats.recover_stat = recover_then_replace_list_serial;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
-    assert(lop_fixture.calls[0] == 1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
-
-    api = fixture_runtime(ue);
-    session = (LOPSession){0};
-    assert(fixture_read_turn(&api, &session, &scene));
-    refill.binding = session.token;
-    fixture_reentry_session=&session;
-    api.stats.recover_stat=recover_then_rotate_token;
-    assert(lop_command(&api,&session,&refill,&scene)==LOP_UNCONFIRMED);
-    assert(lop_fixture.calls[0]==1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
-    fixture_reentry_session=NULL;
-
-    api=fixture_runtime(ue);
-    session=(LOPSession){0};
-    assert(fixture_read_turn(&api,&session,&scene));
-    refill.binding=session.token;
-    api.stats.recover_stat = recover_without_change;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
-    assert(lop_fixture.calls[0] == 1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
-
-    api = fixture_runtime(ue);
-    session = (LOPSession){0};
-    assert(fixture_read_turn(&api, &session, &scene));
-    refill.binding = session.token;
-    api.economy.balance = balance_then_drain_stamina;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
-    for (int i = 0; i < 4; ++i) assert(lop_fixture.calls[i] == 1);
-    api = fixture_runtime(ue);
-    session = (LOPSession){0};
-    assert(fixture_read_turn(&api, &session, &scene));
-    refill.binding = session.token;
-    api.economy.balance = balance_then_replace_list_serial;
-    assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
-    for (int i = 0; i < 4; ++i) assert(lop_fixture.calls[i] == 1);
-    player = &objects[1];
+    const uint64_t token=session.token;
+    const unsigned before=economy_writes;
+    LOPStatValue original[LOP_STAT_COUNT];
+    memcpy(original,lop_fixture.values,sizeof original);
+    LOPPacket retired={.operation=3,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.binding=token},decoded;
+    assert(!lop_decode(&retired,sizeof retired,&decoded));
+    assert(lop_command(&api,&session,&retired,&scene)==LOP_INVALID);
+    assert(session.token==token && !memcmp(original,lop_fixture.values,sizeof original) && economy_writes==before);
+    player=&objects[1];
 }
 
 static void runtime_journey(MGTUnrealAPI *ue) {
@@ -536,9 +446,8 @@ static void runtime_journey(MGTUnrealAPI *ue) {
     assert(fixture_read_turn(&api,&session,&scene) && !session.token);
     lop_fixture.dead=false;
     assert(fixture_read_turn(&api,&session,&scene) && session.token && session.token!=first);
-    LOPPacket refill={.operation=LOP_REFILL,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.binding=first};
-    assert(lop_command(&api,&session,&refill,&scene)==LOP_CHANGED);
-    for(unsigned i=0;i<4;++i) assert(!lop_fixture.calls[i]);
+    LOPPacket stale={.operation=LOP_ERGO,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.value=22,.binding=first};
+    assert(lop_command(&api,&session,&stale,&scene)==LOP_CHANGED && economy_writes==before);
     uint64_t old=session.token;
     lop_combat_fixture_link(player,0x1008,&lop_fighter.alternate_save);
     lop_combat_fixture_link(lop_fighter.data,0xa0,&lop_fighter.alternate_save);
@@ -728,12 +637,6 @@ static FixtureHealthEvent *fixture_abnormal_health_event;
 static void fixture_health_abnormal_original(void *actor,int32_t amount,void *source){
     FixtureHealthEvent *f=fixture_abnormal_health_event;
     assert(f&&amount==f->cost&&source==f->witness.attacker);
-#if defined(__arm64__) || defined(__aarch64__)
-    // Only KeepHealth bit0 is armed here; even the actual native exact
-    // Invincible query bridge must preserve a false original result.
-    if(!(atomic_load(&lop_stat_effects)&LOP_EFFECT_INVULNERABLE))
-        assert(!lop_abnormal_invul_query_after_native(f->image+LOP_ABNORMAL_INVUL_QUERY_LR,actor,1,false));
-#endif
     (void)fixture_health_direct_original(actor,f);
 }
 static FixtureHealthEvent fixture_health_event(uintptr_t image,uintptr_t lr,void *component,int32_t cost,bool exceptional){
@@ -750,14 +653,10 @@ static bool fixture_health_turn(FixtureHealthEvent *f){
     }
     if(f->abnormal){
         fixture_abnormal_health_event=f;
-#if defined(__arm64__) || defined(__aarch64__)
-        lop_health_abnormal_invoke(admitted,NULL,&lop_abnormal_invul_active,fixture_health_abnormal_original,
-            f->witness.received_actor,f->cost,f->witness.attacker);
-#else
-        LOPAbnormalInvulTicket *active=NULL;
-        lop_health_abnormal_invoke(admitted,NULL,&active,fixture_health_abnormal_original,
-            f->witness.received_actor,f->cost,f->witness.attacker);
-#endif
+        LOPHealthSourceTicket *prior=lop_health_source;lop_health_source=admitted;
+        lop_abnormal_invul_dispatch(fixture_health_abnormal_original,f->witness.received_actor,f->cost,
+            f->witness.attacker,f->image,f->image+LOP_ABNORMAL_INVUL_CALL_LR,NULL,NULL);
+        lop_health_source=prior;
         fixture_abnormal_health_event=NULL;
     } else {
         LOPNativeDamageResult result=lop_health_direct_invoke(admitted,fixture_health_direct_original,f->witness.received_actor,f);
@@ -770,6 +669,109 @@ static bool fixture_scoped_health_consume(uintptr_t image,uintptr_t lr,void *com
     FixtureHealthEvent f=fixture_health_event(image,lr,component,cost,exceptional);
     return fixture_health_turn(&f);
 }
+#if defined(__arm64__) || defined(__aarch64__)
+// Use real scope/ticket lifetime and ConsumeStat; only the native PC virtual
+// original, its base original, and UE source-proof getter are in-memory
+// stand-ins. The actual image-bound LR/cause checker is exercised below.
+typedef struct {
+    uint8_t params[0xd0],foreign[0xd0];
+    LOPHealthActorlessScope source;
+    uintptr_t image,outer_lr;
+    bool nested,retire,duplicate,skipped;
+    unsigned originals,reactions;
+} FixtureActorlessHealth;
+static FixtureActorlessHealth *fixture_actorless_health;
+static bool fixture_actorless_source_current(void *raw){
+    LOPHealthActorlessScope *source=raw;LOPHealthActorlessParams now;
+    return source&&source->base_claimed&&source->actor==player&&
+        source->generation==lop_health_source_generation&&
+        lop_health_actorless_read(source->params,&now)&&lop_health_actorless_same(source->expected,now)&&
+        lop_stat_hook_current(&source->local)&&
+        lop_stat_effect_current(source->local.binding,LOP_EFFECT_KEEP_HEALTH);
+}
+static LOPNativeDamageResult fixture_actorless_base_original(void *actor,const void *params){
+    FixtureActorlessHealth *f=fixture_actorless_health;
+    assert(actor==player);++f->originals;
+    if(params==f->params){
+        if(f->retire){lop_health_source_invalidate();}
+        f->skipped=lop_consume_dispatch(fixture_consume_original,f->image,f->image+0x13d1c00,lop_fixture.component,1,10,false);
+        if(f->duplicate)assert(!lop_consume_dispatch(fixture_consume_original,f->image,f->image+0x13d1c00,lop_fixture.component,1,10,false));
+    }else assert(!lop_consume_dispatch(fixture_consume_original,f->image,f->image+0x13d1c00,lop_fixture.component,1,10,false));
+    ++f->reactions;return (LOPNativeDamageResult){{10,0,0,0,0}};
+}
+static LOPNativeDamageResult fixture_actorless_pc_base(void *actor,const void *params){
+    FixtureActorlessHealth *f=fixture_actorless_health;
+    LOPHealthActorlessScope *source=lop_health_actorless_active;lop_health_actorless_active=NULL;
+    LOPHealthSourceTicket ticket,*admitted=lop_health_actorless_admit_base(source,f->image,
+        f->image+LOP_DAMAGE_PC_BASE_LR,actor,params,(LOPOwnerFence){fixture_actorless_source_current,source},&ticket);
+    LOPNativeDamageResult result=lop_health_direct_invoke(admitted,fixture_actorless_base_original,actor,params);
+    lop_health_actorless_active=source;return result;
+}
+static LOPNativeDamageResult fixture_actorless_pc_original(void *actor,const void *params){
+    FixtureActorlessHealth *f=fixture_actorless_health;
+    if(f->nested){
+        // Same inner native LR and copied packet at a different address.
+        // A nested virtual invocation with no qualified caller masks parent.
+        LOPNativeDamageResult other=lop_health_actorless_stack_invoke(fixture_actorless_pc_base,actor,f->foreign,NULL);
+        assert(other.words[0]==10);
+        // A mismatched raw base invocation cannot claim the parent either.
+        other=fixture_actorless_pc_base(actor,f->foreign);assert(other.words[0]==10);
+    }
+    return fixture_actorless_pc_base(actor,params);
+}
+static bool fixture_actorless_invulnerable(void *raw){
+    FixtureActorlessHealth *f=raw;
+    return lop_stat_hook_current(&f->source.local)&&lop_stat_effect_current(f->source.local.binding,LOP_EFFECT_INVULNERABLE);
+}
+static LOPNativeDamageResult fixture_actorless_pc_with_scope(void *actor,const void *params){
+    FixtureActorlessHealth *f=fixture_actorless_health;
+    LOPHealthActorlessParams proof;assert(lop_health_actorless_read(params,&proof));
+    LOPInvulEnvironmentParams known={.weak_index=proof.weak_index,.weak_serial=proof.weak_serial,.amount=proof.amount,
+        .attacker=proof.attacker,.component=proof.component,.cause=proof.cause,.flags=proof.flags};
+    bool verified=lop_health_actorless_source_verified(f->image,f->outer_lr,known,44,45);
+    return lop_health_actorless_stack_invoke(fixture_actorless_pc_original,actor,params,verified?&f->source:NULL);
+}
+static void fixture_actorless_turn(FixtureActorlessHealth *f,bool landing,bool known,bool invul){
+    const int32_t missing=-1,cost=10;const uint64_t cause=landing?45:44;
+    memset(f->params,0,sizeof f->params);memcpy(f->params,&missing,4);memcpy(f->params+8,&cost,4);
+    memcpy(f->params+0x18,&cause,8);f->params[0xc8]=landing?4:0;
+    memcpy(f->foreign,f->params,sizeof f->foreign);
+    f->image=UINT64_C(0x100000000);
+    f->outer_lr=f->image+(known?(landing?LOP_HEALTH_LAND_RECEIVE_LR:lop_invul_env_callers[0]):0x1315aa4);
+    f->source=(LOPHealthActorlessScope){.actor=player,.params=f->params,.generation=lop_health_source_generation};
+    LOPEventOwner owner;
+    assert(lop_stat_hook_scope(&f->source.local,lop_fixture.component,&owner)&&
+        lop_health_actorless_read(f->params,&f->source.expected));
+    fixture_actorless_health=f;
+    LOPNativeDamageResult result=lop_invul_receive_dispatch(fixture_actorless_pc_with_scope,player,f->params,10,
+        invul?(LOPOwnerFence){fixture_actorless_invulnerable,f}:(LOPOwnerFence){0});
+    fixture_actorless_health=NULL;
+    assert(result.words[0]==(invul?0:10)&&!lop_health_actorless_active&&!lop_health_source);
+}
+static void fixture_actorless_health_journey(void){
+    unsigned before=consume_original_calls;
+    atomic_store(&lop_stat_effects,LOP_EFFECT_KEEP_HEALTH);
+    FixtureActorlessHealth e={0};
+    fixture_actorless_turn(&e,false,true,false);
+    assert(e.skipped&&e.originals==1&&e.reactions==1&&consume_original_calls==before);
+    e=(FixtureActorlessHealth){0};fixture_actorless_turn(&e,true,true,false);
+    assert(e.skipped&&e.originals==1&&e.reactions==1&&consume_original_calls==before);
+    e=(FixtureActorlessHealth){0};fixture_actorless_turn(&e,false,false,false);
+    assert(!e.skipped&&e.originals==1&&e.reactions==1&&consume_original_calls==++before);
+    e=(FixtureActorlessHealth){.nested=true,.duplicate=true};fixture_actorless_turn(&e,false,true,false);
+    before+=3;
+    assert(e.skipped&&e.originals==3&&e.reactions==3&&consume_original_calls==before);
+    e=(FixtureActorlessHealth){.retire=true};fixture_actorless_turn(&e,true,true,false);
+    assert(!e.skipped&&e.originals==1&&e.reactions==1&&consume_original_calls==++before);
+    atomic_store(&lop_stat_effects,LOP_EFFECT_KEEP_HEALTH|LOP_EFFECT_INVULNERABLE);
+    e=(FixtureActorlessHealth){0};fixture_actorless_turn(&e,true,true,true);
+    assert(!e.skipped&&!e.originals&&!e.reactions&&consume_original_calls==before);
+    atomic_store(&lop_stat_effects,0);
+    e=(FixtureActorlessHealth){0};fixture_actorless_turn(&e,true,true,false);
+    assert(!e.skipped&&e.originals==1&&e.reactions==1&&consume_original_calls==++before);
+    puts("lies_of_p_actorless_health_native_source_ticket_precedence_ok");
+}
+#endif
 static void *fixture_wrong_consume_thread(void *component) {
     assert(!MGT_MAILBOX_ON_GAME_THREAD());
     assert(!lop_consume_dispatch(fixture_consume_original,UINT64_C(0x100000000),UINT64_C(0x1013d1c00),component,1,10,false));
@@ -802,24 +804,27 @@ static void consume_hook_dispatch_journey(void) {
     assert(lop_consume_dispatch(fixture_consume_original,image,image+0x15803c0,component,5,10,false));
     assert(consume_original_calls==before);
     // Same actual inner LR is not sufficient: actorless native KillZone
-    // and scripted/falling/unknown ordinary shapes must run original.
+    // and scripted/unknown death shapes must run original.
     assert(!lop_consume_dispatch(fixture_consume_original,image,image+0x13d1c00,component,1,10,false));
     FixtureHealthEvent source=fixture_health_event(image,image+0x13d1c00,component,10,false);
     source.witness.attacker=NULL;source.witness.context_attacker=NULL;
     assert(!fixture_health_turn(&source));
-    source=fixture_health_event(image,image+0x13d1c00,component,10,false);source.witness.flags=4;assert(!fixture_health_turn(&source));
+    source=fixture_health_event(image,image+0x13d1c00,component,10,false);source.witness.flags=4;assert(fixture_health_turn(&source));
     source=fixture_health_event(image,image+0x13d1c00,component,10,false);source.witness.processed_guard=2;assert(!fixture_health_turn(&source));
     source=fixture_health_event(image,image+0x13d1c00,component,10,false);source.witness.flags=1;source.witness.processed_guard=8;
     assert(fixture_health_turn(&source));
     source=fixture_health_event(image,image+0x13d1c00,component,10,false);source.witness.flags=1;source.witness.processed_guard=0x40;
-    assert(!fixture_health_turn(&source));
+    assert(fixture_health_turn(&source));
+    source=fixture_health_event(image,image+0x13d1c00,component,10,false);
+    source.witness.grade=5;source.witness.respawn=0;source.witness.npc_phase=1;source.witness.npc_immune=1;
+    assert(fixture_health_turn(&source));
     source=fixture_health_event(image,image+0x13d1e38,component,10,false);source.witness.attacker=NULL;
-    assert(!fixture_health_turn(&source));
+    assert(fixture_health_turn(&source)); // proven native abnormal debit may have a null weak instigator
     source=fixture_health_event(image,image+0x13d1e38,component,10,false);source.bypass=true;
     assert(!fixture_health_turn(&source));
     source=fixture_health_event(image,image+0x13d1c00,component,10,false);source.nested=true;
     assert(fixture_health_turn(&source)); // unknown nested event did not inherit outer authority
-    assert(consume_original_calls==before+8);
+    assert(consume_original_calls==before+5);
     before=consume_original_calls;
     // Native explicit CheatManager::Die, unknown origins, mismatched IDs,
     // zero-cost or another actor's component all run original once.
@@ -1019,7 +1024,7 @@ static void lifecycle_hook_journey(void) {
     assert(atomic_load(&lop_stat_effects)&LOP_EFFECT_KEEP_HEALTH);
     assert(!lop_stat_hook_current(&stale) && !lop_stat_effect_current(stale.binding,LOP_EFFECT_KEEP_HEALTH));
     assert(fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
-    assert(lop_fixture.values[0].current==50 && !lop_fixture.calls[0]); // no automatic recovery
+    assert(lop_fixture.values[0].current==50); // no automatic recovery
     atomic_store(&lop_stat_desired,0);
     atomic_store(&lop_stat_effects,0);
     uint64_t before_load=session.token;
@@ -1288,17 +1293,20 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(lop_lifecycle_ready(player,true,false) && session.token==observed_token);
     item_dispatch_journey();
     consume_hook_dispatch_journey();
+#if defined(__arm64__) || defined(__aarch64__)
+    fixture_actorless_health_journey();
+#endif
     for(unsigned index=6;index<=7;++index) {
         uint64_t prior=session.token;
         ++objects[index].serial;
         atomic_store(&lop_stat_effects,LOP_EFFECT_KEEP_HEALTH);
         // Same-address replacement with different serial is not the old
-        // effect owner; old already-queued actions never reach recovery.
+        // effect owner; old already-queued actions never reach mutation.
         assert(!fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
-        LOPPacket stale={.operation=LOP_REFILL,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.binding=prior};
+        LOPPacket stale={.operation=LOP_ERGO,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.value=22,.binding=prior};
         LOPScene changed;
-        assert(lop_command(&api,&session,&stale,&changed)==LOP_CHANGED && session.token!=prior);
-        for(unsigned i=0;i<4;++i) assert(!lop_fixture.calls[i]);
+        unsigned prior_ergo_writes=economy_writes;
+        assert(lop_command(&api,&session,&stale,&changed)==LOP_CHANGED && session.token!=prior && economy_writes==prior_ergo_writes);
         assert(lop_lifecycle_ready(player,true,false) && lop_event_binding.token==session.token);
         assert(!atomic_load(&lop_stat_effects));
     }
@@ -1315,27 +1323,29 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     uint64_t old = session.token;
     lop_combat_fixture_link(player, 0x1008, &lop_fighter.alternate_save);
     lop_combat_fixture_link(lop_fighter.data, 0xa0, &lop_fighter.alternate_save);
-    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = old};
+    unsigned prior_ergo_writes=economy_writes;
+    packet = (LOPPacket){.operation = LOP_ERGO, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .value=22,.binding=old};
     assert(mgt_mailbox_submit(slot, hi, lo, 2, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 2, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
     assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_CHANGED && !process_tainted);
-    for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
+    assert(economy_writes==prior_ergo_writes);
     assert(mgt_mailbox_ack(slot, hi, lo, 2) == MGT_MAILBOX_OK);
     // Synthetic actual replacement-ready event after stale owner refusal.
     assert(lop_waiting_ready_event);
     lop_waiting_ready_event=false;
     assert(lop_lifecycle_ready(player,true,false) && session.token!=old);
-    lop_fixture.values[3].maximum = 0;
-    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = session.token};
+    // A raw legacy producer cannot reach any game action through opcode 3.
+    LOPStatValue before_gauges[LOP_STAT_COUNT];
+    memcpy(before_gauges,lop_fixture.values,sizeof before_gauges);
+    packet = (LOPPacket){.operation = 3, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = session.token};
     assert(mgt_mailbox_submit(slot, hi, lo, 3, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 3, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
-    assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_NOT_READY && !process_tainted);
+    assert(receipt.outcome == MGT_MAILBOX_ERROR && receipt.status == LOP_INVALID && !process_tainted);
     assert(mgtMailboxStatusProvesUnevaluated(receipt.status));
-    for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
+    assert(economy_writes==prior_ergo_writes && !memcmp(before_gauges,lop_fixture.values,sizeof before_gauges));
     assert(mgt_mailbox_ack(slot, hi, lo, 3) == MGT_MAILBOX_OK);
-    lop_fixture.values[3] = (LOPStatValue){20, 150};
     packet = lop_defaults(); packet.boosts[0] = 22;
     assert(mgt_mailbox_submit(slot, hi, lo, 4, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
@@ -1348,13 +1358,13 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     gameFrame();
     assert(lop_fixture.reads[0]==prior_reads);
     // A delayed service after cancellation cannot evaluate its packet.
-    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = session.token};
+    packet = (LOPPacket){.operation = LOP_ERGO, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.value=22,.binding=session.token};
     assert(mgt_mailbox_submit(slot, hi, lo, 5, &packet, sizeof packet) == MGT_MAILBOX_OK);
     assert(mgt_mailbox_cancel(slot, hi, lo, 5) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 5, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
     assert(receipt.outcome == MGT_MAILBOX_CANCELLED && !receipt.queue_ns && !receipt.execution_ns);
-    for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
+    assert(economy_writes==prior_ergo_writes);
     assert(mgt_mailbox_ack(slot, hi, lo, 5) == MGT_MAILBOX_OK);
 #if defined(__arm64__) || defined(__aarch64__)
     // Actual command/receipt routing with synthetic independently qualified
@@ -1389,7 +1399,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     FixtureHealthEvent rearm=fixture_health_event(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false);
     rearm.rearm=true;assert(!fixture_health_turn(&rearm));
     assert(fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
-    assert(lop_fixture.values[0].current==50 && !lop_fixture.calls[0]);
+    assert(lop_fixture.values[0].current==50);
     assert(mgt_mailbox_ack(slot,hi,lo,6)==MGT_MAILBOX_OK);
     packet.mask=1|2;
     assert(mgt_mailbox_submit(slot,hi,lo,7,&packet,sizeof packet)==MGT_MAILBOX_OK);
@@ -1411,7 +1421,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     objects[7].dying=false;
     lop_pc_ready_entry(player);
     assert(session.token && session.token!=policy_token && atomic_load(&lop_stat_effects)==(LOP_EFFECT_KEEP_HEALTH|LOP_EFFECT_STAMINA));
-    for(unsigned i=0;i<4;++i) assert(!lop_fixture.calls[i]); // pure rebind, no game write
+    assert(!memcmp(before_gauges,lop_fixture.values,sizeof before_gauges)); // pure rebind, no game write
     packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.mask=1,.binding=policy_token};
     assert(mgt_mailbox_submit(slot,hi,lo,9,&packet,sizeof packet)==MGT_MAILBOX_OK);
     gameFrame();
@@ -1596,7 +1606,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             assert(strstr(report,"\"capabilities\":0") && strstr(report,"\"intentCapabilities\":15"));
             // Explicit pure intent without a player token is a confirmed
             // dormant lease choice. No game stat or world-speed write.
-            unsigned calls[4];memcpy(calls,lop_fixture.calls,sizeof calls);int prior_writes=writes;
+            LOPStatValue prior_values[4];memcpy(prior_values,lop_fixture.values,sizeof prior_values);int prior_writes=writes;
             LOPPacket desired={.operation=LOP_APPLY,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.mask=3};
             assert(mgt_mailbox_submit(slot,hi,lo,2,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,2,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
@@ -1609,7 +1619,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             assert(mgt_mailbox_ack(slot,hi,lo,3)==MGT_MAILBOX_OK);
             lop_pc_ready_entry(player);
             assert(!lop_waiting_ready_event && lop_event_binding.token && atomic_load(&lop_stat_effects)==(LOP_EFFECT_KEEP_HEALTH|LOP_EFFECT_STAMINA));
-            assert(!memcmp(calls,lop_fixture.calls,sizeof calls) && prior_writes==writes && !lop_world_speed.owned);
+            assert(!memcmp(prior_values,lop_fixture.values,sizeof prior_values) && prior_writes==writes && !lop_world_speed.owned);
             puts("lies_of_p_menu_pure_intent_explicit_rebind_ok");
             // Independently-qualified native entries; exercise actual
             // mailbox/owner factor admission and exact neutral readback.
@@ -1798,6 +1808,8 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             lop_current_inv_status_verified=false;
             assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY));
             assert(!lop_optional_install_result(0,true,&lop_current_inv_status_verified));
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY)); // PC Receive slot separately verified
+            assert(!lop_optional_install_result(0,true,&lop_current_invul_receive_verified));
             assert(lop_intent_capabilities()&LOP_INVULNERABILITY);
             uint64_t invul_generation=lop_invul_death_generation;
             old=session.token;lop_waiting_ready_event=true;lop_lifecycle_reset(false);
@@ -1816,10 +1828,9 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             unsigned invul_deaths=fixture_death_calls;
             uint64_t invul_token=session.token;
             LOPStatValue invul_hp=lop_fixture.values[0];
-            unsigned invul_hp_writes=lop_fixture.calls[0];
             lop_pc_death_entry(player); // actual current live-death wrapper bypasses before reset
             assert(fixture_death_calls==invul_deaths&&session.token==invul_token&&!lop_waiting_ready_event&&
-                lop_fixture.values[0].current==invul_hp.current&&lop_fixture.calls[0]==invul_hp_writes);
+                lop_fixture.values[0].current==invul_hp.current);
             assert(!lop_invulnerability_live_death_admit(fenemy));
             assert(!fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
             desired.binding=session.token;desired.mask=LOP_INVULNERABILITY|1u;
@@ -1832,7 +1843,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             lop_fixture.values[0].current=0; // late exhausted health is NOT a revive
             lop_pc_death_entry(player);
             assert(fixture_death_calls==++invul_deaths&&!session.token&&lop_waiting_ready_event&&
-                lop_fixture.values[0].current==0&&lop_fixture.calls[0]==invul_hp_writes&&!lop_invul_death_living(&invul_witness));
+                lop_fixture.values[0].current==0&&!lop_invul_death_living(&invul_witness));
             lop_fixture.values[0]=invul_hp;lop_pc_ready_entry(player);
             assert(session.token&&session.token!=invul_token&&(atomic_load(&lop_stat_effects)&LOP_EFFECT_INVULNERABLE));
             desired.binding=session.token;
@@ -1843,7 +1854,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             assert(strstr(report,"\"active\":1")&&atomic_load(&lop_stat_effects)==LOP_EFFECT_KEEP_HEALTH&&mgt_mailbox_ack(slot,hi,lo,22)==MGT_MAILBOX_OK);
             assert(!lop_invulnerability_live_death_admit(player));
             lop_pc_death_entry(player); // Keep Health alone retains the native death path
-            assert(fixture_death_calls==++invul_deaths&&!session.token&&lop_waiting_ready_event&&lop_fixture.calls[0]==invul_hp_writes);
+            assert(fixture_death_calls==++invul_deaths&&!session.token&&lop_waiting_ready_event);
             lop_pc_ready_entry(player);
             invul_generation=lop_invul_death_generation;status_generation=lop_inv_status_gate.generation;
             desired=lop_defaults();desired.operation=LOP_DISABLE_ALL;
@@ -1856,7 +1867,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             lop_invul_zone_installed=lop_invul_killzone_installed=lop_invul_environment_installed=lop_invul_fall_installed=false;
             lop_invul_installed=lop_abnormal_invul_installed=false;
             atomic_store(&lop_death_make_installed,false);atomic_store(&lop_death_query_installed,false);
-            lop_current_death_verified=lop_current_invul_verified=lop_current_abnormal_invul_verified=lop_current_invul_death_verified=false;
+            lop_current_death_verified=lop_current_invul_verified=lop_current_abnormal_invul_verified=lop_current_invul_receive_verified=lop_current_invul_death_verified=false;
             lop_current_inv_status_verified=lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=false;
             atomic_store(&lop_inv_status_bp_installed,false);atomic_store(&lop_inv_status_carcass_installed,false);
             atomic_store(&lop_abnormal_carcass_installed,false);atomic_store(&lop_abnormal_volume_installed,false);atomic_store(&lop_abnormal_build_installed,false);
@@ -2209,7 +2220,7 @@ static void reinforcement_mailbox(MGTUnrealAPI *ue){
             lop_waiting_ready_event=true;lop_lifecycle_reset(false);
             assert(!lop_reinforce_gate.active&&lop_reinforce_gate.generation>generation&&!atomic_load(&lop_stat_effects));
             // Menu intent is allowed but not active/no actual forge or gauge write.
-            unsigned native_calls[4];memcpy(native_calls,lop_fixture.calls,sizeof native_calls);int speed_writes=writes;
+            LOPStatValue native_values[4];memcpy(native_values,lop_fixture.values,sizeof native_values);int speed_writes=writes;
             p=lop_defaults();p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
             r=selected_turn(slot,hi,lo,++seq,p,report);
             snprintf(field,sizeof field,"\"intentCapabilities\":%u",lop_intent_capabilities());
@@ -2223,7 +2234,7 @@ static void reinforcement_mailbox(MGTUnrealAPI *ue){
             r=selected_turn(slot,hi,lo,++seq,p,report);
             snprintf(field,sizeof field,"\"capabilities\":%u",lop_event_capabilities());
             assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,field)&&strstr(report,"\"active\":268435456")&&
-                !memcmp(native_calls,lop_fixture.calls,sizeof native_calls)&&writes==speed_writes);
+                !memcmp(native_values,lop_fixture.values,sizeof native_values)&&writes==speed_writes);
             // A stale command does not change the currently armed policy.
             generation=lop_reinforce_gate.generation;witness.generation=generation;lop_reinforce_gate.active=&witness;
             p=lop_defaults();p.binding=token^1;p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
@@ -2464,12 +2475,12 @@ static void unknown_speed_mailbox(MGTUnrealAPI *ue) {
 }
 #endif
 
-static void partial_refill_mailbox(MGTUnrealAPI *ue) {
-    // Last synthetic lease: a partial refill must poison and cannot be
-    // acknowledged/replayed as a successful all-gauge command.
+static void unknown_ergo_mailbox(MGTUnrealAPI *ue) {
+    // Last synthetic lease: a mutated currency balance with replaced owner
+    // must poison and cannot be acknowledged/replayed as a success.
     api = fixture_runtime(ue);
     session = (LOPSession){0};
-    char path[] = "/tmp/mgt-lop-refill-XXXXXX", diagnostic[128];
+    char path[] = "/tmp/mgt-lop-ergo-XXXXXX", diagnostic[128];
     int fd = mkstemp(path);
     assert(fd >= 0 && unlink(path) == 0 && fchmod(fd, 0600) == 0);
     assert(ftruncate(fd, sizeof(MGTMailboxSlot)) == 0);
@@ -2486,8 +2497,9 @@ static void partial_refill_mailbox(MGTUnrealAPI *ue) {
     assert(mgt_mailbox_read(slot, hi, lo, 1, &first, initial, sizeof initial) == MGT_MAILBOX_OK);
     assert(first.outcome == MGT_MAILBOX_SUCCESS && mgt_mailbox_ack(slot, hi, lo, 1) == MGT_MAILBOX_OK);
     assert(session.token);
-    api.stats.recover_stat = recover_then_hide_legion;
-    LOPPacket packet = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .binding = session.token};
+    unsigned prior_ergo_writes=economy_writes;
+    api.economy.acquire=acquire_then_replace_save;
+    LOPPacket packet = {.operation = LOP_ERGO, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1, .value=current_ergo+100,.binding=session.token};
     assert(mgt_mailbox_submit(slot, hi, lo, 2, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     MGTMailboxReceipt receipt;
@@ -2496,8 +2508,9 @@ static void partial_refill_mailbox(MGTUnrealAPI *ue) {
     assert(receipt.outcome == MGT_MAILBOX_UNKNOWN && receipt.status == LOP_UNCONFIRMED && process_tainted);
     assert(mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG);
     assert(!mgtMailboxStatusProvesUnevaluated(receipt.status));
-    assert(lop_fixture.calls[0] == 1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
+    assert(economy_writes==prior_ergo_writes+1);
     assert(mgt_mailbox_submit(slot, hi, lo, 3, &packet, sizeof packet) != MGT_MAILBOX_OK);
+    gameFrame(); assert(economy_writes==prior_ergo_writes+1);
     fixture_retire_mapping(slot, producer_fd);
     player = &objects[1];
 }
@@ -2569,7 +2582,7 @@ static void *game_thread(void *context) {
     event_gate_journey(api);
     runtime_journey(api);
     interrupted_native_mutations(api);
-    all_four_refill_journey(api);
+    retired_restore_opcode_journey(api);
     optional_reverify_journey();
     mailbox_journey(api);
 #if defined(__arm64__) || defined(__aarch64__)
@@ -2583,7 +2596,7 @@ static void *game_thread(void *context) {
 #if defined(__arm64__) || defined(__aarch64__)
     unknown_speed_mailbox(api);
 #endif
-    partial_refill_mailbox(api);
+    unknown_ergo_mailbox(api);
     exiting = 1;
     assert(!mgt_unreal_world(api));
     return NULL;

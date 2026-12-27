@@ -12,7 +12,7 @@
 typedef struct {int32_t index,serial;} MGTUnrealWeakObject;
 static unsigned char player[0x1100],npc[0x1500],controller[0xe00],info[0x300],foreign_perception[0x200],foreign_actor[0x1500];
 static int world,alternate_world,component,list;
-static bool thread_ok=true,live=true,kind_ok=true,story_ok=true,hostile=true,npc_alive=true,other_world=false;
+static bool thread_ok=true,live=true,kind_ok=true,hostile=true,npc_alive=true,other_world=false;
 static bool has_target,has_warning,has_master,native_result=true;
 static bool retire_on_original,replace_npc_on_original,disable_on_original,change_warning_mid;
 static unsigned original_calls,target_checks,warning_checks,master_checks;
@@ -74,7 +74,6 @@ static bool kind(void *p,LOPVisualKind k){
 }
 static void *actor_world(void *p){assert(p==npc||p==controller);return other_world?&alternate_world:&world;}
 static bool enemy(void *n,void *p){assert(n==npc&&p==player);return hostile;}
-static bool story(void){return story_ok;}
 static bool target_exists(void *c){assert(c==controller);++target_checks;return has_target;}
 static bool warning_exists(void *c){
     assert(c==controller);++warning_checks;
@@ -82,7 +81,7 @@ static bool warning_exists(void *c){
     return has_warning;
 }
 static bool master_exists(void *c){assert(c==controller);++master_checks;return has_master;}
-static const LOPPerceptionBindings bind={kind,actor_world,enemy,story,target_exists,warning_exists,master_exists};
+static const LOPPerceptionBindings bind={kind,actor_world,enemy,target_exists,warning_exists,master_exists};
 static bool original(void *self,void *target){
     (void)self;(void)target;++original_calls;
     if(retire_on_original)++binding.token;
@@ -119,15 +118,19 @@ int main(void){
     weak(controller,0x678,1,(int)serial[1]);SIGHT(true);weak(controller,0x678,-1,0);
     controller[0x680]=1;SIGHT(true);controller[0x680]=0;
     hostile=false;SIGHT(true);hostile=true;
-    story_ok=false;SIGHT(true);story_ok=true;
     other_world=true;SIGHT(true);other_world=false;
     npc_alive=false;SIGHT(true);npc_alive=true;
-    info[0x128]=2;SIGHT(true);info[0x128]=1;
-    info[0x129]=5;SIGHT(true);info[0x129]=6;
-    info[0x12a]=0;SIGHT(true);info[0x12a]=1;
-    info[0x20d]=6;SIGHT(true);info[0x20d]=1;
-    u64(info,0x12c,1);SIGHT(true);u64(info,0x12c,0);
-    u64(npc,0x1334,1);SIGHT(true);u64(npc,0x1334,0);
+    // A native new sight event for a boss with nonrespawning / distinct
+    // faction metadata and configured initial phase still uses the same
+    // actual player ownership, hostile and target checks. No story mode
+    // callback is required for BossRush/BossChallenge native sight.
+    info[0x128]=5;info[0x129]=5;info[0x12a]=0;info[0x20d]=6;
+    u64(info,0x12c,1);u64(npc,0x1334,1);SIGHT(false);
+    hostile=false;SIGHT(true);hostile=true;
+    has_target=true;SIGHT(true);has_target=false;
+    ptr(npc,0xf38,NULL);SIGHT(false);ptr(npc,0xf38,info);
+    info[0x128]=1;info[0x129]=6;info[0x12a]=1;info[0x20d]=1;
+    u64(info,0x12c,0);u64(npc,0x1334,0);
     ptr(npc,0x218,foreign_actor);SIGHT(true);ptr(npc,0x218,controller);
     ptr(controller,0x220,foreign_actor);SIGHT(true);ptr(controller,0x220,npc);
     ptr(controller,0x3d0,foreign_actor);SIGHT(true);ptr(controller,0x3d0,npc);

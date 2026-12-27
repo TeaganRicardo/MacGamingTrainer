@@ -5,7 +5,7 @@
 #include "LiesOfPEconomy.h"
 #include "LiesOfPStats.h"
 
-enum { LOP_READ = 1, LOP_APPLY, LOP_REFILL, LOP_ERGO, LOP_WEIGHT, LOP_DISABLE_ALL, LOP_SELECTED_QUERY, LOP_SELECTED_SET, LOP_HUMANITY_QUERY, LOP_HUMANITY_INCREASE, LOP_WHEEL_QUERY, LOP_WHEEL_GRANT };
+enum { LOP_READ = 1, LOP_APPLY, /* retired opcode 3 */ LOP_ERGO = 4, LOP_WEIGHT, LOP_DISABLE_ALL, LOP_SELECTED_QUERY, LOP_SELECTED_SET, LOP_HUMANITY_QUERY, LOP_HUMANITY_INCREASE, LOP_WHEEL_QUERY, LOP_WHEEL_GRANT };
 enum { LOP_INVALID = -41, LOP_CHANGED = -42, LOP_UNCONFIRMED = -43, LOP_NOT_READY = -44, LOP_EVENT_UNAVAILABLE = -45, LOP_WEIGHT_PENDING = -46 };
 enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6, LOP_CAP_ERGO_GAIN = 1u << 8, LOP_ORDINARY_CONSUMABLES = 1u << 9, LOP_PULSE_CELLS = 1u << 10, LOP_CAP_WEIGHT = 1u << 11, LOP_CAP_DAMAGE = 1u << 12, LOP_CAP_DEFENSE = 1u << 13, LOP_CAP_MOVEMENT = 1u << 14, LOP_CAP_GUARD = 1u << 15, LOP_CAP_ATTACK_SPEED = 1u << 16, LOP_VISUAL_CONCEALMENT = 1u << 17, LOP_RETAIN_DEATH_ERGO = 1u << 18, LOP_ONE_HIT_ORDINARY = 1u << 19, LOP_LIGHT_DASH = 1u << 20, LOP_PREVENT_ENVIRONMENTAL_BUILDUP = 1u << 21, LOP_HOLD_CONSUMABLE_BUFFS = 1u << 22, LOP_ORDINARY_STAGGER = 1u << 23, LOP_CAP_ENEMY_ANIMATION = 1u << 24, LOP_CAP_SELECTED_ITEM = 1u << 25, LOP_CAP_HUMANITY = 1u << 26, LOP_CAP_WHEEL = 1u << 27, LOP_KEEP_REINFORCEMENT_MATERIALS = 1u << 28, LOP_KEEP_SPECIAL_GRINDSTONE = 1u << 29 };
 
@@ -49,7 +49,6 @@ static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
     if (out->mask || out->speed != 1 || out->ergo_gain!=1 || out->damage!=1 || out->defense!=1 || out->movement!=1 || out->guard!=1 || out->attack_speed!=1 || out->enemy_anim!=1) return false;
     switch (out->operation) {
         case LOP_READ: return !out->binding && !out->value;
-        case LOP_REFILL: return out->binding && !out->value;
         case LOP_ERGO: return out->binding && lop_ergo_valid(out->value);
         case LOP_WEIGHT: return out->binding && (out->value==0||out->value==1);
         case LOP_DISABLE_ALL: return !out->binding && !out->value;

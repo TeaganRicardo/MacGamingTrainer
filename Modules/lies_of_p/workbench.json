@@ -13,14 +13,49 @@
     "quit": {"command": "quit"}
   },
   "shortcuts": {
-    "storageVersion": 1,
-    "slots": ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll", "keepConsumables", "keepPulseCells"],
-    "speedPrecision": "float32"
+    "storageVersion": 2,
+    "slots": [
+      "preventDamage",
+      "keepHealth",
+      "keepStamina",
+      "keepFable",
+      "keepLegion",
+      "keepDurability",
+      "keepPulseCells",
+      "keepConsumables",
+      "retainDeathErgo",
+      "oneHitOrdinary",
+      "ordinaryStagger",
+      "removeWeightPenalty",
+      "lightDash",
+      "visualConcealment",
+      "preventEnvironmentalBuildup",
+      "holdConsumableBuffs",
+      "keepReinforcementMaterials",
+      "keepSpecialGrindstone",
+      "decreaseGameSpeed",
+      "increaseGameSpeed",
+      "disableAll"
+    ],
+    "speedPrecision": "float32",
+    "retired": ["refill"]
   },
   "management": {
     "maintenance": [
-      {"id": "prepareSignature", "title": "liesOfP.manage.prepareSigning", "icon": "shield", "action": {"command": "prepare"}, "confirm": "liesOfP.manage.prepareSigningConfirm"},
-      {"id": "restoreSignature", "title": "liesOfP.manage.restoreSigning", "icon": "shield", "action": {"command": "restore"}, "confirm": "liesOfP.manage.restoreSigningConfirm"}
+      {
+        "id": "prepareSignature",
+        "title": "liesOfP.manage.prepareSigning",
+        "icon": "shield",
+        "action": {"command": "prepare"},
+        "confirm": "liesOfP.manage.prepareSigningConfirm"
+      },
+      {
+        "id": "restoreSignature",
+        "title": "liesOfP.manage.restoreSigning",
+        "icon": "shield",
+        "action": {"command": "restore"},
+        "confirm": "liesOfP.manage.restoreSigningConfirm"
+      }
     ],
     "profiles": {"help": "liesOfP.profile.help"},
     "diagnostics": {"help": "liesOfP.diagnostics.help"},
@@ -37,37 +72,117 @@
           "metrics": [
             {"id": "health", "style": "vital", "title": "liesOfP.vital.health", "icon": "heart", "tint": "vitality", "feature": "keepHealth"},
             {"id": "stamina", "style": "vital", "title": "liesOfP.vital.stamina", "icon": "bolt", "tint": "energy", "feature": "keepStamina"},
-            {"id": "fable", "style": "vital", "title": "liesOfP.vital.fable", "help": "liesOfP.vital.fable.help", "icon": "crystals", "tint": "charge", "feature": "keepFable"},
+            {
+              "id": "fable",
+              "style": "vital",
+              "title": "liesOfP.vital.fable",
+              "help": "liesOfP.vital.fable.help",
+              "icon": "crystals",
+              "tint": "charge",
+              "feature": "keepFable"
+            },
             {"id": "legion", "style": "vital", "title": "liesOfP.vital.legion", "icon": "gauge", "tint": "capacity", "feature": "keepLegion"}
           ]
         },
         {
-          "kind": "metrics", "collapsed": true,
+          "kind": "metrics",
+          "collapsed": true,
+          "columns": 3,
           "metrics": [
             {
-              "id": "ergo", "title": "liesOfP.metric.ergo", "icon": "coin", "tint": "currency",
-              "help": "liesOfP.metric.ergo.help", "searchTerms": ["liesOfP.metric.ergo.search"],
+              "id": "ergo",
+              "title": "liesOfP.metric.ergo",
+              "icon": "coin",
+              "tint": "currency",
+              "help": "liesOfP.metric.ergo.help",
+              "searchTerms": ["liesOfP.metric.ergo.search"],
               "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_ergo", "valueParam": "value"}}
             },
-            {"id": "level", "title": "liesOfP.metric.level", "icon": "level", "tint": "tempo"},
-            {"id": "nextLevelErgo", "title": "liesOfP.metric.nextLevelErgo", "icon": "coinStacks", "tint": "economy"},
             {"id": "durability", "style": "vital", "title": "liesOfP.metric.durability", "icon": "anvil", "tint": "stability", "feature": "keepDurability"},
-            {"id": "humanity", "title": "liesOfP.metric.humanity", "icon": "person", "tint": "recovery"},
-            {"id": "humanityLevel", "title": "liesOfP.metric.humanityLevel", "icon": "branches", "tint": "resistance"},
-            {"id": "ergoGainMultiplier", "style": "percent", "title": "liesOfP.feature.ergoGain", "icon": "coinStacks", "help": "liesOfP.feature.ergoGain.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 100, "maximum": 1000, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_ergo_gain", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"},
-            {"id": "damageMultiplier", "style": "percent", "title": "liesOfP.feature.damageMultiplier", "icon": "hit", "help": "liesOfP.feature.damageMultiplier.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_damage_multiplier", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"},
-            {"id": "defenseMultiplier", "style": "percent", "title": "liesOfP.feature.defenseMultiplier", "icon": "shield", "help": "liesOfP.feature.defenseMultiplier.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_defense_multiplier", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"},
-            {"id": "movementSpeedMultiplier", "style": "percent", "title": "liesOfP.feature.movementSpeedMultiplier", "icon": "shoe", "help": "liesOfP.feature.movementSpeedMultiplier.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_movement_multiplier", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"},
-            {"id": "attackSpeedMultiplier", "style": "percent", "title": "liesOfP.feature.attackSpeedMultiplier", "icon": "slashes", "help": "liesOfP.feature.attackSpeedMultiplier.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_attack_speed_multiplier", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"},
-            {"id": "perfectGuardMultiplier", "style": "percent", "title": "liesOfP.feature.perfectGuardMultiplier", "icon": "shield", "help": "liesOfP.feature.perfectGuardMultiplier.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_perfect_guard_multiplier", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"},
-            {"id": "enemyAnimationMultiplier", "style": "percent", "title": "liesOfP.feature.enemyAnimationMultiplier", "icon": "speedometer", "help": "liesOfP.feature.enemyAnimationMultiplier.help",
-              "edit": {"percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 100, "step": 1, "factor": true, "reset": 1}, "action": {"command": "set_enemy_animation_multiplier", "valueParam": "factor"}}, "resetTitle": "liesOfP.stat.resetMultiplier"}
+            {
+              "id": "ergoGainMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.ergoGain",
+              "icon": "coinStacks",
+              "help": "liesOfP.feature.ergoGain.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 100, "maximum": 1000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_ergo_gain", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            },
+            {
+              "id": "damageMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.damageMultiplier",
+              "icon": "hit",
+              "help": "liesOfP.feature.damageMultiplier.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_damage_multiplier", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            },
+            {
+              "id": "defenseMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.defenseMultiplier",
+              "icon": "shield",
+              "help": "liesOfP.feature.defenseMultiplier.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_defense_multiplier", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            },
+            {
+              "id": "movementSpeedMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.movementSpeedMultiplier",
+              "icon": "shoe",
+              "help": "liesOfP.feature.movementSpeedMultiplier.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_movement_multiplier", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            },
+            {
+              "id": "attackSpeedMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.attackSpeedMultiplier",
+              "icon": "slashes",
+              "help": "liesOfP.feature.attackSpeedMultiplier.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_attack_speed_multiplier", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            },
+            {
+              "id": "perfectGuardMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.perfectGuardMultiplier",
+              "icon": "shield",
+              "help": "liesOfP.feature.perfectGuardMultiplier.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_perfect_guard_multiplier", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            },
+            {
+              "id": "enemyAnimationMultiplier",
+              "style": "percent",
+              "title": "liesOfP.feature.enemyAnimationMultiplier",
+              "icon": "speedometer",
+              "help": "liesOfP.feature.enemyAnimationMultiplier.help",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 100, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_enemy_animation_multiplier", "valueParam": "factor"}
+              },
+              "resetTitle": "liesOfP.stat.resetMultiplier"
+            }
           ]
         }
       ]
@@ -81,50 +196,91 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "toggle", "id": "keepHealth", "title": "liesOfP.feature.keepHealth", "help": "liesOfP.feature.keepHealth.help",
-              "icon": "medicalShield", "shortcut": true, "searchTerms": ["liesOfP.vital.health.search"],
-              "action": {"command": "set_feature", "params": {"feature": "health"}, "valueParam": "enabled"}
-            },
-            {
-              "kind": "toggle", "id": "keepStamina", "title": "liesOfP.feature.keepStamina", "help": "liesOfP.feature.keepStamina.help",
-              "icon": "wingedShoe", "shortcut": true, "searchTerms": ["liesOfP.vital.stamina.search"],
-              "action": {"command": "set_feature", "params": {"feature": "stamina"}, "valueParam": "enabled"}
-            },
-            {
-              "kind": "toggle", "id": "keepFable", "title": "liesOfP.feature.keepFable", "help": "liesOfP.feature.keepFable.help",
-              "icon": "crystals", "shortcut": true, "searchTerms": ["liesOfP.vital.fable.search"],
-              "action": {"command": "set_feature", "params": {"feature": "fable"}, "valueParam": "enabled"}
-            },
-            {
-              "kind": "toggle", "id": "keepLegion", "title": "liesOfP.feature.keepLegion", "help": "liesOfP.feature.keepLegion.help",
-              "icon": "fullGauge", "shortcut": true, "searchTerms": ["liesOfP.vital.legion.search"],
-              "action": {"command": "set_feature", "params": {"feature": "legion"}, "valueParam": "enabled"}
-            },
-            {
-              "kind": "toggle", "id": "keepDurability", "title": "liesOfP.feature.keepDurability", "help": "liesOfP.feature.keepDurability.help",
-              "icon": "anvil", "shortcut": true, "searchTerms": ["liesOfP.metric.durability.search"],
-              "action": {"command": "set_feature", "params": {"feature": "durability"}, "valueParam": "enabled"}
-            },
-            {
-              "kind": "action", "id": "refill", "title": "liesOfP.feature.refill", "help": "liesOfP.feature.refill.help",
-              "icon": "refresh", "button": "liesOfP.feature.refill.button", "shortcut": true, "action": {"command": "refill"}
-            },
-            {
-              "kind": "toggle", "id": "preventDamage", "title": "liesOfP.feature.preventDamage", "help": "liesOfP.feature.preventDamage.help",
-              "icon": "shield", "shortcut": true, "searchTerms": ["liesOfP.vital.health.search"],
+              "kind": "toggle",
+              "id": "preventDamage",
+              "title": "liesOfP.feature.preventDamage",
+              "help": "liesOfP.feature.preventDamage.help",
+              "icon": "shield",
+              "shortcut": true,
+              "searchTerms": ["liesOfP.vital.health.search"],
               "action": {"command": "set_feature", "params": {"feature": "invulnerability"}, "valueParam": "enabled"}
             },
             {
-              "kind": "toggle", "id": "keepConsumables", "title": "liesOfP.feature.keepConsumables", "help": "liesOfP.feature.keepConsumables.help",
-              "icon": "box", "shortcut": true, "action": {"command": "set_feature", "params": {"feature": "consumables"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "keepHealth",
+              "title": "liesOfP.feature.keepHealth",
+              "help": "liesOfP.feature.keepHealth.help",
+              "icon": "medicalShield",
+              "shortcut": true,
+              "searchTerms": ["liesOfP.vital.health.search"],
+              "action": {"command": "set_feature", "params": {"feature": "health"}, "valueParam": "enabled"}
             },
             {
-              "kind": "toggle", "id": "keepPulseCells", "title": "liesOfP.feature.keepPulseCells", "help": "liesOfP.feature.keepPulseCells.help",
-              "icon": "flask", "shortcut": true, "action": {"command": "set_feature", "params": {"feature": "pulseCells"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "keepStamina",
+              "title": "liesOfP.feature.keepStamina",
+              "help": "liesOfP.feature.keepStamina.help",
+              "icon": "wingedShoe",
+              "shortcut": true,
+              "searchTerms": ["liesOfP.vital.stamina.search"],
+              "action": {"command": "set_feature", "params": {"feature": "stamina"}, "valueParam": "enabled"}
             },
             {
-              "kind": "toggle", "id": "retainDeathErgo", "title": "liesOfP.feature.retainDeathErgo", "help": "liesOfP.feature.retainDeathErgo.help",
-              "icon": "coin", "action": {"command": "set_feature", "params": {"feature": "retainDeathErgo"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "keepFable",
+              "title": "liesOfP.feature.keepFable",
+              "help": "liesOfP.feature.keepFable.help",
+              "icon": "crystals",
+              "shortcut": true,
+              "searchTerms": ["liesOfP.vital.fable.search"],
+              "action": {"command": "set_feature", "params": {"feature": "fable"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepLegion",
+              "title": "liesOfP.feature.keepLegion",
+              "help": "liesOfP.feature.keepLegion.help",
+              "icon": "fullGauge",
+              "shortcut": true,
+              "searchTerms": ["liesOfP.vital.legion.search"],
+              "action": {"command": "set_feature", "params": {"feature": "legion"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepDurability",
+              "title": "liesOfP.feature.keepDurability",
+              "help": "liesOfP.feature.keepDurability.help",
+              "icon": "anvil",
+              "shortcut": true,
+              "searchTerms": ["liesOfP.metric.durability.search"],
+              "action": {"command": "set_feature", "params": {"feature": "durability"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepPulseCells",
+              "title": "liesOfP.feature.keepPulseCells",
+              "help": "liesOfP.feature.keepPulseCells.help",
+              "icon": "flask",
+              "shortcut": true,
+              "action": {"command": "set_feature", "params": {"feature": "pulseCells"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepConsumables",
+              "title": "liesOfP.feature.keepConsumables",
+              "help": "liesOfP.feature.keepConsumables.help",
+              "icon": "box",
+              "shortcut": true,
+              "action": {"command": "set_feature", "params": {"feature": "consumables"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle",
+              "id": "retainDeathErgo",
+              "title": "liesOfP.feature.retainDeathErgo",
+              "help": "liesOfP.feature.retainDeathErgo.help",
+              "icon": "coin",
+              "action": {"command": "set_feature", "params": {"feature": "retainDeathErgo"}, "valueParam": "enabled"},
+              "shortcut": true
             }
           ]
         },
@@ -132,7 +288,11 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "speed", "id": "gameSpeed", "title": "liesOfP.feature.gameSpeed", "help": "liesOfP.feature.gameSpeed.help", "icon": "speedometer",
+              "kind": "speed",
+              "id": "gameSpeed",
+              "title": "liesOfP.feature.gameSpeed",
+              "help": "liesOfP.feature.gameSpeed.help",
+              "icon": "speedometer",
               "percent": {"minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
               "action": {"command": "set_game_speed", "valueParam": "speed"}
             }
@@ -149,28 +309,58 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "toggle", "id": "oneHitOrdinary", "title": "liesOfP.feature.oneHitOrdinary", "help": "liesOfP.feature.oneHitOrdinary.help",
-              "icon": "slashes", "action": {"command": "set_feature", "params": {"feature": "oneHitOrdinary"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "oneHitOrdinary",
+              "title": "liesOfP.feature.oneHitOrdinary",
+              "help": "liesOfP.feature.oneHitOrdinary.help",
+              "icon": "slashes",
+              "action": {"command": "set_feature", "params": {"feature": "oneHitOrdinary"}, "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "ordinaryStagger", "title": "liesOfP.feature.ordinaryStagger", "help": "liesOfP.feature.ordinaryStagger.help",
-              "icon": "hit", "action": {"command": "set_feature", "params": {"feature": "ordinaryStagger"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "ordinaryStagger",
+              "title": "liesOfP.feature.ordinaryStagger",
+              "help": "liesOfP.feature.ordinaryStagger.help",
+              "icon": "hit",
+              "action": {"command": "set_feature", "params": {"feature": "ordinaryStagger"}, "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "removeWeightPenalty", "title": "liesOfP.feature.removeWeightPenalty", "help": "liesOfP.feature.removeWeightPenalty.help",
-              "icon": "armor", "action": {"command": "set_weight_penalty", "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "removeWeightPenalty",
+              "title": "liesOfP.feature.removeWeightPenalty",
+              "help": "liesOfP.feature.removeWeightPenalty.help",
+              "icon": "armor",
+              "action": {"command": "set_weight_penalty", "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "lightDash", "title": "liesOfP.feature.lightDash", "help": "liesOfP.feature.lightDash.help",
-              "icon": "dodge", "action": {"command": "set_feature", "params": {"feature": "lightDash"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "lightDash",
+              "title": "liesOfP.feature.lightDash",
+              "help": "liesOfP.feature.lightDash.help",
+              "icon": "dodge",
+              "action": {"command": "set_feature", "params": {"feature": "lightDash"}, "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "visualConcealment", "title": "liesOfP.feature.visualConcealment", "help": "liesOfP.feature.visualConcealment.help",
-              "icon": "eyeOff", "action": {"command": "set_feature", "params": {"feature": "visualConcealment"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "visualConcealment",
+              "title": "liesOfP.feature.visualConcealment",
+              "help": "liesOfP.feature.visualConcealment.help",
+              "icon": "eyeOff",
+              "action": {"command": "set_feature", "params": {"feature": "visualConcealment"}, "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "preventEnvironmentalBuildup", "title": "liesOfP.feature.preventEnvironmentalBuildup", "help": "liesOfP.feature.preventEnvironmentalBuildup.help",
-              "icon": "shield", "action": {"command": "set_feature", "params": {"feature": "preventEnvironmentalBuildup"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "preventEnvironmentalBuildup",
+              "title": "liesOfP.feature.preventEnvironmentalBuildup",
+              "help": "liesOfP.feature.preventEnvironmentalBuildup.help",
+              "icon": "shield",
+              "action": {"command": "set_feature", "params": {"feature": "preventEnvironmentalBuildup"}, "valueParam": "enabled"},
+              "shortcut": true
             }
           ]
         }
@@ -185,18 +375,31 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "toggle", "id": "holdConsumableBuffs", "title": "liesOfP.feature.holdConsumableBuffs", "help": "liesOfP.feature.holdConsumableBuffs.help",
-              "icon": "flask", "action": {"command": "set_feature", "params": {"feature": "holdConsumableBuffs"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "holdConsumableBuffs",
+              "title": "liesOfP.feature.holdConsumableBuffs",
+              "help": "liesOfP.feature.holdConsumableBuffs.help",
+              "icon": "flask",
+              "action": {"command": "set_feature", "params": {"feature": "holdConsumableBuffs"}, "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "keepReinforcementMaterials", "title": "liesOfP.feature.keepReinforcementMaterials",
-              "help": "liesOfP.feature.keepReinforcementMaterials.help", "icon": "anvil",
-              "action": {"command": "set_feature", "params": {"feature": "keepReinforcementMaterials"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "keepReinforcementMaterials",
+              "title": "liesOfP.feature.keepReinforcementMaterials",
+              "help": "liesOfP.feature.keepReinforcementMaterials.help",
+              "icon": "anvil",
+              "action": {"command": "set_feature", "params": {"feature": "keepReinforcementMaterials"}, "valueParam": "enabled"},
+              "shortcut": true
             },
             {
-              "kind": "toggle", "id": "keepSpecialGrindstone", "title": "liesOfP.feature.keepSpecialGrindstone",
-              "help": "liesOfP.feature.keepSpecialGrindstone.help", "icon": "flask",
-              "action": {"command": "set_feature", "params": {"feature": "keepSpecialGrindstone"}, "valueParam": "enabled"}
+              "kind": "toggle",
+              "id": "keepSpecialGrindstone",
+              "title": "liesOfP.feature.keepSpecialGrindstone",
+              "help": "liesOfP.feature.keepSpecialGrindstone.help",
+              "icon": "flask",
+              "action": {"command": "set_feature", "params": {"feature": "keepSpecialGrindstone"}, "valueParam": "enabled"},
+              "shortcut": true
             }
           ]
         },
@@ -204,109 +407,168 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "action", "id": "querySelectedItem", "title": "liesOfP.feature.selectedItem.query",
-              "help": "liesOfP.feature.selectedItem.query.help", "icon": "box",
-              "button": "liesOfP.feature.selectedItem.query.button", "action": {"command": "query_selected_item"}
+              "kind": "action",
+              "id": "querySelectedItem",
+              "title": "liesOfP.feature.selectedItem.query",
+              "help": "liesOfP.feature.selectedItem.query.help",
+              "icon": "box",
+              "button": "liesOfP.feature.acquisition.read",
+              "action": {"command": "query_selected_item"}
+            },
+            {
+              "kind": "action",
+              "id": "setSelectedItemCount",
+              "title": "liesOfP.metric.selectedItemCount",
+              "icon": "box",
+              "button": "liesOfP.workbench.apply",
+              "retainsSelection": true,
+              "inputs": [{"kind": "number", "id": "selectedItemCount", "title": "liesOfP.workbench.amount", "param": "value", "count": {"minimum": 1, "maximum": 30}}],
+              "action": {"command": "set_selected_item_count"},
+              "help": "liesOfP.metric.selectedItemCount.help"
             }
           ]
         },
         {
-          "kind": "metrics",
-          "metrics": [
+          "kind": "rows",
+          "rows": [
             {
-              "id": "selectedItemCount", "title": "liesOfP.metric.selectedItemCount", "icon": "box",
-              "help": "liesOfP.metric.selectedItemCount.help",
-              "edit": {"count": {"minimum": 1, "maximum": 30}, "action": {"command": "set_selected_item_count", "valueParam": "value"}}
-            }
-          ]
-        },
-        {"kind": "rows", "rows": [
-          {"kind": "action", "id": "queryWheel", "title": "liesOfP.feature.acquisition.queryWheel",
-           "button": "liesOfP.feature.acquisition.read", "icon": "box", "action": {"command": "query_wheel"}}
-        ]},
-        {"kind": "metrics", "columns": 2, "metrics": [
-          {"id": "capturedWheel", "title": "liesOfP.metric.capturedWheel", "icon": "box",
-           "help": "liesOfP.feature.acquisition.wheelHelp"},
-          {"id": "wheelGrantAmount", "title": "liesOfP.metric.wheelGrantAmount", "icon": "gift",
-           "edit": {"count": {"minimum": 1, "maximum": 30},
-                    "action": {"command": "stage_wheel_grant", "valueParam": "value"}}}
-        ]},
-        {"kind": "rows", "rows": [
-          {"kind": "action", "id": "grantWheel", "title": "liesOfP.feature.acquisition.grantWheel",
-           "help": "liesOfP.feature.acquisition.wheelHelp", "button": "liesOfP.feature.acquisition.confirmIncrease",
-           "icon": "gift", "confirmation": {"title": "liesOfP.feature.acquisition.grantWheel",
-              "message": "liesOfP.feature.acquisition.wheelConfirm"},
-           "action": {"command": "grant_wheel", "params": {"confirmed": true}}}
-        ]}
-      ]
-    },
-    {
-      "id": "acquisition",
-      "title": "liesOfP.section.acquisition",
-      "icon": "person",
-      "groups": [
-        {"kind": "rows", "rows": [
-          {"kind": "action", "id": "queryHumanity", "title": "liesOfP.feature.acquisition.queryHumanity",
-           "button": "liesOfP.feature.acquisition.read", "icon": "heart", "action": {"command": "query_humanity"}}
-        ]},
-        {"kind": "metrics", "columns": 2, "metrics": [
-          {"id": "capturedHumanity", "title": "liesOfP.metric.capturedHumanity", "icon": "person",
-           "help": "liesOfP.feature.acquisition.humanityHelp"},
-          {"id": "humanityIncreaseAmount", "title": "liesOfP.metric.humanityIncreaseAmount", "icon": "spark",
-           "edit": {"count": {"minimum": 1, "maximum": 1800},
-                    "action": {"command": "stage_humanity_increase", "valueParam": "value"}}}
-        ]},
-        {"kind": "rows", "rows": [
-          {"kind": "action", "id": "increaseHumanity", "title": "liesOfP.feature.acquisition.increaseHumanity",
-           "help": "liesOfP.feature.acquisition.humanityHelp", "button": "liesOfP.feature.acquisition.confirmIncrease",
-           "icon": "heart", "confirmation": {"title": "liesOfP.feature.acquisition.increaseHumanity",
-               "message": "liesOfP.feature.acquisition.humanityConfirm"},
-           "action": {"command": "increase_humanity", "params": {"confirmed": true}}}
-        ]}
-      ]
-    },
-    {
-      "id": "attributes",
-      "title": "liesOfP.section.attributes",
-      "icon": "person",
-      "groups": [
-        {
-          "kind": "metrics", "columns": 3,
-          "metrics": [
-            {
-              "id": "vitality", "title": "liesOfP.stat.vitality", "icon": "heart", "tint": "vitality",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vitality.search"]
+              "kind": "action",
+              "id": "queryWheel",
+              "title": "liesOfP.feature.acquisition.queryWheel",
+              "button": "liesOfP.feature.acquisition.read",
+              "icon": "box",
+              "action": {"command": "query_wheel"}
             },
             {
-              "id": "vigor", "title": "liesOfP.stat.vigor", "icon": "bolt", "tint": "energy",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vigor.search"]
+              "kind": "action",
+              "id": "stageWheelGrant",
+              "title": "liesOfP.metric.wheelGrantAmount",
+              "icon": "box",
+              "button": "liesOfP.workbench.preview",
+              "retainsSelection": true,
+              "inputs": [{"kind": "number", "id": "wheelGrantAmount", "title": "liesOfP.workbench.amount", "param": "value", "count": {"minimum": 1, "maximum": 30}}],
+              "action": {"command": "stage_wheel_grant"},
+              "help": "liesOfP.feature.acquisition.wheelHelp"
             },
             {
-              "id": "capacity", "title": "liesOfP.stat.capacity", "icon": "armor", "tint": "capacity",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.capacity.search"]
-            },
-            {
-              "id": "motivity", "title": "liesOfP.stat.motivity", "icon": "hit", "tint": "impact",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.motivity.search"]
-            },
-            {
-              "id": "technique", "title": "liesOfP.stat.technique", "icon": "focus", "tint": "precision",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.technique.search"]
-            },
-            {
-              "id": "advance", "title": "liesOfP.stat.advance", "icon": "spark", "tint": "charge",
-              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.advance.search"]
+              "kind": "action",
+              "id": "grantWheel",
+              "title": "liesOfP.feature.acquisition.grantWheel",
+              "help": "liesOfP.feature.acquisition.wheelHelp",
+              "button": "liesOfP.feature.acquisition.confirmIncrease",
+              "icon": "gift",
+              "confirmation": {"title": "liesOfP.feature.acquisition.grantWheel", "message": "liesOfP.feature.acquisition.wheelConfirm"},
+              "action": {"command": "grant_wheel", "params": {"confirmed": true}}
             }
           ]
         }
       ]
     },
     {
-      "id": "management",
-      "title": "host.section.management",
-      "icon": "settings",
-      "separated": true,
-      "groups": [{"kind": "management"}]
-    }
+      "id": "progression",
+      "title": "liesOfP.section.progression",
+      "icon": "person",
+      "groups": [
+        {
+          "kind": "metrics",
+          "columns": 4,
+          "metrics": [
+            {"id": "level", "title": "liesOfP.metric.level", "icon": "level", "tint": "tempo"},
+            {"id": "nextLevelErgo", "title": "liesOfP.metric.nextLevelErgo", "icon": "coinStacks", "tint": "economy"},
+            {"id": "humanity", "title": "liesOfP.metric.humanity", "icon": "person", "tint": "recovery"},
+            {"id": "humanityLevel", "title": "liesOfP.metric.humanityLevel", "icon": "branches", "tint": "resistance"}
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "queryHumanity",
+              "title": "liesOfP.feature.acquisition.queryHumanity",
+              "button": "liesOfP.feature.acquisition.read",
+              "icon": "heart",
+              "action": {"command": "query_humanity"}
+            },
+            {
+              "kind": "action",
+              "id": "stageHumanityIncrease",
+              "title": "liesOfP.metric.humanityIncreaseAmount",
+              "icon": "person",
+              "button": "liesOfP.workbench.preview",
+              "retainsSelection": true,
+              "inputs": [{"kind": "number", "id": "humanityIncreaseAmount", "title": "liesOfP.workbench.amount", "param": "value", "count": {"minimum": 1, "maximum": 1800}}],
+              "action": {"command": "stage_humanity_increase"},
+              "help": "liesOfP.feature.acquisition.humanityHelp"
+            },
+            {
+              "kind": "action",
+              "id": "increaseHumanity",
+              "title": "liesOfP.feature.acquisition.increaseHumanity",
+              "help": "liesOfP.feature.acquisition.humanityHelp",
+              "button": "liesOfP.feature.acquisition.confirmIncrease",
+              "icon": "heart",
+              "confirmation": {"title": "liesOfP.feature.acquisition.increaseHumanity", "message": "liesOfP.feature.acquisition.humanityConfirm"},
+              "action": {"command": "increase_humanity", "params": {"confirmed": true}}
+            }
+          ]
+        },
+        {
+          "kind": "metrics",
+          "columns": 3,
+          "metrics": [
+            {
+              "id": "vitality",
+              "title": "liesOfP.stat.vitality",
+              "icon": "heart",
+              "tint": "vitality",
+              "help": "liesOfP.stat.observed.help",
+              "searchTerms": ["liesOfP.stat.vitality.search"]
+            },
+            {
+              "id": "vigor",
+              "title": "liesOfP.stat.vigor",
+              "icon": "bolt",
+              "tint": "energy",
+              "help": "liesOfP.stat.observed.help",
+              "searchTerms": ["liesOfP.stat.vigor.search"]
+            },
+            {
+              "id": "capacity",
+              "title": "liesOfP.stat.capacity",
+              "icon": "armor",
+              "tint": "capacity",
+              "help": "liesOfP.stat.observed.help",
+              "searchTerms": ["liesOfP.stat.capacity.search"]
+            },
+            {
+              "id": "motivity",
+              "title": "liesOfP.stat.motivity",
+              "icon": "hit",
+              "tint": "impact",
+              "help": "liesOfP.stat.observed.help",
+              "searchTerms": ["liesOfP.stat.motivity.search"]
+            },
+            {
+              "id": "technique",
+              "title": "liesOfP.stat.technique",
+              "icon": "focus",
+              "tint": "precision",
+              "help": "liesOfP.stat.observed.help",
+              "searchTerms": ["liesOfP.stat.technique.search"]
+            },
+            {
+              "id": "advance",
+              "title": "liesOfP.stat.advance",
+              "icon": "spark",
+              "tint": "charge",
+              "help": "liesOfP.stat.observed.help",
+              "searchTerms": ["liesOfP.stat.advance.search"]
+            }
+          ]
+        }
+      ]
+    },
+    {"id": "management", "title": "host.section.management", "icon": "settings", "separated": true, "groups": [{"kind": "management"}]}
   ]
 }

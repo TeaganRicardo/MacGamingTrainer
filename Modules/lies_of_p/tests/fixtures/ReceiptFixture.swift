@@ -142,6 +142,8 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     }
 
     private func verifyWireBounds() throws {
+        // Retired recovery opcode must remain a hole; no following identity shifts.
+        try require(LiesOfPWire.Operation(rawValue: 3) == nil && LiesOfPWire.Operation.ergo.rawValue == 4 && LiesOfPWire.Operation.grantWheel.rawValue == 12)
         func report(_ stamina: Int32, maximum: Int32 = 80, health: Int32 = 20,
                     fable: Int32 = 0, valid: UInt32 = 15,
                     speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17, extra: String = "") throws -> LiesOfPObservation {
@@ -693,40 +695,6 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(disabled.activeMask == 0 && disabled.eventCapabilities == .nativeStatEvents && clear())
             return WorkerReply(["confirmed": true]).wireResponse
         }
-        if mode.hasPrefix("refill-") {
-            func refill() throws -> LiesOfPObservation {
-                try channel.exchange(.refill, binding: "17", requestID: "refill-1", current: current)
-            }
-            func full(_ observation: LiesOfPObservation) -> Bool {
-                [observation.health, observation.stamina, observation.fable, observation.legion]
-                    .allSatisfy { $0.map { $0.current == $0.maximum } == true }
-            }
-            if mode == "refill-not-ready" {
-                try expect("not_ready", earlier: false) { _ = try refill() }
-                try require(try clear() && channel.isUsable)
-                let again = try read()
-                try require(again.health == first.health && again.stamina == first.stamina &&
-                            again.fable == first.fable && again.legion == first.legion)
-                return WorkerReply(["notReady": true]).wireResponse
-            }
-            if mode == "refill-confirmed" {
-                try require(try full(refill()) && clear())
-                try require(try full(read()))
-                return WorkerReply(["confirmed": true]).wireResponse
-            }
-            // A success envelope with a partial or missing gauge evaluated
-            // the one-shot, but cannot be acknowledged as completed.
-            try expect("outcome_unknown", earlier: false) { _ = try refill() }
-            let pending = try journal.read()
-            try require(pending?.lifetime.same(owner) == true && pending?.requests.count == 1 &&
-                pending?.requests.first?.requestID == "refill-1" && pending?.requests.first?.method == "refill" &&
-                pending?.requests.first?.outcome == .unknown)
-            try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
-            try expect("outcome_unknown", earlier: true) { _ = try refill() }
-            try require(try journal.read()?.requests.first?.requestID == "refill-1")
-            return WorkerReply(["unknown": true]).wireResponse
-        }
-
         if mode == "normal" || mode == "fresh" {
             // A pre-send owner change is a refusal, never a journal reservation.
             try expect("target_changed") {

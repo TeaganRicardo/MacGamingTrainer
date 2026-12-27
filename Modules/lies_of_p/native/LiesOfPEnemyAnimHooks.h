@@ -21,15 +21,15 @@ typedef enum { LOP_ENEMY_ANIM_NPC,LOP_ENEMY_ANIM_ACT_MGR,
     LOP_ENEMY_ANIM_MESH,LOP_ENEMY_ANIM_WEAPON } LOPEnemyAnimKind;
 typedef struct {
     bool (*kind)(void *,LOPEnemyAnimKind);
-    bool (*story)(void),(*same_world)(void *,void *),(*enemy)(void *,void *);
-    bool (*living)(void *),(*protected_state)(void *);
+    bool (*same_world)(void *,void *),(*enemy)(void *,void *);
+    bool (*living)(void *);
     void *(*manager)(void *),*(*weapon_owner)(void *);
 } LOPEnemyAnimBindings;
 typedef struct {
     LOPStatHookScope local;
     const LOPEnemyAnimBindings *bindings;
     void *npc,*manager,*mesh;
-    const void *info,*weapon_data;
+    const void *weapon_data;
     uint64_t npc_id,manager_id,mesh_id;
     int32_t weapon_count;
     MGTUnrealWeakObject weapons[LOP_ENEMY_ANIM_MAX_WEAPONS];
@@ -57,18 +57,10 @@ static inline bool lop_enemy_anim_id(void *p,uint64_t id) {
     return id&&lop_enemy_anim_weak_ok(weak,p);
 }
 static inline bool lop_enemy_anim_bindings_ok(const LOPEnemyAnimBindings *b) {
-    return b&&b->kind&&b->story&&b->same_world&&b->enemy&&b->living&&b->protected_state&&b->manager&&b->weapon_owner;
+    return b&&b->kind&&b->same_world&&b->enemy&&b->living&&b->manager&&b->weapon_owner;
 }
-static inline bool lop_enemy_anim_ordinary(const LOPEnemyAnimScope *s) {
-    const void *info=NULL;uint64_t immune=1,phase=1;
-    uint8_t grade=0,faction=0,respawn=0,kind=0;
-    return lop_item_field(s->npc,0xf38,&info,sizeof info)&&info&&info==s->info&&
-        lop_item_field(info,0x128,&grade,1)&&grade==1&&lop_item_field(info,0x129,&faction,1)&&
-        lop_item_field(info,0x12a,&respawn,1)&&respawn==1&&lop_item_field(info,0x20d,&kind,1)&&
-        ((kind==1&&faction==6)||(kind==2&&faction==7))&&
-        lop_item_field(info,0x12c,&immune,sizeof immune)&&!immune&&
-        lop_item_field(s->npc,0x1334,&phase,sizeof phase)&&!phase;
-}
+// The stock animation composition is independent of combat immunity,
+// enemy grade, respawn category and configured initial phase.
 static inline bool lop_enemy_anim_component(const LOPEnemyAnimScope *s,void *p,LOPEnemyAnimKind kind) {
     uint32_t flags=0;void *owner=NULL;
     return s->bindings->kind(p,kind)&&
@@ -102,18 +94,18 @@ static inline bool lop_enemy_anim_current(LOPEnemyAnimScope *s) {
     if(!lop_stat_hook_current(&s->local)||atomic_load(&lop_enemy_anim_factor_bits)!=s->factor_bits||
        !lop_enemy_anim_id(s->npc,s->npc_id)||!lop_enemy_anim_id(s->manager,s->manager_id)||
        !lop_enemy_anim_id(s->mesh,s->mesh_id)||!b->kind(s->npc,LOP_ENEMY_ANIM_NPC)||
-       !lop_enemy_anim_ordinary(s)||!lop_enemy_anim_component(s,s->manager,LOP_ENEMY_ANIM_ACT_MGR)||
+       !lop_enemy_anim_component(s,s->manager,LOP_ENEMY_ANIM_ACT_MGR)||
        !lop_enemy_anim_component(s,s->mesh,LOP_ENEMY_ANIM_MESH)||
        !lop_item_field(s->npc,0x900,&manager,sizeof manager)||manager!=s->manager||b->manager(s->npc)!=manager||
        !lop_item_field(s->npc,0x240,&mesh,sizeof mesh)||mesh!=s->mesh||
        s->local.scope.player==s->npc||!b->same_world(s->npc,s->local.scope.world)||
-       !b->same_world(s->local.scope.player,s->local.scope.world)||!b->story()||
-       !b->enemy(s->npc,s->local.scope.player)||!b->living(s->npc)||b->protected_state(s->npc)||
+       !b->same_world(s->local.scope.player,s->local.scope.world)||
+       !b->enemy(s->npc,s->local.scope.player)||!b->living(s->npc)||
        !lop_enemy_anim_weapons(s,false))return false;
     // Re-resolve all captured objects after native getter calls. No native
     // method follows the final effect fence in compose_dispatch.
     return lop_enemy_anim_id(s->npc,s->npc_id)&&lop_enemy_anim_id(s->manager,s->manager_id)&&
-        lop_enemy_anim_id(s->mesh,s->mesh_id)&&lop_enemy_anim_ordinary(s)&&
+        lop_enemy_anim_id(s->mesh,s->mesh_id)&&
         lop_item_field(s->npc,0x900,&manager,sizeof manager)&&manager==s->manager&&
         lop_item_field(s->npc,0x240,&mesh,sizeof mesh)&&mesh==s->mesh&&
         lop_enemy_anim_component(s,s->manager,LOP_ENEMY_ANIM_ACT_MGR)&&
@@ -131,8 +123,7 @@ static inline bool lop_enemy_anim_capture(const LOPEnemyAnimBindings *b,void *ma
        npc==owner.player||!b->kind(npc,LOP_ENEMY_ANIM_NPC)||
        !lop_item_field(npc,0x240,&s->mesh,sizeof s->mesh)||!s->mesh||
        !lop_enemy_anim_component(s,manager,LOP_ENEMY_ANIM_ACT_MGR)||
-       !lop_enemy_anim_component(s,s->mesh,LOP_ENEMY_ANIM_MESH)||
-       !lop_item_field(npc,0xf38,&s->info,sizeof s->info)||!s->info)return false;
+       !lop_enemy_anim_component(s,s->mesh,LOP_ENEMY_ANIM_MESH))return false;
     s->npc_id=mgt_unreal_identity(&api.ue,npc);s->manager_id=mgt_unreal_identity(&api.ue,manager);
     s->mesh_id=mgt_unreal_identity(&api.ue,s->mesh);
     return lop_enemy_anim_id(npc,s->npc_id)&&lop_enemy_anim_id(manager,s->manager_id)&&
@@ -190,11 +181,10 @@ static bool lop_enemy_anim_native_kind(void *object,LOPEnemyAnimKind kind) {
         kind==LOP_ENEMY_ANIM_MESH?0x0cb5f68:kind==LOP_ENEMY_ANIM_WEAPON?0x19bd13c:0;
     return rva&&lop_damage_class(object,rva);
 }
-static bool lop_enemy_anim_native_story(void){return lop_item_native_story(&lop_item_native_bindings);}
 static void *lop_enemy_anim_native_mgr(void *npc){return ((void *(*)(void *))(lop_enemy_anim_image+0x12eec20))(npc);}
 static void *lop_enemy_anim_native_weapon_owner(void *weapon){return ((void *(*)(void *))(lop_enemy_anim_image+0x150af24))(weapon);}
-static const LOPEnemyAnimBindings lop_enemy_anim_native={lop_enemy_anim_native_kind,lop_enemy_anim_native_story,
-    lop_damage_world,lop_damage_enemy,lop_damage_living,lop_damage_protected,
+static const LOPEnemyAnimBindings lop_enemy_anim_native={lop_enemy_anim_native_kind,
+    lop_damage_world,lop_damage_enemy,lop_damage_living,
     lop_enemy_anim_native_mgr,lop_enemy_anim_native_weapon_owner};
 __attribute__((used,naked,noinline)) static float lop_enemy_anim_outer_trampoline(void *mgr,float delta,void *actor){
     __asm__ volatile(".long 0xd102c3ff\n.long 0x6d032beb\n.long 0x6d0423e9\n.long 0xa9056ffc\n"
@@ -216,7 +206,7 @@ __attribute__((used,noinline)) static float lop_enemy_anim_compose_entry(void *m
 }
 __attribute__((used)) static int lop_install_enemy_anim_entries(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!image||image!=resident_image||image>UINTPTR_MAX-0x64c9000||
-       (lop_enemy_anim_image&&lop_enemy_anim_image!=image)||!lop_item_bind_native(image))return INSTALL_FAILURE;
+       (lop_enemy_anim_image&&lop_enemy_anim_image!=image))return INSTALL_FAILURE;
     const uint32_t tick[]={0xaa1303e0,0x1e204100,0xaa1403e1,0x940004e1};
     const uint32_t global[]={0x9110c001,0x94000df8,0x1e204008};
     const uint32_t mesh[]={0x5298b588,0x72a6e4e8,0x1e270100,0x1e206908,0xf94007e8,0xbd08a108};

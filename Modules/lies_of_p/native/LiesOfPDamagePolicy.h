@@ -40,15 +40,15 @@ typedef struct {
     void *(*projectile_owner)(void *);
     bool (*is_living)(void *); // verified positive live HP, not !null only
     bool (*is_enemy)(void *, void *); // native relation of resolved owner to victim
-    bool (*npc_grade)(void *, uint8_t *); // actual NPC metadata, no default row
     // Positive current native ordinary-hit admission, including exclusion
     // of story/phase/fatal/kill-volume/unknown paths. No guess from grade,
-    // native class, or shared return-address alone.
+    // native class, or shared return-address alone. Ordinary describes the
+    // admitted native hit path, not an enemy grade or respawn category.
     bool (*ordinary_context)(void *, void *, void *);
     // Stronger optional evidence of a current ordinary, unguarded,
     // non-scripted, non-phase-locked native defeat-eligible hit. It must
     // reject native HP-floor protection too. Leave unbound/false until
-    // separately proven; grade1 and positive HP alone are insufficient.
+    // separately proven; positive HP alone is insufficient.
     bool (*defeat_context)(void *, void *, void *);
     bool (*read_hp)(void *, int32_t *, int32_t *);
 } LOPDamagePolicyAPI;
@@ -60,11 +60,10 @@ static inline bool lop_damage_owner_current(LOPDamageOwner owner) {
 
 static inline LOPDamageDirection lop_damage_direction(const LOPDamagePolicyAPI *api,
                                                        LOPDamageOwner owner,
-                                                       void *receiver, void *attacker, void *victim,
-                                                       uint8_t *npc_grade) {
+                                                       void *receiver, void *attacker, void *victim) {
     if (!api || !api->is_character || !api->is_npc || !api->is_projectile ||
         !api->projectile_owner || !api->is_living || !api->is_enemy ||
-        !api->npc_grade || !api->ordinary_context || !npc_grade ||
+        !api->ordinary_context ||
         !lop_damage_owner_current(owner) || receiver != owner.victim ||
         attacker != owner.attacker || victim != owner.victim) return LOP_DAMAGE_NO_DIRECTION;
 
@@ -96,16 +95,12 @@ static inline LOPDamageDirection lop_damage_direction(const LOPDamagePolicyAPI *
         return LOP_DAMAGE_NO_DIRECTION;
     }
 
-    uint8_t grade = 0;
     if (!api->is_npc(opponent) || !lop_damage_owner_current(owner) ||
-        !api->npc_grade(opponent, &grade) || !lop_damage_owner_current(owner) ||
-        (grade != 1 && grade != 2) || // normal/elite with further explicit context proof
         !api->is_living(source) || !lop_damage_owner_current(owner) ||
         !api->is_living(victim) || !lop_damage_owner_current(owner) ||
         !api->is_enemy(source, victim) || !lop_damage_owner_current(owner) ||
         !api->ordinary_context(attacker, source, victim) ||
         !lop_damage_owner_current(owner)) return LOP_DAMAGE_NO_DIRECTION;
-    *npc_grade = grade;
     return direction;
 }
 
@@ -129,8 +124,7 @@ static inline int32_t lop_damage_transform(const LOPDamagePolicyAPI *api,
         return native_total;
     if (attack_factor == 1.0 && defense_factor == 1.0 && !one_hit) return native_total;
 
-    uint8_t grade = 0;
-    LOPDamageDirection direction = lop_damage_direction(api, owner, receiver, attacker, victim, &grade);
+    LOPDamageDirection direction = lop_damage_direction(api, owner, receiver, attacker, victim);
     if (direction == LOP_DAMAGE_NO_DIRECTION) return native_total;
     double factor = direction == LOP_DAMAGE_OUTGOING ? attack_factor : defense_factor;
     if (!lop_damage_factor_valid(factor)) return native_total;
@@ -141,7 +135,7 @@ static inline int32_t lop_damage_transform(const LOPDamagePolicyAPI *api,
 
     bool defeat = false;
     int32_t defeat_hp = 0, defeat_max = 0;
-    if (one_hit && direction == LOP_DAMAGE_OUTGOING && grade == 1 &&
+    if (one_hit && direction == LOP_DAMAGE_OUTGOING &&
         admission == LOP_DAMAGE_ORDINARY_DEFEAT_TOTAL &&
         api->defeat_context && api->read_hp &&
         lop_damage_owner_current(owner) &&
@@ -165,9 +159,7 @@ static inline int32_t lop_damage_transform(const LOPDamagePolicyAPI *api,
     // allegiance, phase or health evidence. Recheck the real direction/
     // opponent before returning any changed amount, and the stronger
     // defeat context again if it contributed. No idle poll or saved state.
-    uint8_t final_grade = 0;
-    if (lop_damage_direction(api, owner, receiver, attacker, victim, &final_grade) != direction ||
-        final_grade != grade) return native_total;
+    if (lop_damage_direction(api, owner, receiver, attacker, victim) != direction) return native_total;
     if (defeat) {
         int32_t confirmed_hp = 0, confirmed_max = 0;
         // Same object identity alone is not unchanged health. If another
@@ -178,8 +170,7 @@ static inline int32_t lop_damage_transform(const LOPDamagePolicyAPI *api,
             !api->read_hp(victim, &confirmed_hp, &confirmed_max) ||
             confirmed_hp != defeat_hp || confirmed_max != defeat_max ||
             !lop_damage_owner_current(owner)) return native_total;
-        if (lop_damage_direction(api, owner, receiver, attacker, victim, &final_grade) != direction ||
-            final_grade != grade ||
+        if (lop_damage_direction(api, owner, receiver, attacker, victim) != direction ||
             !api->defeat_context(attacker, owner.instigator, victim) ||
             !lop_damage_owner_current(owner)) return native_total;
     }

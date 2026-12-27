@@ -3,7 +3,7 @@ import Foundation
 /// Exact little-endian payload of LiesOfPWire.h. A character token is supplied
 /// by the game. It is never a pointer and is unusable after a scene change.
 enum LiesOfPWire {
-    enum Operation: UInt32 { case read = 1, apply, refill, ergo, weight, disableAll, querySelectedItem, setSelectedItemCount, queryHumanity, increaseHumanity, queryWheel, grantWheel }
+    enum Operation: UInt32 { case read = 1, apply, ergo = 4, weight, disableAll, querySelectedItem, setSelectedItemCount, queryHumanity, increaseHumanity, queryWheel, grantWheel }
     static let maximumErgo = 999_999_999
     // Supported-build CalculateStat clamps the stamina stat (ELSecondStat 2)
     // to a fixed -100 debt floor, not a fraction of its maximum.
@@ -16,7 +16,7 @@ enum LiesOfPWire {
         let selected = operation == .setSelectedItemCount
         let acquisition = operation == .increaseHumanity || operation == .grantWheel
         let nonce = (selected ? selectedNonce : acquisitionNonce).flatMap { UInt64($0) } ?? 0
-        let bound = operation == .refill || operation == .ergo || operation == .weight || operation == .querySelectedItem || selected
+        let bound = operation == .ergo || operation == .weight || operation == .querySelectedItem || selected
             || operation == .queryHumanity || operation == .queryWheel || acquisition
         let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1 || settings.movementFactor != 1 || settings.guardFactor != 1 || settings.attackSpeedFactor != 1 || settings.enemyAnimationFactor != 1)
         guard (bound ? player != 0 && binding == String(player) :

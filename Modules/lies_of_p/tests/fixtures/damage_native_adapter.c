@@ -50,12 +50,18 @@ int main(void) {
     health.flags=1;health.processed_guard=8;assert(lop_damage_native_health_hit(health));
     assert(!lop_damage_native_ordinary(health));
     health.processed_guard=16;assert(lop_damage_native_health_hit(health));
-    health.processed_guard=0;assert(!lop_damage_native_health_hit(health));
-    health=standard();health.flags=4;assert(!lop_damage_native_health_hit(health));
+    health.processed_guard=0;assert(lop_damage_native_health_hit(health));
+    health=standard();health.flags=4;assert(lop_damage_native_health_hit(health));
+    health.flags=2;assert(lop_damage_native_health_hit(health));
+    health.flags=8;assert(lop_damage_native_health_hit(health));
+    health.flags=16;assert(lop_damage_native_health_hit(health)); // upper bitfield padding
     health=standard();health.processed_guard=1;assert(!lop_damage_native_health_hit(health));
     health=standard();health.processed_guard=2;assert(!lop_damage_native_health_hit(health));
-    health=standard();health.processed_guard=0x20;assert(!lop_damage_native_health_hit(health));
-    health=standard();health.processed_guard=0x40;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.processed_guard=0x20;assert(lop_damage_native_health_hit(health));
+    health=standard();health.processed_guard=0x40;assert(lop_damage_native_health_hit(health));
+    health=standard();health.grade=5;health.respawn=0;health.npc_phase=1;health.npc_immune=1;
+    health.npc_kind=3;health.npc_faction=11;assert(lop_damage_native_health_hit(health));
+    health.protected_state=true;assert(lop_damage_native_health_hit(health));
     health=standard();health.attacker=NULL;assert(!lop_damage_native_health_hit(health));
     health=standard();health.row_skill=12;assert(!lop_damage_native_health_hit(health));
     health=standard();health.skill_type=10;assert(!lop_damage_native_health_hit(health));
@@ -68,17 +74,21 @@ int main(void) {
     assert(!lop_damage_native_defeat_possible(defeat,true,8,1,0));
     assert(!lop_damage_native_defeat_possible(defeat,true,8,0,1));
     defeat.processed_guard=0x8;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
-    defeat=standard();defeat.npc_phase=1;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
-    defeat=standard();defeat.grade=5;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
+    // A boss's static initial-phase and immunity table do not prove
+    // an active native floor/protection. Its admitted hit may defeat it.
+    defeat=standard();defeat.npc_phase=1;defeat.npc_immune=1;defeat.grade=5;defeat.respawn=0;
+    assert(lop_damage_native_defeat_possible(defeat,true,8,0,0));
+    assert(!lop_damage_native_defeat_possible(defeat,true,8,1,0));
+    assert(!lop_damage_native_defeat_possible(defeat,true,8,0,1));
     defeat=standard();defeat.protected_state=true;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
     LOPOrdinaryHitWitness w=standard();w.npc_kind=2;w.npc_faction=7;assert(lop_damage_native_ordinary(w));
-    w=standard();w.grade=5;assert(!lop_damage_native_ordinary(w));
-    w=standard();w.grade=2;assert(!lop_damage_native_ordinary(w));
-    w=standard();w.respawn=0;assert(!lop_damage_native_ordinary(w));
-    w=standard();w.npc_kind=3;assert(!lop_damage_native_ordinary(w));
-    w=standard();w.npc_faction=11;assert(!lop_damage_native_ordinary(w));
-    w=standard();w.npc_phase=1;assert(!lop_damage_native_ordinary(w));
-    w=standard();w.npc_immune=1;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.grade=5;assert(lop_damage_native_ordinary(w));
+    w=standard();w.grade=2;assert(lop_damage_native_ordinary(w));
+    w=standard();w.respawn=0;assert(lop_damage_native_ordinary(w));
+    w=standard();w.npc_kind=3;assert(lop_damage_native_ordinary(w));
+    w=standard();w.npc_faction=11;assert(lop_damage_native_ordinary(w));
+    w=standard();w.npc_phase=1;assert(lop_damage_native_ordinary(w));
+    w=standard();w.npc_immune=1;assert(lop_damage_native_ordinary(w));
     w=standard();w.protected_state=true;assert(!lop_damage_native_ordinary(w));
     w=standard();w.context_attacker=&foreign;assert(!lop_damage_native_ordinary(w));
     w=standard();w.context_victim=&foreign;assert(!lop_damage_native_ordinary(w));
@@ -89,6 +99,27 @@ int main(void) {
     assert(lop_damage_native_base_call(image,image+LOP_DAMAGE_PC_BASE_LR,false));
     assert(lop_damage_native_base_call(image,image+LOP_DAMAGE_NPC_BASE_LR,true));
     assert(!lop_damage_native_base_call(image,image+LOP_DAMAGE_PC_BASE_LR,true));
+    // Actorless packet matching does not authorize a source by itself.
+    // The virtual-entry caller verifies its exact DamageVolume/fall LR
+    // and cause before calling the typed wrapper. Base claims once, on
+    // matching actor+packet only; script/foreign/nested packets cannot.
+    LOPHealthActorlessParams env={.weak_index=-1,.amount=10,.cause=44};
+    LOPHealthActorlessParams fall=env;fall.flags=4;
+    assert(lop_health_actorless_shape(env)&&lop_health_actorless_shape(fall));
+    assert(lop_health_actorless_same(env,env)&&!lop_health_actorless_same(env,fall));
+    LOPHealthActorlessParams wrong=env;wrong.cause=45;assert(!lop_health_actorless_same(env,wrong));
+    wrong=env;wrong.amount=0;assert(!lop_health_actorless_shape(wrong));
+    wrong=env;wrong.attacker=&foreign;assert(!lop_health_actorless_shape(wrong));
+    wrong=env;wrong.component=&foreign;assert(!lop_health_actorless_shape(wrong));
+    wrong=env;wrong.weak_serial=1;assert(!lop_health_actorless_shape(wrong));
+    wrong=env;wrong.flags=8;assert(!lop_health_actorless_shape(wrong));
+    wrong=env;wrong.flags=0xf0;assert(lop_health_actorless_same(env,wrong)); // unused padding
+    bool claimed=false;
+    assert(!lop_health_actorless_claim_base(&claimed,image,image+LOP_DAMAGE_NPC_BASE_LR,&player,&env,&player,&env));
+    assert(!lop_health_actorless_claim_base(&claimed,image,image+LOP_DAMAGE_PC_BASE_LR,&player,&env,&npc,&env));
+    assert(!lop_health_actorless_claim_base(&claimed,image,image+LOP_DAMAGE_PC_BASE_LR,&player,&env,&player,&fall));
+    assert(!claimed&&lop_health_actorless_claim_base(&claimed,image,image+LOP_DAMAGE_PC_BASE_LR,&player,&env,&player,&env));
+    assert(claimed&&!lop_health_actorless_claim_base(&claimed,image,image+LOP_DAMAGE_PC_BASE_LR,&player,&env,&player,&env));
     assert(lop_damage_native_final_call(image,image+LOP_DAMAGE_FINAL_LR));
     assert(!lop_damage_native_final_call(image,image+LOP_DAMAGE_NPC_PRE_REGAIN_LR));
     assert(!lop_damage_native_final_call(image,image+LOP_DAMAGE_BASE_RVA));

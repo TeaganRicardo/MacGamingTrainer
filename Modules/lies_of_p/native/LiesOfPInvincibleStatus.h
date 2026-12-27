@@ -216,7 +216,7 @@ static inline bool lop_inv_status_bp_same(const LOPInvStatusBP *a,const LOPInvSt
 static inline bool lop_inv_status_bp_begin(LOPInvStatusNative *s,void *component,void *frame){
     *s=(LOPInvStatusNative){.b=&lop_abnormal_native,.frame=frame};
     LOPAbnormalStock stock;
-    if(!lop_abnormal_scope(s->b,component,&s->owner)||!lop_inv_status_bp_capture(s,false,&s->bp))return false;
+    if(!lop_abnormal_scope_mode(s->b,component,&s->owner,true)||!lop_inv_status_bp_capture(s,false,&s->bp))return false;
     uint64_t key=lop_inv_status_calc_key(s->bp.calc);
     if(!(s->row=lop_abnormal_row(s->b,key,false,&s->config,&stock))||!lop_inv_status_calc_positive(s->bp.calc,stock))return false;
     s->ticket=(LOPInvStatusTicket){LOP_IVSTATUS_BP,component,key,0,LOP_IVSTATUS_BP_RETURN,false};
@@ -239,7 +239,7 @@ static inline LOPInvStatusGuard lop_inv_status_begin_environment(LOPInvStatusNat
     if(g.game_thread&&lop_inv_status_enabled(verified)&&source&&
        ((kind==LOP_ABNORMAL_CARCASS_CLASS&&caller==LOP_ABNORMAL_CARCASS_RETURN_RVA)||
         (kind==LOP_ABNORMAL_VOLUME_CLASS&&caller==LOP_ABNORMAL_VOLUME_RETURN_RVA))&&
-       lop_abnormal_scope(b,NULL,&s->owner)&&b->kind(source,kind)&&source!=s->owner.stats.scope.player){
+       lop_abnormal_scope_mode(b,NULL,&s->owner,true)&&b->kind(source,kind)&&source!=s->owner.stats.scope.player){
         s->env=(LOPAbnormalSource){s->owner.stats.binding,lop_inv_status_id(source),lop_abnormal_approval_generation,kind,caller};
         if(lop_abnormal_source_current(b,&s->owner,s->env)){
             s->ticket=(LOPInvStatusTicket){LOP_IVSTATUS_ENV,s->owner.component,0,0,caller,false};
@@ -288,7 +288,7 @@ static inline bool lop_inv_status_carcass_current(LOPInvStatusNative *s){
 static inline bool lop_inv_status_carcass_begin(LOPInvStatusNative *s,void *source,void *overlap){
     *s=(LOPInvStatusNative){.b=&lop_abnormal_native,.overlap=overlap};
     const LOPAbnormalBindings *b=s->b;uint8_t mode=0;uint64_t key=0;LOPAbnormalStock stock;
-    if(!lop_abnormal_scope(b,NULL,&s->owner)||!b->kind(source,LOP_ABNORMAL_CARCASS_CLASS)||
+    if(!lop_abnormal_scope_mode(b,NULL,&s->owner,true)||!b->kind(source,LOP_ABNORMAL_CARCASS_CLASS)||
        !(s->source=lop_inv_status_id(source))||
        !b->read(source,0x298,&s->source_info,8)||!s->source_info||
        !b->read(s->source_info,0x60,&mode,1)||mode!=2||!b->read(s->source_info,0x64,&key,8)||
@@ -326,7 +326,7 @@ static inline bool lop_invincible_status_put_on(const LOPAbnormalBindings *b,uin
     LOPAbnormalScope owner;void *source=NULL;uint64_t id=0,generation=lop_inv_status_gate.generation;
     if(generation==UINT64_MAX||!lop_inv_status_payload(b,payload,"PropVolumeSpot",&weak)||
        weak.index<0||weak.serial<=0||!(source=api.ue.weak_get(&weak))||!b->kind(source,LOP_ABNORMAL_VOLUME_CLASS)||
-       !(id=lop_inv_status_id(source))||!lop_abnormal_scope(b,component,&owner)||
+       !(id=lop_inv_status_id(source))||!lop_abnormal_scope_mode(b,component,&owner,true)||
        !lop_inv_status_prop_route(image,lr,b->actor_world(source)==owner.stats.scope.world,
           component==owner.component,stock))return false;
     MGTUnrealWeakObject now={-1,0};void *again=NULL;LOPAbnormalStock current;

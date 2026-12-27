@@ -139,22 +139,6 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(result, {"admission": True, "reservation": True})
         self.assertTrue(journal.exists())  # only malformed release remains unknown
 
-    def test_refill_requires_exact_all_four_after_delivery(self):
-        for mode, result, trace_rows, pending in (
-            ("refill-confirmed", {"confirmed": True}, ["read", "reserved", "refill", "read"], False),
-            ("refill-not-ready", {"notReady": True}, ["read", "reserved", "not-ready", "read"], False),
-            ("refill-partial", {"unknown": True}, ["read", "reserved", "refill"], True),
-            ("refill-missing", {"unknown": True}, ["read", "reserved", "refill"], True),
-        ):
-            with self.subTest(mode=mode):
-                work = self.base / mode
-                work.mkdir(mode=0o700)
-                journal, trace = work / "journal.json", work / "trace"
-                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
-                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
-                    self.assertEqual(trace.read_text().splitlines(), trace_rows)
-                    self.assertEqual(journal.exists(), pending)
-
     def test_authenticated_menu_intent_receipt_and_ready(self):
         work = self.base / "event-menu"
         work.mkdir(mode=0o700)

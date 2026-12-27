@@ -5,7 +5,7 @@
 typedef enum { PLAYER, NPC, PROJECTILE, OTHER } Kind;
 typedef struct Actor {
     Kind kind; struct Actor *owner;
-    bool living, hostile, ordinary, defeat_safe, hp_known;
+    bool living, hostile, ordinary, defeat_safe, hp_known, protected_state;
     uint8_t grade;
     int32_t hp, max_hp;
 } Actor;
@@ -37,14 +37,10 @@ static bool is_enemy(void *s, void *v) {
     return (source->kind == PLAYER && victim->kind == NPC && victim->hostile) ||
            (source->kind == NPC && source->hostile && victim->kind == PLAYER);
 }
-static bool npc_grade(void *raw, uint8_t *grade) {
-    Actor *a = raw;
-    if (!a->grade) return false;
-    *grade=a->grade;
-    return true;
-}
 static bool ordinary_context(void *attacker, void *source, void *victim) {
-    return ((Actor *)attacker)->ordinary && ((Actor *)source)->ordinary && ((Actor *)victim)->ordinary;
+    // The adapter's native protection witness is receiver-specific.
+    return ((Actor *)attacker)->ordinary && ((Actor *)source)->ordinary &&
+           ((Actor *)victim)->ordinary && !((Actor *)victim)->protected_state;
 }
 static bool defeat_context(void *attacker, void *source, void *victim) {
     return ordinary_context(attacker, source, victim) && ((Actor *)victim)->defeat_safe;
@@ -62,7 +58,7 @@ static bool read_hp(void *raw, int32_t *hp, int32_t *max_hp) {
     return true;
 }
 static LOPDamagePolicyAPI api = {is_character,is_npc,is_projectile,projectile_owner,is_living,
-                                 is_enemy,npc_grade,ordinary_context,defeat_context,read_hp};
+                                 is_enemy,ordinary_context,defeat_context,read_hp};
 
 static void original(void *self, void *attacker, void *victim, int32_t *out) {
     ++witness.original_calls;
@@ -146,10 +142,25 @@ int main(void) {
     assert(run(owner,DEFEAT,30,3,1,true)==30);
     owner=reset(true,false); npc.living=false;
     assert(run(owner,TOTAL,30,1,3,false)==30);
+    // NPC metadata is not a directional or native settlement proof.
+    // Verify positive outgoing damage, incoming defense and one-hit for
+    // the previously excluded boss grade, plus unfamiliar grade values.
     owner=reset(false,false); npc.grade=0;
-    assert(run(owner,DEFEAT,30,3,1,true)==30);
+    assert(run(owner,TOTAL,30,3,1,false)==90);
     owner=reset(false,false); npc.grade=5;
-    assert(run(owner,DEFEAT,30,3,1,true)==30);
+    assert(run(owner,TOTAL,30,3,1,false)==90);
+    owner=reset(true,false); npc.grade=5;
+    assert(run(owner,TOTAL,30,1,3,false)==10);
+    owner=reset(false,false); npc.grade=5;
+    assert(run(owner,DEFEAT,30,1,1,true)==80 && witness.hp_reads==2 && npc.hp==80);
+    owner=reset(false,false); player.protected_state=true; npc.grade=5;
+    assert(run(owner,DEFEAT,30,2,3,true)==80 && npc.hp==80); // outgoing with local invulnerability
+    owner=reset(true,false); npc.protected_state=true; npc.grade=5;
+    assert(run(owner,TOTAL,30,2,3,false)==10 && player.hp==60); // incoming despite attacker immunity
+    owner=reset(false,false); npc.protected_state=true; npc.grade=5;
+    assert(run(owner,DEFEAT,30,2,3,true)==30 && witness.hp_reads==0); // actual victim protected
+    owner=reset(false,false); npc.grade=5; npc.defeat_safe=false;
+    assert(run(owner,DEFEAT,30,2,1,true)==60 && witness.hp_reads==0);
 
     owner=reset(false,false); owner.victim=&player;
     assert(run(owner,TOTAL,30,3,3,true)==30); // self hit
@@ -177,7 +188,7 @@ int main(void) {
     owner=reset(false,false);
     assert(run(owner,TOTAL,30,1,1,true)==30 && witness.hp_reads==0);
     owner=reset(false,false); npc.grade=2;
-    assert(run(owner,DEFEAT,30,2,1,true)==60 && witness.hp_reads==0); // elite: multiplier only
+    assert(run(owner,DEFEAT,30,2,1,true)==80 && witness.hp_reads==2);
     owner=reset(false,false); npc.hp=201;
     assert(run(owner,DEFEAT,30,1,1,true)==30 && witness.hp_reads==1);
     owner=reset(false,false); npc.hp=0;
