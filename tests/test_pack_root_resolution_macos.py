@@ -184,6 +184,7 @@ class PackRootResolutionTests(unittest.TestCase):
 """
             desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'
             observed[desired] = desired + """,
+            connectionMode: .attachable,
             sessionIssues: FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
                 ? ["connect": .init("host.status.restartRequired")] : nil"""
             observed['controls["health"]?.maximum'] = """
@@ -234,6 +235,7 @@ class PackRootResolutionTests(unittest.TestCase):
             workbench["session"].update({
                 "connect": {"command": "fixture_connect"},
                 "disconnect": {"command": "fixture_disconnect"},
+                "observedReadiness": True,
                 "localDisconnect": {"command": "fixture_local_disconnect"},
                 "localDisableAll": {"command": "fixture_local_disable_all"},
                 "localQuit": {"command": "fixture_local_quit"},
