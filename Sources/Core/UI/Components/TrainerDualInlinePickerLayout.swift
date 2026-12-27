@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Measures two inline label/native-Picker pairs independently, then reserves
 /// the optional shortcut and trailing action lanes for dual-selector rows.
+/// Below its minimum width the second pair and the actions continue on the next line.
 package struct TrainerDualInlinePickerLayout: Layout {
     let minimumPickerWidth: CGFloat
     let maximumPickerWidth: CGFloat
@@ -11,6 +12,13 @@ package struct TrainerDualInlinePickerLayout: Layout {
     private let groupSpacing = TrainerTheme.inlineGroupSpacing
     // Match the badge/action lane of the single-picker rows.
     private let trailingSpacing = TrainerTheme.standard.rowContentSpacing
+    private let lineSpacing = TrainerTheme.standard.compactControlSpacing
+
+    private struct Placement {
+        let index: Int
+        let x: CGFloat
+        let width: CGFloat
+    }
 
     package init(minimumPickerWidth: CGFloat, maximumPickerWidth: CGFloat, minimumShortcutWidth: CGFloat, minimumActionWidth: CGFloat) {
         self.minimumPickerWidth = minimumPickerWidth
@@ -20,7 +28,7 @@ package struct TrainerDualInlinePickerLayout: Layout {
     }
 
     private func measuredSizes(of subviews: Subviews) -> [CGSize] {
-        guard subviews.count >= 5 else { return subviews.map { $0.sizeThatFits(.unspecified) } }
+        guard subviews.count >= 4 else { return subviews.map { $0.sizeThatFits(.unspecified) } }
         var sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         sizes[1].width = minimumPickerWidth
         sizes[3].width = minimumPickerWidth
@@ -49,51 +57,80 @@ package struct TrainerDualInlinePickerLayout: Layout {
         return (pickerWidth, labelsWidth + trailingWidth + inlineGaps + trailingGaps + pickerWidth * 2)
     }
 
+    /// A shared caption column, the smallest pickers, and the actions with a gap before each.
+    private func stackedWidths(_ sizes: [CGSize]) -> (column: CGFloat, pair: CGFloat, actions: CGFloat) {
+        let column = max(sizes[0].width, sizes[2].width) + pairSpacing
+        let actions = trailingIndices(in: sizes).reduce(CGFloat.zero) { $0 + trailingSpacing + sizes[$1].width }
+        return (column, column + minimumPickerWidth, actions)
+    }
+
+    private func lines(in width: CGFloat, sizes: [CGSize]) -> [[Placement]] {
+        func actions(endingAt edge: CGFloat) -> [Placement] {
+            var x = edge - stackedWidths(sizes).actions
+            var placed: [Placement] = []
+            for index in trailingIndices(in: sizes) {
+                x += trailingSpacing
+                placed.append(Placement(index: index, x: x, width: sizes[index].width))
+                x += sizes[index].width
+            }
+            return placed
+        }
+        let allocated = allocation(for: width, sizes: sizes)
+        if allocated.occupied <= width + 0.5 {
+            let first = sizes[0].width + pairSpacing
+            let second = first + allocated.picker + groupSpacing
+            let pairs = [Placement(index: 0, x: 0, width: sizes[0].width),
+                         Placement(index: 1, x: first, width: allocated.picker),
+                         Placement(index: 2, x: second, width: sizes[2].width),
+                         Placement(index: 3, x: second + sizes[2].width + pairSpacing, width: allocated.picker)]
+            return [pairs + actions(endingAt: max(width, allocated.occupied))]
+        }
+        let stacked = stackedWidths(sizes)
+        let shared = stacked.pair + stacked.actions <= width + 0.5
+        let available = width - stacked.column - (shared ? stacked.actions : 0)
+        let picker = max(minimumPickerWidth, min(maximumPickerWidth, available))
+        func pair(_ index: Int) -> [Placement] {
+            [Placement(index: index, x: 0, width: sizes[index].width),
+             Placement(index: index + 1, x: stacked.column, width: picker)]
+        }
+        let trailing = actions(endingAt: width)
+        return shared ? [pair(0), pair(2) + trailing] : [pair(0), pair(2), trailing]
+    }
+
+    private func height(of line: [Placement], sizes: [CGSize], subviews: Subviews) -> CGFloat {
+        line.map { placed -> CGFloat in
+            guard placed.index == 1 || placed.index == 3 else { return sizes[placed.index].height }
+            let picker = subviews[placed.index].sizeThatFits(ProposedViewSize(width: placed.width, height: nil))
+            return max(picker.height, sizes[placed.index].height)
+        }.max() ?? 0
+    }
+
     package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count >= 5 else { return .zero }
+        guard subviews.count >= 4 else { return .zero }
         let sizes = measuredSizes(of: subviews)
-        let minimumWidth = allocation(for: 0, sizes: sizes).occupied
-        let proposedWidth = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? minimumWidth
-        let finalWidth = max(minimumWidth, proposedWidth)
-        let pickerWidth = allocation(for: finalWidth, sizes: sizes).picker
-        let firstHeight = subviews[1].sizeThatFits(ProposedViewSize(width: pickerWidth, height: nil)).height
-        let secondHeight = subviews[3].sizeThatFits(ProposedViewSize(width: pickerWidth, height: nil)).height
-        return CGSize(width: finalWidth,
-                      height: max(max(firstHeight, secondHeight), sizes.map(\.height).max() ?? 0))
+        let stacked = stackedWidths(sizes)
+        let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? allocation(for: 0, sizes: sizes).occupied
+        let width = max(proposed, stacked.pair, stacked.actions - trailingSpacing)
+        let heights = lines(in: width, sizes: sizes).map { height(of: $0, sizes: sizes, subviews: subviews) }
+        return CGSize(width: width, height: heights.reduce(0, +) + lineSpacing * CGFloat(heights.count - 1))
     }
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
                        subviews: Subviews, cache: inout ()) {
-        guard subviews.count >= 5 else { return }
+        guard subviews.count >= 4 else { return }
         let sizes = measuredSizes(of: subviews)
         let trailing = trailingIndices(in: sizes)
-        let allocated = allocation(for: bounds.width, sizes: sizes)
-        let trailingExtra = max(0, bounds.width - allocated.occupied)
-
-        var x = bounds.minX
-        subviews[0].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(width: sizes[0].width, height: nil))
-        x += sizes[0].width + pairSpacing
-        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(width: allocated.picker, height: nil))
-        x += allocated.picker + groupSpacing
-        subviews[2].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(width: sizes[2].width, height: nil))
-        x += sizes[2].width + pairSpacing
-        subviews[3].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(width: allocated.picker, height: nil))
-        x += allocated.picker + trailingExtra
-
-        for index in sizes.indices where index >= 4 {
-            if trailing.contains(index) {
-                x += trailingSpacing
-                subviews[index].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                                      proposal: ProposedViewSize(width: sizes[index].width, height: nil))
-                x += sizes[index].width
-            } else {
-                subviews[index].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                                      proposal: .zero)
+        for index in sizes.indices where index >= 4 && !trailing.contains(index) {
+            subviews[index].place(at: bounds.origin, proposal: .zero)
+        }
+        var y = bounds.minY
+        for line in lines(in: bounds.width, sizes: sizes) {
+            let height = height(of: line, sizes: sizes, subviews: subviews)
+            for placed in line {
+                subviews[placed.index].place(at: CGPoint(x: bounds.minX + placed.x, y: y + height / 2), anchor: .leading,
+                                             proposal: ProposedViewSize(width: placed.width, height: nil))
             }
+            y += height + lineSpacing
         }
     }
 }
