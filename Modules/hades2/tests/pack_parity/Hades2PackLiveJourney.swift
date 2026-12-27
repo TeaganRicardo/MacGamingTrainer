@@ -7,6 +7,20 @@ import TrainerCore
 /// the game is asked for, the acted subject stays picked, and nothing survives the run it belonged to.
 @MainActor
 enum Hades2PackLiveJourney {
+    /// The lines that each compound editor has for what is picked.
+    static func checkEditors(_ journey: MountedPackParity, _ model: TrainerPackModel, state: String,
+                             exactLevel: Bool = true, force: Bool = false, pairLevel: Bool = true, uses: Bool = false) {
+        var exact = [["title", "exactLevel", "exactRarity", "search"], ["exactSource", "exactReward", "acquireExactBoon"]]
+        var pair = [["title", "chaosLevel", "chaosRarity"], ["chaosBlessing", "chaosCurse", "acquireChaosPair"]]
+        var effects = [["title", "currentRunTrait", "search"],
+                       ["traitLevel", "set_trait_level", "traitRarity", "set_trait_rarity", "remove_trait"]]
+        if !exactLevel { exact[0].remove(at: 1) }
+        if force { exact.append(["forceExactBoon"]) }
+        if !pairLevel { pair[0].remove(at: 1) }
+        if uses { effects.append(["traitUses", "set_trait_remaining_uses", "expire_trait"]) }
+        journey.checkEditorLayouts(model, state: state, lines: ["exactBoons": exact, "chaosPair": pair, "traitManagement": effects])
+    }
+
     static func run(_ journey: MountedPackParity, signed: TrainerGameContext<TrainerPackGame>) throws {
         let fixture = journey.home.appendingPathComponent("Hades2PackFixtures/live", isDirectory: true)
         let scene = fixture.appendingPathComponent("game.json")
@@ -92,6 +106,7 @@ enum Hades2PackLiveJourney {
         settled("both exits and effects") {
             model.connected && options("worldExitDoor") == ["A-d1", "A-d2"] && options("currentRunTrait") == ["1:A1:AA-1", "1:A1:AA-2"]
         }
+        checkEditors(journey, model, state: "effect", pairLevel: false)
 
         // An exit's rewards are in a submenu of their room. A refused room is one refused choice.
         pick("A-d2", "worldExitDoor")
@@ -196,6 +211,26 @@ enum Hades2PackLiveJourney {
         settled("the main menu again") { options("worldExitDoor").isEmpty }
         model.lifecycle!.onEvent!(.runtimeReady)
         settled("the next scene") { options("worldExitDoor") == ["B-d1", "B-d2"] && !options("currentRunTrait").isEmpty }
+
+        // A keepsake can be forced and has no level. One effect has uses left, the other's removal names it.
+        let limited: [String: Any] = ["remainingUses": 3, "canSetRemainingUses": true, "canExpire": true]
+        let named: [String: Any] = ["name": "RoomRewardEmptyMaxHealthTrait", "family": "boon", "removalScopeAllMatching": true]
+        change {
+            var state = $0["state"] as! [String: Any]
+            let effects = state["currentRunTraits"] as! [[String: Any]]
+            state["currentRunTraits"] = [effects[0].merging(limited) { $1 }, effects[1].merging(named) { $1 }]
+            $0["state"] = state
+        }
+        refresh()
+        pick("1:B1:BB-1", "currentRunTrait")
+        settled("the effect's own uses") { number("traitUses") == "3" }
+        pick(options("exactSource").last!, "exactSource")
+        settled("the keepsakes") { options("exactReward") == ["Keepsake1"] }
+        pick("Keepsake1", "exactReward")
+        checkEditors(journey, model, state: "effect-uses-force", exactLevel: false, force: true, pairLevel: false, uses: true)
+        pick("1:B1:BB-2", "currentRunTrait")
+        settled("the other effect has no uses") { number("traitUses") == nil }
+        checkEditors(journey, model, state: "effect-long-name", exactLevel: false, force: true, pairLevel: false)
 
         // Another process has nothing of the last one, not even its effects with the same names.
         change { $0["pid"] = NSNull() }
