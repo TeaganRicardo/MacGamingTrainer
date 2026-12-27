@@ -161,12 +161,25 @@ enum DeadCellsPackOfflineNumeric {
         setSpeed("", 1)
         setSpeed("200%", 2)
         let mark = notices.count
-        for _ in 0..<3 { model.performShortcut("increaseGameSpeed") }
-        wait("three queued ten-point shortcuts settle to exact 230%") {
-            !context.session.currentStatus.busy && read("gameSpeed") == 2.3 && field(speedID).stringValue == "230"
+        var sounds: [TrainerHotkeyFeedback] = []
+        var steps: [Bool] = []
+        var acknowledgedTargets: [Double?] = []
+        // These are three separate taps, not continuation of one held key.
+        // Each real offline receipt saves its own successive target.
+        for _ in 0..<3 {
+            model.performShortcut("increaseGameSpeed", play: { sounds.append($0) }, receipt: {
+                steps.append($0)
+                acknowledgedTargets.append(read("gameSpeed"))
+            })
         }
-        let targets = notices.dropFirst(mark).filter { $0.text.key == "host.hotkeys.speedTarget" }.map { $0.text.arguments }
-        precondition(targets == [["210%"], ["220%"], ["230%"]])
+        wait("three queued offline ten-point shortcuts settle to exact 230%") {
+            !context.session.currentStatus.busy && read("gameSpeed") == 2.3 && field(speedID).stringValue == "230"
+                && sounds.count == 3 && steps.count == 3
+        }
+        precondition(acknowledgedTargets == [2.1, 2.2, 2.3])
+        precondition(sounds == [.deferred, .deferred, .deferred] && steps == [false, false, false])
+        precondition(notices.dropFirst(mark).allSatisfy { $0.text.key != "host.hotkeys.speedTarget" && $0.tone != .success })
+        precondition(!model.connected && model.state?.controls["gameSpeed"]?.readback?.kind == .setting)
         setSpeed("300%", 3)
         for language in TrainerPresentationLanguage.allCases {
             localization.language = language
