@@ -287,12 +287,12 @@ final class DeadCellsLiveController {
     /// also changes the desired settings after the receipt, because a worker
     /// that settles the receipt later cannot make that change.
     private func send(_ method: String, operation: Int32, value: Int32 = 0, payload: Data = Data(),
-                      target: Int32 = 0, run: Int32, recoverable: Bool = true,
+                      target: Int32 = 0, run: Int32, recoverable: Bool = true, recoveryContext: Data? = nil,
                       verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict)
         throws -> (pid: Int32, observation: DeadCellsLiveObservation) {
         let request = DeadCellsLiveRequest(method: method, operation: operation, value: value, run: run,
                                            target: target, payload: payload,
-                                           recoverableID: recoverable ? activeRequestID : nil)
+                                           recoverableID: recoverable ? activeRequestID : nil, recoveryContext: recoveryContext)
         let read = try route.perform(request, verdict: verdict)
         guard case .ready(let pid, let receipt) = read,
               let observation = Self.decodeObservation(receipt) else {
@@ -303,6 +303,7 @@ final class DeadCellsLiveController {
     }
 
     private func attemptVerdict(_ method: String, run: Int32, blockedFailure: WorkerFailure? = nil,
+                                legendaryProof: DeadCellsLiveObservation.LegendaryProof? = nil,
                                 check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict?)
         -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
@@ -316,7 +317,7 @@ final class DeadCellsLiveController {
             guard known, outcome != "-" || runChanged else { return .contradicted }
             if runChanged { return .stale }
             if outcome == "ok" {
-                guard observation.reportsSuccess(of: method) else { return .contradicted }
+                guard observation.reportsSuccess(of: method, legendaryProof: legendaryProof) else { return .contradicted }
                 return check(observation) ?? .accepted
             }
             let failure = outcome == "blocked" ? (blockedFailure ?? Self.failure(outcome))
@@ -331,12 +332,14 @@ final class DeadCellsLiveController {
 
     private func attempt(_ method: String, operation: Int32, value: Int32 = 0, payload: Data = Data(),
                          target: Int32 = 0, run: Int32, recoverable: Bool = true,
-                         blockedFailure: WorkerFailure? = nil,
+                         legendaryProof: DeadCellsLiveObservation.LegendaryProof? = nil, blockedFailure: WorkerFailure? = nil,
                          check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict? = { _ in nil })
         throws -> (pid: Int32, observation: DeadCellsLiveObservation, detail: String) {
+        let recoveryContext = try legendaryProof.map { try JSONEncoder().encode($0) }
         let result = try send(method, operation: operation, value: value, payload: payload, target: target, run: run,
-                              recoverable: recoverable,
-                              verdict: attemptVerdict(method, run: run, blockedFailure: blockedFailure, check: check))
+                              recoverable: recoverable, recoveryContext: recoveryContext,
+                              verdict: attemptVerdict(method, run: run, blockedFailure: blockedFailure,
+                                                      legendaryProof: legendaryProof, check: check))
         let recorded = record(result.observation)
         pid = result.pid
         return (result.pid, recorded, recorded.detail)
@@ -863,22 +866,11 @@ final class DeadCellsLiveController {
         guard candidate else { throw WorkerFailure("blocked", "deadcells.live.actionUnavailable") }
         guard DeadCellsLiveFields.replaceableSlots.contains(slot),
               let slotIndex = DeadCellsLiveFields.equipmentSlots.firstIndex(of: slot) else { throw Self.invalid }
-        let before = observation.loadout
+        let proof = DeadCellsLiveObservation.LegendaryProof(runID: observation.runID, selected: target, loadout: observation.loadout)
         let run = Int32(observation.runID)
         guard let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_make_legendary", operation: Op.makeLegendary, value: Int32(slotIndex),
-                                 target: token32, run: run) { next in
-            guard let converted = next.loadout.first(where: { $0.slot == slot }),
-                  converted.itemID == target.itemID, converted.token == token, converted.level == target.level,
-                  converted.isLegendary else { return .contradicted }
-            func bindings(_ loadout: [DeadCellsLiveObservation.LoadoutItem]) -> [String] {
-                loadout.filter { $0.slot != slot }.map {
-                    "\($0.slot)\u{1f}\($0.token)\u{1f}\($0.itemID)\u{1f}\($0.level)"
-                }
-            }
-            guard bindings(next.loadout) == bindings(before) else { return .contradicted }
-            return nil
-        }
+                                 target: token32, run: run, legendaryProof: proof)
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 

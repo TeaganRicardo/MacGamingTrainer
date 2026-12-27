@@ -51,6 +51,7 @@ final class FakeRoute: DeadCellsLiveRoute {
             "operation": Int(request.operation), "value": Int(request.value), "run": Int(request.run),
             "target": Int(request.target), "recoverable": request.recoverableID == "host-request",
             "payload": request.payload.map { String(format: "%02x", $0) }.joined(),
+            "proofContext": request.recoveryContext?.base64EncodedString() as Any,
         ])
         if let failure = failure(reply) { throw failure }
         let text = reply["receipt"] as! String
@@ -65,7 +66,8 @@ final class FakeRoute: DeadCellsLiveRoute {
             case .stale, .contradicted: break
             default:
                 precondition(DeadCellsLiveObservation.provenRetainedReceipt(
-                    Data(text.utf8), method: request.method, requestID: id, sequence: sequence) != nil, text)
+                    Data(text.utf8), method: request.method, requestID: id, sequence: sequence,
+                    proofContext: request.recoveryContext) != nil, text)
             }
         }
         switch verdict {
@@ -247,7 +249,8 @@ while let line = readLine() {
         case "prove":
             let record = DeadCellsLiveObservation.provenRetainedReceipt(
                 Data((params["receipt"] as! String).utf8), method: params["method"] as! String,
-                requestID: "lost", sequence: 3)
+                requestID: "lost", sequence: 3,
+                proofContext: (params["proofContext"] as? String).flatMap { Data(base64Encoded: $0) })
             emit(["proven": record.map { $0 as Any } ?? NSNull()])
             continue
         case let name where name.hasPrefix("pack_"):
