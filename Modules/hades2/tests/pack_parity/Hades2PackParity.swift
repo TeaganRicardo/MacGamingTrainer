@@ -115,6 +115,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         settled("released save workspace") { model.disableAllIssue == nil }
         model.disableAll()
         settled("final detached reset") { value("invincibility") == .bool(false) && value("gameSpeed")?.number == 1 }
+        Hades2PackLiveJourney.checkEditors(journey, model, state: "detached")
         journey.press("trainer.toggle.invincibility")
         settled("nondefault intent before global quit") { value("invincibility") == .bool(true) }
         try Hades2PackLiveJourney.run(journey, signed: context)

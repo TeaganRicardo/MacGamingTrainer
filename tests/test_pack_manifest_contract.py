@@ -1393,11 +1393,26 @@ done
                 (lambda e: e["actions"][0].update(changes=["editSubject"]), "invalid edited input IDs"),
                 (lambda e: e["inputs"][3].update(retainChoice=True), "can retain only a dependent choice"),
                 (lambda e: e["inputs"].append(dict(e["inputs"][0], id="sixth")), "one to five inputs"),
+                (lambda e: e.pop("layout"), "layout"),
+                (lambda e: e["layout"].update(width=200), "Unknown field in pack: width"),
+                (lambda e: e["layout"]["rows"][1].remove("editMode"), "layout must place editMode exactly once"),
+                (lambda e: e["layout"]["rows"][1].append("editGrade"), "layout must place editGrade exactly once"),
+                (lambda e: e["layout"]["rows"][1].append("resetGrade"), "layout names unknown resetGrade"),
+                (lambda e: e["layout"]["header"].append(e["layout"]["rows"][1].pop()), "layout header takes inputs only, not editorRemove"),
+                (lambda e: e["layout"]["rows"].append([]), "layout has an empty row"),
+                (lambda e: e["actions"][1].update(changes=["editSource"]), "editorRemove must stand right after the input it edits"),
             ]:
                 editor = editor_plan()
                 change(editor["sections"][1]["groups"][-1]["editor"])
                 reseal(workbench, json.dumps(editor))
                 verify_refused(reason)
+            # An action that edits one input follows it, and nothing has to stand beside the title.
+            editor = editor_plan()
+            declared = editor["sections"][1]["groups"][-1]["editor"]
+            declared["actions"][1]["changes"] = ["editSource"]
+            declared["layout"] = {"rows": [["editSource", "editorRemove", "editSubject", "editGrade", "editLevel"], ["editMode", "editorAcquire"]]}
+            reseal(workbench, json.dumps(editor))
+            self.run_tool("verify-pack", pack)
 
             for low, high in [(0, 1000), (10, 500)]:
                 declared = json.loads(original)

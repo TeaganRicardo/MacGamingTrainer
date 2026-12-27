@@ -245,57 +245,170 @@ private struct TrainerPackInput: View {
     }
 }
 
+/// Draws the lines its pack declares. What a line holds decides its shape, so
+/// Core needs to know neither the game nor the operation.
 struct TrainerPackChoiceEditor: View {
+    private typealias Row = GamePackWorkbench.Row
+    private typealias Input = GamePackWorkbench.Input
+    private typealias Part = GamePackWorkbench.ChoiceEditor.Part
+
     let model: TrainerPackModel
     let editor: GamePackWorkbench.ChoiceEditor
     @EnvironmentObject private var localization: TrainerLocalizationStore
+    @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                TrainerIconLabel(title: localization.string(editor.title), icon: .declared(editor.icon))
-                Spacer()
-                if let id = editor.searchInput, let input = editor.inputs.first(where: { $0.id == id }) {
-                    TrainerSearchField(text: Binding(get: { model.searches[id]?.text ?? "" },
-                                                     set: { model.search($0, for: input, names: localization) }),
-                                       placeholder: localization.localized("host.workbench.searchChoices"),
-                                       clearLabel: localization.localized("host.search.clear"))
-                        .frame(width: TrainerManagedRowLayout.searchWidth)
-                }
+        let selectors = selectionInputs
+        let selected = editor.rows.filter { model.selectedSubject($0) != nil }
+        let lines = editor.lineParts.enumerated().map {
+            $0.offset == 0 || isReachable($0.element, selectors: selectors, selected: selected) ? shown($0.element) : []
+        }
+        TrainerAcquisitionPanel(
+            title: localization.string(editor.title), icon: .declared(editor.icon), search: search,
+            searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
+        ) {
+            ForEach(shown(editor.headerParts), content: setting)
+        } rows: {
+            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                ForEach(lines.indices, id: \.self) { line(lines[$0]) }
             }
-            ForEach(editor.inputs) { input in
-                let row = editor.rows.first { $0.inputs.contains(input) }!
-                if !model.inputOmitted(input, in: row) {
-                    HStack {
-                        Text(localization.string(input.title))
-                        Spacer()
-                        TrainerPackInput(model: model, row: row, input: input, role: .rowAction)
-                        ForEach(editor.rows.filter { $0.changedInputs == [input.id] }, content: action)
+        }
+    }
+
+    private var search: Binding<String>? {
+        guard let id = editor.searchInput, let input = editor.inputs.first(where: { $0.id == id }) else { return nil }
+        return Binding(get: { model.searches[id]?.text ?? "" }, set: { model.search($0, for: input, names: localization) })
+    }
+
+    /// An omitted input takes the actions that edit only it along.
+    private func shown(_ parts: [Part]) -> [Part] {
+        parts.compactMap { part -> Part? in
+            switch part {
+            case .input(let input, let reader, let actions):
+                return model.inputOmitted(input, in: reader) ? nil
+                    : .input(input, reader: reader, actions: actions.filter { isShown($0) })
+            case .action(let row):
+                return isShown(row) ? part : nil
+            }
+        }
+    }
+
+    /// Subjects, search choices and their owners must be reachable before a
+    /// subject is picked, regardless of which lines the pack declares.
+    private var selectionInputs: Set<String> {
+        var selectors = Set(editor.actions.map(\.subject))
+        if let search = editor.searchInput { selectors.insert(search) }
+        // Dependencies precede their input. A grouped choice can also use the
+        // preceding choice in a reading action (TrainerPackInputs.groupedChoices).
+        let rows = editor.rows
+        for input in editor.inputs.reversed() where selectors.contains(input.id) {
+            if let parent = input.dependsOn {
+                selectors.insert(parent)
+            } else {
+                for row in rows where row.inputs.contains(input) {
+                    if let parent = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) {
+                        selectors.insert(parent.id)
                     }
                 }
             }
-            HStack {
-                Spacer()
-                ForEach(editor.rows.filter { $0.changedInputs?.count != 1 }, content: action)
+        }
+        return selectors
+    }
+
+    /// Other lines contain adjustments and actions for a picked subject.
+    /// A shared input can belong to more than its first reading action.
+    private func isReachable(_ parts: [Part], selectors: Set<String>, selected: [Row]) -> Bool {
+        parts.contains { part in
+            switch part {
+            case .input(let input, _, _): selectors.contains(input.id) || selected.contains { $0.inputs.contains(input) }
+            case .action(let row): selected.contains { $0.id == row.id }
             }
         }
-        .trainerPanel()
+    }
+
+    private func isShown(_ row: Row) -> Bool { model.selectedSubjectAction(row)?.hidden != true }
+
+    /// Two choices, then only actions.
+    private func isChoicePair(_ parts: [Part]) -> Bool {
+        let choices = parts.prefix(while: { part in
+            if case .input(let input, _, let actions) = part { input.kind == .choice && actions.isEmpty } else { false }
+        })
+        return choices.count == 2 && parts.dropFirst(2).allSatisfy { if case .action = $0 { true } else { false } }
+    }
+
+    /// An input beside the title. The searched one needs no caption: the title names it.
+    @ViewBuilder
+    private func setting(_ part: Part) -> some View {
+        if case .input(let input, let reader, _) = part {
+            if input.id == editor.searchInput {
+                TrainerPackInput(model: model, row: reader, input: input, role: .expanding)
+            } else {
+                adjustment(input, reader: reader, actions: [])
+            }
+        }
     }
 
     @ViewBuilder
-    private func action(_ row: GamePackWorkbench.Row) -> some View {
-        if model.selectedSubjectAction(row)?.hidden != true {
-            let intent = model.actionIntent(row)
-            let generation = model.controlGeneration(row.id)
-            let issue = model.unavailableReason(row)
-            TrainerSecondaryActionButton(title: intent.buttonNames?[localization.language.rawValue] ?? localization.string(intent.button), enabled: issue == nil,
-                latched: intent.latched, subduedLatched: true,
-                helpText: issue.map { localization.string($0) } ?? row.help.map { localization.string($0) } ?? "",
-                role: intent.role) {
-                model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+    private func line(_ parts: [Part]) -> some View {
+        if isChoicePair(parts) {
+            TrainerDualInlinePickerLayout(minimumPickerWidth: 144, maximumPickerWidth: theme.pickerActionMaxWidth,
+                                          minimumShortcutWidth: 0, minimumActionWidth: theme.compactActionWidth) {
+                // The layout measures each caption, picker and button itself.
+                ForEach(parts) { part in
+                    switch part {
+                    case .input(let input, let reader, _):
+                        caption(input)
+                        TrainerPackInput(model: model, row: reader, input: input, role: .layoutAllocated)
+                    case .action(let row): button(row, width: .compactRow)
+                    }
+                }
             }
-            .accessibilityIdentifier("trainer.action." + row.id)
+        } else if !parts.isEmpty {
+            // Beside inputs a button keeps the managed rows' column. Alone it has room for its whole title.
+            let width: TrainerActionWidthRole = parts.contains { if case .input = $0 { true } else { false } } ? .managedRow : .automatic
+            TrainerInlineWrapLayout(pinsFirst: false) {
+                ForEach(parts) { part in
+                    switch part {
+                    case .input(let input, let reader, let actions): adjustment(input, reader: reader, actions: actions)
+                    case .action(let row): button(row, width: width).fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            }
         }
+    }
+
+    /// With its own action an input takes the managed rows' column, or more for a long caption.
+    private func adjustment(_ input: Input, reader: Row, actions: [Row]) -> some View {
+        let column = input.kind == .choice
+            ? TrainerManagedRowLayout.pickerAdjustmentWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth)
+            : TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth, fieldWidth: theme.inlineFieldWidth)
+        return HStack(spacing: TrainerTheme.inlinePairSpacing) {
+            caption(input)
+            TrainerPackInput(model: model, row: reader, input: input, role: .compactValue)
+            ForEach(actions) { button($0, width: .compactRow) }
+        }
+        .frame(minWidth: actions.isEmpty ? 0 : column, alignment: .trailing)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func caption(_ input: Input) -> some View {
+        Text(localization.string(input.title)).font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func button(_ row: Row, width: TrainerActionWidthRole) -> some View {
+        let intent = model.actionIntent(row)
+        let generation = model.controlGeneration(row.id)
+        let issue = model.unavailableReason(row)
+        return TrainerSecondaryActionButton(
+            title: intent.buttonNames?[localization.language.rawValue] ?? localization.string(intent.button), enabled: issue == nil,
+            latched: intent.latched, subduedLatched: true, widthRole: width,
+            helpText: issue.map { localization.string($0) } ?? row.help.map { localization.string($0) } ?? "",
+            role: intent.role
+        ) {
+            model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+        }
+        .accessibilityIdentifier("trainer.action." + row.id)
     }
 }
 
