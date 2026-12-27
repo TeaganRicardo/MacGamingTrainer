@@ -133,7 +133,7 @@ class Workbench(unittest.TestCase):
         return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
 
     def test_detached(self):
-        initial, health, prevention, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, enemy, damage, defense, movement, guard, attack, weight, refill, retained = self.exchange(
+        initial, health, prevention, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, reinforcement, enemy, damage, defense, movement, guard, attack, weight, refill, retained = self.exchange(
             call("status"), call("set_feature", "no-health", feature="health", enabled=True),
             call("set_feature", "no-invulnerability", feature="invulnerability", enabled=True),
             call("set_game_speed", "no-speed", speed=1.5), call("set_ergo_gain", "no-gain", factor=2),
@@ -145,13 +145,14 @@ class Workbench(unittest.TestCase):
             call("set_feature", "no-environment", feature="preventEnvironmentalBuildup", enabled=True),
             call("set_feature", "no-buffs", feature="holdConsumableBuffs", enabled=True),
             call("set_feature", "no-stagger", feature="ordinaryStagger", enabled=True),
+            call("set_feature", "no-reinforcement", feature="keepReinforcementMaterials", enabled=True),
             call("set_enemy_animation_multiplier", "no-enemy", factor=.5),
             call("set_damage_multiplier", "no-damage", factor=2), call("set_defense_multiplier", "no-defense", factor=.5),
             call("set_movement_multiplier", "no-movement", factor=2), call("set_perfect_guard_multiplier", "no-guard", factor=2),
             call("set_attack_speed_multiplier", "no-attack-speed", factor=2), call("set_weight_penalty", "no-weight", player="1", enabled=True),
             call("refill", player="1"), call("status"))
         self.assertEqual(page(initial)["connectionMode"], "launchOwned")
-        for receipt in (health, prevention, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, enemy, damage, defense, movement, guard, attack):
+        for receipt in (health, prevention, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, reinforcement, enemy, damage, defense, movement, guard, attack):
             refused(receipt, "not_ready")
             self.assertEqual(receipt["error"]["presentation"], "liesOfP.error.eventUnavailable")
         refused(refill, "not_ready")
@@ -162,7 +163,7 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("active", weight_control)
         self.assertNotIn("binding", weight_control)
         self.assertIn("issue", weight_control)
-        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "preventDamage", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "enemyAnimationMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")))
+        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "preventDamage", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials", "enemyAnimationMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")))
         self.assertEqual(self.trace(), ["status", "status"])
 
     def test_direct_receipt_fields_keep_exact_omission_and_request_metadata(self):
@@ -399,13 +400,13 @@ class Workbench(unittest.TestCase):
         self.assertFalse(any("stale-owner" in line or "invalid-ergo" in line for line in trace))
 
     def test_unsupported_events_fail_closed_without_erasing_intent(self):
-        resources = ("health", "stamina", "fable", "legion", "durability", "invulnerability", "consumables", "pulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger")
+        resources = ("health", "stamina", "fable", "legion", "durability", "invulnerability", "consumables", "pulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials")
         attributes = ("vitality", "vigor", "capacity", "motivity", "technique", "advance")
         retained = dict.fromkeys(resources, True)
         retained.update(speed=1.5, ergoGain=2.5, damageFactor=2, defenseFactor=.5, movementFactor=1.5,
                         guardFactor=2, attackSpeedFactor=.75, enemyAnimationFactor=.5, weightPenalty=True, attributes=dict.fromkeys(attributes, 7))
         controls = ("keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
-                    "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "enemyAnimationMultiplier", "gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
+                    "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials", "enemyAnimationMultiplier", "gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
                     "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")
         denials = [call("set_feature", feature=field, enabled=False) for field in resources]
         denials += [call("set_attribute", attribute=field, value=0) for field in attributes]
@@ -730,7 +731,7 @@ class Workbench(unittest.TestCase):
                     "damageFactor": 2, "defenseFactor": .5, "movementFactor": 1.5, "guardFactor": 2, "attackSpeedFactor": .75,
                     "weightPenalty": True, "consumables": True, "pulseCells": True,
                     "visualConcealment": True, "retainDeathErgo": True, "oneHitOrdinary": True, "lightDash": True,
-                    "preventEnvironmentalBuildup": True, "holdConsumableBuffs": True, "ordinaryStagger": True, "enemyAnimationFactor": .5,
+                    "preventEnvironmentalBuildup": True, "holdConsumableBuffs": True, "ordinaryStagger": True, "keepReinforcementMaterials": True, "enemyAnimationFactor": .5,
                     "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 7)}
         (*_, ready, denied_invulnerability, denied_speed, denied_gain, denied_consumables, denied_damage, denied_defense,
          denied_movement, denied_guard, denied_attack, denied_weight, off) = self.exchange(
@@ -762,7 +763,7 @@ class Workbench(unittest.TestCase):
             self.assertEqual(report["controls"][control]["readback"], {"kind": "setting"})
         self.assertFalse(report["controls"]["keepConsumables"]["active"])
         self.assertFalse(report["controls"]["keepPulseCells"]["active"])
-        for control in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger"):
+        for control in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials"):
             self.assertFalse(report["controls"][control]["active"])
             self.assertIn("issue", report["controls"][control])
         self.assertFalse(report["controls"]["removeWeightPenalty"]["value"])
@@ -1053,7 +1054,7 @@ class Workbench(unittest.TestCase):
     def test_ordinary_events_independent_pure_menu_intent(self):
         # The mock proves admission and owner transitions, not actual sight,
         # death, damage, dodge, abnormal or stagger. No fake gameplay event.
-        initial, launch, available, menu, sight, death, onehit, dash, env, buffs, stagger, enemy, low, high, fractional, passive, ready, diagnostic, off, oneoff, buffoff, detached, reconnected, next_ready, neutral = self.exchange(
+        initial, launch, available, menu, sight, death, onehit, dash, env, buffs, stagger, reinforcement, enemy, low, high, fractional, passive, ready, diagnostic, off, oneoff, buffoff, detached, reconnected, next_ready, neutral = self.exchange(
             *self.connect()[:-1],
             call("set_feature", "sight-menu", feature="visualConcealment", enabled=True),
             call("set_feature", "death-menu", feature="retainDeathErgo", enabled=True),
@@ -1062,6 +1063,7 @@ class Workbench(unittest.TestCase):
             call("set_feature", "environment-menu", feature="preventEnvironmentalBuildup", enabled=True),
             call("set_feature", "buffs-menu", feature="holdConsumableBuffs", enabled=True),
             call("set_feature", "stagger-menu", feature="ordinaryStagger", enabled=True),
+            call("set_feature", "reinforcement-menu", feature="keepReinforcementMaterials", enabled=True),
             call("set_enemy_animation_multiplier", "enemy-menu", factor=.5),
             call("set_enemy_animation_multiplier", "enemy-low", factor=.24),
             call("set_enemy_animation_multiplier", "enemy-high", factor=1.01),
@@ -1073,7 +1075,7 @@ class Workbench(unittest.TestCase):
             call("disconnect", "pure-detach"), call("connect", "pure-reconnect"), call("status"),
             call("disable_all", "pure-neutral"),
         )
-        for feature in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger"):
+        for feature in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials"):
             self.assertFalse(page(initial)["controls"][feature]["active"])
             self.assertIn("issue", page(initial)["controls"][feature])
             self.assertFalse(page(menu)["controls"][feature]["value"])
@@ -1097,6 +1099,8 @@ class Workbench(unittest.TestCase):
         self.assertFalse(page(env)["settings"]["holdConsumableBuffs"])
         self.assertFalse(page(buffs)["settings"]["ordinaryStagger"])
         self.assertEqual(page(stagger)["shortcutFeedback"], "deferred")
+        self.assertFalse(page(stagger)["settings"]["keepReinforcementMaterials"])
+        self.assertEqual(page(reinforcement)["shortcutFeedback"], "deferred")
         self.assertEqual(page(enemy)["shortcutFeedback"], "deferred")
         self.assertEqual(page(enemy)["controls"]["enemyAnimationMultiplier"]["readback"], {"kind": "setting"})
         self.assertEqual(page(enemy)["settings"]["enemyAnimationFactor"], .5)
@@ -1127,14 +1131,39 @@ class Workbench(unittest.TestCase):
         self.assertFalse(page(next_ready)["controls"]["oneHitOrdinary"]["active"])
         self.assertFalse(page(next_ready)["controls"]["holdConsumableBuffs"]["active"])
         self.assertTrue(page(next_ready)["controls"]["ordinaryStagger"]["active"])
+        self.assertTrue(page(next_ready)["controls"]["keepReinforcementMaterials"]["active"])
         self.assertEqual(page(next_ready)["controls"]["enemyAnimationMultiplier"]["readback"], {"kind": "configured", "value": .5})
         self.assertEqual(page(next_ready)["controls"]["ergo"]["value"], 4321)
         self.assertEqual(page(ready)["controls"]["health"]["value"], 20)
         self.assertEqual(page(neutral)["shortcutFeedback"], "disabled")
         self.assertEqual(self.trace(), ["status", "launch", "status", "connect",
             "apply:sight-menu", "apply:death-menu", "apply:onehit-menu", "apply:dash-menu", "apply:environment-menu",
-            "apply:buffs-menu", "apply:stagger-menu", "apply:enemy-menu", "passive", "status", "passive", "apply:sight-off",
+            "apply:buffs-menu", "apply:stagger-menu", "apply:reinforcement-menu", "apply:enemy-menu", "passive", "status", "passive", "apply:sight-off",
             "apply:onehit-off", "apply:buffs-off", "disconnect:pure-detach", "connect", "apply:pure-reconnect", "status", "disable-all:pure-neutral"])
+
+    def test_reinforcement_explicit_disable_and_no_cap(self):
+        (*_, ready, chosen, off) = self.exchange(*self.connect(),
+            call("set_feature","reinforcement-on",feature="keepReinforcementMaterials",enabled=True),
+            call("set_feature","reinforcement-off",feature="keepReinforcementMaterials",enabled=False))
+        self.assertTrue(page(chosen)["controls"]["keepReinforcementMaterials"]["active"])
+        self.assertEqual(page(chosen)["shortcutFeedback"],"enabled")
+        self.assertFalse(page(off)["controls"]["keepReinforcementMaterials"]["active"])
+        self.assertEqual(page(off)["shortcutFeedback"],"disabled")
+        for receipt in (ready,chosen,off):
+            self.assertEqual(page(receipt)["controls"]["ergo"]["value"],4321)
+            self.assertNotIn("reinforcementMaterials",page(receipt)["controls"])
+        self.assertEqual(self.trace(),["status","launch","status","connect","status",
+                                      "apply:reinforcement-on","apply:reinforcement-off"])
+        home=self.base / "reinforcement-no-cap"
+        (*_, current, refused_toggle, chosen_health)=self.exchange(*self.connect(),
+            call("set_feature","unavailable-reinforcement",feature="keepReinforcementMaterials",enabled=True),
+            call("set_feature","health-only",feature="health",enabled=True),
+            home=home,scenario="reinforcement-no-cap")
+        refused(refused_toggle,"not_ready")
+        self.assertEqual(page(current)["controls"]["keepReinforcementMaterials"]["issue"]["key"],"liesOfP.error.eventUnavailable")
+        self.assertTrue(page(chosen_health)["controls"]["keepHealth"]["active"])
+        self.assertFalse(page(chosen_health)["controls"]["keepReinforcementMaterials"]["active"])
+        self.assertNotIn("apply:unavailable-reinforcement",self.trace(home))
 
     def test_damage_defense_independent_factors_and_menu_owner_transition(self):
         # The deterministic fixture reports admitted policy factors, not
@@ -1399,7 +1428,7 @@ class Workbench(unittest.TestCase):
         for control, feature in (("keepConsumables", "consumables"), ("keepPulseCells", "pulseCells")):
             self.assertEqual(rows[control]["action"], {"command": "set_feature", "params": {"feature": feature}, "valueParam": "enabled"})
             self.assertTrue(rows[control]["shortcut"])
-        for feature in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger"):
+        for feature in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials"):
             self.assertEqual(rows[feature]["kind"], "toggle")
             self.assertEqual(rows[feature]["action"], {"command": "set_feature", "params": {"feature": feature}, "valueParam": "enabled"})
             self.assertFalse(rows[feature].get("shortcut", False))
@@ -1486,14 +1515,14 @@ class Workbench(unittest.TestCase):
         prior, initial, chosen, saved, reset, loaded = self.exchange(
             call("restore_settings", **legacy_choices), call("status"),
             call("restore_settings", **dict(legacy_choices, health=True, speed=1.75, ergoGain=2.5, damageFactor=2.5, defenseFactor=.5,
-                                            movementFactor=1.5, guardFactor=2, attackSpeedFactor=.75, weightPenalty=True, consumables=True, pulseCells=True, visualConcealment=True, retainDeathErgo=True, oneHitOrdinary=True, lightDash=True, preventEnvironmentalBuildup=True, holdConsumableBuffs=True, ordinaryStagger=True, enemyAnimationFactor=.5)),
+                                            movementFactor=1.5, guardFactor=2, attackSpeedFactor=.75, weightPenalty=True, consumables=True, pulseCells=True, visualConcealment=True, retainDeathErgo=True, oneHitOrdinary=True, lightDash=True, preventEnvironmentalBuildup=True, holdConsumableBuffs=True, ordinaryStagger=True, keepReinforcementMaterials=True, enemyAnimationFactor=.5)),
             call("save_profile", name="Fixture", shortcuts={"keepHealth": shortcut}),
             call("disable_all"), call("load_profile", name="Fixture"), home=home,
         )
-        self.assertEqual(page(prior)["settings"], dict(legacy_choices, ergoGain=1, damageFactor=1, defenseFactor=1, movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, consumables=False, pulseCells=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1))
+        self.assertEqual(page(prior)["settings"], dict(legacy_choices, ergoGain=1, damageFactor=1, defenseFactor=1, movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, consumables=False, pulseCells=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1))
         self.assertNotIn("value", page(initial)["controls"]["capacity"], "Old temporary setting is not a live stat")
         self.assertTrue(saved["ok"], saved)
-        for key in ("health", "invulnerability", "consumables", "pulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger"):
+        for key in ("health", "invulnerability", "consumables", "pulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials"):
             self.assertFalse(page(reset)["settings"][key])
         self.assertEqual(page(reset)["settings"]["ergoGain"], 1)
         self.assertEqual(page(reset)["settings"]["damageFactor"], 1)
@@ -1514,28 +1543,32 @@ class Workbench(unittest.TestCase):
         stored = read(files[0])
         self.assertEqual(stored["settings"], page(chosen)["settings"])
         self.assertEqual(set(stored["settings"]), {"health", "stamina", "fable", "legion", "durability", "invulnerability",
-                                                   "speed", "ergoGain", "damageFactor", "defenseFactor", "movementFactor", "guardFactor", "attackSpeedFactor", "weightPenalty", "consumables", "pulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "enemyAnimationFactor", "attributes"})
+                                                   "speed", "ergoGain", "damageFactor", "defenseFactor", "movementFactor", "guardFactor", "attackSpeedFactor", "weightPenalty", "consumables", "pulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials", "enemyAnimationFactor", "attributes"})
         self.assertTrue(stored["settings"]["invulnerability"])
         self.assertEqual(stored["settings"]["attributes"]["capacity"], 8)
-        pre_p2 = dict(stored["settings"])
+        self.assertTrue(stored["settings"]["keepReinforcementMaterials"])
+        pre_reinforcement = dict(stored["settings"])
+        pre_reinforcement.pop("keepReinforcementMaterials")
+        pre_reinforcement_migrated = dict(pre_reinforcement, keepReinforcementMaterials=False)
+        pre_p2 = dict(pre_reinforcement)
         for key in ("preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "enemyAnimationFactor"): pre_p2.pop(key)
-        pre_p2_migrated = dict(pre_p2, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1)
+        pre_p2_migrated = dict(pre_p2, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1)
         pre_ordinary = dict(pre_p2)
         for key in ("oneHitOrdinary", "lightDash"): pre_ordinary.pop(key)
-        pre_ordinary_migrated = dict(pre_ordinary, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1)
+        pre_ordinary_migrated = dict(pre_ordinary, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1)
         pre_sight_death = dict(pre_ordinary)
         for key in ("visualConcealment", "retainDeathErgo"): pre_sight_death.pop(key)
-        pre_sight_death_migrated = dict(pre_sight_death, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1)
+        pre_sight_death_migrated = dict(pre_sight_death, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1)
         pre_weight = dict(pre_sight_death)
         pre_weight.pop("weightPenalty")
-        pre_weight_migrated = dict(pre_weight, weightPenalty=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1)
+        pre_weight_migrated = dict(pre_weight, weightPenalty=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1)
         previous = dict(pre_weight)
         for key in ("movementFactor", "guardFactor", "attackSpeedFactor"): previous.pop(key)
-        previous_migrated = dict(previous, movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1)
+        previous_migrated = dict(previous, movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1)
         legacy = dict(previous)
         for key in ("invulnerability", "ergoGain", "damageFactor", "defenseFactor", "consumables", "pulseCells"): legacy.pop(key)
         migrated = dict(legacy, invulnerability=False, ergoGain=1, damageFactor=1, defenseFactor=1,
-                        movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, consumables=False, pulseCells=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, enemyAnimationFactor=1)
+                        movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, consumables=False, pulseCells=False, visualConcealment=False, retainDeathErgo=False, oneHitOrdinary=False, lightDash=False, preventEnvironmentalBuildup=False, holdConsumableBuffs=False, ordinaryStagger=False, keepReinforcementMaterials=False, enemyAnimationFactor=1)
         # Simulate a pre-event profile on the test-owned storage only.
         files[0].write_text(json.dumps(dict(stored, settings=legacy)))
         # A replacement Worker preserves old fields but cannot adopt observed
@@ -1554,10 +1587,10 @@ class Workbench(unittest.TestCase):
         bad_onehit = dict(stored["settings"], oneHitOrdinary=1)
         bad_dash = dict(stored["settings"], lightDash="true")
         bad_p2 = [dict(stored["settings"], **{key: malformed}) for key, malformed in
-                  [("preventEnvironmentalBuildup", 1), ("holdConsumableBuffs", "true"), ("ordinaryStagger", 0), ("enemyAnimationFactor", 1.01)]]
-        (valid, pre_extra, pre_latest, pre_new, newest, recent, old, bad_owner, noninteger, invalid_factor, invalid_damage, invalid_defense, invalid_movement, invalid_guard,
-         invalid_attack, invalid_weight, invalid_visual, invalid_death, invalid_onehit, invalid_dash, invalid_env, invalid_buff, invalid_stagger, invalid_enemy, listed, loaded_again, deleted, missing) = self.exchange(
-            call("restore_settings", **stored["settings"]), call("restore_settings", **pre_p2), call("restore_settings", **pre_ordinary), call("restore_settings", **pre_sight_death), call("restore_settings", **pre_weight), call("restore_settings", **previous),
+                  [("preventEnvironmentalBuildup", 1), ("holdConsumableBuffs", "true"), ("ordinaryStagger", 0), ("keepReinforcementMaterials", 1), ("enemyAnimationFactor", 1.01)]]
+        (valid, pre_reinforce, pre_extra, pre_latest, pre_new, newest, recent, old, bad_owner, noninteger, invalid_factor, invalid_damage, invalid_defense, invalid_movement, invalid_guard,
+         invalid_attack, invalid_weight, invalid_visual, invalid_death, invalid_onehit, invalid_dash, invalid_env, invalid_buff, invalid_stagger, invalid_reinforcement, invalid_enemy, listed, loaded_again, deleted, missing) = self.exchange(
+            call("restore_settings", **stored["settings"]), call("restore_settings", **pre_reinforcement), call("restore_settings", **pre_p2), call("restore_settings", **pre_ordinary), call("restore_settings", **pre_sight_death), call("restore_settings", **pre_weight), call("restore_settings", **previous),
             call("restore_settings", **legacy), call("restore_settings", **bad),
             call("restore_settings", **bad_count), call("restore_settings", **bad_factor), call("restore_settings", **bad_damage),
             call("restore_settings", **bad_defense), call("restore_settings", **bad_movement), call("restore_settings", **bad_guard),
@@ -1565,6 +1598,7 @@ class Workbench(unittest.TestCase):
             call("load_profile", name="Fixture"), call("delete_profile", name="Fixture"), call("load_profile", name="Fixture"), home=home,
         )
         self.assertEqual(page(valid)["settings"], stored["settings"])
+        self.assertEqual(page(pre_reinforce)["settings"], pre_reinforcement_migrated)
         self.assertEqual(page(pre_extra)["settings"], pre_p2_migrated)
         self.assertEqual(page(pre_latest)["settings"], pre_ordinary_migrated)
         self.assertEqual(page(pre_new)["settings"], pre_sight_death_migrated)
@@ -1584,7 +1618,7 @@ class Workbench(unittest.TestCase):
         self.assertFalse(invalid_death["ok"], invalid_death)
         self.assertFalse(invalid_onehit["ok"], invalid_onehit)
         self.assertFalse(invalid_dash["ok"], invalid_dash)
-        for result in (invalid_env, invalid_buff, invalid_stagger, invalid_enemy): self.assertFalse(result["ok"], result)
+        for result in (invalid_env, invalid_buff, invalid_stagger, invalid_reinforcement, invalid_enemy): self.assertFalse(result["ok"], result)
         self.assertEqual([row["name"] for row in listed["result"]["profiles"]], ["Fixture"])
         self.assertEqual(page(loaded_again)["settings"], migrated)
         self.assertEqual(loaded_again["result"]["shortcuts"]["keepHealth"], shortcut)

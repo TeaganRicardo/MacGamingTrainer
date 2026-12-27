@@ -36,7 +36,8 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let selectedItem = Self(rawValue: 1 << 25) // bound explicit query/set only
     static let humanityIncrease = Self(rawValue: 1 << 26) // bound explicit positive native progression
     static let wheelGrant = Self(rawValue: 1 << 27) // bound existing ordinary stack only
-    static let nativeToggles: Self = [.nativeStatEvents,.durability,.invulnerability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger]
+    static let keepReinforcementMaterials = Self(rawValue: 1 << 28) // pure native eligible debit policy
+    static let nativeToggles: Self = [.nativeStatEvents,.durability,.invulnerability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.keepReinforcementMaterials]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.enemyAnimation]
     static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty,.selectedItem,.humanityIncrease,.wheelGrant]
 }
@@ -66,6 +67,7 @@ struct LiesOfPSettings: Equatable {
     var preventEnvironmentalBuildup = false
     var holdConsumableBuffs = false
     var ordinaryStagger = false
+    var keepReinforcementMaterials = false
     static let attributeIDs = ["vitality", "vigor", "capacity", "motivity", "technique", "advance"]
     static let attributeRange = 0...100
     static let ergoRange = 0...999_999_999
@@ -115,7 +117,8 @@ struct LiesOfPResource {
         Self(id: "lightDash",toggle:"lightDash",bit:1 << 20,setting:\.lightDash,reading:nil),
         Self(id: "preventEnvironmentalBuildup",toggle:"preventEnvironmentalBuildup",bit:1 << 21,setting:\.preventEnvironmentalBuildup,reading:nil),
         Self(id: "holdConsumableBuffs",toggle:"holdConsumableBuffs",bit:1 << 22,setting:\.holdConsumableBuffs,reading:nil),
-        Self(id: "ordinaryStagger",toggle:"ordinaryStagger",bit:1 << 23,setting:\.ordinaryStagger,reading:nil)
+        Self(id: "ordinaryStagger",toggle:"ordinaryStagger",bit:1 << 23,setting:\.ordinaryStagger,reading:nil),
+        Self(id: "keepReinforcementMaterials",toggle:"keepReinforcementMaterials",bit:1 << 28,setting:\.keepReinforcementMaterials,reading:nil)
     ]
 }
 
@@ -177,7 +180,7 @@ extension LiesOfPSettings {
     init?(fields: BackendFields) {
         // Old profiles/settings lack this separate choice; preserve all old
         // intent, but never reinterpret a health refill as damage prevention.
-        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash","preventEnvironmentalBuildup","holdConsumableBuffs","ordinaryStagger"])
+        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash","preventEnvironmentalBuildup","holdConsumableBuffs","ordinaryStagger","keepReinforcementMaterials"])
         let absent=optionalChoices.filter { fields[$0] == nil }
         let missingWeight = fields["weightPenalty"] == nil
         let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor","enemyAnimationFactor"].filter { fields[$0] == nil }

@@ -30,7 +30,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                         "the detached pack fabricated live player readings")
         for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
                    "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash",
-                   "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger"] {
+                   "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials"] {
             journey.require(value(id) == .bool(false) && model.state?.controls[id]?.active == false &&
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
@@ -82,6 +82,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                    ("oneHitOrdinary", "One-Hit Defeat (Ordinary Enemies)"), ("lightDash", "Light Dodge"),
                    ("preventEnvironmentalBuildup", "Prevent Environmental Buildup"), ("holdConsumableBuffs", "Hold Selected Consumable Buffs"),
                    ("ordinaryStagger", "Increase Ordinary Stagger Buildup"), ("enemyAnimationMultiplier", "Ordinary Enemy Animation Speed"),
+                   ("keepReinforcementMaterials","Preserve Blade Reinforcement Materials"),
                    ("querySelectedItem", "Read Selected Item"), ("selectedItemCount", "Captured Item Count"),
                    ("increaseHumanity","Increase Humanity"),("grantWheel","Increase Sawtoothed Wheel Count")]),
             (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
@@ -93,6 +94,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                      ("oneHitOrdinary", "普通敌人一击击败"), ("lightDash", "轻负重闪避"),
                      ("preventEnvironmentalBuildup", "防止环境异常累积"), ("holdConsumableBuffs", "保持特定消耗品增益"),
                      ("ordinaryStagger", "增强普通敌人失衡累积"), ("enemyAnimationMultiplier", "普通敌人动画速度"),
+                     ("keepReinforcementMaterials","刀刃强化材料不减"),
                      ("querySelectedItem", "读取选中物品"), ("selectedItemCount", "已读取的物品数量"),
                      ("increaseHumanity","增加人性"),("grantWheel","增加锯齿形车轮数量")])
         ]

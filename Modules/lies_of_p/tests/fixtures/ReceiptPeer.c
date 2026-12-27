@@ -178,7 +178,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         } else _exit(78);
         finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,reply,strlen(reply),started);return;
     }
-    bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8),damage_mode=!strncmp(mode,"event-damage",12),p1_mode=!strncmp(mode,"event-p1",8),vd_mode=!strncmp(mode,"event-sight-death",17),ordinary_mode=!strncmp(mode,"event-ordinary",14),p2_mode=!strncmp(mode,"event-p2",8),invul_mode=!strcmp(mode,"event-invul");
+    bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8),damage_mode=!strncmp(mode,"event-damage",12),p1_mode=!strncmp(mode,"event-p1",8),vd_mode=!strncmp(mode,"event-sight-death",17),ordinary_mode=!strncmp(mode,"event-ordinary",14),p2_mode=!strncmp(mode,"event-p2",8),invul_mode=!strcmp(mode,"event-invul"),reinforcement_mode=!strncmp(mode,"event-reinforcement",19);
     if ((words[0]!=2 && words[1]) ||
         (words[2]!=UINT32_C(1065353216) && !(speed_mode&&words[0]==2&&words[2]==UINT32_C(1069547520))) || words[5] ||
         words[6] || words[7] || words[8] || words[9] || words[10] || words[11] || words[19] || words[20] || words[21] ||
@@ -195,7 +195,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     static uint32_t damage=UINT32_C(1065353216),defense=UINT32_C(1065353216);
     static uint32_t movement=UINT32_C(1065353216),guard=UINT32_C(1065353216),attack_speed=UINT32_C(1065353216);
     static uint32_t enemy_animation=UINT32_C(1065353216);
-    uint32_t capabilities=invul_mode?47u:p2_mode?31457295u:ordinary_mode?1572895u:vd_mode?393231u:p1_mode?114767u:damage_mode?12367u:p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
+    uint32_t capabilities=reinforcement_mode?268435471u:invul_mode?47u:p2_mode?31457295u:ordinary_mode?1572895u:vd_mode?393231u:p1_mode?114767u:damage_mode?12367u:p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
     static int32_t health = 20, stamina = -2, fable = 0, legion = 35;
     uint32_t binding = 17, returned = ergo, valid = 15;
     if (words[0] == 1) {
@@ -203,13 +203,14 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         mark("read");
         if(p0_mode&&p0_applied){sharpness=0;active&=~UINT32_C(16);}
         if(ordinary_mode&&ordinary_applied&&active&UINT32_C(1048576))light_observed=true;
-    } else if (words[0] == 2 || ((vd_mode||ordinary_mode||p2_mode||invul_mode)&&words[0]==6)) {
+    } else if (words[0] == 2 || ((vd_mode||ordinary_mode||p2_mode||invul_mode||reinforcement_mode)&&words[0]==6)) {
         bool nondefault=words[1]||words[2]!=UINT32_C(1065353216)||words[12]!=UINT32_C(1065353216)||words[13]!=UINT32_C(1065353216)||words[14]!=UINT32_C(1065353216)||words[15]!=UINT32_C(1065353216)||words[16]!=UINT32_C(1065353216)||words[17]!=UINT32_C(1065353216)||words[18]!=UINT32_C(1065353216);
         if(!capabilities || (words[1]&~capabilities) || words[3] ||
             (nondefault?words[4]!=binding:words[4]!=0)) _exit(76);
-        reservation(words[0]==6?"disableAll":"apply",nondefault?(invul_mode?(words[1]==32?"invul-only":words[1]==33?"invul-both":"health-only"):p2_mode?"p2-1":ordinary_mode?"ordinary-1":vd_mode?"vd-1":p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
-        mark(invul_mode?"invul":p2_mode?"p2":ordinary_mode?"ordinary":vd_mode?"sight-death":p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
+        reservation(words[0]==6?"disableAll":"apply",nondefault?(reinforcement_mode?"reinforcement-1":invul_mode?(words[1]==32?"invul-only":words[1]==33?"invul-both":"health-only"):p2_mode?"p2-1":ordinary_mode?"ordinary-1":vd_mode?"vd-1":p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
+        mark(reinforcement_mode?"reinforcement":invul_mode?"invul":p2_mode?"p2":ordinary_mode?"ordinary":vd_mode?"sight-death":p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
         active=words[1];
+        if(!strcmp(mode,"event-reinforcement-malformed")&&nondefault)active&=~UINT32_C(268435456);
         if(ordinary_mode){ordinary_applied=nondefault;light_observed=false;}
         if(!strcmp(mode,"event-ordinary-malformed")&&nondefault){active&=~UINT32_C(1048576);light_observed=true;}
         if(!strcmp(mode,"event-sight-death-malformed")&&nondefault)active&=~UINT32_C(262144);

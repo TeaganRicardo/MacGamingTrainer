@@ -58,6 +58,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private var installed: LiesOfPEventCapabilities {
         guard session.state == .connected, scenario != "unsupported-events" else { return [] }
         if scenario == "health-only" { return .health }
+        if scenario == "reinforcement-no-cap" { return .nativeIntent.subtracting(.keepReinforcementMaterials) }
         return .nativeIntent
     }
 
@@ -65,6 +66,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         guard session.binding != nil, session.state == .connected, scenario != "unsupported-events" else { return [] }
         if scenario == "health-only" { return .health }
         var caps = LiesOfPEventCapabilities.nativeEvents
+        if scenario == "reinforcement-no-cap" { caps.remove(.keepReinforcementMaterials) }
         if !scenario.hasPrefix("selected-") || scenario == "selected-no-cap" { caps.remove(.selectedItem) }
         if !scenario.hasPrefix("acq-") || scenario == "acq-no-cap" { caps.subtract([.humanityIncrease,.wheelGrant]) }
         if session.weightPending || scenario == "weight-no-cap" { caps.remove(.weightPenalty) }

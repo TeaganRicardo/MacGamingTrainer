@@ -16,6 +16,7 @@ static LOPSession session;
 static uintptr_t resident_image; // published before event_service_enabled, immutable once started
 static atomic_bool leased, event_service_enabled;
 static void lop_query_retire(void);
+static inline void lop_reinforce_invalidate(void);
 
 // The listener captures the authenticated peer's lifetime before publishing
 // the rendezvous demand. This value is transferred under its work mutex.
@@ -62,7 +63,7 @@ static void lop_discard_events(LOPLeaseEvents watch, bool suspended) {
     }
 }
 static void lop_retire_events(void) {
-    lop_query_retire();
+    lop_query_retire();lop_reinforce_invalidate();
     atomic_store(&active_epoch, 0);
     lop_discard_events(lease_events, false);
     lease_events = (LOPLeaseEvents){0};
@@ -144,6 +145,21 @@ static bool lop_abnormal_bridge_current(void);
 #include "LiesOfPSelectedItem.h"
 #if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
 #undef MGT_LOP_SELECTED_ITEM_FIXTURE
+#endif
+// The native fixture already provides synthetic selected-item operations;
+// its historical optional flags and generation use the exact pure gate.
+#if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
+#define MGT_LOP_REINFORCEMENT_FIXTURE
+#endif
+#include "LiesOfPReinforcementHooks.h"
+#if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
+#undef MGT_LOP_REINFORCEMENT_FIXTURE
+static LOPReinforceGate lop_reinforce_gate={.generation=1};
+static atomic_bool lop_reinforce_exec_installed,lop_reinforce_debit_installed;
+static inline bool lop_reinforce_hooks_ready(void){
+    return atomic_load(&lop_reinforce_exec_installed)&&atomic_load(&lop_reinforce_debit_installed)&&!process_tainted;
+}
+static inline void lop_reinforce_invalidate(void){lop_reinforce_gate_invalidate(&lop_reinforce_gate);}
 #endif
 #include "LiesOfPAcquisitionResident.h"
 static LOPSelectedCache lop_selected_cache; // UE game thread only
@@ -247,6 +263,7 @@ static bool lop_current_movement_verified,lop_current_guard_verified,lop_current
 static bool lop_current_visual_verified,lop_current_death_verified,lop_current_light_dash_verified,lop_current_durability_bp_verified;
 static bool lop_current_abnormal_immunity_verified,lop_current_abnormal_duration_verified,lop_current_groggy_verified,lop_current_enemy_anim_verified;
 static bool lop_current_invul_verified,lop_current_abnormal_invul_verified;
+static bool lop_current_reinforce_verified;
 static float lop_enemy_anim_desired=1;
 static bool lop_abnormal_bridge_current(void) {
     return lop_current_items_verified&&lop_current_abnormal_duration_verified&&lop_stat_lease_current(atomic_load(&active_epoch));
@@ -274,6 +291,7 @@ static inline void lop_clear_optional_admission(void) {
     lop_current_visual_verified=lop_current_death_verified=lop_current_light_dash_verified=lop_current_durability_bp_verified=false;
     lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=lop_current_groggy_verified=lop_current_enemy_anim_verified=false;
     lop_current_invul_verified=lop_current_abnormal_invul_verified=false;
+    lop_current_reinforce_verified=false;lop_reinforce_invalidate();
 }
 static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
     *ready=result==0;
@@ -322,6 +340,8 @@ static inline uint32_t lop_intent_capabilities(void) {
         (lop_current_abnormal_duration_verified&&lop_current_items_verified&&lop_abnormal_duration_hooks_ready()?LOP_HOLD_CONSUMABLE_BUFFS:0)|
         (lop_current_groggy_verified&&lop_groggy_hooks_ready()?LOP_ORDINARY_STAGGER:0)|
         (lop_current_enemy_anim_verified&&lop_enemy_anim_hooks_ready()?LOP_CAP_ENEMY_ANIMATION:0)|
+        (lop_current_reinforce_verified&&lop_reinforce_hooks_ready()&&
+         lop_reinforce_gate.generation!=UINT64_MAX?LOP_KEEP_REINFORCEMENT_MATERIALS:0)|
         (lop_current_invul_verified&&lop_current_abnormal_invul_verified&&lop_current_death_verified&&
          lop_invul_hook_ready()&&lop_abnormal_invul_entry_ready()&&lop_death_ergo_hooks_ready()?LOP_INVULNERABILITY:0);
 }
@@ -362,6 +382,11 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     float enemy=(caps&LOP_CAP_ENEMY_ANIMATION)?lop_enemy_anim_desired:1;
     (void)lop_enemy_anim_factor_set(enemy);
     if(enemy!=1)effects|=LOP_ENEMY_ANIM_EFFECT_BIT;
+    // Explicit policy application or genuine new-owner admission invalidates
+    // any older in-flight native forge witness, even OFF -> ON within a turn.
+    lop_reinforce_invalidate();
+    if(ready&&(mask&caps&LOP_KEEP_REINFORCEMENT_MATERIALS)&&
+       lop_reinforce_gate.generation!=UINT64_MAX)effects|=LOP_REINFORCE_BIT;
     // Disarm/rearm on the same physical owner cannot resurrect an old
     // synchronous source ticket. All actual activation passes here, even
     // after an error path immediately cleared the atomic effects.
@@ -638,7 +663,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                         // User explicitly requests all restoration. Known
                         // pending weight is an evaluated partial receipt,
                         // not an unevaluated error or ambiguous native write.
-                        lop_health_source_invalidate();
+                        lop_health_source_invalidate();lop_reinforce_invalidate();
                         atomic_store(&lop_stat_effects,0);atomic_store(&lop_stat_desired,0);
                         lop_ergo_desire(1);(void)lop_item_ergo_factor_set(1);
                         lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
@@ -700,7 +725,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
                 uint32_t valid=scene.stats.valid;
                 if(session.token && lop_event_binding.token==session.token)
-                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO|LOP_ONE_HIT_ORDINARY|LOP_LIGHT_DASH|LOP_PREVENT_ENVIRONMENTAL_BUILDUP|LOP_HOLD_CONSUMABLE_BUFFS|LOP_ORDINARY_STAGGER);
+                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO|LOP_ONE_HIT_ORDINARY|LOP_LIGHT_DASH|LOP_PREVENT_ENVIRONMENTAL_BUILDUP|LOP_HOLD_CONSUMABLE_BUFFS|LOP_ORDINARY_STAGGER|LOP_KEEP_REINFORCEMENT_MATERIALS);
                 if(scene.stats.valid&1)valid|=LOP_INVULNERABILITY;
                 if(scene.combat.can_repair && scene.combat.sharpness>0)valid|=LOP_REPAIR;
                 uint32_t effects=atomic_load(&lop_stat_effects);
@@ -708,7 +733,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     ((effects&LOP_DEATH_ERGO_EFFECT_BIT)?LOP_RETAIN_DEATH_ERGO:0)|
                     (lop_damage_one_hit_enabled()?LOP_ONE_HIT_ORDINARY:0)|((effects&LOP_LIGHT_DASH_EFFECT)?LOP_LIGHT_DASH:0)|
                     ((effects&LOP_ABNORMAL_IMMUNITY_EFFECT_BIT)?LOP_PREVENT_ENVIRONMENTAL_BUILDUP:0)|
-                    ((effects&LOP_ABNORMAL_DURATION_EFFECT_BIT)?LOP_HOLD_CONSUMABLE_BUFFS:0)|((effects&LOP_GROGGY_EFFECT_BIT)?LOP_ORDINARY_STAGGER:0);
+                    ((effects&LOP_ABNORMAL_DURATION_EFFECT_BIT)?LOP_HOLD_CONSUMABLE_BUFFS:0)|((effects&LOP_GROGGY_EFFECT_BIT)?LOP_ORDINARY_STAGGER:0)|
+                    ((effects&LOP_REINFORCE_BIT)?LOP_KEEP_REINFORCEMENT_MATERIALS:0);
                 scene.active=lop_event_binding.token==session.token && session.token ? mask&valid:0;
             }
         }
@@ -878,6 +904,13 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             int optional=lop_install_enemy_anim_entries(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_enemy_anim_verified);
         }
+#if !defined(MGT_LOP_RUNTIME_FIXTURE)
+        if(!hooks) {
+            bool previous=lop_reinforce_partially_installed();
+            int optional=lop_install_reinforcement_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous||lop_reinforce_partially_installed(),&lop_current_reinforce_verified);
+        }
+#endif
         if(hooks) {
             lop_clear_optional_admission();
             atomic_store(&lop_stat_effects,0);

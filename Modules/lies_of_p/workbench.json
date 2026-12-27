@@ -144,6 +144,11 @@
             {
               "kind": "toggle", "id": "ordinaryStagger", "title": "liesOfP.feature.ordinaryStagger", "help": "liesOfP.feature.ordinaryStagger.help",
               "icon": "hit", "action": {"command": "set_feature", "params": {"feature": "ordinaryStagger"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "keepReinforcementMaterials", "title": "liesOfP.feature.keepReinforcementMaterials",
+              "help": "liesOfP.feature.keepReinforcementMaterials.help", "icon": "anvil",
+              "action": {"command": "set_feature", "params": {"feature": "keepReinforcementMaterials"}, "valueParam": "enabled"}
             }
           ]
         },

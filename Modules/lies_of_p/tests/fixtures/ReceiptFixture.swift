@@ -175,6 +175,13 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(!boundary.freshDefaultLease && !omitted.freshDefaultLease)
         let policy = try report(12, capabilities: 15, active: 3)
         try require(policy.eventCapabilities == .nativeStatEvents && policy.activeMask == 3)
+        let reinforcement = LiesOfPEventCapabilities.keepReinforcementMaterials.rawValue
+        let reinforcementArmed = try report(12,capabilities:reinforcement,active:reinforcement)
+        try require(reinforcementArmed.eventCapabilities == .keepReinforcementMaterials && reinforcementArmed.activeMask == reinforcement)
+        try malformed { try report(12,capabilities:0,active:reinforcement) }
+        try malformed { try report(0,valid:0,intent:reinforcement,active:reinforcement,binding:0) }
+        let reinforcementMenu=try report(0,valid:0,intent:reinforcement,binding:0)
+        try require(reinforcementMenu.intentCapabilities == .keepReinforcementMaterials && reinforcementMenu.activeMask==0)
         let preReaction = try report(12,capabilities:32,active:32)
         try require(preReaction.eventCapabilities == .invulnerability && preReaction.activeMask == 32)
         try malformed { try report(12,capabilities:0,active:32) }
@@ -468,6 +475,26 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(next.selectedItem == .init(rule:18,count:7,cap:12,stored:2,nonce:"4294967302",savePending:false) && clear())
             return WorkerReply(["confirmed":true]).wireResponse
         }
+        if mode.hasPrefix("event-reinforcement") {
+            let bit=LiesOfPEventCapabilities.keepReinforcementMaterials.rawValue
+            try require(first.eventCapabilities.contains(.keepReinforcementMaterials) && first.activeMask==0)
+            var desired=LiesOfPSettings();desired.keepReinforcementMaterials=true
+            let apply={try channel.exchange(.apply,settings:desired,requestID:"reinforcement-1",current:current)}
+            if mode=="event-reinforcement-malformed" {
+                try expect("outcome_unknown") { _=try apply() }
+                let saved=try journal.read()
+                try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="reinforcement-1" &&
+                            saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let armed=try apply()
+            try require(armed.activeMask==bit && armed.health?.current==20 && armed.ergo==90 && clear())
+            let observed=try read()
+            try require(observed.activeMask==bit && observed.ergo==90)
+            let off=try channel.exchange(.disableAll,requestID:"disable-1",current:current)
+            try require(off.activeMask==0 && off.ergo==90 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode == "event-invul" {
             try require(first.eventCapabilities.rawValue & 33 == 33 && first.activeMask == 0 && first.health?.current == 20)
             var desired=LiesOfPSettings();desired.invulnerability=true
@@ -580,7 +607,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.humanityIncrease,.wheelGrant,.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.keepReinforcementMaterials,.humanityIncrease,.wheelGrant,.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

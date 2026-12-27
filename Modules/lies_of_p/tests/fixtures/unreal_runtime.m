@@ -1962,6 +1962,110 @@ static void acquisition_mailbox(MGTUnrealAPI*ue){
 #endif
 
 #if defined(__arm64__) || defined(__aarch64__)
+static void reinforcement_mailbox(MGTUnrealAPI *ue){
+    // Existing owned slot, actual packet/lease/capability/lifecycle dispatcher.
+    // The exact forge adapter has its own focused same-event debit fixture.
+    api=fixture_runtime(ue);
+    atomic_store(&lop_consume_installed,true);atomic_store(&lop_lifecycle_installed,true);
+    atomic_store(&lop_load_installed,true);lop_lifecycle_image=UINT64_C(0x100000000);
+    lop_combat_fixture_link(player,0,(void *)(lop_lifecycle_image+LOP_PC_VPTR_RVA));
+    fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
+    LOPPacket p=lop_defaults(),decoded;p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
+    assert(lop_decode(&p,sizeof p,&decoded));p.operation=LOP_READ;assert(!lop_decode(&p,sizeof p,&decoded));
+    for(unsigned pass=0;pass<2;++pass){
+        char path[]="/tmp/mgt-lop-reinforcement-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY],field[64];
+        int fd=mkstemp(path);assert(fd>=0&&unlink(path)==0&&fchmod(fd,0600)==0&&ftruncate(fd,sizeof(MGTMailboxSlot))==0);
+        MGTMailboxSlot*slot=mmap(NULL,sizeof(*slot),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);assert(slot!=MAP_FAILED);
+        uint64_t hi=141+pass,lo=151+pass,seq=0;uint32_t producer=(uint32_t)getppid();
+        assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
+        int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
+        // Historical patched flags alone never confer a current capability.
+        atomic_store(&lop_reinforce_exec_installed,true);atomic_store(&lop_reinforce_debit_installed,true);
+        p=lop_defaults();p.operation=LOP_READ;
+        MGTMailboxReceipt r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_SUCCESS&&session.token);
+        assert(!lop_current_reinforce_verified&&!(lop_intent_capabilities()&LOP_KEEP_REINFORCEMENT_MATERIALS)&&
+            !(lop_event_capabilities()&LOP_KEEP_REINFORCEMENT_MATERIALS)&&!lop_reinforce_gate.active);
+        p=lop_defaults();p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;p.binding=session.token;
+        r=selected_turn(slot,hi,lo,++seq,p,report);
+        assert(r.outcome==MGT_MAILBOX_ERROR&&r.status==LOP_EVENT_UNAVAILABLE&&!atomic_load(&lop_stat_effects));
+        if(!pass){
+            // Reverification still requires both actual resident entries.
+            atomic_store(&lop_reinforce_debit_installed,false);
+            assert(!lop_optional_install_result(0,true,&lop_current_reinforce_verified));
+            assert(!(lop_event_capabilities()&LOP_KEEP_REINFORCEMENT_MATERIALS));
+            atomic_store(&lop_reinforce_debit_installed,true);
+            assert(lop_event_capabilities()&LOP_KEEP_REINFORCEMENT_MATERIALS);
+            uint64_t token=session.token,generation=lop_reinforce_gate.generation;
+            LOPReinforceAdmission witness={.generation=generation};
+            lop_reinforce_gate.active=&witness;
+            lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            assert(!lop_reinforce_gate.active&&lop_reinforce_gate.generation>generation&&!atomic_load(&lop_stat_effects));
+            // Menu intent is allowed but not active/no actual forge or gauge write.
+            unsigned native_calls[4];memcpy(native_calls,lop_fixture.calls,sizeof native_calls);int speed_writes=writes;
+            p=lop_defaults();p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            snprintf(field,sizeof field,"\"intentCapabilities\":%u",lop_intent_capabilities());
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"binding\":\"0\"")&&strstr(report,"\"active\":0")&&
+                strstr(report,"\"capabilities\":0")&&strstr(report,field)&&
+                atomic_load(&lop_stat_desired)==LOP_KEEP_REINFORCEMENT_MATERIALS&&!atomic_load(&lop_stat_effects));
+            lop_pc_ready_entry(player);
+            assert(session.token&&session.token!=token&&(atomic_load(&lop_stat_effects)&LOP_REINFORCE_BIT));
+            token=session.token;
+            p=lop_defaults();p.operation=LOP_READ;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            snprintf(field,sizeof field,"\"capabilities\":%u",lop_event_capabilities());
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,field)&&strstr(report,"\"active\":268435456")&&
+                !memcmp(native_calls,lop_fixture.calls,sizeof native_calls)&&writes==speed_writes);
+            // A stale command does not change the currently armed policy.
+            generation=lop_reinforce_gate.generation;witness.generation=generation;lop_reinforce_gate.active=&witness;
+            p=lop_defaults();p.binding=token^1;p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_ERROR&&r.status==LOP_CHANGED&&lop_reinforce_gate.active==&witness&&
+                lop_reinforce_gate.generation==generation&&(atomic_load(&lop_stat_effects)&LOP_REINFORCE_BIT));
+            // Explicit OFF invalidates the same-event gate; later ON cannot
+            // recover that old stack admission, even with the same owner.
+            // OFF is a neutral full-policy application, not a replay.
+            p=lop_defaults();p.binding=token;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":0")&&!lop_reinforce_gate.active&&
+                lop_reinforce_gate.generation>generation&&!(atomic_load(&lop_stat_effects)&LOP_REINFORCE_BIT));
+            generation=lop_reinforce_gate.generation;p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":268435456")&&
+                !lop_reinforce_gate.active&&lop_reinforce_gate.generation>generation);
+            generation=lop_reinforce_gate.generation;witness.generation=generation;lop_reinforce_gate.active=&witness;
+            lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            assert(!lop_reinforce_gate.active&&lop_reinforce_gate.generation>generation&&!atomic_load(&lop_stat_effects));
+            lop_pc_ready_entry(player);assert(session.token!=token&&(atomic_load(&lop_stat_effects)&LOP_REINFORCE_BIT));
+            generation=lop_reinforce_gate.generation;witness.generation=generation;lop_reinforce_gate.active=&witness;
+            p=lop_defaults();p.operation=LOP_DISABLE_ALL;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":0")&&!lop_reinforce_gate.active&&
+                lop_reinforce_gate.generation>generation&&!atomic_load(&lop_stat_desired));
+            p=lop_defaults();p.binding=session.token;p.mask=LOP_KEEP_REINFORCEMENT_MATERIALS;
+            r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_SUCCESS);
+            generation=lop_reinforce_gate.generation;witness.generation=generation;lop_reinforce_gate.active=&witness;
+            assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
+            assert(!lop_reinforce_gate.active&&lop_reinforce_gate.generation>generation&&!lop_current_reinforce_verified&&
+                !atomic_load(&lop_stat_effects)&&!atomic_load(&lop_stat_desired));
+        }else{
+            assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
+            // A later failed verification of historical resident entries is
+            // restart-required even though no new feature was admitted.
+            assert(lop_optional_install_result(INSTALL_RESTART_REQUIRED,true,&lop_current_reinforce_verified)==
+                INSTALL_RESTART_REQUIRED&&process_tainted&&!lop_current_reinforce_verified);
+            process_tainted=0; // independent owned fixture scenario only
+        }
+        fixture_retire_mapping(slot,wake);
+    }
+    atomic_store(&lop_reinforce_exec_installed,false);atomic_store(&lop_reinforce_debit_installed,false);
+    atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
+    lop_combat_fixture_link(player,0,NULL);player=&objects[1];
+    puts("lies_of_p_reinforcement_native_toggle_current_generation_receipts_ok");
+}
+#endif
+
+#if defined(__arm64__) || defined(__aarch64__)
 static void unknown_speed_mailbox(MGTUnrealAPI *ue) {
     // Independent owned synthetic lease: native SetGlobalTimeDilation
     // clamps the requested 3.0 to 2.0. An attempted but unconfirmed value is
@@ -2113,6 +2217,7 @@ static void *game_thread(void *context) {
     waiting_across_leases_journey(api);
     selected_inventory_mailbox(api);
     acquisition_mailbox(api);
+    reinforcement_mailbox(api);
 #endif
     report_capacity();
 #if defined(__arm64__) || defined(__aarch64__)
