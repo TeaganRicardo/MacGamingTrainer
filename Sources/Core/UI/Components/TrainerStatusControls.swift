@@ -18,6 +18,7 @@ struct TrainerConnectionStatusCard: View {
     let targetRunning: Bool
     let onLaunch: (@MainActor () -> Void)?
     let connectionMode: TrainerHostConnectionMode
+    let localDisconnect: Bool
     let primaryActionOverride: TrainerHostPrimaryActionState?
     let onPrimaryOverride: (@MainActor () -> Void)?
 
@@ -33,6 +34,7 @@ struct TrainerConnectionStatusCard: View {
         targetRunning: Bool = true,
         onLaunch: (@MainActor () -> Void)? = nil,
         connectionMode: TrainerHostConnectionMode = .attachable,
+        localDisconnect: Bool = false,
         primaryActionOverride: TrainerHostPrimaryActionState? = nil,
         onPrimaryOverride: (@MainActor () -> Void)? = nil
     ) {
@@ -47,11 +49,13 @@ struct TrainerConnectionStatusCard: View {
         self.targetRunning = targetRunning
         self.onLaunch = onLaunch
         self.connectionMode = connectionMode
+        self.localDisconnect = localDisconnect
         self.primaryActionOverride = primaryActionOverride
         self.onPrimaryOverride = onPrimaryOverride
     }
 
     var primaryActionTitleKey: String {
+        if localDisconnect { return "host.disconnectGame" }
         if !backendAvailable { return "host.restartBackend" }
         if connected { return "host.disconnectGame" }
         if !targetRunning && onLaunch != nil { return "host.launchGame" }
@@ -59,6 +63,10 @@ struct TrainerConnectionStatusCard: View {
     }
 
     var primaryActionEnabled: Bool {
+        if localDisconnect {
+            if case .action(_, let enabled, _, _) = primaryActionOverride { return enabled && actionsEnabled }
+            return false
+        }
         if !backendAvailable { return restartEnabled }
         switch primaryActionOverride {
         case .action(_, let enabled, _, _):
@@ -75,7 +83,7 @@ struct TrainerConnectionStatusCard: View {
     }
 
     private var primaryButtonTitle: String {
-        if !backendAvailable { return localization.localized("host.restartBackend") }
+        if !backendAvailable && !localDisconnect { return localization.localized("host.restartBackend") }
         if let primaryActionOverride {
             switch primaryActionOverride {
             case .action(let title, _, _, _), .unavailable(let title, _):
@@ -86,7 +94,7 @@ struct TrainerConnectionStatusCard: View {
     }
 
     private var primaryButtonHelp: String? {
-        guard backendAvailable, let primaryActionOverride else { return nil }
+        guard backendAvailable || localDisconnect, let primaryActionOverride else { return nil }
         switch primaryActionOverride {
         case .action(_, _, let help, _):
             return help.map { localization.string($0) }
@@ -97,7 +105,9 @@ struct TrainerConnectionStatusCard: View {
 
     func performPrimaryAction() {
         guard primaryActionEnabled else { return }
-        if !backendAvailable {
+        if localDisconnect {
+            onPrimaryOverride?()
+        } else if !backendAvailable {
             onRestart()
         } else if primaryActionOverride != nil {
             onPrimaryOverride?()

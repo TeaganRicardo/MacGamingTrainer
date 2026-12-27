@@ -569,6 +569,9 @@ def check_recovered_outcome(dylib, host, worker, arch):
         ("recover_loss", "recover_settle"),
         ("recover_loss", "recover_unproven"),
         ("recover_wrong_id_loss", "recover_wrong_id"),
+        ("recover_terminal_loss", "recover_terminal_release"),
+        ("recover_terminal_marked_loss", "recover_terminal_release"),
+        ("recover_terminal_acked_loss", "recover_terminal_release"),
         ("recovery_rules",),
     ):
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-recover-") as tmp_dir:
@@ -616,6 +619,12 @@ def check_swift_client(dylib, host, worker, arch):
                         after = rendezvous(path, helper, GAME_UUID_RAW)
                         assert after["ready"] and not after["tainted"], after
                         exercise_worker(worker, directory, "fresh", target, dylib, arch)
+                    elif mode == "worker_loss":
+                        # Terminal transport can be retained; without the
+                        # original journal key it still cannot be discarded.
+                        exercise_worker(worker, directory, "unkeyed-retained", target, dylib, arch)
+                        after = rendezvous(path, helper, GAME_UUID_RAW)
+                        assert after["pending"] and not after["tainted"], after
                     elif mode not in ("exit", "lost_control"):
                         exercise_worker(worker, directory, "reconnect", target, dylib, arch)
 

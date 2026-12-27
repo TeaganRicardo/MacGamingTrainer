@@ -51,7 +51,6 @@
 #define MGT_MAILBOX_IMAGE_NAME "Hades"
 #define MGT_LUA_CHUNK_NAME "MacGamingTrainer.Hades"
 /* The resident names these outcomes by their localization key. */
-#define MGT_LUA_UNSETTLED_MARKERS "hades.error.outcomeUnknown", "hades.error.restartRequired"
 #include "LuaMailboxExecutor.h"
 
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)

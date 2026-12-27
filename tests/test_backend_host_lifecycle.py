@@ -82,6 +82,22 @@ for raw in sys.stdin:
             'state':{'lastAction':{'requestId':req['id'],'command':command,'outcome':'outcome_unknown'}},
             'targetScope':{'kind':'process','pid':4242}}), flush=True)
         continue
+    physical = scratch / 'physical-request.json'
+    if command == 'terminal-physical-write':
+        physical.write_text(json.dumps({'id': req['id'], 'effectCount': 1}), encoding='utf-8')
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+            'error':{'code':'outcome_unknown','presentation':'host.backend.error.targetOutcomeUnknown'},
+            'targetScope':{'kind':'process','pid':4242}}), flush=True)
+        continue
+    if command == 'terminal-physical-earlier':
+        earlier = json.loads(physical.read_text(encoding='utf-8'))['id']
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+            'error':{'code':'outcome_unknown','presentation':'host.backend.error.targetOutcomeUnknown',
+                     'earlierAction':True,'earlierRequestID':earlier},
+            'targetScope':{'kind':'process','pid':4242}}), flush=True)
+        continue
     if command == 'terminal-earlier-refusal':
         earlier=json.loads(terminal.read_text(encoding='utf-8'))['id']
         print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
@@ -96,6 +112,8 @@ for raw in sys.stdin:
             'result':{'connected':True,'observation':req['id'],'pid':4242},
             'targetScope':{'kind':'process','pid':4242}}), flush=True)
         continue
+    if command == 'terminal-read-exit':
+        sys.exit(7)  # The actual trusted read lost its worker before a reply.
     if command == 'terminal-unavailable-read':
         print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
             'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
@@ -103,10 +121,13 @@ for raw in sys.stdin:
             'targetScope':{'kind':'observation'}}), flush=True)
         continue
     if command == 'core.runtime.recover_outcome' and terminal.exists():
+        result = {'requestId':req['params']['requestId'],'settled':False}
+        if physical.exists() and json.loads(physical.read_text(encoding='utf-8'))['id'] == result['requestId']:
+            # The original dispatch is conclusively over; its effect is not proven.
+            result['releasedUnconfirmed'] = True
         print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
             'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
-            'result':{'requestId':req['params']['requestId'],'settled':False},
-            'targetScope':{'kind':'independent'}}), flush=True)
+            'result':result,'targetScope':{'kind':'independent'}}), flush=True)
         continue
     if command == 'held-sibling-read':
         (scratch / 'sibling-reading').touch()
@@ -370,12 +391,18 @@ class BackendHostLifecycle(unittest.TestCase):
             original = mutation[0]["id"]
             self.assertEqual(json.loads((scratch / "terminal-request.json").read_text()),
                              {"id": original, "effectCount": 1})
-            self.assertEqual(sum(row["command"] == "terminal-read" for row in rows), 5, rows)
-            self.assertEqual(sum(row["command"] == "terminal-live-edit" for row in rows), 3, rows)
+            self.assertEqual(sum(row["command"] == "terminal-read" for row in rows), 6, rows)
+            self.assertEqual(sum(row["command"] == "terminal-read-exit" for row in rows), 1, rows)
+            self.assertEqual(sum(row["command"] == "terminal-live-edit" for row in rows), 4, rows)
             self.assertEqual(sum(row["command"] == "terminal-earlier-refusal" for row in rows), 2, rows)
+            physical = [row for row in rows if row["command"] == "terminal-physical-write"]
+            self.assertEqual(len(physical), 1, rows)
+            self.assertEqual(json.loads((scratch / "physical-request.json").read_text()), {"id": physical[0]["id"], "effectCount": 1})
+            recovered = [row["params"]["requestId"] for row in rows if row["command"] == "core.runtime.recover_outcome"]
+            self.assertEqual(recovered, [physical[0]["id"]], rows)
             for row in rows:
                 if row["command"] == "core.runtime.recover_outcome":
-                    self.assertEqual(row["params"]["requestId"], original, rows)
+                    self.assertEqual(row["params"]["requestId"], physical[0]["id"], rows)
                 else:
                     self.assertEqual(row["id"] == original, row["command"] == "terminal-write", rows)
 

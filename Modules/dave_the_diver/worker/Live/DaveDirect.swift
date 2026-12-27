@@ -38,6 +38,7 @@ final class DaveDirect {
     private let bundleID: String
     private var helper: URL { module.appendingPathComponent("native/libMGTCommandMailbox.dylib") }
     private var verified: ProcessLifetime?
+    var observedLifetime: ProcessLifetime? { observedPID == nil ? nil : verified }
     private(set) var observedPID: Int32?
     private(set) var state: State = .absent
     /// Why the last discovery could not single out the running game.

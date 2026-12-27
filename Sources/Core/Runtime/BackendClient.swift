@@ -73,6 +73,9 @@ package struct BackendReply {
     }
     var targetAccepted = false
     var admittedObservation: UUID?
+    /// This request's outcome retired its own observation; Core already
+    /// scheduled a read-only reconciliation, not a connection replay.
+    var retiredByOutcome = false
 }
 
 private struct BackendManagementBody<Body: Decodable>: Decodable {
@@ -94,6 +97,8 @@ final class BackendClient {
         let coalesceKey: String?
         let announceSuccess: Bool
         let timeout: TimeInterval
+        var pureObservation = false
+        var mayHaveMutated: Bool { command != "hello" && !pureObservation }
         let canDispatch: (() -> Bool)?
         let started: (() -> Void)?
         let awaitingGreeting: (() -> Void)?
@@ -262,6 +267,7 @@ final class BackendClient {
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
         timeout: TimeInterval = 6.0,
+        pureObservation: Bool = false,
         canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil,
         awaitingGreeting: (() -> Void)? = nil,
@@ -302,6 +308,7 @@ final class BackendClient {
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
             timeout: timeout,
+            pureObservation: pureObservation,
             canDispatch: canDispatch,
             started: started,
             awaitingGreeting: awaitingGreeting,
@@ -465,7 +472,7 @@ final class BackendClient {
                 diagnostic: BackendDiagnostic.detail(for: failure.error),
                 recoveryPath: nil,
                 presentationArguments: [],
-                outcomeUnknown: request.command != "hello" && failure.outcomeUnknown
+                outcomeUnknown: request.mayHaveMutated && failure.outcomeUnknown
             )
             self.onClientError?(requestFailure, terminal)
             if terminal { self.process.stop() }
@@ -601,7 +608,7 @@ final class BackendClient {
             failProtocolMismatch(
                 request: request,
                 diagnostic: mismatchDiagnostic(),
-                outcomeUnknown: request.command != "hello"
+                outcomeUnknown: request.mayHaveMutated
             )
             return
         }
@@ -755,7 +762,7 @@ final class BackendClient {
             diagnostic: "request=\(request.command) id=\(request.id) timeout=\(String(format: "%.1f", request.timeout))s",
             recoveryPath: nil,
             presentationArguments: [],
-            outcomeUnknown: request.command != "hello"
+            outcomeUnknown: request.mayHaveMutated
         )
         onClientError?(failure, true)
         process.stop()
@@ -765,7 +772,7 @@ final class BackendClient {
     private func protocolViolation(_ message: String) {
         guard !terminalFailureReported else { return }
         terminalFailureReported = true
-        let outcomeUnknown = current.map { $0.command != "hello" } ?? false
+        let outcomeUnknown = current.map { $0.mayHaveMutated } ?? false
         let activeID = current?.id
         let outstanding = takeOutstandingRequests()
         let failure = BackendFailure(
@@ -797,9 +804,10 @@ final class BackendClient {
         guard !terminalFailureReported, let request = current else { return nil }
         let failure = BackendFailure(
             code: "backend_interrupted",
-            presentation: request.command == "hello" ? "host.backend.error.unavailable" : "host.backend.error.outcomeUnknown",
+            presentation: request.command == "hello" ? "host.backend.error.unavailable"
+                : request.pureObservation ? "host.backend.error.observationUnavailable" : "host.backend.error.outcomeUnknown",
             diagnostic: "request=\(request.command) id=\(request.id)", recoveryPath: nil,
-            presentationArguments: [], outcomeUnknown: request.command != "hello"
+            presentationArguments: [], outcomeUnknown: request.mayHaveMutated
         )
         onClientError?(failure, true)
         return failure

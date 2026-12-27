@@ -70,7 +70,7 @@ def check(binary, root):
         opened, action, summary = [row for row in rows if row["case"] == name]
         assert opened["ready"] is True and opened["reply"]["ok"] is True and opened["sends"] == 1
         # Occurrence repeats every request, checks identical bytes and probes
-        # a replacement worker against any retained journal without resending.
+        # a replacement worker against retained evidence without resending.
         trace = [dict(method="connect", values={})]
         if name != "oldToken":
             values = dict(target={"heroId": "first"}, reward="GemDrop", requestId="gem")
@@ -95,20 +95,30 @@ def check(binary, root):
             continue
         assert "result" not in reply and "state" not in reply
         failure = reply["error"]
-        owner = dict(pid=42, identity="owned-fixture", method="spawn_reward")
         if name == "oldToken":
             assert (failure["code"], failure["presentation"]) == ("runtime_not_ready", "hades.error.staleRoom")
-        elif name == "lostAck":
-            assert (failure["code"], failure["presentation"]) == (
-                "restart_required", "hades.error.commandResultConnectionLost")
-            confirmed = json.loads(marker.read_bytes())
-            nonce = confirmed["receipt"].pop("ackId")
+            continue
+        confirmed = name == "lostAck"
+        unconfirmed = name not in ("lostReply", "lostAck")
+        assert failure.get("completedUnconfirmed", False) is unconfirmed
+        assert (failure["code"], failure["presentation"]) == (
+            ("restart_required", "hades.error.commandResultConnectionLost") if confirmed else
+            ("outcome_unknown", "host.backend.error.targetOutcomeUnknown"))
+        document = json.loads(marker.read_bytes())
+        records = document.pop("requests")
+        assert document == dict(pid=42, identity="owned-fixture", schemaVersion=4)
+        assert len(records) == 1 and records[0].pop("id")
+        record = records[0]
+        evidence = None
+        if confirmed or unconfirmed:
+            nonce = record["receipt"]["ackId"]
             assert isinstance(nonce, str) and nonce and nonce not in ("gem", "spoof")
-            assert confirmed == dict(owner, schemaVersion=2, outcome="confirmed", receipt=dict(
-                method="spawn_reward", ackSequence=2, connected=True, heroId="first", requestId="gem"))
-        else:
-            assert (failure["code"], failure["presentation"]) == ("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-            assert json.loads(marker.read_bytes()) == owner, name
+            evidence = dict(method="spawn_reward", ackId=nonce, ackSequence=2, requestId="gem")
+            if confirmed:
+                evidence.update(connected=True, heroId="first")
+        assert record == dict(method="spawn_reward", requestId="gem",
+                              outcome="confirmed" if confirmed else "unconfirmed" if unconfirmed else "unknown",
+                              receipt=evidence), name
 
 
 if __name__ == "__main__":

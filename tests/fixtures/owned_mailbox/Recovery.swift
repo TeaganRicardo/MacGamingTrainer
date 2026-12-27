@@ -14,10 +14,11 @@ struct Probe {
     /// get that privilege simply because the Worker was restarted.
     private static func checkUnconfirmedRecoveryRows(_ root: URL, owner: ProcessLifetime,
                                               other: ProcessLifetime, uncertain: ProcessLifetime) throws {
-        for previous: JournalFormat in [
+        let previousFormats: [JournalFormat] = [
             .ownedMailboxRequest(version: 2, migratesRequest: 1),
             .ownedMailboxReceipts(version: 2, migratesReceipts: 1),
-        ] {
+        ]
+        for previous in previousFormats {
             let format = JournalFormat.availableReceipts(version: 3, previous: previous)
             let oldPath = root.appendingPathComponent(UUID().uuidString)
             let key = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 1, requestID: "old-live-write")!

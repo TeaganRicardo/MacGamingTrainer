@@ -9,8 +9,6 @@
  *   - MGT_LUA_CHUNK_NAME: the name Lua errors give a request's chunk.
  * and, only when the game needs them:
  *   - MGT_LUA_PREPARES_CHUNK and the hook mgtLuaPrepareChunk.
- *   - MGT_LUA_UNSETTLED_MARKERS: further strings, comma separated, that name
- *     an unknown or restart-required outcome in this game's receipts.
  *
  * This file owns the Lua registry generation, chunk execution, readiness and
  * the proof that a request never ran. The module owns image verification and

@@ -124,8 +124,9 @@ final class HadesColdConnect {
 
     func detach() { session.detach() }
 
-    /// Refuses a request because an earlier one is still unknown. The Host fences
-    /// the game on this answer, also when that one is from before the App restarted.
+    /// The earlier unresolved request prevents this route's admission.
+    /// Its identity is retained across worker/App replacement; independent
+    /// operations and local teardown remain available.
     static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
 
     /// Why `journal` did not admit or settle a request.

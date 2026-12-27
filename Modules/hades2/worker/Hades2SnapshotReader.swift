@@ -200,6 +200,9 @@ final class Hades2SnapshotReader {
             (failure.earlierAction || !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code)) {
             // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
+            if failure.earlierAction {
+                throw failure.aboutEarlierAction(requestID: try? journal?.recoveryRequestID(for: source.lifetime))
+            }
             throw failure.code == "lua_error"
                 ? Hades2RuntimeErrorPresentation.present(command: "status", failure: failure)
                 : failure
@@ -411,7 +414,8 @@ final class Hades2SnapshotReader {
         while true {
             let raw: Data
             do { raw = try send() }
-            catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
+            catch let failure as WorkerFailure where failure.code == "resident_generation_missing" ||
+                failure.completedUnconfirmed || (failure.earlierAction && !source.tainted) {
                 invalidateGeneration()
                 throw failure
             } catch let failure as WorkerFailure where failure.code == "lua_error" {
@@ -438,7 +442,16 @@ final class Hades2SnapshotReader {
     private func decodeSnapshot(_ raw: Data, initial: InitialStatus? = nil,
                                 statusReceipt: RecoveryRequest? = nil) throws -> Object {
         do { return try snapshot(raw, catalogGeneration: nil, initial: initial) }
-        catch { throw try completeUnconfirmed(statusReceipt: statusReceipt) }
+        catch let failure as Hades2CompletedFailure {
+            if statusReceipt != nil {
+                try finishStatus(statusReceipt, outcome: .unconfirmed, receipt: ["ackSequence": failure.sequence])
+            } else {
+                try source.recordUnknown(["ackSequence": failure.sequence])
+            }
+            try failure.acknowledge()
+            invalidateGeneration()
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+        } catch { throw try completeUnconfirmed(statusReceipt: statusReceipt) }
     }
 
     private func completeUnconfirmed(statusReceipt: RecoveryRequest? = nil, receipt: Object? = nil) throws -> WorkerFailure {

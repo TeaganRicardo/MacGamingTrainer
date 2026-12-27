@@ -1138,7 +1138,10 @@ final class Hades2Worker: WorkerAdapter {
         var teardownSpeedError: WorkerFailure?
         if activeReader.supportsTimeWarp && activeReader.allowsTimeWarp {
             do {
-                _ = try applyGameSpeed(reader: activeReader, value: 1.0)
+                let actual = try applyGameSpeed(reader: activeReader, value: 1.0)
+                if abs(actual - 1) > 1e-6 {
+                    teardownSpeedError = WorkerFailure("effects_unconfirmed", "host.backend.error.intentClearedEffectsUnconfirmed")
+                }
             } catch let failure as WorkerFailure {
                 teardownSpeedError = failure
             }

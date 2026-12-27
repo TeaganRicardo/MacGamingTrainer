@@ -135,6 +135,9 @@ final class Hades2ResourceRecovery {
         } catch {
             // Core proves refusal or cancellation before claim. A lost/ambiguous result remains durable.
             if !tainted(), try !journal.finish(request) { throw RecoveryFailure.lifetime }
+            if let failure = error as? WorkerFailure, failure.earlierAction {
+                throw failure.aboutEarlierAction(requestID: try? journal.recoveryRequestID(for: lifetime))
+            }
             throw error
         }
     }
@@ -297,7 +300,19 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         let reply: MailboxCommandReply
         do {
             reply = try activeMailbox.execute(source, timeout: budget, claimedTimeout: claimedTimeout()) { status, detail in
-                if detail.contains("MGT_OUTCOME_UNKNOWN:") { return .unknown(detail) }
+                if detail.contains("MGT_OUTCOME_UNKNOWN:") {
+                    // The resident has a specific pre-dispatch refusal for
+                    // an earlier action. A nested mutation error must not be
+                    // mistaken for that refusal.
+                    let prior = "MGT_OUTCOME_UNKNOWN: Previous action outcome is unknown; do not retry"
+                    let pieces = detail.components(separatedBy: prior)
+                    if pieces.count == 2 && pieces[1].isEmpty &&
+                       !pieces[0].contains("MGT_OUTCOME_UNKNOWN:") {
+                        return .refusal(WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                            .aboutEarlierAction)
+                    }
+                    return .unknown(detail)
+                }
                 if detail.contains("MGT_RESIDENT_RESTART_REQUIRED:") {
                     return .refusal(WorkerFailure("restart_required", "hades2.error.residentCleanupFailed", diagnostic: detail))
                 }
@@ -340,9 +355,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         } catch MailboxFailure.unknown(let detail) {
             stickyTainted = true
-            let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
-            // The game refuses this command because of an action before it.
-            throw detail.contains("Previous action outcome is unknown") ? failure.aboutEarlierAction : failure
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: detail)
         } catch MailboxFailure.restartRequired {
             stickyTainted = true
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
@@ -401,7 +414,14 @@ final class Hades2Mailbox: Hades2ConnectingSource {
     func page(offset: Int, catalogGeneration: String?) throws -> Data {
         let call = catalogGeneration.map { "readCatalogPage(\(literal($0)),\(offset),\(resultLimit))" }
             ?? "readStatusPage(\(offset),\(resultLimit))"
-        return try execute("return __MacGamingTrainerV1." + call)
+        do { return try execute("return __MacGamingTrainerV1." + call) }
+        catch let failure as Hades2CompletedFailure where catalogGeneration != nil {
+            try failure.acknowledge()
+            throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+        } catch let failure as WorkerFailure where catalogGeneration != nil && failure.code == "outcome_unknown" && !failure.earlierAction {
+            throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable",
+                                diagnostic: failure.diagnostic)
+        }
     }
 
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
@@ -552,8 +572,12 @@ extension Hades2Mailbox {
     func close(allowSpeedReset: Bool = true) throws {
         defer { mailbox = nil }
         if allowSpeedReset && needsSpeedReset && !tainted && endpoint.isCurrent() {
-            do { _ = try setSpeed(1) }
-            catch {
+            do {
+                let actual = try setSpeed(1)
+                guard abs(actual - 1) <= 1e-6 else {
+                    throw WorkerFailure("effects_unconfirmed", "host.backend.error.effectsUnconfirmed")
+                }
+            } catch {
                 try mailbox?.close()
                 throw error
             }

@@ -12,7 +12,7 @@ enum ConnectedLocks {
             let data = raw as! Fields
             let first = data["initial"] as! Fields
             let file = root.appendingPathComponent(name)
-            let journal = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
+            let journal = RuntimeRecoveryJournal(path: file, codec: HadesRecoveryJournal.format)
             let settings = VersionedDocumentStore(path: root.appendingPathComponent(name + ".json"),
                                                   versions: HadesPreferences.versions)
             try HadesPreferences.save(data["desired"] as! Fields, to: settings)
@@ -60,7 +60,7 @@ enum ConnectedLocks {
                     if name == "untyped" { throw WorkerFailure("runtime_not_ready", "hades.error.invalidValue") }
                     return try receipt(data["reply"] as! Fields, id: id) {
                         let confirmed = try journal.read()!.requests[0]
-                        precondition(confirmed.outcome == .confirmed && confirmed.receipt?["ackId"] as? String == id)
+                        precondition((confirmed.outcome == .confirmed || confirmed.outcome == .unconfirmed) && confirmed.receipt?["ackId"] as? String == id)
                         precondition(!connection.ready && confirmed.receipt?["requestId"] == nil)
                         if name == "lostAck" { throw POSIXError(.ETIMEDOUT) }
                         acknowledged = true
@@ -77,11 +77,19 @@ enum ConnectedLocks {
             precondition(after == bytes)
             if let outstanding = try BackendFiles.read(file) {
                 precondition(!connection.ready && connection.observed == nil)
-                let fresh = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
-                do { try connect(HadesColdConnect(journal: fresh)); fatalError("replayed unresolved settings") }
-                catch let error as WorkerFailure {
-                    let unknown = try fresh.read()!.requests[0].outcome == .unknown
-                    precondition(error.code == (unknown ? "outcome_unknown" : "restart_required") && error.earlierAction == unknown)
+                let fresh = RuntimeRecoveryJournal(path: file, codec: HadesRecoveryJournal.format)
+                let outcome = try fresh.read()!.requests[0].outcome
+                if outcome == .unconfirmed {
+                    try fresh.requireClear(lifetime)
+                    let next = try fresh.begin(lifetime, method: "status")
+                    let removed = try fresh.finish(next)
+                    precondition(removed)
+                } else {
+                    do { try connect(HadesColdConnect(journal: fresh)); fatalError("replayed unresolved settings") }
+                    catch let error as WorkerFailure {
+                        let unknown = outcome == .unknown
+                        precondition(error.code == (unknown ? "outcome_unknown" : "restart_required") && error.earlierAction == unknown)
+                    }
                 }
                 let still = try Data(contentsOf: file)
                 precondition(still == outstanding)

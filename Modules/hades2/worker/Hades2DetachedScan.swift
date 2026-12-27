@@ -66,7 +66,7 @@ struct Hades2DetachedScan {
         }
         version = reported.hasPrefix("1.") ? reported : "1." + reported
         pid = current?.lifetime.pid
-        recovery = presence.recovery()
+        recovery = presence.recovery(observing: current?.lifetime)
         fields.merge([
             "pid": pid as Any? ?? NSNull(), "warnings": warnings, "warningArguments": arguments,
             "steamBuild": identity.build as Any? ?? NSNull(), "runtimeImageRequired": presence.requiresImage(current?.lifetime),

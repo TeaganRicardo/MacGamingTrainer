@@ -33,7 +33,10 @@ def check_connect(root, run, directory):
         elif mode == "waiting":
             first.update(scene="loading", status="waiting")
         second = dict(row, health=43, __trainerObservation=dict(generation="first", revision=2, retained=[]))
-        frames = [["status:0", json.dumps(first)], ["ack", "lost" if mode == "ackLost" else ""],
+        first_body = json.dumps(first)
+        if mode in ("missing", "numeric"):
+            first_body = "terminal:" + first_body
+        frames = [["status:0", first_body], ["ack", "lost" if mode == "ackLost" else ""],
                   ["status:1", json.dumps(second)], ["ack", ""]]
         if mode in ("paged", "latePage"):
             encoded = json.dumps(dict(first, padding="a" * 8200))
@@ -44,7 +47,8 @@ def check_connect(root, run, directory):
         (root / "transcript.json").write_text(json.dumps(transcript))
         requests = [connect, connect, status]
         if failure == "restart_required":
-            # A new ID bypasses receipt replay, but must not reacquire the same owner.
+            # A new ID revalidates the route. Explicit taint/retained peer
+            # evidence or the actual journal still prevents a new lease.
             requests.append(dict(connect, id="second-connect"))
         (root / "requests.json").write_text(json.dumps(requests))
         reply, replay, refresh, *retry = run(root, "swift")
@@ -62,6 +66,10 @@ def check_connect(root, run, directory):
             assert reply["error"]["code"] == failure, (mode, reply)
             # Only Connect's own lost result may be named after Connect.
             assert reply["error"].get("earlierAction", False) == (failure == "outcome_unknown" and prior == "unknown"), reply
+            if mode in ("missing", "numeric"):
+                assert reply["error"]["completedUnconfirmed"]
+            if prior == "unknown" and failure == "outcome_unknown":
+                assert reply["error"]["earlierRequestID"] == "before"
             if presentation:
                 assert reply["error"]["presentation"] == "hades2.error." + presentation, (mode, reply)
                 assert reply["error"].get("diagnostic") == "recorded reason", (mode, reply)
@@ -106,14 +114,14 @@ def check_connect(root, run, directory):
     assert not check("latePing", ping, "disconnected")
     assert not check("replacedLease", [*ping, "lease", "close"], "disconnected")
     assert not check("stalledLease", ping, "waiting")
-    assert not check("taintedLease", [*ping, "lease", "close"], "restart_required")
-    assert not check("tainted", ping, "restart_required")
+    assert not check("taintedLease", [*ping, "lease", "close", "warmPing"], "restart_required")
+    assert not check("tainted", [*ping, "warmPing"], "restart_required")
     # Warm Connect reuses a healthy resident without re-running bootstrap,
     # refuses tainted/invalid peers without bootstrapping, and still honors
     # unresolved recovery journal entries before any peer IPC.
     assert not check("warm:ready", ["warmPing", "lease", "status:0", "ack", "status:1", "ack", "close"], prior="confirmed")
     assert not check("warm:absent", ["warmPing", *success])
-    assert not check("warm:tainted", ["warmPing"], "restart_required")
+    assert not check("warm:tainted", ["warmPing", "warmPing"], "restart_required")
     assert not check("warm:notReady", ["warmPing"], "waiting")
     assert not check("warm:wrongPeer", ["warmPing"], "disconnected")
     check("warm:ready", [], "restart_required", prior="unknown", method="transport.bootstrap_mailbox")
@@ -123,11 +131,14 @@ def check_connect(root, run, directory):
     pending = check("pending", bootstrap, "outcome_unknown", prior="confirmed")
     assert [(r["method"], r["outcome"]) for r in pending] == [
         ("set_resource", "confirmed"), ("transport.bootstrap_mailbox", "unknown")]
-    for mode in ("missing", "numeric", "beforeACK"):
-        rows = check(mode, [*attempt, "close"], "disconnected" if mode == "beforeACK" else "outcome_unknown")
-        assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "unknown"
+    for mode in ("missing", "numeric"):
+        rows = check(mode, [*acknowledged, "close"], "outcome_unknown")
+        assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "unconfirmed"
+    rows = check("beforeACK", [*attempt, "close"], "disconnected")
+    assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "unknown"
     for mode in ("ackLost", "replaced"):
-        rows = check(mode, [*acknowledged, "close"], "restart_required" if mode == "ackLost" else "disconnected")
+        steps = [*acknowledged, "close"] + (["warmPing"] if mode == "ackLost" else [])
+        rows = check(mode, steps, "restart_required" if mode == "ackLost" else "disconnected")
         assert len(rows) == 1 and rows[0]["method"] == "status" and rows[0]["outcome"] == "confirmed"
     print("Hades II scripted Connect: release, peer, status, ACK, journal and replay checked")
 
@@ -186,25 +197,36 @@ def check_connect(root, run, directory):
     assert warm["result"]["health"] == 66 and warm["result"]["catalogGeneration"] == "second"
     assert not journal.exists()
 
-    # Disconnect itself is a journaled mutation. A refused/missing/malformed
-    # reset or lost ACK closes without a speed write or reconnect replay.
+    # Disconnect's native reset is separate from local retirement. A
+    # definitely refused or terminal unconfirmed reset leaves a healthy
+    # route that can reconnect, unlike actual loss or a withheld ACK.
     cleared = dict(row, __trainerObservation=dict(generation="first", revision=2, retained=[]),
                    actionOutcome="completed", applied=True,
                    lastAction=dict(command="disable_all", outcome="completed"))
     for fault, reset_reply, acknowledgement, code, outcome in (
         ("refused", "refusal", [], "waiting", None),
         ("lost", "lost", [], "outcome_unknown", "unknown"),
-        ("malformed", "{}", [], "outcome_unknown", "unknown"),
+        ("malformed", "terminal:{}", [["ack", ""]], "outcome_unknown", "unconfirmed"),
         ("lost-ack", json.dumps(cleared), [["ack", "lost reset ACK"]], "restart_required", "confirmed"),
     ):
+        reattach = fault in ("refused", "malformed")
         events = [*acknowledged, "mutate:disable_all:first:1", *(["ack"] if acknowledgement else []), "close"]
-        joined, failed, duplicate, reset_blocked = journey("ready", [
+        frames = [first, ack, ["mutate:disable_all:first:1", reset_reply], *acknowledgement]
+        if reattach:
+            # A fresh Connect, not an automatic retry of the old reset.
+            frames.extend([first, ack])
+            events.extend([*acknowledged, "close"])
+        elif fault == "lost-ack":
+            events.append("warmPing")
+        joined, failed, duplicate, retried = journey("ready", [
             connect, disconnect, disconnect, dict(connect, id="retry"),
-        ], [first, ack, ["mutate:disable_all:first:1", reset_reply], *acknowledgement], events)
+        ], frames, events, reset=reattach)
         assert joined["ok"] and failed == duplicate, (fault, joined, failed, duplicate)
-        assert failed["error"]["code"] == code and not reset_blocked["ok"], (fault, failed, reset_blocked)
+        assert failed["error"]["code"] == code and retried["ok"] is reattach, (fault, failed, retried)
+        if fault == "malformed":
+            assert failed["error"]["completedUnconfirmed"]
         state = failed["state"]
-        assert not state["connected"] and state["status"] == "restart_required", (fault, state)
+        assert not state["connected"], (fault, state)
         assert state["hasCurrentRuntimeObservations"] is False and state["catalogGeneration"] is None
         assert not any(state["activeFeatures"].values()), (fault, state)
         if outcome is None:
@@ -277,7 +299,7 @@ def check_connect(root, run, directory):
     assert not journal.exists()
 
     _, lost, passive, retry = journey("closeLost", [connect, status, observe, reconnect],
-        [prior, ack, refused, owner], [*acknowledged, "status:1", "close", "observe"], after_close=1)
+        [prior, ack, refused, owner], [*acknowledged, "status:1", "close", "observe", "warmPing"], after_close=1)
     assert lost["error"]["code"] == retry["error"]["code"] == "restart_required"
     assert lost["state"]["status"] == passive["result"]["status"] == "restart_required"
     assert not lost["state"]["connected"] and not lost["state"]["hasCurrentRuntimeObservations"]
@@ -296,14 +318,14 @@ def check_connect(root, run, directory):
         assert failed["error"]["code"] == refused["error"]["code"] == "disconnected"
         assert not journal.exists()
     _, failed, replay, refused, retry = journey("ready", [defer, status, status, dict(status, id="after"), connect],
-                                                [first, ["ack", "lost"]], [*acknowledged, "close"])
+                                                [first, ["ack", "lost"]], [*acknowledged, "close", "warmPing"])
     assert failed == replay and failed["error"]["code"] == retry["error"]["code"] == "restart_required"
     assert refused["error"]["code"] == "disconnected"
     receipt, = json.loads(journal.read_bytes())["requests"]
     assert receipt["method"] == "status" and receipt["outcome"] == "confirmed"
     _, failed, blocked, same_owner, replacement = journey(
         "closeLost", [defer, disconnect, connect, observe, dict(observe, id="replacement")],
-        [owner, ["observe", json.dumps({4242: "birth-B"})]], [*lease, "close", "observe", "observe"], after_close=2)
+        [owner, ["observe", json.dumps({4242: "birth-B"})]], [*lease, "close", "warmPing", "observe", "observe"], after_close=2)
     assert failed["error"]["code"] == blocked["error"]["code"] == "restart_required"
     assert not journal.exists()
     assert same_owner["result"]["status"] == "restart_required" and not same_owner["result"]["connected"]

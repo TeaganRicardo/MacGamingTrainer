@@ -371,7 +371,6 @@ final class DeadCellsLiveSession {
             guard let peer = try endpoint.ping() else { return false }
             guard !peer.tainted else { throw MailboxFailure.restartRequired }
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun") }
-            if peer.receiptPending { throw try pendingReceipt(owner.lifetime) }
             guard valid(owner, deadline), lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
             let lifecycle = self.lifecycle
             let token = lifecycle.beginLease(pid: owner.lifetime.pid, current: endpoint.isCurrent)
@@ -384,18 +383,27 @@ final class DeadCellsLiveSession {
                 retireLifecycleLease()
                 throw error
             }
-            if lease?.receiptPending == true {
+            if let lease, lease.receiptPending {
                 // A lost producer's completed slot may become retained only
-                // during INSTALL. Leave it intact for exact-key recovery.
-                close()
-                throw try pendingReceipt(owner.lifetime)
+                // during INSTALL. Authenticate its exact key before naming
+                // the earlier request; a later lost read has no such key.
+                defer { close() }
+                throw try pendingReceipt(owner.lifetime, lease: lease)
             }
             return true
         } catch { throw Self.transport(error) }
     }
 
-    private func pendingReceipt(_ lifetime: ProcessLifetime) throws -> WorkerFailure {
-        guard let requestID = try journal.recoveryRequestID(for: lifetime) else { return Self.restartRequired }
+    private func pendingReceipt(_ lifetime: ProcessLifetime, lease: CommandMailbox) throws -> WorkerFailure {
+        guard let requestID = try journal.recoveryRequestID(for: lifetime),
+              let row = try journal.ownedMailboxRow(lifetime, requestID: requestID),
+              let key = row.ownedMailbox else { return Self.restartRequired }
+        do {
+            let receipt = try lease.readRetained(key.retained)
+            guard receipt.key == key.retained else { return Self.restartRequired }
+        } catch MailboxFailure.receiptMismatch { return Self.restartRequired }
+        // No native change is sent; Core can now recover the exact old
+        // receipt instead of treating this refused connect as a new write.
         return Self.earlierUnknown.aboutEarlierAction(requestID: requestID)
     }
 

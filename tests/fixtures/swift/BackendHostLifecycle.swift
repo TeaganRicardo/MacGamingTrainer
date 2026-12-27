@@ -398,7 +398,7 @@ private func checkSessionRecovery(args: [String]) throws {
         }
         if !settled || completions != [false] || failures.map(\.code) != ["backend_cancelled"]
             || started || client.lastDispatchedRequestID != nil || applied != 0
-            || history.contains(where: { $0.requiresTargetRestart || $0.errorCode == "outcome_unknown" })
+            || history.contains(where: { $0.requiresTargetRestart || $0.unresolvedOutcome != nil })
             || (game == "hello-empty" && fixture.currentStatus.protocolCompatible) {
             fail("\(game): private greeting leaked execution or failed to release admission")
         }
@@ -579,7 +579,7 @@ private func checkSessionRecovery(args: [String]) throws {
         session.send("crash", operation: "crash", timeout: requestTimeout, completion: { crashCompletion = $0 })
         waitForRecovery(after: startIndex, notice: "host.backend.notice.recovered")
         if crashCompletion != false { fail("crash request completion must fail") }
-        if session.currentStatus.errorCode != "outcome_unknown" {
+        if session.currentStatus.unresolvedOutcome == nil {
             fail("worker recovery erased the unknown in-flight action result: \(session.currentStatus)")
         }
         if !session.currentStatus.requiresTargetRestart { fail("crashed in-flight action did not constrain its target") }
@@ -604,14 +604,14 @@ private func checkSessionRecovery(args: [String]) throws {
         session.send("ping-after-crash", operation: "ping", timeout: requestTimeout,
                      requiresTrustedTarget: false, completion: { ping = $0 })
         if !waitUntil(waitBudget, { ping != nil }) || ping != true { fail("recovered backend cannot accept request") }
-        if session.currentStatus.errorCode != "outcome_unknown" { fail("safe request hid the unresolved action") }
+        if session.currentStatus.unresolvedOutcome == nil { fail("safe request hid the unresolved action") }
         // Neither the recovered worker nor later requests may put another name on the warning.
-        if session.currentStatus.errorText.action?.key != "crash" {
+        if session.currentStatus.unresolvedOutcome?.action?.key != "crash" {
             fail("the unknown result does not name its action: \(session.currentStatus.errorText)")
         }
         session.targetLifetimeChanged()
         if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil
-            || session.currentStatus.errorText.action != nil {
+            || session.currentStatus.unresolvedOutcome?.action != nil {
             fail("definitive new target lifetime did not release its predecessor's gate")
         }
     }
@@ -637,10 +637,10 @@ private func checkSessionRecovery(args: [String]) throws {
         session.send("ping-after-timeout", operation: "ping", timeout: requestTimeout,
                      requiresTrustedTarget: false, completion: { ping = $0 })
         if !waitUntil(waitBudget, { ping != nil }) || ping != true { fail("timeout recovery backend cannot accept request") }
-        if session.currentStatus.errorCode != "outcome_unknown" || !session.currentStatus.requiresTargetRestart {
+        if session.currentStatus.unresolvedOutcome == nil || !session.currentStatus.requiresTargetRestart {
             fail("timeout recovery lost the unknown action or its target constraint")
         }
-        let timedOut = session.currentStatus.errorText.action
+        let timedOut = session.currentStatus.unresolvedOutcome?.action
         if timedOut?.key != "hang" || timedOut?.arguments != ["detail"] {
             fail("the timed-out action is not named: \(session.currentStatus.errorText)")
         }
@@ -678,7 +678,7 @@ private func checkSessionRecovery(args: [String]) throws {
         session.send("ping-after-read-only-unknown", operation: "save inventory", requiresTrustedTarget: false,
                      completion: { nextRead = $0 })
         if !waitUntil(waitBudget, { nextRead != nil }) || nextRead != true
-            || session.currentStatus.errorCode == "outcome_unknown" {
+            || session.currentStatus.unresolvedOutcome != nil {
             fail("a successful read remained blocked by a prior read-only unknown result")
         }
         var offlineIntent: Bool? = nil
@@ -716,11 +716,11 @@ private func checkSessionRecovery(args: [String]) throws {
         if !waitUntil(waitBudget, { refused != nil }) || refused != false || !session.currentStatus.requiresTargetRestart {
             fail("an earlier unknown result did not lock its target")
         }
-        if session.currentStatus.errorText.action?.key != "host.backend.operation.earlier" {
+        if session.currentStatus.unresolvedOutcome?.action?.key != "host.backend.operation.earlier" {
             fail("a refused request was blamed for an earlier result: \(session.currentStatus.errorText)")
         }
         session.targetLifetimeChanged()
-        if session.currentStatus.requiresTargetRestart || session.currentStatus.errorText.action != nil {
+        if session.currentStatus.requiresTargetRestart || session.currentStatus.unresolvedOutcome?.action != nil {
             fail("a replacement target kept an earlier action's warning")
         }
     }
@@ -835,7 +835,7 @@ private func checkSessionRecovery(args: [String]) throws {
         }
         if !waitUntil(waitBudget, { freshDone != nil }) || freshDone != true
             || session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil
-            || session.currentStatus.errorText.action != nil {
+            || session.currentStatus.unresolvedOutcome?.action != nil {
             fail("old target uncertainty leaked into a successful new target request")
         }
     }
@@ -967,18 +967,18 @@ private func checkTerminalUnknownAvailability(args: [String]) throws {
         var done: Bool?
         var reply: BackendReply?
         var started = false
-        session.send(command, operation: command, requiresTrustedTarget: trusted, interaction: interaction,
+        session.send(command, operation: command, interaction: interaction, requiresTrustedTarget: trusted,
                      started: { started = true }, reply: { reply = $0 },
                      completion: { done = $0 })
         if !waitUntil(waitBudget, { done != nil }) || done != success || !started {
-            fail("(command): forwarding or disposition changed: (session.currentStatus)")
+            fail("\(command): forwarding or disposition changed: \(session.currentStatus)")
         }
         return reply
     }
     var session = try makeSession()
     let terminal = run(session, "terminal-write", success: false)
     guard terminal?.failure?.outcomeUnknown == true, terminal?.failure?.completedUnconfirmed == true,
-          !session.currentStatus.requiresTargetRestart else {
+          !session.currentStatus.requiresTargetRestart, session.currentStatus.unresolvedOutcome != nil else {
         fail("a valid terminal receipt was not retained as unresolved business effect")
     }
     let recorded = try JSONSerialization.jsonObject(with: Data(contentsOf:
@@ -995,7 +995,7 @@ private func checkTerminalUnknownAvailability(args: [String]) throws {
         }
         _ = run(session, "terminal-independent", trusted: false)
         _ = run(session, "terminal-live-edit")
-        if session.currentStatus.requiresTargetRestart {
+        if session.currentStatus.requiresTargetRestart || session.currentStatus.unresolvedOutcome == nil {
             fail("fresh observations and unrelated live operations did not restore availability")
         }
     }
@@ -1005,12 +1005,23 @@ private func checkTerminalUnknownAvailability(args: [String]) throws {
         fail("an ordinary failed observation was converted into an unknown write")
     }
 
-    // Explicit Worker replacement within the still-running same-game App.
+    // The same game's trusted read can lose its Worker without inventing an
+    // unknown write. Merely being interaction:.observation is not authority
+    // to assume the request is pure; this is the declared semantic flag.
     let generation = session.lifecycleID
-    session.restart()
-    if !waitUntil(waitBudget * 2, { !session.currentStatus.busy && session.lifecycleID != generation
-                                     && session.currentStatus.backendAvailable }) {
-        fail("replacement Worker never became available")
+    var lostRead: Bool?
+    var readFailure: BackendFailure?
+    session.send("terminal-read-exit", operation: "pure read", interaction: .observation,
+                 pureObservation: true, requiresTrustedTarget: true,
+                 failed: { readFailure = $0 }, completion: { lostRead = $0 })
+    if !waitUntil(waitBudget * 2, { lostRead != nil && !session.currentStatus.busy
+        && session.lifecycleID != generation && session.currentStatus.backendAvailable }) {
+        fail("replacement Worker after a failed read never became available")
+    }
+    guard lostRead == false, readFailure?.outcomeUnknown == false,
+          !session.currentStatus.requiresTargetRestart,
+          session.currentStatus.unresolvedOutcome != nil else {
+        fail("a lost pure observation fabricated a new mutation or lost earlier evidence")
     }
     func earlier(_ session: TrainerBackendSession) {
         let refusal = run(session, "terminal-earlier-refusal", success: false)
@@ -1027,9 +1038,25 @@ private func checkTerminalUnknownAvailability(args: [String]) throws {
     session = try makeSession()
     earlier(session)
     session.targetLifetimeChanged()
-    guard !session.currentStatus.requiresTargetRestart, session.currentStatus.errorText.action == nil else {
+    guard !session.currentStatus.requiresTargetRestart, session.currentStatus.unresolvedOutcome == nil else {
         fail("verified target replacement kept the old operation's admission constraint")
     }
+    // The new App sees an earlier physical unknown with no in-memory ID.
+    // It must ask about the original action, not the Connect-like refusal.
+    _ = run(session, "terminal-physical-write", success: false)
+    guard session.currentStatus.requiresTargetRestart else { fail("unproven transport was released without proof") }
+    stop(session)
+    session = try makeSession()
+    let earlierPhysical = run(session, "terminal-physical-earlier", success: false)
+    let physicalRecord = try JSONSerialization.jsonObject(with: Data(contentsOf:
+        scratch.appendingPathComponent("physical-request.json"))) as! [String: Any]
+    guard earlierPhysical?.failure?.earlierRequestID == physicalRecord["id"] as? String else {
+        fail("the fresh Host lost the original recovery identity")
+    }
+    if !waitUntil(waitBudget * 2, { !session.currentStatus.busy && !session.currentStatus.requiresTargetRestart }) {
+        fail("the authenticated release of terminal unconfirmed receipt did not restore its route")
+    }
+    readAndEdit(session, reads: 1)
     stop(session)
     print("backend_terminal_unknown_availability_ok")
 }
@@ -1079,7 +1106,7 @@ private func checkOutcomeRecovery(args: [String]) throws {
     }
     func fenced(_ name: String) {
         let status = session.currentStatus
-        if !status.requiresTargetRestart || status.errorCode != "outcome_unknown" {
+        if !status.requiresTargetRestart || status.unresolvedOutcome == nil {
             fail("\(name): an unproven outcome released its target: \(status)")
         }
         let blocked = trusted("blocked-\(name)")
@@ -1091,7 +1118,7 @@ private func checkOutcomeRecovery(args: [String]) throws {
     try Data("settle".utf8).write(to: mode)
     lose("proven", recovery: "proved")
     if session.currentStatus.requiresTargetRestart || session.currentStatus.errorCode != nil
-        || session.currentStatus.errorText.action != nil {
+        || session.currentStatus.unresolvedOutcome?.action != nil {
         fail("a proven receipt did not lift its fence: \(session.currentStatus)")
     }
     let afterProven = trusted("after-proven")
@@ -1177,7 +1204,7 @@ private func checkOutcomeRecoveryUnsupported(args: [String]) throws {
         fail("a module without outcome recovery was asked to recover: \(hostLogs)")
     }
     let status = session.currentStatus
-    if !status.requiresTargetRestart || status.errorCode != "outcome_unknown" {
+    if !status.requiresTargetRestart || status.unresolvedOutcome == nil {
         fail("an unknown outcome released its target without recovery: \(status)")
     }
     var blockedStarted = false

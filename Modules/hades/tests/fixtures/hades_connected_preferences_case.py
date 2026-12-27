@@ -81,5 +81,6 @@ def run(binary):
                 assert row["state"]["fishingChance"] is None and row["state"]["chaosGateChance"] is None
             else:
                 assert row["state"] is None and row["recovery"]["method"] == row["trace"][-1]["method"]
-                assert row["recovery"]["outcome"] == ("confirmed" if name == "lostAck" else "unknown")
+                assert row["recovery"]["outcome"] == ("confirmed" if name == "lostAck" else
+                                                       "unconfirmed" if name in ("malformed", "changedHero") else "unknown")
         print("hades_connected_preferences_ok", len(outputs))

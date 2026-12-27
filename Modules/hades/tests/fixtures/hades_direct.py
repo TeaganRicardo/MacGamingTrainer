@@ -201,9 +201,10 @@ def unknown(session, worker):
 
     def held():
         pending = marker.read_bytes()
-        record = json.loads(pending)
-        assert record["pid"] == session.peer.pid and record["method"] == "connect", record
-        assert record.get("outcome", "unknown") == "unknown", record
+        document = json.loads(pending)
+        assert document["pid"] == session.peer.pid and document["schemaVersion"] == 4 and len(document["requests"]) == 1
+        record = document["requests"][0]
+        assert record["method"] == "connect" and record["outcome"] == "unknown", record
         return pending
 
     def blocked():
@@ -348,7 +349,9 @@ def journey(session, binary, report, reads):
         check_speed(lost["state"], sampled=False)
         assert line() == f"delivered {reads + 19}"
         pending = marker.read_bytes()
-        assert json.loads(pending).get("outcome", "unknown") == "unknown"
+        document = json.loads(pending)
+        assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+        assert document["requests"][0]["outcome"] == "unknown"
     refused = session.connect_once(binary, "retry")
     assert refused["error"]["code"] == "outcome_unknown" and refused["error"]["earlierAction"], refused
     assert marker.read_bytes() == pending
@@ -504,7 +507,9 @@ def lost_worker(session, binary):
             lost.kill()
         (root / "hold").unlink()
         pending = marker.read_bytes()
-        record = json.loads(pending)
+        document = json.loads(pending)
+        assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+        record = document["requests"][0]
         assert (record["method"], record["requestId"], record["outcome"]) == ("spawn_reward", "reward", "unknown"), record
 
         def recover(worker, name, ask="recover-"):
@@ -548,7 +553,8 @@ def alternative_plan(session, worker):
             assert session.line() == "delivered 2"
             assert marker.read_bytes() == witness.read_bytes()
             pending = json.loads(marker.read_bytes())
-            assert pending["pid"] == session.peer.pid and pending["method"] == "fixture_clock_race", pending
+            assert pending["pid"] == session.peer.pid and pending["schemaVersion"] == 4 and len(pending["requests"]) == 1
+            assert pending["requests"][0]["method"] == "fixture_clock_race", pending
             retry, _ = session.request(variant, "connect", "blocked")
             assert not retry["ok"] and retry["error"]["code"] == "outcome_unknown", retry
             assert retry["error"]["earlierAction"] and marker.read_bytes() == witness.read_bytes(), retry

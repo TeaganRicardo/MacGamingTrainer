@@ -25,6 +25,10 @@ private final class RecordedReads: Hades2ResidentSource {
     private var leaseCurrent: (() -> Bool)?
     private var closeCount = 0
     private var cursor = 0
+    private var terminalTicket = false
+    private var peerTainted = false
+    private var retainedAfterFailedACK = false
+    var hasPendingReceipt: Bool { terminalTicket && !tainted && (leaseCurrent?() ?? true) }
     var resourceRecovery: Hades2ResourceRecovery?
     var tainted = false
     var lifetime: ProcessLifetime { ProcessLifetime(pid: transcript.pid, identity: transcript.identity) }
@@ -52,7 +56,10 @@ private final class RecordedReads: Hades2ResidentSource {
         try record("close")
         let record: [String: Any] = ["calls": closeCount, "frames": cursor, "allowSpeedReset": allowSpeedReset]
         try JSONSerialization.data(withJSONObject: record).write(to: closeLog)
-        if transcript.connect == "closeLost" { throw MailboxFailure.restartRequired }
+        if transcript.connect == "closeLost" {
+            peerTainted = true
+            throw MailboxFailure.restartRequired
+        }
     }
 
     private func read(_ command: String) -> Data {
@@ -64,9 +71,34 @@ private final class RecordedReads: Hades2ResidentSource {
         return Data(frame[1].utf8)
     }
 
+    /// Explicit transcript witness: an authenticated terminal ERROR is
+    /// distinct from lost/corrupt transport. A terminal: prefix similarly
+    /// represents an intact success envelope with a malformed business body.
+    private func result(_ command: String) throws -> Data {
+        let data = read(command)
+        if data == Data("terminal-error".utf8) {
+            terminalTicket = true
+            throw Hades2CompletedFailure(sequence: UInt64(cursor), acknowledge: {
+                precondition(self.terminalTicket && !self.tainted)
+                let detail = self.read("ack")
+                if !detail.isEmpty {
+                    throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self))
+                }
+                self.terminalTicket = false
+            })
+        }
+        let prefix = Data("terminal:".utf8)
+        terminalTicket = data.starts(with: prefix)
+        return terminalTicket ? Data(data.dropFirst(prefix.count)) : data
+    }
+
+    func recordUnknown(_ receipt: [String: Any]?) throws {
+        try resourceRecovery?.recordUnknown(receipt)
+    }
+
     func requireUsable() throws { try resourceRecovery?.requireUsable(tainted: tainted) }
     func status(acknowledgedRevision: Int?) throws -> Data {
-        let data = read("status:\(acknowledgedRevision ?? 0)")
+        let data = try result("status:\(acknowledgedRevision ?? 0)")
         if data == Data("disconnected".utf8) {
             throw WorkerFailure("disconnected", "hades2.error.notConnected")
         }
@@ -80,7 +112,7 @@ private final class RecordedReads: Hades2ResidentSource {
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
         guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
         return try resourceRecovery.send(change, tainted: { tainted }) {
-            let data = read("set:\(change.generation):\(acknowledgedRevision):\(change.requestID):\(change.resource):\(change.amount)")
+            let data = try result("set:\(change.generation):\(acknowledgedRevision):\(change.requestID):\(change.resource):\(change.amount)")
             if data == Data("refusal".utf8) { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
             if data == Data("lost".utf8) {
                 tainted = true
@@ -93,7 +125,7 @@ private final class RecordedReads: Hades2ResidentSource {
                 acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data {
         guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
         return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
-            let data = read("mutate:\(command):\(generation):\(acknowledgedRevision ?? 0)")
+            let data = try result("mutate:\(command):\(generation):\(acknowledgedRevision ?? 0)")
             if data == Data("refusal".utf8) { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
             if data == Data("lost".utf8) {
                 tainted = true
@@ -110,14 +142,18 @@ private final class RecordedReads: Hades2ResidentSource {
         let enabled = calls.filter { $0.command == "set_feature" && $0.params["value"] as? Bool == true }
             .compactMap { $0.params["feature"] as? String }.sorted().joined(separator: ",")
         return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
-            read("replay:\(generation):\(acknowledgedRevision ?? 0):\(enabled)")
+            try result("replay:\(generation):\(acknowledgedRevision ?? 0):\(enabled)")
         }
     }
 
     func acknowledge(_ receipt: [String: Any]?) throws {
         func release() throws {
             let detail = read("ack")
-            if !detail.isEmpty { throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self)) }
+            if !detail.isEmpty {
+                retainedAfterFailedACK = true
+                throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self))
+            }
+            terminalTicket = false
         }
         if let resourceRecovery { try resourceRecovery.acknowledge(receipt, release: release) }
         else { try release() }
@@ -163,6 +199,13 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
     }
 
     func warmPing(until deadline: ContinuousClock.Instant) throws -> MailboxReply? {
+        if peerTainted || tainted || retainedAfterFailedACK {
+            self.deadline = deadline
+            try record("warmPing")
+            return MailboxReply(status: 0, value: UInt32(lifetime.pid), number: 0, ready: true,
+                                tainted: peerTainted || tainted, diagnostic: "",
+                                receiptPending: retainedAfterFailedACK)
+        }
         guard let mode = transcript.connect, mode.hasPrefix("warm:") else { return nil }
         self.deadline = deadline
         try record("warmPing")
@@ -190,6 +233,7 @@ extension RecordedReads: Hades2PreparedPeer, Hades2ConnectingSource {
         precondition(self.deadline == deadline)
         try record("ping")
         if transcript.connect == "wrongPeer" { throw MailboxFailure.wrongPeer }
+        if transcript.connect == "tainted" { peerTainted = true }
         return MailboxReply(status: transcript.connect == "rejectedPing" ? 1 : 0, value: UInt32(lifetime.pid), number: 0,
                             ready: transcript.connect != "notReady", tainted: transcript.connect == "tainted",
                             diagnostic: "")

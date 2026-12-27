@@ -116,7 +116,7 @@ class PackRootResolutionTests(unittest.TestCase):
         if FileManager.default.fileExists(atPath: file.path) {
             let handle = try FileHandle(forWritingTo: file)
             defer { try? handle.close() }
-            try handle.seekToEnd()
+            _ = try handle.seekToEnd()
             try handle.write(contentsOf: line)
         } else {
             try line.write(to: file)
@@ -149,6 +149,9 @@ class PackRootResolutionTests(unittest.TestCase):
             try trace(request.command)
             enabled = false
             values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            var receipt = workbench
+            receipt.notice = .init(text: .init("host.backend.error.intentClearedEffectsUnconfirmed"), tone: .warning)
+            return TypedWorkerReply(body: WorkbenchReport(workbench: receipt), target: .independent)
 """
             observed[set_gold] = set_gold + """
             try trace("set_gold")
@@ -167,6 +170,18 @@ class PackRootResolutionTests(unittest.TestCase):
         controls["health"]?.maximum"""
             observed["case .setGold:"] = "case .setGold:\n            try requireLiveRoute()"
             observed["case .disableAll:"] = "case .disableAll:\n            try trace(request.command)\n            try requireLiveRoute()"
+            observed["case .restoreSettings:"] = """
+        case .restoreSettings:
+            if FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-intent-cleared").path),
+               params["enabled"] == .bool(true) { try trace("stale_restore") }
+"""
+            observed['values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }\n        default:'] = """
+            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            if FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-reset-crash").path) {
+                try Data("disabled".utf8).write(to: fixtureDirectory.appendingPathComponent("fixture-intent-cleared"), options: .atomic)
+                exit(7)
+            }
+        default:"""
             # Version 2 keeps its gifts in settings of a newer format, and reads them back.
             second = {'"Add Gold"': '"Add More Gold"', settings: "    private let settings: URL\n" + settings,
                       opening: opening + """

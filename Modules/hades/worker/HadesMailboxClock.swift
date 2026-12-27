@@ -145,14 +145,18 @@ final class HadesMailboxClock {
         switch operation {
         case .current: return .accepted
         case .reset:
-            return reply.number == 1 ? .accepted : .failed(.unknown("Hades App clock did not verify the 1× reset"))
+            // Reset has no ownership token. The finite readback is the
+            // actual effect; its caller still verifies 1× before claiming
+            // cleanup. Unexpected ownership metadata is not a valid receipt.
+            return reply.value == 0 ? .accepted : .failed(.unknown("Unexpected Hades reset receipt"))
         case .set:
-            guard Float(reply.number) == value else {
-                return .failed(.unknown("Hades App clock readback mismatch"))
+            // A non-1× submission carries an ownership token even if the
+            // reported finite coefficient differs. Never drop that ACK.
+            if reply.value != 0 {
+                return .acknowledgeWith(.init(Operation.acknowledge, payload: withUnsafeBytes(of: reply.value) { Data($0) }))
             }
-            if reply.number == 1 { return .accepted }
-            guard reply.value != 0 else { return .failed(.unknown("Hades speed receipt is missing")) }
-            return .acknowledgeWith(.init(Operation.acknowledge, payload: withUnsafeBytes(of: reply.value) { Data($0) }))
+            guard value == 1, reply.number == 1 else { return .failed(.unknown("Hades speed receipt is missing")) }
+            return .accepted
         }
     }
 

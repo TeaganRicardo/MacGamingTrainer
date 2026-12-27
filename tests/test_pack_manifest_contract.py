@@ -618,19 +618,22 @@ done
                 )
                 if "supportedBuild" in pack:
                     self.assertNotIn("referenceDirectory", pack["supportedBuild"], game_id)
-                for row in pack["commands"]:
-                    self.assertEqual(
-                        set(row.keys()),
-                        {
-                            "name",
-                            "timeoutSeconds",
-                            "requiresTrustedTarget",
-                            "requiresTargetOwnership",
-                            "supportsOfflineIntent",
-                        },
-                        game_id,
-                    )
                 module = json.loads((module_dir / "module.json").read_bytes())
+                source_rules = {
+                    row["name"]: row for row in json.loads(
+                        (module_dir / module["commandContract"]["metadata"]).read_bytes())
+                }
+                for row in pack["commands"]:
+                    expected = {
+                        "name", "timeoutSeconds", "requiresTrustedTarget",
+                        "requiresTargetOwnership", "supportsOfflineIntent",
+                    }
+                    # The optional rule is carried only when true. Old packs
+                    # omit it and continue to be conservatively mutating.
+                    if source_rules[row["name"]].get("pureObservation", False):
+                        expected.add("pureObservation")
+                        self.assertIs(row["pureObservation"], True, game_id)
+                    self.assertEqual(set(row.keys()), expected, game_id)
                 native = set(native_resource_paths(module))
                 self.assertIs(module["buildRequirements"]["swiftWorker"], True, game_id)
                 declared = {row["destination"] for row in module["appResources"]} | native
@@ -948,6 +951,29 @@ done
             manifest_path.write_bytes(original_pack)
             rows = json.loads(original_commands)
             rows[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
+            commands_path.write_text(json.dumps(rows), encoding="utf-8")
+            refused = emit()
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            self.assertEqual(manifest_path.read_bytes(), original_pack)
+            commands_path.write_bytes(original_commands)
+
+            # A pure observation is explicit, preserved by authoring, and
+            # cannot also change durable detached intent.
+            rows = json.loads(original_commands)
+            rows[0].update(supportsOfflineIntent=False, pureObservation=True)
+            commands_path.write_text(json.dumps(rows), encoding="utf-8")
+            emitted = emit()
+            self.assertEqual(emitted.returncode, 0, emitted.stdout + emitted.stderr)
+            packed = json.loads(manifest_path.read_bytes())
+            first = next(row for row in packed["commands"] if row["name"] == rows[0]["name"])
+            self.assertIs(first["pureObservation"], True)
+            self.run_tool("verify-pack", pack)
+            first.update(requiresTrustedTarget=True, requiresTargetOwnership=True, supportsOfflineIntent=True)
+            manifest_path.write_text(json.dumps(packed), encoding="utf-8")
+            refused = self.run_tool("verify-pack", pack, check=False)
+            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+            manifest_path.write_bytes(original_pack)
+            rows[0].update(requiresTrustedTarget=True, requiresTargetOwnership=True, supportsOfflineIntent=True)
             commands_path.write_text(json.dumps(rows), encoding="utf-8")
             refused = emit()
             self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)

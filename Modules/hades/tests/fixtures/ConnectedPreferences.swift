@@ -16,7 +16,7 @@ enum ConnectedPreferences {
             let profiles = HadesPreferences.profiles(in: home.appendingPathComponent("profiles"))
             _ = try profiles.save("Case", payload: sample["profile"] as! Fields, shortcuts: sample["shortcuts"])
             let journal = RuntimeRecoveryJournal(path: home.appendingPathComponent("journal"),
-                                                 codec: JournalFormat.singleRequest(version: 2))
+                                                 codec: HadesRecoveryJournal.format)
             let connection = HadesColdConnect(journal: journal)
             var results = [Fields]()
             for step in sample["steps"] as! [Fields] {
@@ -49,7 +49,7 @@ enum ConnectedPreferences {
                     raw["__mgtReceipt"] = meta
                     return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) {
                         let pending = try journal.read()!.requests[0]
-                        precondition(pending.outcome == .confirmed && pending.receipt?["ackId"] as? String == id)
+                        precondition((pending.outcome == .confirmed || pending.outcome == .unconfirmed) && pending.receipt?["ackId"] as? String == id)
                         if method == "set_fishing_chance" && name == "lostAck" { throw POSIXError(.ETIMEDOUT) }
                     }
                 }

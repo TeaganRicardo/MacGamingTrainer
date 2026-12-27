@@ -14,7 +14,7 @@ final class OccurrenceAdapter: WorkerAdapter {
 
     init(dataDirectory: URL) throws {
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
-                                         codec: JournalFormat.singleRequest(version: 2))
+                                         codec: HadesRecoveryJournal.format)
         connection = HadesColdConnect(journal: journal)
     }
 
@@ -61,7 +61,7 @@ final class OccurrenceAdapter: WorkerAdapter {
             return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) { [self] in
                 acknowledgements += 1
                 let row = try journal.read()!.requests[0]
-                precondition(row.outcome == .confirmed && row.receipt?["ackId"] as? String == nonce)
+                precondition((row.outcome == .confirmed || row.outcome == .unconfirmed) && row.receipt?["ackId"] as? String == nonce)
                 if !arguments.isEmpty {
                     precondition(nonce != requestID && row.receipt?["requestId"] as? String == requestID)
                 }
@@ -123,8 +123,8 @@ enum Occurrence {
                     let duplicate = try fixtureRoute(router, request)
                     precondition(duplicate == bytes)
                 }
-                if (decoded["error"] as? [String: Any])?["code"] as? String == "outcome_unknown" {
-                    precondition(adapter.acknowledgements == acks)
+                if let error = decoded["error"] as? [String: Any], error["code"] as? String == "outcome_unknown" {
+                    precondition(adapter.acknowledgements == acks + (error["completedUnconfirmed"] as? Bool == true ? 1 : 0))
                 }
                 if sends < adapter.trace.count, step["fault"] != nil,
                    (decoded["error"] as? [String: Any])?["code"] as? String == "runtime_not_ready" {
@@ -139,12 +139,20 @@ enum Occurrence {
             adapter.close()
             if let saved {
                 let replacement = try OccurrenceAdapter(dataDirectory: directory)
-                let retry = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "new-owner-check", "command": "connect"])
-                let error = try BackendFiles.json(retry)["error"] as! [String: Any]
+                let outcome = try replacement.journal.read()!.requests[0].outcome
+                if outcome == .unconfirmed {
+                    try replacement.journal.requireClear(replacement.owner)
+                    let next = try replacement.journal.begin(replacement.owner, method: "status")
+                    let removed = try replacement.journal.finish(next)
+                    precondition(removed)
+                } else {
+                    let retry = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "new-owner-check", "command": "connect"])
+                    let error = try BackendFiles.json(retry)["error"] as! [String: Any]
+                    let unknown = outcome == .unknown
+                    precondition(error["code"] as? String == (unknown ? "outcome_unknown" : "restart_required"))
+                    precondition(error["earlierAction"] as? Bool ?? false == unknown)
+                }
                 let after = try Data(contentsOf: adapter.journal.path)
-                let unknown = try replacement.journal.read()!.requests[0].outcome == .unknown
-                precondition(error["code"] as? String == (unknown ? "outcome_unknown" : "restart_required"))
-                precondition(error["earlierAction"] as? Bool ?? false == unknown)
                 precondition(replacement.trace.isEmpty && after == saved)
             }
             print(String(decoding: try JSONSerialization.data(withJSONObject: ["case": name, "trace": adapter.trace]),

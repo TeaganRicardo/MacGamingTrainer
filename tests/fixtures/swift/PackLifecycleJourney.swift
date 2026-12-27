@@ -666,6 +666,105 @@ private func changes(_ app: Journey, game: String) throws {
     app.install("v2")
     app.wait("version 2 with its settings") { app.version() == "2.0.0" && app.recorded("2.0.0") && app.value("gifts") == .integer(2) && app.copies.count == 1 }
 
+    // Same compiled Worker, explicit session commands: one completed
+    // unconfirmed operation is not a transport fault, while a genuinely
+    // blocked route permits local intent clearing and release only.
+    app.install("availability")
+    app.wait("the local session contract") { app.version() == "6.0.0" && app.status() == .installed }
+    let available = app.context()!
+    process = try start()
+    func trace() -> [String] {
+        let url = app.settings.deletingLastPathComponent().appendingPathComponent("fixture-commands")
+        return (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+    }
+    func count(_ command: String) -> Int { trace().filter { $0 == command }.count }
+    app.wait("the idle availability Worker") { !available.backendStatus.busy }
+    if !available.model.connected { available.model.connectFromHost(reason: .manual) }
+    app.wait("the attached surrogate") { available.model.connected && !available.backendStatus.busy }
+    if app.value("enabled") != .bool(true) { app.toggleEnabled() }
+    app.wait("durable enabled intent") { app.value("enabled") == .bool(true) && !available.backendStatus.busy }
+    let writes = count("set_gold")
+    app.setGold(16)
+    app.wait("completed unconfirmed operation") { available.backendStatus.unresolvedOutcome != nil && !available.backendStatus.busy }
+    guard !available.backendStatus.requiresTargetRestart else { fail("a completed business receipt blocked its transport") }
+    available.model.refresh()
+    app.wait("a new observation after the unresolved edit") { app.value("gold") == .integer(16) && !available.backendStatus.busy }
+    app.setGold(18)
+    app.wait("the new edit") { app.value("gold") == .integer(18) && !available.backendStatus.busy }
+    guard count("set_gold") == writes + 2, available.backendStatus.unresolvedOutcome != nil else {
+        fail("a new edit replayed or hid the earlier uncertain effect")
+    }
+
+    app.setGold(17)
+    app.wait("truly blocked route") { available.backendStatus.requiresTargetRestart && !available.backendStatus.busy }
+    let nativeReset = count("disable_all"), nativeDisconnect = count("fixture_disconnect")
+    let localReset = count("fixture_local_disable_all"), localDisconnect = count("fixture_local_disconnect")
+    var resetReceipt: BackendReply?
+    var resetDone: Bool?
+    available.model.disableAll(reply: { resetReceipt = $0 }, completion: { resetDone = $0 })
+    app.wait("local intent settled") { resetDone != nil && app.value("enabled") == .bool(false) && !available.backendStatus.busy }
+    let resetState = resetReceipt?.result?["workbench"] as? [String: Any]
+    let resetNotice = resetState?["notice"] as? [String: Any]
+    guard resetDone == true, resetNotice?["tone"] as? String == "warning",
+          count("fixture_local_disable_all") == localReset + 1, count("disable_all") == nativeReset,
+          available.backendStatus.unresolvedOutcome != nil else {
+        fail("local intent reset claimed a game-side reset or lost the uncertainty")
+    }
+    available.model.disconnectFromHost()
+    app.wait("local disconnect") { !available.model.connected && !available.backendStatus.busy }
+    guard count("fixture_local_disconnect") == localDisconnect + 1,
+          count("fixture_disconnect") == nativeDisconnect else {
+        fail("disconnect attempted a mutation over the poisoned route")
+    }
+    let attaches = count("fixture_connect")
+    app.becomeActive()
+    app.settle(0.3)
+    guard count("fixture_connect") == attaches, count("set_gold") == writes + 3,
+          available.model.isHeld, app.value("gold") == nil else {
+        fail("passive observation replayed work, reconnected an explicitly disconnected target, or invented missing readback")
+    }
+
+    // App replacement is local teardown, not a claim of game reset.
+    let quits = count("fixture_local_quit")
+    guard app.restart() == "6.0.0." else { fail("relaunch lost the active pack") }
+    app.wait("fresh app, same lifetime") { app.context() != nil && !app.context()!.backendStatus.busy }
+    guard count("fixture_local_quit") == quits + 1, count("fixture_disconnect") == nativeDisconnect,
+          count("set_gold") == writes + 3 else { fail("App replacement reran a live mutation or skipped local quit") }
+    let reopenedContext = app.context()!
+    if !reopenedContext.backendStatus.requiresTargetRestart {
+        reopenedContext.model.connectFromHost(reason: .manual)
+    }
+    app.wait("old route acknowledged by the replacement") { reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy }
+    guard reopenedContext.backendStatus.unresolvedOutcome != nil else { fail("replacement App erased the previous unknown") }
+    // The fixture marker is state of this simulated game, not the shipped
+    // trainer data. Retire it only after that game's verified process exit.
+    exit(process)
+    try FileManager.default.removeItem(at: app.settings.deletingLastPathComponent().appendingPathComponent("fixture-blocked"))
+    process = try start()
+    app.wait("the verified replacement released admission") { !reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy }
+    if !reopenedContext.model.connected { reopenedContext.model.connectFromHost(reason: .manual) }
+    app.wait("the replacement game attached") { reopenedContext.model.connected && !reopenedContext.backendStatus.busy }
+    guard count("set_gold") == writes + 3 else { fail("target replacement replayed an old edit") }
+
+    // Disable All commits durable intent but loses the Worker before the
+    // receipt. The discarded previous setting must not be sent to its
+    // replacement, even though the game-side cleanup is unconfirmed.
+    if app.value("enabled") != .bool(true) { app.toggleEnabled() }
+    app.wait("intent before lost Disable All") { app.value("enabled") == .bool(true) && !reopenedContext.backendStatus.busy }
+    let fixtureRoot = app.settings.deletingLastPathComponent()
+    try Data().write(to: fixtureRoot.appendingPathComponent("fixture-reset-crash"))
+    let beforeReset = count("disable_all"), resetWorker = reopenedContext.session.lifecycleID
+    reopenedContext.model.disableAll()
+    app.wait("replacement after lost Disable All") {
+        reopenedContext.session.lifecycleID != resetWorker && reopenedContext.backendStatus.backendAvailable
+            && !reopenedContext.backendStatus.busy && app.value("enabled") == .bool(false)
+    }
+    guard count("disable_all") == beforeReset + 1 && count("stale_restore") == 0,
+          try String(contentsOf: fixtureRoot.appendingPathComponent("fixture-intent-cleared"), encoding: .utf8) == "disabled" else {
+        fail("a lost Disable All response restored stale enable intent or replayed cleanup")
+    }
+    exit(process)
+
     // A newer App's record and copies stay, whatever happens to the item. That App may have left its code in the game.
     let future = Data("{\"schemaVersion\":2,\"version\":\"9.0.0-0000000000000000\"}".utf8), copies = app.copies
     try future.write(to: app.record)

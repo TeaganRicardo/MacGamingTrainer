@@ -17,18 +17,74 @@ private enum ProbeModule<Page: PageProbeID>: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
+/// A native marker laid out behind a real SwiftUI label with `.help`.
+/// This witnesses viewport ownership, not the drawing of AppKit help bubbles.
+private struct PageHelpLabelProbe: NSViewRepresentable {
+    let id: String
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier(id + ".swiftui-label")
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 private struct PageProbeContent: View {
     let id: String
     @State private var draft = ""
     var body: some View {
-        TrainerTextField(title: id, text: $draft, accessibilityIdentifier: id)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(id + ".feature")
+                .help(id + ".swiftui-help")
+                .background(PageHelpLabelProbe(id: id).allowsHitTesting(false))
+            TrainerTextField(title: id, text: $draft, accessibilityIdentifier: id, helpText: id + ".help")
+            TrainerNestedPopupButton(title: TrainerPopupLabel(primary: id), entries: [], menuTitle: id + ".popup",
+                                     toolTip: id + ".description", onSelect: { _ in })
+                .frame(width: 200)
+            Color.clear.frame(height: 3000)
+        }
     }
+}
+
+@MainActor
+private func verifyNativeVisibilityOwnership() {
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+    let document = NSView(frame: scroll.bounds)
+    let probe = NSView()
+    scroll.documentView = document
+    document.addSubview(probe)
+    check(probe.enclosingScrollView === scroll, "missing native viewport")
+    let owner = TrainerSectionScroll()
+    owner.attachViewport(probe)
+
+    // A first hide waits on the queue. Show and hide again before it runs.
+    // The intervening witness must see the first hide retired, and the next
+    // witness must see the latest hide applied without waiting for a fade.
+    var afterSuperseded: Bool?
+    var afterCurrent: Bool?
+    owner.setPageVisible(false)
+    DispatchQueue.main.async { afterSuperseded = scroll.isHidden }
+    owner.setPageVisible(true)
+    owner.setPageVisible(false)
+    DispatchQueue.main.async { afterCurrent = scroll.isHidden }
+    waitUntil(message: "current native visibility applied") { afterCurrent != nil }
+    check(afterSuperseded == false, "old hide applied to a later unselected epoch")
+    check(afterCurrent == true, "native viewport kept tracking through an outgoing fade")
+
+    owner.setPageVisible(true)
+    owner.setPageVisible(false)
+    owner.setPageVisible(true)
+    var afterReselection: Bool?
+    DispatchQueue.main.async { afterReselection = scroll.isHidden }
+    waitUntil(message: "reselection native visibility applied") { afterReselection != nil }
+    check(afterReselection == false, "an old hide removed a reselected native viewport")
 }
 
 @MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
+    verifyNativeVisibilityOwnership()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
@@ -63,6 +119,21 @@ func verifyRetainedHostPages() {
         }
         return nil
     }
+    /// Native help AppKit can still show: hidden views are out of its tracking.
+    func reachableHelp(in view: NSView) -> Set<String> {
+        guard !view.isHidden else { return [] }
+        return view.subviews.reduce(into: Set([view.toolTip].compactMap { $0 }.filter { $0.hasSuffix(".help") })) {
+            $0.formUnion(reachableHelp(in: $1))
+        }
+    }
+    func popup(_ id: String, in view: NSView) -> TrainerPopupDescriptionButton? {
+        if let n = view as? TrainerPopupDescriptionButton, n.accessibilityIdentifier() == id + ".popup" { return n }
+        return view.subviews.lazy.compactMap { popup(id, in: $0) }.first
+    }
+    func label(_ id: String, in view: NSView) -> NSView? {
+        if view.identifier?.rawValue == id + ".swiftui-label" { return view }
+        return view.subviews.lazy.compactMap { label(id, in: $0) }.first
+    }
     let a = AlphaPageProbe.id, b = BetaPageProbe.id
     waitWindow(host, message: "first page mounted") { field(a, in: host) != nil }
     let first = field(a, in: host)!
@@ -74,13 +145,69 @@ func verifyRetainedHostPages() {
     waitWindow(host, message: "second page mounted and previous edit completed") { field(b, in: host) != nil && first.currentEditor() == nil }
     let second = field(b, in: host)!
     check(second.stringValue.isEmpty, "first page draft leaked into second page")
+    guard let firstPopup = popup(a, in: host), let secondPopup = popup(b, in: host),
+          let firstLabel = label(a, in: host), let secondLabel = label(b, in: host),
+          let firstScroll = first.enclosingScrollView, let secondScroll = second.enclosingScrollView,
+          firstScroll !== secondScroll else { fail("missing native page controls") }
+    check(firstLabel.enclosingScrollView === firstScroll && secondLabel.enclosingScrollView === secondScroll,
+          "SwiftUI help labels are outside their owning viewport")
+    check(firstPopup.descriptionHover?.visibleFrame == nil, "an unselected page kept its popup description")
+    waitWindow(host, message: "only the selected page keeps native help") {
+        first.isHiddenOrHasHiddenAncestor && firstLabel.isHiddenOrHasHiddenAncestor
+            && !secondLabel.isHiddenOrHasHiddenAncestor && reachableHelp(in: host) == [b + ".help"]
+    }
+    check(!first.canBecomeKeyView, "keyboard focus could enter an unselected page")
+    check(!second.isHiddenOrHasHiddenAncestor && secondPopup.descriptionHover?.visibleFrame != nil,
+          "the selected page lost its hover descriptions")
+    // Relayout must not reveal the retained page again.
+    window.setContentSize(NSSize(width: 1200, height: 820))
+    pump(0.1)
+    host.layoutSubtreeIfNeeded()
+    check(reachableHelp(in: host) == [b + ".help"], "resizing revealed an unselected page's help")
     check(window.makeFirstResponder(second), "could not edit the second page")
     guard let secondEditor = second.currentEditor() as? NSTextView else { fail("missing second native editor") }
     secondEditor.insertText("draft B", replacementRange: NSRange(location: 0, length: secondEditor.string.utf16.count))
+    // Scroll the popup half out, then fully out, of the selected page.
+    guard let document = secondScroll.documentView else { fail("missing page document") }
+    func scrollSecond(past fraction: CGFloat) {
+        let frame = secondPopup.convert(secondPopup.bounds, to: document)
+        let clip = secondScroll.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: frame.minY + frame.height * fraction))
+        secondScroll.reflectScrolledClipView(clip)
+    }
+    let fullHeight = secondPopup.descriptionHover?.visibleFrame?.height ?? 0
+    scrollSecond(past: 0.5)
+    let clippedHeight = secondPopup.descriptionHover?.visibleFrame?.height ?? 0
+    check(clippedHeight > 0 && clippedHeight < fullHeight, "popup help ignored its clipped part: \(clippedHeight) of \(fullHeight)")
+    scrollSecond(past: 2)
+    check(secondPopup.descriptionHover?.visibleFrame == nil, "a popup scrolled out of view kept its description")
+    let scrolled = secondScroll.contentView.bounds.origin
     application.selectedGameID = a
     waitWindow(host, message: "second page edit completed") { second.currentEditor() == nil && first.stringValue == "draft A" }
     check(field(a, in: host) === first && field(b, in: host) === second && second.stringValue == "draft B"
           && application.mountedGameIDs == [a,b], "switching pages lost the native fields or mixed independent drafts")
+    waitWindow(host, message: "returning page regained its own help only") { reachableHelp(in: host) == [a + ".help"] }
+    // Repeated A -> B -> A -> B switches preserve the native view identity
+    // and the labels' visibility, without depending on the fade timing.
+    for id in [b, a, b, a, b] {
+        application.selectedGameID = id
+        waitWindow(host, message: "rapid switch exposes only " + id) {
+            reachableHelp(in: host) == [id + ".help"]
+                && firstLabel.isHiddenOrHasHiddenAncestor == (id != a)
+                && secondLabel.isHiddenOrHasHiddenAncestor == (id != b)
+        }
+        if id == a {
+            check(firstPopup.descriptionHover?.visibleFrame != nil, "reselected page lost popup help")
+        } else {
+            check(firstPopup.descriptionHover?.visibleFrame == nil, "unselected page kept popup help")
+        }
+    }
+    pump(0.4)
+    host.layoutSubtreeIfNeeded()
+    check(reachableHelp(in: host) == [b + ".help"] && firstLabel.isHiddenOrHasHiddenAncestor
+          && !secondLabel.isHiddenOrHasHiddenAncestor, "rapid switching lost or mixed page help after settling")
+    check(second.enclosingScrollView === secondScroll && secondScroll.contentView.bounds.origin == scrolled,
+          "switching pages lost the scroll position")
     check(!alpha.session.isStarted && !beta.session.isStarted, "UI fixture started a worker")
     print("retained_host_pages_ok")
 }

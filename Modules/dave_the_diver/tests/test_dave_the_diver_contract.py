@@ -161,8 +161,36 @@ def check_declared_pack(root, worker, declaration):
     assert report(final)["controls"]["moneyMultiplierRate"]["value"] == 2
     assert report(final)["controls"]["keepMenuPortions"]["value"] is False
 
-    # The page names unreadable settings for as long as they are unreadable.
+    # A prior terminal uncertainty is not a queue of writes and does not
+    # prevent independent durable settings or local teardown. Exercise the
+    # same emitted pack Worker and retain the byte-exact earlier action.
     settings, = home.rglob("dave-settings.json")
+    recovery = settings.with_name("runtime-recovery.json")
+    evidence = json.dumps(dict(schemaVersion=3, pid=4242, identity="fixture-owner", requests=[
+        dict(id="earlier-row", method="water_crops", requestId="earlier",
+             outcome="unconfirmed", receipt=dict(ackSequence=3))
+    ]), sort_keys=True).encode()
+    recovery.write_bytes(evidence)
+    actions = [
+        ("set_game_speed", {"value": 1.5}), ("local_disconnect", {}),
+        ("local_disable_all", {}), ("set_feature", {"feature": "oxygen", "enabled": True}),
+        ("local_quit", {}), ("status", {}),
+    ]
+    first, detach, disabled, enabled, quit_local, after = worker_exchange(binary, manifest, home, [
+        dict(id=f"local-{i}", command=command, params=params) for i, (command, params) in enumerate(actions)
+    ])
+    assert report(first)["controls"]["gameSpeed"]["value"] == 1.5
+    assert report(detach)["controls"]["gameSpeed"]["value"] == 1.5 and not report(detach)["connected"]
+    assert report(disabled)["controls"]["gameSpeed"]["value"] == 1
+    assert report(enabled)["controls"]["oxygen"]["value"] is True
+    assert report(quit_local)["controls"]["oxygen"]["value"] is False
+    assert any(issue["id"] == "daveTheDiver.recovery" for issue in report(after)["currentIssues"])
+    assert recovery.read_bytes() == evidence
+    for name in ("local_disconnect", "local_disable_all", "local_quit"):
+        assert rules[name]["requiresTrustedTarget"] is False
+    recovery.unlink()
+
+    # The page names unreadable settings for as long as they are unreadable.
     readable = settings.read_bytes()
     for content, expected in ((b"{unreadable", [{"id": "daveTheDiver.settingsUnavailable",
                                                 "text": {"key": "daveTheDiver.status.settings", "arguments": []}}]), (readable, [])):

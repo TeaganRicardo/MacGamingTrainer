@@ -162,7 +162,7 @@ final class HadesWorker: WorkerAdapter {
         case .finishSession:
             // The replacement process must not inherit a reset meant for the old one.
             if let session, !session.matches(try presence.observe()) {
-                return try dispatch("disconnect", params: [:], requestID: requestID)
+                return try localCleanup(reset: true)
             }
             do {
                 _ = try dispatch("disable_all", params: [:], requestID: requestID)
@@ -221,6 +221,7 @@ final class HadesWorker: WorkerAdapter {
                         id: String) throws -> WorkerReply {
         let deadline = ContinuousClock.now.advanced(by: .seconds(action.timeout - 5))
         guard lease.matches(last), blockingRecovery() == nil else {
+            if action == .disableAll { return try localCleanup(reset: true) }
             if let owner = last.lifetime {
                 do { try recovery.requireClear(owner) }
                 catch RecoveryFailure.unknown {
@@ -349,7 +350,7 @@ final class HadesWorker: WorkerAdapter {
                 let clock = try lease.start(preferences: preferences, deadline: deadline)
                 reply = try lease.reply(current, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
             } else {
-                let journal = describeRecovery(observing: passive ? current.lifetime : nil)
+                let journal = describeRecovery(observing: current.lifetime)
                 reply = current.reply(preferences: preferences, recovery: journal)
             }
         } catch let failure as WorkerFailure where action == .connect && session?.lockPersistenceFailure != nil &&
@@ -420,7 +421,7 @@ final class HadesWorker: WorkerAdapter {
         try HadesPreferences.save(features, to: preferenceStore)
         loadedPreferences = features
         last = current
-        let reply = last.reply(preferences: features, recovery: describeRecovery())
+        let reply = last.reply(preferences: features, recovery: describeRecovery(observing: current.lifetime))
         guard let shortcuts else { return reply }
         var state = reply.payload
         state["shortcuts"] = shortcuts

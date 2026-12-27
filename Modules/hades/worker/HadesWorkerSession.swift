@@ -225,7 +225,10 @@ final class HadesWorkerSession {
                 // The process lease and durable journal still own this reset.
                 do { try journal.requireClear(owner.lifetime) }
                 catch { throw HadesColdConnect.refusal(error, by: journal, for: owner.lifetime) }
-                _ = try mailbox.setSpeed(1, journal: journal, deadline: .now.advanced(by: .seconds(8)))
+                let actual = try mailbox.setSpeed(1, journal: journal, deadline: .now.advanced(by: .seconds(8)))
+                guard actual == 1 else {
+                    throw WorkerFailure("effects_unconfirmed", "host.backend.error.effectsUnconfirmed")
+                }
             } catch {
                 try? mailbox.close()
                 throw error
@@ -255,6 +258,13 @@ extension HadesWorkerSession {
     func change(_ action: SelectedWorkerCommand, params: [String: Any], requestID: String,
                 catalog: HadesCatalog, store: VersionedDocumentStore, desired: HadesPreferences.Fields?,
                 deadline: ContinuousClock.Instant) throws -> ClockSample? {
+        // Cancel the durable enable intent before checking the native route.
+        // If storage failed, still attempt to remove effects when admitted.
+        var saveFailure: Error?
+        if action == .disableAll, let desired {
+            pendingPreferences = nil
+            do { try HadesPreferences.save(desired, to: store) } catch { saveFailure = error }
+        }
         let saveLock = action == .lockResource && (params["resource"] as? String).map(HadesPreferences.resources.contains) == true
         guard connection.isCurrent(deadline: deadline, current: current),
               connection.ready || desired != nil || action == .setResource || saveLock else {
@@ -266,13 +276,6 @@ extension HadesWorkerSession {
         }
         if let desired {
             let speedOnly = action == .setFeature && params["feature"] as? String == "gameSpeed"
-            // A reset must remain durable even if the subsequent clock
-            // operation fails. Never re-apply the old pending profile.
-            var saveFailure: Error?
-            if action == .disableAll {
-                pendingPreferences = nil
-                do { try HadesPreferences.save(desired, to: store) } catch { saveFailure = error }
-            }
             if action == .loadProfile && !connection.ready {
                 // Locks and Hero-owned effects wait for a playable scene.
                 pendingPreferences = desired
@@ -294,6 +297,9 @@ extension HadesWorkerSession {
             if speedOnly || action == .disableAll || action == .loadProfile {
                 guard let speed = desired["gameSpeed"] as? NSNumber else { throw BackendStorageError.malformed }
                 sample = try setSpeed(speed.doubleValue, deadline: deadline)
+                if action == .disableAll, let sample, case .observed(let actual) = sample, actual != 1 {
+                    throw WorkerFailure("effects_unconfirmed", "host.backend.error.intentClearedEffectsUnconfirmed")
+                }
             }
             if let saveFailure { throw saveFailure }
             if action == .disableAll, let failure = lockPersistenceFailure {

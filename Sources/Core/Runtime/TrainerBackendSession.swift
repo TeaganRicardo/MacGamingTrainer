@@ -495,6 +495,7 @@ package final class TrainerBackendSession {
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
             timeout: command.timeout,
+            pureObservation: command.pureObservation,
             requiresTrustedTarget: command.requiresTrustedTarget(connected: connected),
             requiresCurrentTargetObservationForDispatch: requiresCurrentTargetObservationForDispatch,
             requiresTargetOwnership: command.requiresTargetOwnership,
@@ -571,6 +572,7 @@ package final class TrainerBackendSession {
         coalesceKey: String? = nil,
         announceSuccess: Bool = true,
         timeout: TimeInterval = 6.0,
+        pureObservation: Bool = false,
         requiresTrustedTarget: Bool = true,
         requiresCurrentTargetObservationForDispatch: Bool = true,
         requiresTargetOwnership: Bool = false,
@@ -589,6 +591,7 @@ package final class TrainerBackendSession {
         // pack's declaration. A caller may request offline intent only when
         // that command explicitly supports it.
         let timeout = packRule?.timeout ?? timeout
+        let pureObservation = packRule?.pureObservation ?? pureObservation
         let requiresTrustedTarget = packRule?.requiresTrustedTarget(connected: connected)
             ?? requiresTrustedTarget
         let requiresTargetOwnership = packRule?.requiresTargetOwnership ?? requiresTargetOwnership
@@ -641,6 +644,7 @@ package final class TrainerBackendSession {
             coalesceKey: coalesceKey,
             announceSuccess: announceSuccess,
             timeout: timeout,
+            pureObservation: pureObservation,
             canDispatch: { [weak self] in
                 guard canDispatch?() != false else { return false }
                 guard requiresTrustedTarget else { return true }
@@ -1083,6 +1087,7 @@ package final class TrainerBackendSession {
                 if let failure = reply.failure { self.preserveUnknownOutcome(failure) }
                 let epochMatches = reply.admittedObservation == self.targetObservationID
                 let retiredByOutcome = wasCurrent && !epochMatches
+                reply.retiredByOutcome = retiredByOutcome
                 let presence = configuration.targetPresence?()
                 switch reply.targetScope {
                 case .independent: reply.targetAccepted = true

@@ -81,19 +81,43 @@ struct RecoveryJournalProbe {
             _ = try previous.begin(owner, method: "status", allowConfirmed: true)
             let migrated = try stored(url)
             let rows = migrated["requests"] as! [[String: Any]]
-            check(migrated["schemaVersion"] as? Int == 2 && rows.count == 2)
+            check(migrated["schemaVersion"] as? Int == 3 && rows.count == 2)
             check(rows[0]["id"] as? String == "kept" && rows[0]["outcome"] as? String == "confirmed"
                   && rows[0]["ownedMailbox"] == nil)
             check(rows[1]["method"] as? String == "status" && rows[1]["ownedMailbox"] == nil)
         }
 
+        // A v2 keyed unknown still carries its exact native receipt key.
+        do {
+            let (url, previous) = try makeJournal(document(2, [row("v2", "unknown", key: storedKey)]))
+            let before = try Data(contentsOf: url)
+            try check(previous.ownedMailboxRow(owner, requestID: "request-1")?.ownedMailbox == key)
+            try check(previous.unresolvedRequestID(for: owner) == "request-1")
+            try check(Data(contentsOf: url) == before)
+        }
+        // A terminal unconfirmed row is evidence but not an unfinished
+        // reservation. A subsequent distinct call neither clears nor repeats it.
+        do {
+            let (url, current) = try makeJournal()
+            let first = try current.begin(owner, method: "set_resource", requestID: "terminal")
+            try check(current.finish(first, outcome: .unconfirmed, receipt: ["ackSequence": 7]))
+            let before = try Data(contentsOf: url)
+            try current.prepare(owner)
+            try current.requireClear(owner)
+            try check(current.unresolvedRequestID(for: owner) == nil)
+            try check(current.unconfirmed(in: owner).first?.requestID == "terminal")
+            let next = try current.begin(owner, method: "status", requestID: "distinct")
+            try check(current.finish(next))
+            try check(Data(contentsOf: url) == before)
+        }
+
         // 2. A newer version is refused, and nothing overwrites it, not even a replacement lifetime.
         do {
-            let (url, newer) = try makeJournal(document(3, [row("future", "unknown", key: storedKey)]))
+            let (url, newer) = try makeJournal(document(4, [row("future", "unknown", key: storedKey)]))
             let before = try Data(contentsOf: url)
             func refused(_ body: () throws -> Void) {
                 do { try body(); check(false) } catch BackendStorageError.unsupportedVersion(let version) {
-                    check(version == 3)
+                    check(version == 4)
                 } catch { check(false) }
             }
             refused { _ = try newer.read() }
@@ -114,7 +138,7 @@ struct RecoveryJournalProbe {
                 .ownedMailboxRow(owner, requestID: "e\u{301}")
             check(keyed?.ownedMailbox == composed && keyed?.method == "spawn_reward" && keyed?.outcome == .unknown)
             let written = try stored(url)
-            check(written["schemaVersion"] as? Int == 2)
+            check(written["schemaVersion"] as? Int == 3)
             check((written["requests"] as! [[String: Any]])[0]["ownedMailbox"] as? [String: String] == storedKey)
             // Visually equal text, another lifetime or an unbound identity proves nothing.
             try check(sender.ownedMailboxRow(owner, requestID: "\u{e9}") == nil)

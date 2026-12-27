@@ -89,7 +89,8 @@ private final class OwnedMailbox: HadesDirectMailbox {
         let row: [String: Any] = ["__mgtReceipt": ["id": receiptID, "method": method], "result": result]
         return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: UInt64(seq)) {
             let path = self.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/hades/runtime-request.json")
-            let record = try BackendFiles.json(Data(contentsOf: path))
+            let document = try BackendFiles.json(Data(contentsOf: path))
+            let record = (document["requests"] as! [[String: Any]]).last!
             let receipt = record["receipt"] as? [String: Any]
             precondition(record["outcome"] as? String == "confirmed" && receipt?["ackId"] as? String == id)
             if method == "spawn_reward" && self.home.lastPathComponent == "clock-exit-confirmed" {
@@ -157,7 +158,8 @@ private final class OwnedMailbox: HadesDirectMailbox {
             let receiptID = home.lastPathComponent == "disconnect-wrong-id" ? "other" : id
             let row: [String: Any] = ["__mgtReceipt": ["id": receiptID, "method": method], "result": result]
             return .init(bytes: try JSONSerialization.data(withJSONObject: row), sequence: 100) {
-                let record = try BackendFiles.json(Data(contentsOf: path))
+                let document = try BackendFiles.json(Data(contentsOf: path))
+                let record = (document["requests"] as! [[String: Any]]).last!
                 precondition(record["outcome"] as? String == "confirmed")
                 if self.home.lastPathComponent == "disconnect-lost-ack" { throw POSIXError(.ETIMEDOUT) }
                 try HadesWorkerRuntime.record("disable-ack")
@@ -200,6 +202,13 @@ private final class OwnedMailbox: HadesDirectMailbox {
             if value == 1 && home.lastPathComponent == "clock-exit-failed" {
                 try HadesWorkerRuntime.record("reset-refused")
                 throw WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed")
+            }
+            if home.lastPathComponent == "clock-exit-adjusted" {
+                // A valid readback reports the actual coefficient even when it
+                // differs from the requested one; no transport is left pending.
+                speed = value == 1 ? 1.25 : 2
+                try HadesWorkerRuntime.record("adjusted:\(speed)")
+                return speed
             }
             speed = value
             try HadesWorkerRuntime.record("speed:\(speed)")
