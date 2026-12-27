@@ -653,6 +653,11 @@ def check_detached_settings(exchange, home):
     assert pack_settings(status) == DEFAULTS, status
     assert pack_settings(health) == {**DEFAULTS, "infiniteHealth": True}, health
     assert pack_settings(speed) == pack_settings(after) == edited
+    assert speed["targetScope"] == {"kind": "independent"}
+    speed_page = result(speed)["workbench"]
+    assert speed_page["shortcutFeedback"] == "deferred"
+    assert speed_page["controls"]["gameSpeed"]["value"] == 2.5
+    assert speed_page["controls"]["gameSpeed"]["readback"] == {"kind": "setting"}
 
     # Only a complete snapshot seeds a new worker; a refused one leaves it intact.
     seeded, partial, extra, invalid, again = exchange(

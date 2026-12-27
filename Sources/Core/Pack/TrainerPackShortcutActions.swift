@@ -112,15 +112,11 @@ extension TrainerPackModel {
                     return
                 }
                 guard self.acceptsWorkbenchReceipt(reply) else { return }
-                reportedSpeed = WorkbenchState.confirmedSpeed(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
-                    controlID: row.id, requested: target, singlePrecision: self.workbench.shortcuts?.speedPrecision == .float32)
-                if reportedSpeed == nil { confirmed = .unconfirmed }
-                else if confirmed == .unconfirmed, self.following.runtimeReadiness == nil,
-                        WorkbenchState.hasEffectiveSpeedReceipt(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
-                            controlID: row.id, requested: target, singlePrecision: self.workbench.shortcuts?.speedPrecision == .float32,
-                            independent: reply.isIndependentTargetReply) {
-                    confirmed = .completed
-                }
+                let outcome = WorkbenchState.speedShortcutReceipt(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
+                    controlID: row.id, requested: target, singlePrecision: self.workbench.shortcuts?.speedPrecision == .float32,
+                    independent: reply.isIndependentTargetReply, awaitingRuntime: self.following.runtimeReadiness != nil)
+                confirmed = outcome.feedback
+                reportedSpeed = outcome.effectiveSpeed
             }
             set(row, to: target, generation: generation, reply: receiveSpeed, failed: failed) { [weak self] success in
                 guard let self, !retired, owner == self.services.targetObservation,
@@ -129,12 +125,14 @@ extension TrainerPackModel {
                     receipt?(false)
                     return
                 }
-                let valid = success && reportedSpeed != nil && confirmed != nil && confirmed != .unconfirmed
+                // The first tap can save a deferred target, but only an
+                // effective receipt permits a successful notice and the next held step.
+                let valid = success && reportedSpeed != nil && confirmed == .completed
                 if valid, let speed = reportedSpeed {
                     self.services.feedback.present("host.hotkeys.speedTarget",
                                                    arguments: [row.speedField.display(speed)], tone: .success)
                 }
-                if success && !valid { confirmed = .unconfirmed }
+                if success && !valid && confirmed != .deferred { confirmed = .unconfirmed }
                 feedback(success)
                 receipt?(valid)
             }

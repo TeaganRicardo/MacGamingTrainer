@@ -316,7 +316,11 @@ struct DavePackProjection {
             let tag = receipt.target["kind"] as? String == "independent" || !available.contains(id) ? "deferred"
                 : active.contains(id) == enabled ? "completed" : "unconfirmed"
             report["shortcutFeedback"] = .string(tag)
-        } else if command == .setGameSpeed || command == .disableAll {
+        } else if command == .setGameSpeed {
+            let tag = receipt.target["kind"] as? String == "independent" || !connected ? "deferred"
+                : values["gameSpeed"] == evidence.desired.speed ? "completed" : "unconfirmed"
+            report["shortcutFeedback"] = .string(tag)
+        } else if command == .disableAll {
             report["shortcutFeedback"] = .string("completed")
         }
         if let changed = payload["changed"] as? NSNumber {

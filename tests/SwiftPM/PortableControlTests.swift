@@ -78,6 +78,53 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(layout.count, 5)
     }
 
+    func testSpeedShortcutFeedbackAndContinuationAreSeparate() {
+        typealias Feedback = WorkbenchState.ShortcutFeedback
+        let requested = 1.12, native = Double(Float(1.12))
+        func receipt(_ tag: String?, connected: Bool = true, independent: Bool = false,
+                     awaitingRuntime: Bool = false, desired: Double = 1.12,
+                     readback: [String: Any]? = nil) -> (Feedback, Double?) {
+            var control: [String: Any] = ["value": desired]
+            control["readback"] = readback
+            var report: [String: Any] = ["connected": connected, "controls": ["speed": control]]
+            report["shortcutFeedback"] = tag
+            return WorkbenchState.speedShortcutReceipt(report, controlID: "speed", requested: requested,
+                singlePrecision: true, independent: independent, awaitingRuntime: awaitingRuntime)
+        }
+        let setting: [String: Any] = ["kind": "setting"]
+        let actual: [String: Any] = ["kind": "configured", "value": native]
+        let wrong: [String: Any] = ["kind": "configured", "value": 1.0]
+        func expect(_ outcome: (Feedback, Double?), _ feedback: Feedback, _ effective: Double? = nil,
+                    file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(outcome.0, feedback, file: file, line: line)
+            XCTAssertEqual(outcome.1, effective, file: file, line: line)
+        }
+        for tag in [nil, "deferred", "completed"] as [String?] {
+            expect(receipt(tag, connected: false, independent: true, readback: setting), .deferred)
+            expect(receipt(tag, connected: false, readback: setting), .deferred)
+            expect(receipt(tag, awaitingRuntime: true, readback: actual), .deferred)
+        }
+        expect(receipt("deferred", readback: actual), .deferred)
+        expect(receipt("completed", readback: actual), .completed, requested)
+        expect(receipt(nil, readback: actual), .completed, requested)
+        expect(receipt("completed", readback: wrong), .unconfirmed)
+        expect(receipt(nil, readback: wrong), .unconfirmed)
+        expect(receipt("completed", readback: ["kind": "configured"]), .unconfirmed)
+        expect(receipt("completed", readback: ["kind": "previous"]), .unconfirmed)
+        expect(receipt("unconfirmed", readback: actual), .unconfirmed)
+        expect(receipt("enabled", readback: actual), .unconfirmed)
+        expect(receipt("completed", desired: 1.13, readback: actual), .unconfirmed)
+        expect(receipt(nil, readback: setting), .unconfirmed)
+        expect(receipt("completed", readback: setting), .unconfirmed)
+        expect(receipt(nil, desired: native, readback: ["kind": "coefficient"]), .completed, native)
+        expect(receipt("completed", desired: native, readback: ["kind": "coefficient"]), .completed, native)
+        expect(receipt("completed", readback: ["kind": "unavailable"]), .unconfirmed)
+        expect(receipt(nil, readback: ["kind": "configured"]), .unconfirmed)
+        expect(receipt("completed", independent: true, readback: actual), .deferred)
+        expect(receipt("unconfirmed", connected: false, independent: true, readback: setting), .unconfirmed)
+        expect(receipt(nil), .completed, requested) // previous protocol's implicit coefficient
+    }
+
     func testShortcutFeedbackBelongsToAcceptedReceipt() {
         typealias Feedback = WorkbenchState.ShortcutFeedback
         var failure = BackendFailure(code: "timeout", presentation: "timeout", diagnostic: nil,
@@ -110,7 +157,8 @@ final class PortableControlTests: XCTestCase {
             control["readback"] = readback
             var report: [String: Any] = ["connected":connected,"controls":["speed":control]]
             report["shortcutFeedback"] = tag
-            return WorkbenchState.hasEffectiveSpeedReceipt(report,controlID:"speed",requested:requested,singlePrecision:true,independent:independent)
+            return WorkbenchState.speedShortcutReceipt(report,controlID:"speed",requested:requested,singlePrecision:true,
+                independent:independent,awaitingRuntime:false).effectiveSpeed != nil
         }
         XCTAssertTrue(effective())
         XCTAssertTrue(effective(["kind":"coefficient"]))

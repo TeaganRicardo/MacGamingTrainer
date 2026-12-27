@@ -53,8 +53,12 @@ enum HadesPackReadings {
                 guard let speed = features[feature] as? Fields,
                       !(speed["errorPresentation"] is String),
                       let desired = BackendFiles.number(speed["desired"], in: 0...10),
-                      desired == BackendFiles.number(params["value"], in: 0...10) else { return "unconfirmed" }
-                return !connected || BackendFiles.number(speed["actual"], in: 0...10) == desired ? "completed" : "unconfirmed"
+                      let requested = BackendFiles.number(params["value"], in: 0...10),
+                      Float(desired) == Float(requested) else { return "unconfirmed" }
+                if !connected { return "deferred" }
+                guard let actual = BackendFiles.number(speed["actual"], in: 0...10),
+                      Float(actual) == Float(desired) else { return "unconfirmed" }
+                return "completed"
             }
             guard HadesPreferences.toggles.contains(feature) else { return nil }
             guard let expected = params["value"] as? Bool, features[feature] as? Bool == expected else { return "unconfirmed" }
@@ -299,8 +303,13 @@ enum HadesPackReadings {
 
         for (id, value) in features where !(value is NSNull) {
             if id == "gameSpeed" {
-                if let speed = value as? Fields, let desired = speed["desired"] {
-                    result[id] = ["value": desired, "readback": ["kind": "setting"]]
+                if let speed = value as? Fields, let desired = BackendFiles.number(speed["desired"], in: 0...10) {
+                    var readback: Fields = ["kind": "setting"]
+                    if receipt["connected"] as? Bool == true, !(speed["errorPresentation"] is String),
+                       let coefficient = BackendFiles.number(speed["actual"], in: 0...10) {
+                        readback = ["kind": "configured", "value": HadesPreferences.speedCoefficient(coefficient)]
+                    }
+                    result[id] = ["value": HadesPreferences.speedCoefficient(desired), "readback": readback]
                 }
             } else if HadesPreferences.toggles.contains(id) {
                 result[id] = ["value": value, "active": ownerReady(id, in: receipt) && active[id] == true]

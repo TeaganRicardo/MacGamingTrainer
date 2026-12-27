@@ -349,10 +349,63 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(HadesPackReadings.controls(receipt)["applyWorldOccurrence"]?["binding"])
     }
 
+    func testNativeFloat32SpeedContinuesExactPercentageShortcuts() throws {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: module.appendingPathComponent("workbench.json")))
+        let speedRow = try XCTUnwrap(workbench.speed)
+        XCTAssertEqual(workbench.shortcuts?.speedPrecision, .float32)
+        var preferences = HadesPreferences.defaults
+        var coefficient = 1.0
+        for expected in [1.1, 1.2] {
+            let requested = speedRow.speedField.speedShortcutTarget(coefficient, decreasing: false)
+            XCTAssertEqual(requested, expected)
+            let params: [String: Any] = ["feature": "gameSpeed", "value": requested]
+            preferences = try HadesPreferences.edit(preferences, action: .setFeature, params: params)
+            XCTAssertEqual(preferences["gameSpeed"] as? Double, expected)
+            // A legacy persisted widening of the same native Float normalizes
+            // to the same shortest decimal without altering its native bits.
+            var previous = preferences
+            previous["gameSpeed"] = Double(Float(requested))
+            XCTAssertEqual(try HadesPreferences.normalize(previous, HadesPreferences.versions.upperBound)["gameSpeed"] as? Double, expected)
+            var receipt = HadesPreferences.detached(preferences)
+            receipt["connected"] = true
+            var fields = receipt["features"] as! [String: Any]
+            func projected(actual: Float) -> [String: Any] {
+                fields["gameSpeed"] = ["desired": Double(Float(requested)), "actual": Double(actual)]
+                receipt["features"] = fields
+                return ["connected": true,
+                        "controls": HadesPackReadings.controls(receipt),
+                        "shortcutFeedback": HadesPackReadings.shortcutFeedback("set_feature", params: params, receipt: receipt)!]
+            }
+            let actual = Float(requested)
+            let report = projected(actual: actual)
+            let control = try XCTUnwrap((report["controls"] as? [String: [String: Any]])?["gameSpeed"])
+            XCTAssertEqual(control["value"] as? Double, expected)
+            XCTAssertEqual((control["readback"] as? [String: Any])?["value"] as? Double, expected)
+            let step = WorkbenchState.speedShortcutReceipt(report, controlID: "gameSpeed", requested: requested,
+                singlePrecision: workbench.shortcuts?.speedPrecision == .float32, independent: false, awaitingRuntime: false)
+            XCTAssertEqual(step.feedback, .completed)
+            coefficient = try XCTUnwrap(step.effectiveSpeed)
+            XCTAssertEqual(coefficient, expected)
+
+            // Less than the former 1e-6 tolerance, but not the same native
+            // value. No completion, success toast, or continuation.
+            let other = projected(actual: actual.nextUp)
+            XCTAssertEqual(other["shortcutFeedback"] as? String, "unconfirmed")
+            let rejected = WorkbenchState.speedShortcutReceipt(other, controlID: "gameSpeed", requested: requested,
+                singlePrecision: true, independent: false, awaitingRuntime: false)
+            XCTAssertEqual(rejected.feedback, .unconfirmed)
+            XCTAssertNil(rejected.effectiveSpeed)
+        }
+    }
+
     func testPackShortcutFeedbackUsesReceiptOwnerAndEffect() {
         var preferences = HadesPreferences.defaults
         preferences["resourceMultiplierEnabled"] = true
         var receipt = HadesPreferences.detached(preferences)
+        let speedRequest: [String: Any] = ["feature": "gameSpeed", "value": 1]
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: speedRequest, receipt: receipt), "deferred")
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["gameSpeed"]?["readback"] as? [String: String], ["kind": "setting"])
         let request: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": true]
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
         receipt["connected"] = true
@@ -373,9 +426,16 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: receipt), "unconfirmed")
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "unconfirmed")
         var fields = receipt["features"] as! [String: Any]
+        fields["gameSpeed"] = ["desired": 1.0, "actual": 0.75]
+        receipt["features"] = fields
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: speedRequest, receipt: receipt), "unconfirmed")
+        XCTAssertEqual((HadesPackReadings.controls(receipt)["gameSpeed"]?["readback"] as? [String: Any])?["value"] as? Double, 0.75)
         fields["gameSpeed"] = ["desired": 1.0, "actual": 1.0]
         receipt["features"] = fields
-        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "completed")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: speedRequest, receipt: receipt), "completed")
+        let effective = HadesPackReadings.controls(receipt)["gameSpeed"]?["readback"] as? [String: Any]
+        XCTAssertEqual(effective?["kind"] as? String, "configured")
+        XCTAssertEqual(effective?["value"] as? Double, 1)
     }
 
     func testPackSuccessfulHubWarningUsesExactHeroAndOwnedEffect() {

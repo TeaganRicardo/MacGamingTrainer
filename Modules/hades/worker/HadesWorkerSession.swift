@@ -137,7 +137,7 @@ final class HadesWorkerSession {
             // too, so this lease owns the reset if its worker exits.
             // Until that write succeeds, close still resets the speed seen here.
             resetSpeedOnClose = value != 1
-            if desired != 1 || abs(value - 1) > 1e-6 {
+            if desired != 1 || value != 1 {
                 return try setSpeed(desired, deadline: deadline)
             }
         }
@@ -181,8 +181,8 @@ final class HadesWorkerSession {
         switch clock ?? lastClock {
         case .unobserved: break
         case .observed(let value):
-            speed["actual"] = value
-            speed["active"] = abs(value - 1) > 1e-6
+            speed["actual"] = HadesPreferences.speedCoefficient(value)
+            speed["active"] = Float(value) != 1
         case .verificationFailed:
             speed["errorPresentation"] = "host.timeWarp.error.verifyFailed"
             speed["errorArguments"] = [String(format: "%g", desiredSpeed), "-"]
