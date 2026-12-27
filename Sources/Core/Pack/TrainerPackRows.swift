@@ -337,11 +337,13 @@ struct TrainerPackChoiceEditor: View {
                 }
             }
         } else if !parts.isEmpty {
+            // Beside inputs a button keeps the managed rows' column. Alone it has room for its whole title.
+            let width: TrainerActionWidthRole = parts.contains { if case .input = $0 { true } else { false } } ? .managedRow : .automatic
             TrainerInlineWrapLayout(pinsFirst: false) {
                 ForEach(parts) { part in
                     switch part {
                     case .input(let input, let reader, let actions): adjustment(input, reader: reader, actions: actions)
-                    case .action(let row): button(row, width: .managedRow)
+                    case .action(let row): button(row, width: width).fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
