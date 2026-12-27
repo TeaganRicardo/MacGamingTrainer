@@ -46,6 +46,19 @@ static inline bool lop_damage_native_final_call(uintptr_t image,uintptr_t lr) {
     return image && lr>=image && lr-image==LOP_DAMAGE_FINAL_LR;
 }
 
+// The stock BP_HitProcComponent default soft class path is
+// /Game/Blueprints/BP_HitProcContext.BP_HitProcContext_C. Its native
+// BeginPlay loads that class, verifies ULHitProcContext inheritance, and
+// constructs the actual cached context (+128); the native class is the
+// fallback. Admit those exact two live classes, not arbitrary derivatives.
+static inline bool lop_damage_context_class_allowed(bool native_base,bool exact_native,
+    bool generated_metaclass,bool package_class,bool live_identity,
+    uint64_t class_name,uint64_t expected_class,uint64_t package_name,uint64_t expected_package) {
+    return native_base&&live_identity&&(exact_native||
+        (generated_metaclass&&package_class&&expected_class&&expected_package&&
+         class_name==expected_class&&package_name==expected_package));
+}
+
 #if !defined(MGT_LOP_DAMAGE_ADAPTER_FIXTURE) && (defined(__arm64__) || defined(__aarch64__))
 enum { LOP_DAMAGE_PC_VPTR=0x585e340, LOP_DAMAGE_NPC_VPTR=0x585b498,
        LOP_DAMAGE_PC_ORIGINAL=0x157b1b8, LOP_DAMAGE_NPC_ORIGINAL=0x13d073c };
@@ -94,6 +107,33 @@ static bool lop_damage_class(void *obj,uintptr_t cls) {
        !mgt_unreal_identity(&api.ue,obj))return false;
     void *actual=api.ue.get_class(obj),*expected=((void *(*)(void))(image+cls))();
     return (uintptr_t)actual==raw_class&&expected&&api.ue.is_child(actual,expected);
+}
+static bool lop_damage_context_class(void *context) {
+    uintptr_t image=lop_damage_bound_image();
+    if(!image||!lop_damage_class(context,0x18cdc44))return false;
+    void *actual=api.ue.get_class(context),*native=((void *(*)(void))(image+0x18cdc44))();
+    if(!actual||!native)return false;
+    if(actual==native)return lop_damage_context_class_allowed(true,true,false,false,true,0,0,0,0);
+    // A generated class is obtained from this already verified live
+    // context, never from a name search or arbitrary external pointer.
+    uint64_t class_name=0,package_name=0;
+    void *package=NULL;
+    if(!lop_damage_read(actual,0x18,&class_name,sizeof class_name)||
+       !lop_damage_read(actual,0x20,&package,sizeof package)||
+       !lop_structural_class(&api,actual,0x3eec63c)|| // UBlueprintGeneratedClass
+       !lop_structural_class(&api,package,0x1db7550)|| // UPackage
+       !lop_damage_read(package,0x18,&package_name,sizeof package_name))return false;
+    static uint64_t expected_class,expected_package;
+    if(!expected_class||!expected_package) {
+        uint64_t cls=0,pkg=0;
+        void (*find)(uint64_t*,const char*,uint32_t)=(void (*)(uint64_t*,const char*,uint32_t))(image+0x1c40c60);
+        find(&cls,"BP_HitProcContext_C",0);find(&pkg,"/Game/Blueprints/BP_HitProcContext",0); // Find, not insert
+        if(!cls||!pkg)return false;
+        expected_class=cls;expected_package=pkg;
+    }
+    return lop_damage_context_class_allowed(api.ue.is_child(actual,native),false,true,true,
+        mgt_unreal_identity(&api.ue,context)!=0&&api.ue.get_class(context)==actual,
+        class_name,expected_class,package_name,expected_package);
 }
 static bool lop_damage_character(void *actor) {return lop_damage_class(actor,0x1829da0);}
 static bool lop_damage_npc(void *actor) {return lop_damage_class(actor,0x192079c);}
@@ -169,7 +209,7 @@ static bool lop_damage_read_witness(LOPNativeDamageScope *scope,LOPOrdinaryHitWi
     *w=(LOPOrdinaryHitWitness){.received_actor=scope->actor};
     if(!lop_damage_read(scope->params,0,&weak,sizeof weak)||weak.index<0||!weak.serial||
        api.ue.weak_get(&weak)!=scope->context||
-       !lop_structural_class(&api,scope->context,0x18cdc44)||
+       !lop_damage_context_class(scope->context)||
        !lop_damage_read(scope->params,0x10,&w->attacker,sizeof w->attacker)||
        !lop_damage_read(scope->params,0x18,&w->skill,sizeof w->skill)||
        !lop_damage_read(scope->params,0xc8,&w->flags,sizeof w->flags)||
@@ -242,7 +282,7 @@ static bool lop_damage_capture(void *actor,const void *params,uintptr_t lr,LOPNa
     MGTUnrealWeakObject weak={-1,0};
     if(!lop_damage_read(params,0,&weak,sizeof weak)||weak.index<0||!weak.serial)return false;
     scope->context=api.ue.weak_get(&weak);
-    if(!lop_structural_class(&api,scope->context,0x18cdc44)||
+    if(!lop_damage_context_class(scope->context)||
        !lop_damage_read(scope->context,0x2e0,&scope->row,sizeof scope->row)||!scope->row||
        !lop_damage_read(scope->npc,0xf38,&scope->npc_info,sizeof scope->npc_info)||!scope->npc_info)return false;
     scope->actor_id=mgt_unreal_identity(&api.ue,actor);

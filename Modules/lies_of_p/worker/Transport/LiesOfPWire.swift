@@ -3,7 +3,7 @@ import Foundation
 /// Exact little-endian payload of LiesOfPWire.h. A character token is supplied
 /// by the game. It is never a pointer and is unusable after a scene change.
 enum LiesOfPWire {
-    enum Operation: UInt32 { case read = 1, apply, refill, ergo }
+    enum Operation: UInt32 { case read = 1, apply, refill, ergo, weight, disableAll }
     static let maximumErgo = 999_999_999
     // Supported-build CalculateStat clamps the stamina stat (ELSecondStat 2)
     // to a fixed -100 debt floor, not a fraction of its maximum.
@@ -12,12 +12,12 @@ enum LiesOfPWire {
     static func encode(_ operation: Operation, settings: LiesOfPSettings = .init(),
                        value: Int = 0, binding: String? = nil) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
-        let bound = operation == .refill || operation == .ergo
+        let bound = operation == .refill || operation == .ergo || operation == .weight
         let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1 || settings.movementFactor != 1 || settings.guardFactor != 1 || settings.attackSpeedFactor != 1)
         guard (bound ? player != 0 && binding == String(player) :
                admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
-              (operation == .ergo ? (0...maximumErgo).contains(value) : value == 0),
-              operation == .apply || settings == LiesOfPSettings(),
+              (operation == .ergo ? (0...maximumErgo).contains(value) : operation == .weight ? (0...1).contains(value) : value == 0),
+              operation == .apply || settings == LiesOfPSettings(), !settings.weightPenalty,
               settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
               LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain), LiesOfPSettings.validSpeed(settings.damageFactor), LiesOfPSettings.validSpeed(settings.defenseFactor), LiesOfPSettings.validSpeed(settings.movementFactor), LiesOfPSettings.validSpeed(settings.guardFactor), LiesOfPSettings.validSpeed(settings.attackSpeedFactor) else {
             throw WorkerFailure.invalid("Invalid game operation or stale character.")
@@ -44,6 +44,9 @@ enum LiesOfPWire {
         let movementFactor: UInt32
         let guardFactor: UInt32
         let attackSpeedFactor: UInt32
+        let weightArmed: Bool
+        let weightPending: Bool
+        let weightActive: Bool?
         let ergo: Int32?
         let attributes: [Int32]?
         let activeAttributes: UInt32
@@ -71,6 +74,11 @@ enum LiesOfPWire {
                   intentCapabilities & ~LiesOfPEventCapabilities.nativeIntent.rawValue == 0,
                   capabilities & LiesOfPEventCapabilities.nativeIntent.rawValue & ~intentCapabilities == 0,
                   token != 0 || capabilities == 0,
+                  !weightArmed || (token != 0 && capabilities & LiesOfPEventCapabilities.weightPenalty.rawValue != 0 && !weightPending),
+                  !weightPending || (!weightArmed && weightActive == nil && capabilities & LiesOfPEventCapabilities.weightPenalty.rawValue == 0),
+                  weightActive == nil || (token != 0 && capabilities & LiesOfPEventCapabilities.weightPenalty.rawValue != 0),
+                  weightActive != true || weightArmed,
+                  weightArmed || capabilities & LiesOfPEventCapabilities.weightPenalty.rawValue == 0 || weightActive == false,
                   active & ~LiesOfPEventCapabilities.nativeToggles.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
                   active & 16 == 0 || (weapon && (sharpness ?? 0)>0), activeAttributes == 0,
                   (token == 0) == (valid == 0), token == 0 || valid & 1 != 0,
@@ -116,6 +124,7 @@ enum LiesOfPWire {
             result.movementFactor = movementFactor == 0 ? nil : Double(movement)
             result.guardFactor = guardFactor == 0 ? nil : Double(guardValue)
             result.attackSpeedFactor = attackSpeedFactor == 0 ? nil : Double(attackSpeed)
+            result.weightArmed=weightArmed;result.weightPending=weightPending;result.weightActive=weightActive
             result.ergo = ergo.map(Int.init)
             result.level = level.map(Int.init)
             result.nextLevelErgo = nextLevel.map(Int.init)

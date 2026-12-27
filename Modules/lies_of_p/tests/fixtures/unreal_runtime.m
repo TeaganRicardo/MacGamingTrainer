@@ -1308,6 +1308,19 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             atomic_store(&lop_attack_start_installed,false);atomic_store(&lop_attack_add_installed,false);
             lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=false;
             puts("lies_of_p_movement_guard_attack_command_receipts_ok");
+            // A retained stateful obligation whose owner is hidden after
+            // transition is known pending, never fabricated restoration.
+            // No synthetic native image or unverified actor may be written.
+            lop_weight_owner=(LOPWeightOwnership){.may_own=true,.pending=true,.awaiting_ready=true};
+            int weight_before=writes;
+            desired=lop_defaults();desired.operation=LOP_WEIGHT;desired.value=0;desired.binding=session.token;
+            assert(mgt_mailbox_submit(slot,hi,lo,10,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,10,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"weightArmed\":false")&&strstr(report,"\"weightPending\":true")&&!strstr(report,"\"weightActive\"")&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,10)==MGT_MAILBOX_OK);
+            desired=lop_defaults();desired.operation=LOP_DISABLE_ALL;
+            assert(mgt_mailbox_submit(slot,hi,lo,11,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,11,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"weightPending\":true")&&!atomic_load(&lop_stat_effects)&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,11)==MGT_MAILBOX_OK);
         }
         if(pass<2) {
             // Even if the old native marker remains true, closing one lease
@@ -1323,6 +1336,9 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
         if(pass==1) {
             lop_pc_ready_entry(player); // real event while detached
             assert(!lop_waiting_ready_event && !session.token && !lop_event_binding.token);
+            assert(lop_weight_cleanup_pending()&&!process_tainted); // no exact retained owner/image proof
+            lop_weight_owner=(LOPWeightOwnership){0}; // independent synthetic fixture cleanup only
+            puts("lies_of_p_weight_known_pending_disconnect_no_poison_ok");
         }
     }
     atomic_store(&lop_consume_installed,false);

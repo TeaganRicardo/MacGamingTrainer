@@ -19,6 +19,7 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let ergoGain = Self(rawValue: 1 << 8)
     static let consumables = Self(rawValue: 1 << 9)
     static let pulseCells = Self(rawValue: 1 << 10)
+    static let weightPenalty = Self(rawValue: 1 << 11)
     static let damage = Self(rawValue: 1 << 12)
     static let defense = Self(rawValue: 1 << 13)
     static let movement = Self(rawValue: 1 << 14)
@@ -26,7 +27,7 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let attackSpeed = Self(rawValue: 1 << 16)
     static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed]
-    static let nativeEvents: Self = [.nativeIntent,.gameSpeed]
+    static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty]
 }
 
 struct LiesOfPSettings: Equatable {
@@ -42,6 +43,7 @@ struct LiesOfPSettings: Equatable {
     var movementFactor = 1.0
     var guardFactor = 1.0
     var attackSpeedFactor = 1.0
+    var weightPenalty = false // stored preference only; explicit stateful command is separate
     var durability = false
     var consumables = false
     var pulseCells = false
@@ -129,13 +131,14 @@ extension LiesOfPSettings {
         if !capabilities.contains(.movement) { admitted.movementFactor = 1 }
         if !capabilities.contains(.perfectGuard) { admitted.guardFactor = 1 }
         if !capabilities.contains(.attackSpeed) { admitted.attackSpeedFactor = 1 }
+        admitted.weightPenalty = false // never route a stateful weight action through pure Apply
         if !capabilities.contains(.legacyAttributes) { admitted.boosts = Array(repeating: 0, count: boosts.count) }
         return admitted
     }
 
     var fields: BackendFields {
         let attributes = Dictionary(uniqueKeysWithValues: zip(Self.attributeIDs, boosts.map { BackendValue.integer(Int64($0)) }))
-        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "movementFactor": .init(number: movementFactor), "guardFactor": .init(number: guardFactor), "attackSpeedFactor": .init(number: attackSpeedFactor), "attributes": .object(attributes)]
+        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "movementFactor": .init(number: movementFactor), "guardFactor": .init(number: guardFactor), "attackSpeedFactor": .init(number: attackSpeedFactor), "weightPenalty": .bool(weightPenalty), "attributes": .object(attributes)]
         for resource in LiesOfPResource.all { values[resource.id] = .bool(self[keyPath: resource.setting]) }
         return values
     }
@@ -145,8 +148,9 @@ extension LiesOfPSettings {
         // intent, but never reinterpret a health refill as damage prevention.
         let optionalChoices=Set(["invulnerability","consumables","pulseCells"])
         let absent=optionalChoices.filter { fields[$0] == nil }
+        let missingWeight = fields["weightPenalty"] == nil
         let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor"].filter { fields[$0] == nil }
-        guard fields.count == LiesOfPResource.all.count + 8 - absent.count - absentFactors.count,
+        guard fields.count == LiesOfPResource.all.count + 9 - absent.count - absentFactors.count - (missingWeight ? 1 : 0),
               case .object(let attributes)? = fields["attributes"], attributes.count == Self.attributeIDs.count,
               let value = fields["speed"]?.number, Self.validSpeed(value) else { return nil }
         speed = value
@@ -168,6 +172,9 @@ extension LiesOfPSettings {
         }
         if !absentFactors.contains("attackSpeedFactor") {
             guard let factor=fields["attackSpeedFactor"]?.number, Self.validSpeed(factor) else { return nil };attackSpeedFactor=factor
+        }
+        if !missingWeight {
+            guard case .bool(let chosen)? = fields["weightPenalty"] else { return nil };weightPenalty=chosen
         }
         for (index, id) in Self.attributeIDs.enumerated() {
             guard let amount = attributes[id]?.liesOfPCount(in: Self.attributeRange) else { return nil }
@@ -224,6 +231,9 @@ struct LiesOfPObservation {
     var movementFactor: Double? = nil
     var guardFactor: Double? = nil
     var attackSpeedFactor: Double? = nil
+    var weightArmed = false
+    var weightPending = false
+    var weightActive: Bool? = nil // actual affected row only; nil while not confirmed
     var ergo: Int? = nil
     var attributes: [Int]? = nil
     var level: Int? = nil
@@ -245,6 +255,8 @@ protocol LiesOfPTransporting: AnyObject {
     func prepare(restore: Bool) throws -> LiesOfPObservation
     func connect(until: ContinuousClock.Instant) throws -> LiesOfPObservation
     func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation
+    func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation
+    func disableAll(requestID: String) throws -> LiesOfPObservation
     func refill(binding: String, requestID: String) throws -> LiesOfPObservation
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?

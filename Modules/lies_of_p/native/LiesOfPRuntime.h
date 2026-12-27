@@ -36,7 +36,7 @@ typedef struct {
     LOPCombatReport combat;
     uint32_t active, capabilities, intent_capabilities;
     float speed,ergo_gain,damage,defense,movement,guard,attack_speed;
-    bool speed_owned;
+    bool speed_owned,weight_armed,weight_pending,weight_active,weight_active_valid;
     int32_t ergo;
 } LOPScene;
 

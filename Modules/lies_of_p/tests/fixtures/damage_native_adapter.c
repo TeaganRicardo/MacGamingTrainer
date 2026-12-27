@@ -15,6 +15,19 @@ static LOPNativeDamageResult receive(void *actor,const void *params) {
     return (LOPNativeDamageResult){{0x123,0x456,0x789,0xabc,0xdef}};
 }
 int main(void) {
+    // Native fallback and exact generated stock BP class are the only
+    // two qualified context shapes. Wrong package/name/metaclass/base or
+    // retired weak identity never inherits the native ordinary adapter.
+    assert(lop_damage_context_class_allowed(true,true,false,false,true,0,0,0,0));
+    assert(lop_damage_context_class_allowed(true,false,true,true,true,11,11,22,22));
+    assert(!lop_damage_context_class_allowed(true,false,true,true,true,12,11,22,22));
+    assert(!lop_damage_context_class_allowed(true,false,true,true,true,11,11,23,22));
+    assert(!lop_damage_context_class_allowed(true,false,false,true,true,11,11,22,22));
+    assert(!lop_damage_context_class_allowed(true,false,true,false,true,11,11,22,22));
+    assert(!lop_damage_context_class_allowed(false,false,true,true,true,11,11,22,22));
+    assert(!lop_damage_context_class_allowed(true,false,true,true,false,11,11,22,22));
+    assert(!lop_damage_context_class_allowed(true,true,false,false,false,0,0,0,0));
+    assert(!lop_damage_context_class_allowed(true,false,true,true,true,0,0,0,0));
     static const uint8_t allowed[]={1,2,3,5,7,8,9,13};
     static const uint8_t refused[]={0,4,6,10,11,12,14,255};
     for(unsigned i=0;i<sizeof allowed;++i) {

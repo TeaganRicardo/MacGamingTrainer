@@ -108,6 +108,15 @@ extension LiesOfPObservation {
             }
         }
         let owner: BackendFields? = player.map { ["player": .string($0)] }
+        // Weight is an explicit stateful owner-bound action, not a pure menu
+        // policy. A historical saved choice cannot arm a new character. A
+        // pending cleanup has no confirmed affected state at all.
+        let weightIssue: WorkbenchState.Text? = weightPending ? .init("liesOfP.error.weightCleanupPending")
+            : blocked ?? (player == nil ? (connected ? .init("liesOfP.error.notReady") : detail)
+                : eventCapabilities.contains(.weightPenalty) ? nil : unavailable)
+        controls["removeWeightPenalty"] = control(value: .bool(weightArmed), active: weightActive,
+            dormant: weightArmed && weightActive == false && !weightPending,
+            issue: weightIssue, binding: weightIssue == nil ? owner : nil)
         let oneShotIssue = refillIssue
         controls["refill"] = control(issue: oneShotIssue, binding: oneShotIssue == nil ? owner : nil)
         for (id, reading) in [("ergo", ergo), ("level", level), ("nextLevelErgo", nextLevelErgo),
@@ -182,6 +191,10 @@ extension LiesOfPObservation {
         case .signatureRequired, .incompatible:
             report["currentIssues"] = .array([.object(["id": .string("connection"), "text": detail.field, "title": status.field])])
         default: break
+        }
+        if weightPending && connected {
+            report["currentIssues"] = .array([.object(["id": .string("weightCleanup"),
+                "text": WorkbenchState.Text("liesOfP.error.weightCleanupPending").field])])
         }
         if connected {
             report["gameVersion"] = gameVersion.map(BackendValue.string)

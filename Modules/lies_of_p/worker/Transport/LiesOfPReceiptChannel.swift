@@ -11,6 +11,7 @@ final class LiesOfPReceiptChannel {
     private var lastConfirmed: LiesOfPObservation?
     private var closed = false
     private(set) var speedMayBeOwned = false
+    private(set) var weightMayBeOwned = false
 
     private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
     private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
@@ -71,7 +72,8 @@ final class LiesOfPReceiptChannel {
             return Self.unknown
         }
 
-        let priorSpeedOwnership = speedMayBeOwned
+        let priorSpeedOwnership = speedMayBeOwned, priorWeightOwnership=weightMayBeOwned
+        if operation == .weight && value==1 { weightMayBeOwned=true }
         if operation == .apply && settings.speed != 1 { speedMayBeOwned = true }
         let receipt: MailboxCommandReply
         do {
@@ -100,6 +102,7 @@ final class LiesOfPReceiptChannel {
             do { try complete() }
             catch { throw uncertain() }
             speedMayBeOwned = priorSpeedOwnership
+            weightMayBeOwned=priorWeightOwnership
             throw refusal
         }
 
@@ -107,7 +110,7 @@ final class LiesOfPReceiptChannel {
             let report = try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(receipt.text.utf8))
             let result = try report.observation(pid: lifetime.pid, version: version)
             if let admittedBinding, result.binding != admittedBinding { throw BackendStorageError.malformed }
-            if operation == .apply {
+            if operation == .apply || operation == .disableAll {
                 let observed = LiesOfPResource.all.reduce(UInt32(0)) { bits, resource in
                     resource.canBeActive(in:result) ? bits | resource.bit : bits
                 }
@@ -137,6 +140,10 @@ final class LiesOfPReceiptChannel {
                     throw BackendStorageError.malformed
                 }
             }
+            if operation == .weight {
+                guard value==1 ? (result.weightArmed && !result.weightPending && result.weightActive != nil) : (!result.weightArmed && result.weightActive != true) else { throw BackendStorageError.malformed }
+            }
+            if operation == .disableAll, result.weightArmed || result.weightActive == true { throw BackendStorageError.malformed }
             if operation == .ergo, result.ergo != value { throw BackendStorageError.malformed }
             if operation == .refill {
                 // A one-shot promises all four gauges, not just whatever
@@ -153,6 +160,7 @@ final class LiesOfPReceiptChannel {
             try complete()
             lastConfirmed = result
             speedMayBeOwned = result.speedOwned
+            weightMayBeOwned = result.weightArmed || result.weightPending || result.weightActive == true
             return result
         } catch {
             // The packet was evaluated. Decode, owner, ACK or journal failures

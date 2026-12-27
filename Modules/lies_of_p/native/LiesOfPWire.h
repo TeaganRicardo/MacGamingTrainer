@@ -5,9 +5,9 @@
 #include "LiesOfPEconomy.h"
 #include "LiesOfPStats.h"
 
-enum { LOP_READ = 1, LOP_APPLY, LOP_REFILL, LOP_ERGO };
-enum { LOP_INVALID = -41, LOP_CHANGED = -42, LOP_UNCONFIRMED = -43, LOP_NOT_READY = -44, LOP_EVENT_UNAVAILABLE = -45 };
-enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6, LOP_CAP_ERGO_GAIN = 1u << 8, LOP_ORDINARY_CONSUMABLES = 1u << 9, LOP_PULSE_CELLS = 1u << 10, LOP_CAP_DAMAGE = 1u << 12, LOP_CAP_DEFENSE = 1u << 13, LOP_CAP_MOVEMENT = 1u << 14, LOP_CAP_GUARD = 1u << 15, LOP_CAP_ATTACK_SPEED = 1u << 16 };
+enum { LOP_READ = 1, LOP_APPLY, LOP_REFILL, LOP_ERGO, LOP_WEIGHT, LOP_DISABLE_ALL };
+enum { LOP_INVALID = -41, LOP_CHANGED = -42, LOP_UNCONFIRMED = -43, LOP_NOT_READY = -44, LOP_EVENT_UNAVAILABLE = -45, LOP_WEIGHT_PENDING = -46 };
+enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6, LOP_CAP_ERGO_GAIN = 1u << 8, LOP_ORDINARY_CONSUMABLES = 1u << 9, LOP_PULSE_CELLS = 1u << 10, LOP_CAP_WEIGHT = 1u << 11, LOP_CAP_DAMAGE = 1u << 12, LOP_CAP_DEFENSE = 1u << 13, LOP_CAP_MOVEMENT = 1u << 14, LOP_CAP_GUARD = 1u << 15, LOP_CAP_ATTACK_SPEED = 1u << 16 };
 
 typedef struct {
     uint32_t operation;
@@ -44,6 +44,8 @@ static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
         case LOP_READ: return !out->binding && !out->value;
         case LOP_REFILL: return out->binding && !out->value;
         case LOP_ERGO: return out->binding && lop_ergo_valid(out->value);
+        case LOP_WEIGHT: return out->binding && (out->value==0||out->value==1);
+        case LOP_DISABLE_ALL: return !out->binding && !out->value;
         default: return false;
     }
 }

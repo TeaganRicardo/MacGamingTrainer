@@ -42,7 +42,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -76,6 +76,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 && (observation.movementFactor == nil || observation.movementFactor == 1)
                 && (observation.guardFactor == nil || observation.guardFactor == 1)
                 && (observation.attackSpeedFactor == nil || observation.attackSpeedFactor == 1)
+                && !observation.weightArmed
             observation.freshDefaultLease = false
             if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
             target = observation.scope
@@ -162,6 +163,14 @@ final class LiesOfPWorker: WorkerAdapter {
             default: observation.attackSpeedFactor
             }
             if actual == nil { feedback = .deferred }
+        case .setWeightPenalty:
+            if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
+            guard params.count==2, case .bool(let enabled)?=params["enabled"] else { throw WorkerFailure.invalid("invalid weight choice") }
+            let player=try owner(params,available:observation.eventCapabilities.contains(.weightPenalty) || (!enabled && observation.weightArmed))
+            observation=try native(recoverDefiniteRefusal:true) { try transport.setWeightPenalty(enabled,binding:player,requestID:request.id) }
+            settings.weightPenalty=enabled
+            if observation.weightPending { settings.weightPenalty=false;throw weightCleanupFailure() }
+            feedback=enabled ? (observation.weightActive == true ? .enabled : .deferred) : .disabled
         case .setAttribute:
             guard params.count == 2, case .string(let id)? = params["attribute"],
                   let index = LiesOfPSettings.attributeIDs.firstIndex(of: id),
@@ -180,10 +189,12 @@ final class LiesOfPWorker: WorkerAdapter {
             observation = try native(recoverDefiniteRefusal: true) { try transport.setErgo(value, binding: player, requestID: request.id) }
         case .disableAll:
             settings = .init() // explicit safety intent survives refusal/lease close
-            try apply(.init(), requestID: request.id)
+            if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
+            if observation.connected { observation=try native(recoverDefiniteRefusal:true) { try transport.disableAll(requestID:request.id) } }
+            if observation.weightPending { throw weightCleanupFailure() }
             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
             let neutral = [observation.damageFactor,observation.defenseFactor,observation.movementFactor,observation.guardFactor,observation.attackSpeedFactor].allSatisfy { $0 == nil || $0 == 1 }
-            feedback = !observation.connected ? .deferred : released && neutral ? .disabled : .unconfirmed
+            feedback = !observation.connected ? .deferred : released && neutral && !observation.weightArmed && observation.weightActive != true ? .disabled : .unconfirmed
         case .refill:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }
             let player = try owner(params, available: observation.refillIssue == nil)
@@ -206,6 +217,14 @@ final class LiesOfPWorker: WorkerAdapter {
             throw WorkerFailure("stale_action", "liesOfP.error.changed")
         }
         return player
+    }
+
+    private func weightCleanupFailure() -> WorkerFailure {
+        let failure=WorkerFailure("cleanup_pending","liesOfP.error.weightCleanupPending")
+        var report=observation.workbench(settings:settings)
+        report.notice = .init(text: .init(failure.presentation,arguments:failure.presentationArguments),tone:.warning)
+        errorState=LiesOfPReceipt(state:report,target:observation.scope).errorObservation
+        return failure
     }
 
     /// A failed apply leaves both the previous choices and shortcuts intact.

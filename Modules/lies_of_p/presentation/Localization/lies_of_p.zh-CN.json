@@ -46,7 +46,7 @@
     "liesOfP.stat.motivity.search": "力量 力量加点",
     "liesOfP.stat.technique.search": "敏捷 技巧 加点",
     "liesOfP.stat.advance.search": "元素 加点",
-    "liesOfP.profile.help": "保存功能开关、游戏速度、倍率及快捷键。加载配置不改变自我素余额，也不重放一次性操作。",
+    "liesOfP.profile.help": "保存功能开关、游戏速度、倍率及快捷键。加载配置不改变自我素余额、不重放一次性操作，也不会改变消除负重惩罚当前是否启用。",
     "liesOfP.diagnostics.help": "检查 Steam 安装、连接、配置和本地存档，不修改游戏。",
     "liesOfP.diagnostics.game": "Steam 游戏",
     "liesOfP.diagnostics.profiles": "自定义配置",
@@ -151,6 +151,9 @@
     "liesOfP.feature.attackSpeedMultiplier": "攻击速度倍率",
     "liesOfP.feature.attackSpeedMultiplier.help": "在游戏原生限制范围内调整新开始的、已支持的攻击动作速度。停用后，已开始的符合条件的攻击可能按原先速度自然结束。不改变通用动作或动画速度、移动速度和世界时间。",
     "liesOfP.feature.perfectGuardMultiplier": "完美格挡判定窗口倍率",
-    "liesOfP.feature.perfectGuardMultiplier.help": "调整新开始的、已支持的完美格挡判定窗口时长。不会使格挡自动完美，也不改变已开始的判定窗口；停用后，先前已生效的判定窗口可能自然结束。"
+    "liesOfP.feature.perfectGuardMultiplier.help": "调整新开始的、已支持的完美格挡判定窗口时长。不会使格挡自动完美，也不改变已开始的判定窗口；停用后，先前已生效的判定窗口可能自然结束。",
+    "liesOfP.feature.removeWeightPenalty": "消除负重惩罚",
+    "liesOfP.feature.removeWeightPenalty.help": "将当前角色符合条件的普通过重负载惩罚调整为正常负载档位。不改变负重属性、实际携带重量、轻负重翻滚资格、攻击或特殊及剧情移动。仅对当前角色明确启用才生效；切换角色或重新连接后不会因保存的偏好而自动启用。",
+    "liesOfP.error.weightCleanupPending": "负重惩罚恢复尚未确认；在恢复得到验证前无法再次调整负重惩罚。"
   }
 }

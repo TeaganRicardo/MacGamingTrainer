@@ -46,7 +46,7 @@
     "liesOfP.stat.motivity.search": "Strength",
     "liesOfP.stat.technique.search": "Dexterity skill",
     "liesOfP.stat.advance.search": "Elemental attack",
-    "liesOfP.profile.help": "Save your switches, game speed, multipliers and shortcuts. Loading a profile leaves your Ergo balance and one-time actions alone.",
+    "liesOfP.profile.help": "Save your switches, game speed, multipliers and shortcuts. Loading a profile leaves your Ergo balance and one-time actions alone and does not change the current activation of weight-penalty removal.",
     "liesOfP.diagnostics.help": "Checks the Steam installation, connection, profiles and local saves without changing the game.",
     "liesOfP.diagnostics.game": "Steam Game",
     "liesOfP.diagnostics.profiles": "Profiles",
@@ -151,6 +151,9 @@
     "liesOfP.feature.attackSpeedMultiplier": "Attack Speed Multiplier",
     "liesOfP.feature.attackSpeedMultiplier.help": "Scales the native speed of supported newly started attacks, within the game’s limits. An already-started eligible attack may finish naturally at its earlier rate after disabling. Does not change general action or animation speed, movement or world time.",
     "liesOfP.feature.perfectGuardMultiplier": "Perfect Guard Window Multiplier",
-    "liesOfP.feature.perfectGuardMultiplier.help": "Scales the duration of newly started supported perfect-guard windows. It does not make guards automatically perfect or change windows already in progress; an earlier accepted window may finish naturally after disabling."
+    "liesOfP.feature.perfectGuardMultiplier.help": "Scales the duration of newly started supported perfect-guard windows. It does not make guards automatically perfect or change windows already in progress; an earlier accepted window may finish naturally after disabling.",
+    "liesOfP.feature.removeWeightPenalty": "Remove Weight Penalty",
+    "liesOfP.feature.removeWeightPenalty.help": "Uses the normal penalty row for supported ordinary heavy loads of the current character. It does not change Capacity, carried weight, light-roll eligibility, attacks, or alternate and scripted movement. Requires explicit activation for the current character; saved preferences do not rearm it after a new character or connection.",
+    "liesOfP.error.weightCleanupPending": "Weight-penalty restoration is not yet confirmed. New weight adjustments are unavailable until cleanup is verified."
   }
 }

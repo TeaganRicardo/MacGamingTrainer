@@ -133,19 +133,26 @@ class Workbench(unittest.TestCase):
         return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
 
     def test_detached(self):
-        initial, health, speed, gain, pulse, damage, defense, movement, guard, attack, refill, retained = self.exchange(
+        initial, health, speed, gain, pulse, damage, defense, movement, guard, attack, weight, refill, retained = self.exchange(
             call("status"), call("set_feature", "no-health", feature="health", enabled=True),
             call("set_game_speed", "no-speed", speed=1.5), call("set_ergo_gain", "no-gain", factor=2),
             call("set_feature", "no-pulse", feature="pulseCells", enabled=True),
             call("set_damage_multiplier", "no-damage", factor=2), call("set_defense_multiplier", "no-defense", factor=.5),
             call("set_movement_multiplier", "no-movement", factor=2), call("set_perfect_guard_multiplier", "no-guard", factor=2),
-            call("set_attack_speed_multiplier", "no-attack-speed", factor=2), call("refill", player="1"), call("status"))
+            call("set_attack_speed_multiplier", "no-attack-speed", factor=2), call("set_weight_penalty", "no-weight", player="1", enabled=True),
+            call("refill", player="1"), call("status"))
         self.assertEqual(page(initial)["connectionMode"], "launchOwned")
         for receipt in (health, speed, gain, pulse, damage, defense, movement, guard, attack):
             refused(receipt, "not_ready")
             self.assertEqual(receipt["error"]["presentation"], "liesOfP.error.eventUnavailable")
         refused(refill, "not_ready")
+        refused(weight, "not_ready")
         self.assertEqual(page(retained)["settings"], page(initial)["settings"])
+        weight_control = page(initial)["controls"]["removeWeightPenalty"]
+        self.assertEqual(weight_control["value"], False)
+        self.assertNotIn("active", weight_control)
+        self.assertNotIn("binding", weight_control)
+        self.assertIn("issue", weight_control)
         self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")))
         self.assertEqual(self.trace(), ["status", "status"])
 
@@ -387,7 +394,7 @@ class Workbench(unittest.TestCase):
         attributes = ("vitality", "vigor", "capacity", "motivity", "technique", "advance")
         retained = dict.fromkeys(resources, True)
         retained.update(speed=1.5, ergoGain=2.5, damageFactor=2, defenseFactor=.5, movementFactor=1.5,
-                        guardFactor=2, attackSpeedFactor=.75, attributes=dict.fromkeys(attributes, 7))
+                        guardFactor=2, attackSpeedFactor=.75, weightPenalty=True, attributes=dict.fromkeys(attributes, 7))
         controls = ("keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
                     "keepConsumables", "keepPulseCells", "gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
                     "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")
@@ -405,6 +412,11 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(report["controls"][control]["issue"]["key"], issue_key)
                 self.assertFalse(report["controls"][control].get("active", False))
                 self.assertFalse(report["controls"][control].get("dormant", False))
+            weight = report["controls"]["removeWeightPenalty"]
+            self.assertFalse(weight["value"])
+            self.assertNotIn("active", weight)
+            self.assertNotIn("binding", weight)
+            self.assertIn("issue", weight)
             return report
 
         replies = self.exchange(
@@ -484,10 +496,10 @@ class Workbench(unittest.TestCase):
         retained = {"health": True, "stamina": False, "fable": False, "legion": False,
                     "durability": False, "invulnerability": True, "speed": 1.5, "ergoGain": 3,
                     "damageFactor": 2, "defenseFactor": .5, "movementFactor": 1.5, "guardFactor": 2, "attackSpeedFactor": .75,
-                    "consumables": True, "pulseCells": True,
+                    "weightPenalty": True, "consumables": True, "pulseCells": True,
                     "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 7)}
         (*_, ready, denied_invulnerability, denied_speed, denied_gain, denied_consumables, denied_damage, denied_defense,
-         denied_movement, denied_guard, denied_attack, off) = self.exchange(
+         denied_movement, denied_guard, denied_attack, denied_weight, off) = self.exchange(
             call("restore_settings", **retained), *self.connect(),
             call("set_feature", "unavailable-invulnerability", feature="invulnerability", enabled=False),
             call("set_game_speed", "unavailable-speed", speed=1),
@@ -496,6 +508,7 @@ class Workbench(unittest.TestCase):
             call("set_damage_multiplier", "unavailable-damage", factor=1), call("set_defense_multiplier", "unavailable-defense", factor=1),
             call("set_movement_multiplier", "unavailable-movement", factor=1), call("set_perfect_guard_multiplier", "unavailable-guard", factor=1),
             call("set_attack_speed_multiplier", "unavailable-attack-speed", factor=1),
+            call("set_weight_penalty", "unavailable-weight", player="1", enabled=True),
             call("set_feature", "disable-health", feature="health", enabled=False),
             scenario="health-only")
         report = page(ready)
@@ -510,11 +523,14 @@ class Workbench(unittest.TestCase):
         refused(denied_consumables, "not_ready")
         refused(denied_damage, "not_ready")
         refused(denied_defense, "not_ready")
-        for result in denied_movement, denied_guard, denied_attack: refused(result, "not_ready")
+        for result in denied_movement, denied_guard, denied_attack, denied_weight: refused(result, "not_ready")
         for control in ("ergoGainMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier"):
             self.assertEqual(report["controls"][control]["readback"], {"kind": "setting"})
         self.assertFalse(report["controls"]["keepConsumables"]["active"])
         self.assertFalse(report["controls"]["keepPulseCells"]["active"])
+        self.assertFalse(report["controls"]["removeWeightPenalty"]["value"])
+        self.assertNotIn("binding", report["controls"]["removeWeightPenalty"])
+        self.assertNotIn("active", report["controls"]["removeWeightPenalty"])
         self.assertEqual(page(off)["settings"], dict(retained, health=False))
         self.assertFalse(page(off)["controls"]["keepHealth"]["active"])
         trace = self.trace()
@@ -528,6 +544,7 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("apply:unavailable-defense", trace)
         for token in ("unavailable-movement", "unavailable-guard", "unavailable-attack-speed"):
             self.assertNotIn("apply:"+token, trace)
+        self.assertFalse(any(line.startswith("weight:") for line in trace))
 
     def test_menu_blocks_one_shots_and_reconnect_restores_only_intent(self):
         (initial, launching, available, menu, selected, refill, ergo, passive, ready,
@@ -794,7 +811,7 @@ class Workbench(unittest.TestCase):
             for control in ("keepConsumables", "keepPulseCells"):
                 self.assertNotIn("maximum", report["controls"][control])
         self.assertEqual(self.trace(), ["status", "launch", "status", "connect", "apply:ordinary-menu", "apply:pulse-menu",
-                                       "apply:gain-once", "passive", "status", "apply:ordinary-off", "apply:explicit-ready-speed", "apply:pulse-off", "apply:disable"])
+                                       "apply:gain-once", "passive", "status", "apply:ordinary-off", "apply:explicit-ready-speed", "apply:pulse-off", "disable-all:disable"])
 
     def test_damage_defense_independent_factors_and_menu_owner_transition(self):
         # The deterministic fixture reports admitted policy factors, not
@@ -896,6 +913,149 @@ class Workbench(unittest.TestCase):
         self.assertEqual(self.trace().count("apply:menu-guardFactor"), 1)
         self.assertFalse(any(line.startswith("apply:bad-") for line in self.trace()))
 
+    def test_weight_requires_explicit_current_binding_and_never_rearms_from_profile(self):
+        # The fixture reports weight policy state and an affected/not-affected
+        # row, not any invented load value or dodge/attack effect.
+        (prior, saved, initial, launch, available, menu, ready, loaded, invalid, missing, stale, armed, replay, pure,
+         retired, after, loaded_again, rearmed, off) = self.exchange(
+            call("restore_settings", **legacy_settings(health=True, weightPenalty=True)), call("save_profile", name="Stored"),
+            *self.connect(), call("load_profile", "load-weight-pref", name="Stored"),
+            call("set_weight_penalty", "bad-weight-token", enabled=1, player="1"),
+            call("set_weight_penalty", "missing-weight-owner", enabled=True),
+            call("set_weight_penalty", "stale-weight-owner", enabled=True, player="01"),
+            call("set_weight_penalty", "weight-on", enabled=True, player="1"), call("set_weight_penalty", "weight-on", enabled=True, player="1"),
+            call("set_feature", "pure-stamina", feature="stamina", enabled=True),
+            call("set_weight_penalty", "scene-race", enabled=False, player="1"), call("status"),
+            call("load_profile", "load-after-owner-change", name="Stored"),
+            call("set_weight_penalty", "weight-rearm", enabled=True, player="2"),
+            call("set_weight_penalty", "weight-off", enabled=False, player="2"), scenario="weight-heavy",
+        )
+        self.assertTrue(saved["ok"])
+        for receipt in (prior, initial, menu):
+            report = page(receipt)
+            control = report["controls"]["removeWeightPenalty"]
+            self.assertTrue(report["settings"]["weightPenalty"], "Retain saved preference without adopting it")
+            self.assertFalse(control["value"])
+            self.assertNotIn("active", control)
+            self.assertNotIn("binding", control)
+            self.assertIn("issue", control)
+        for receipt in (ready, loaded):
+            report = page(receipt)
+            self.assertTrue(report["settings"]["weightPenalty"])
+            self.assertEqual(report["controls"]["removeWeightPenalty"], {"value": False, "active": False, "dormant": False, "binding": {"player": "1"}})
+            self.assertTrue(report["controls"]["keepHealth"]["active"])
+        refused(invalid, "invalid_request")
+        refused(missing, "invalid_request")
+        refused(stale, "stale_action")
+        self.assertEqual(page(armed)["shortcutFeedback"], "enabled")
+        self.assertEqual(armed, replay)
+        self.assertEqual(page(armed)["controls"]["removeWeightPenalty"], {"value": True, "active": True, "dormant": False, "binding": {"player": "1"}})
+        self.assertEqual(page(pure)["controls"]["removeWeightPenalty"], page(armed)["controls"]["removeWeightPenalty"])
+        self.assertTrue(page(pure)["controls"]["keepStamina"]["active"])
+        # Actual Capacity is untouched by toggling the penalty row.
+        self.assertEqual(page(armed)["controls"]["capacity"], {"value": 13})
+        refused(retired, "stale_action")
+        for report in (retired["state"]["workbench"], page(after), page(loaded_again)):
+            self.assertTrue(report["settings"]["weightPenalty"])
+            self.assertEqual(report["controls"]["removeWeightPenalty"], {"value": False, "active": False, "dormant": False, "binding": {"player": "2"}})
+        self.assertEqual(page(rearmed)["shortcutFeedback"], "enabled")
+        self.assertEqual(page(off)["shortcutFeedback"], "disabled")
+        self.assertFalse(page(off)["settings"]["weightPenalty"])
+        self.assertFalse(page(off)["controls"]["removeWeightPenalty"]["active"])
+        self.assertEqual([line for line in self.trace() if line.startswith("weight:")],
+                         ["weight:weight-on:1:true", "weight:weight-rearm:2:true", "weight:weight-off:2:false"])
+        self.assertIn("stale:scene-race", self.trace())
+
+    def test_weight_normal_row_is_armed_but_unaffected(self):
+        (*_, ready, armed, cleared) = self.exchange(*self.connect(), call("set_weight_penalty", "arm-normal", player="1", enabled=True),
+                                                    call("disable_all", "normal-cleanup"), scenario="weight-normal")
+        self.assertEqual(page(armed)["shortcutFeedback"], "deferred")
+        self.assertEqual(page(armed)["controls"]["removeWeightPenalty"], {"value": True, "active": False, "dormant": True, "binding": {"player": "1"}})
+        self.assertEqual(page(armed)["controls"]["capacity"], page(ready)["controls"]["capacity"])
+        self.assertEqual(page(cleared)["shortcutFeedback"], "disabled")
+        self.assertFalse(page(cleared)["controls"]["removeWeightPenalty"]["value"])
+        self.assertIn("disable-all:normal-cleanup", self.trace())
+
+    def test_weight_known_cleanup_pending_is_never_confirmed_as_disabled(self):
+        (*_, ready, chosen, armed, pending, replay, observed, blocked, all_pending, all_replay, cleanup_ready, released) = self.exchange(
+            *self.connect(), call("set_feature", "keep-health", feature="health", enabled=True),
+            call("set_weight_penalty", "weight-on", player="1", enabled=True), call("set_weight_penalty", "weight-off", player="1", enabled=False),
+            call("set_weight_penalty", "weight-off", player="1", enabled=False), call("status"),
+            call("set_weight_penalty", "blocked-rearm", player="1", enabled=True),
+            call("disable_all", "all-pending"), call("disable_all", "all-pending"),
+            call("status"), call("disable_all", "cleanup-after-ready"),
+            scenario="weight-cleanup-pending")
+        self.assertTrue(page(armed)["controls"]["removeWeightPenalty"]["active"])
+        self.assertEqual(pending, replay)
+        self.assertEqual(all_pending, all_replay)
+        for receipt in (pending, all_pending):
+            refused(receipt, "cleanup_pending")
+            self.assertEqual(receipt["error"]["presentation"], "liesOfP.error.weightCleanupPending")
+            self.assertEqual(receipt["targetScope"], {"kind": "process", "pid": 42})
+            report = receipt["state"]["workbench"]
+            self.assertTrue(report["connected"])
+            self.assertNotIn("shortcutFeedback", report)
+            self.assertEqual(report["notice"]["text"]["key"], "liesOfP.error.weightCleanupPending")
+            self.assertFalse(report["settings"]["weightPenalty"])
+        for report in (pending["state"]["workbench"], page(observed), all_pending["state"]["workbench"]):
+            control = report["controls"]["removeWeightPenalty"]
+            self.assertFalse(control["value"])
+            self.assertFalse(control["dormant"])
+            self.assertNotIn("active", control, "Unknown affected state must not be reported as false/confirmed")
+            self.assertNotIn("binding", control)
+            self.assertEqual(control["issue"]["key"], "liesOfP.error.weightCleanupPending")
+            self.assertEqual(report["currentIssues"][0]["text"]["key"], "liesOfP.error.weightCleanupPending")
+        self.assertTrue(pending["state"]["workbench"]["controls"]["keepHealth"]["active"], "Separate weight cleanup does not alter pure choice")
+        self.assertFalse(all_pending["state"]["workbench"]["controls"]["keepHealth"]["active"], "DisableAll reaches neutral pure state despite pending cleanup")
+        refused(blocked, "not_ready")
+        # Only a genuine fixture lifecycle transition to a new ready owner
+        # clears the warning; a subsequent explicit safety action may succeed.
+        self.assertNotIn("currentIssues", page(cleanup_ready))
+        self.assertEqual(page(cleanup_ready)["controls"]["removeWeightPenalty"], {"value": False, "active": False, "dormant": False, "binding": {"player": "2"}})
+        self.assertEqual(page(released)["shortcutFeedback"], "disabled")
+        self.assertNotIn("currentIssues", page(released))
+        self.assertEqual(page(released)["controls"]["removeWeightPenalty"], page(cleanup_ready)["controls"]["removeWeightPenalty"])
+        trace = self.trace()
+        self.assertEqual(trace.count("weight:weight-off:1:false"), 1)
+        self.assertEqual(trace.count("disable-all:all-pending"), 1)
+        self.assertEqual(trace.count("weight-cleanup-proven:2"), 1)
+        self.assertEqual(trace.count("disable-all:cleanup-after-ready"), 1)
+        self.assertLess(trace.index("weight-cleanup-proven:2"), trace.index("disable-all:cleanup-after-ready"))
+        self.assertFalse(any("blocked-rearm" in line for line in trace))
+
+    def test_weight_disconnect_pending_closes_without_restoration_success(self):
+        (*_, armed, pending, after) = self.exchange(*self.connect(), call("set_weight_penalty", "arm", player="1", enabled=True),
+                                                    call("disconnect", "detach-pending"), call("status"), scenario="weight-disconnect-pending")
+        self.assertTrue(page(armed)["controls"]["removeWeightPenalty"]["active"])
+        refused(pending, "cleanup_pending")
+        report = pending["state"]["workbench"]
+        self.assertFalse(report["connected"])
+        self.assertNotIn("shortcutFeedback", report)
+        self.assertEqual(report["notice"]["text"]["key"], "liesOfP.error.weightCleanupPending")
+        for current in (report, page(after)):
+            weight = current["controls"]["removeWeightPenalty"]
+            self.assertFalse(weight["value"])
+            self.assertNotIn("active", weight)
+            self.assertNotIn("binding", weight)
+        self.assertIn("disconnect:detach-pending", self.trace())
+        self.assertEqual(self.trace().count("connect"), 1)
+
+    def test_weight_unknown_fences_new_actions_and_does_not_replay(self):
+        (*_, ready, lost, replay, blocked, off) = self.exchange(*self.connect(),
+            call("set_weight_penalty", "weight-lost", player="1", enabled=True), call("set_weight_penalty", "weight-lost", player="1", enabled=True),
+            call("set_weight_penalty", "new-weight", player="1", enabled=True), call("disable_all", "blocked-cleanup"), scenario="weight-heavy")
+        refused(lost, "outcome_unknown")
+        self.assertEqual(lost, replay)
+        refused(blocked, "outcome_unknown", earlier=True)
+        refused(off, "outcome_unknown", earlier=True)
+        report = lost["state"]["workbench"]
+        self.assertEqual(report["status"]["key"], "host.status.restartRequired")
+        self.assertNotIn("binding", report["controls"]["removeWeightPenalty"])
+        self.assertNotIn("active", report["controls"]["removeWeightPenalty"])
+        self.assertFalse(report["settings"]["weightPenalty"])
+        self.assertEqual([line for line in self.trace() if line.startswith("weight:")], ["weight:weight-lost:1:true"])
+        self.assertNotIn("disable-all:blocked-cleanup", self.trace())
+
     def test_partial_durability_requires_current_positive_point_balance(self):
         for scenario, point, active in (("eligible-durability", 30, True), ("zero-durability", 0, False)):
             with self.subTest(scenario=scenario):
@@ -929,6 +1089,13 @@ class Workbench(unittest.TestCase):
             self.assertEqual(factor["action"], {"command": command, "valueParam": "factor"})
             self.assertEqual(factor["percent"], {"meaning": "relativeScale", "minimum": 25, "maximum": 300,
                                                 "step": 1, "factor": True, "reset": 1})
+        weight = rows["removeWeightPenalty"]
+        self.assertEqual(weight["kind"], "toggle")
+        self.assertEqual(weight["action"], {"command": "set_weight_penalty", "valueParam": "enabled"})
+        self.assertFalse(weight.get("shortcut", False))
+        commands = {entry["name"]: entry for entry in read(MODULE / "commands.json")}
+        self.assertTrue(commands["set_weight_penalty"]["requiresTargetOwnership"])
+        self.assertFalse(commands["set_weight_penalty"]["supportsOfflineIntent"])
         attrs = next(section for section in sections if section["id"] == "attributes")["groups"][0]["metrics"]
         self.assertEqual([metric["id"] for metric in attrs], ["vitality", "vigor", "capacity", "motivity", "technique", "advance"])
         self.assertTrue(all("edit" not in metric for metric in attrs))
@@ -986,11 +1153,11 @@ class Workbench(unittest.TestCase):
         prior, initial, chosen, saved, reset, loaded = self.exchange(
             call("restore_settings", **legacy_choices), call("status"),
             call("restore_settings", **dict(legacy_choices, health=True, speed=1.75, ergoGain=2.5, damageFactor=2.5, defenseFactor=.5,
-                                            movementFactor=1.5, guardFactor=2, attackSpeedFactor=.75, consumables=True, pulseCells=True)),
+                                            movementFactor=1.5, guardFactor=2, attackSpeedFactor=.75, weightPenalty=True, consumables=True, pulseCells=True)),
             call("save_profile", name="Fixture", shortcuts={"keepHealth": shortcut}),
             call("disable_all"), call("load_profile", name="Fixture"), home=home,
         )
-        self.assertEqual(page(prior)["settings"], dict(legacy_choices, ergoGain=1, damageFactor=1, defenseFactor=1, movementFactor=1, guardFactor=1, attackSpeedFactor=1, consumables=False, pulseCells=False))
+        self.assertEqual(page(prior)["settings"], dict(legacy_choices, ergoGain=1, damageFactor=1, defenseFactor=1, movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, consumables=False, pulseCells=False))
         self.assertNotIn("value", page(initial)["controls"]["capacity"], "Old temporary setting is not a live stat")
         self.assertTrue(saved["ok"], saved)
         for key in ("health", "invulnerability", "consumables", "pulseCells"):
@@ -1000,8 +1167,12 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(reset)["settings"]["defenseFactor"], 1)
         for field in ("movementFactor", "guardFactor", "attackSpeedFactor"):
             self.assertEqual(page(reset)["settings"][field], 1)
+        self.assertFalse(page(reset)["settings"]["weightPenalty"])
         self.assertEqual(page(reset)["shortcutFeedback"], "deferred")
         self.assertEqual(page(loaded)["settings"], page(chosen)["settings"])
+        self.assertTrue(page(loaded)["settings"]["weightPenalty"])
+        self.assertFalse(page(loaded)["controls"]["removeWeightPenalty"]["value"])
+        self.assertNotIn("binding", page(loaded)["controls"]["removeWeightPenalty"])
         self.assertEqual(loaded["result"]["shortcuts"]["keepHealth"], shortcut)
         self.assertNotIn("shortcutFeedback", page(loaded))
         self.assertEqual(self.trace(home), ["status"])
@@ -1010,16 +1181,19 @@ class Workbench(unittest.TestCase):
         stored = read(files[0])
         self.assertEqual(stored["settings"], page(chosen)["settings"])
         self.assertEqual(set(stored["settings"]), {"health", "stamina", "fable", "legion", "durability", "invulnerability",
-                                                   "speed", "ergoGain", "damageFactor", "defenseFactor", "movementFactor", "guardFactor", "attackSpeedFactor", "consumables", "pulseCells", "attributes"})
+                                                   "speed", "ergoGain", "damageFactor", "defenseFactor", "movementFactor", "guardFactor", "attackSpeedFactor", "weightPenalty", "consumables", "pulseCells", "attributes"})
         self.assertTrue(stored["settings"]["invulnerability"])
         self.assertEqual(stored["settings"]["attributes"]["capacity"], 8)
-        previous = dict(stored["settings"])
+        pre_weight = dict(stored["settings"])
+        pre_weight.pop("weightPenalty")
+        pre_weight_migrated = dict(pre_weight, weightPenalty=False)
+        previous = dict(pre_weight)
         for key in ("movementFactor", "guardFactor", "attackSpeedFactor"): previous.pop(key)
-        previous_migrated = dict(previous, movementFactor=1, guardFactor=1, attackSpeedFactor=1)
+        previous_migrated = dict(previous, movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False)
         legacy = dict(previous)
         for key in ("invulnerability", "ergoGain", "damageFactor", "defenseFactor", "consumables", "pulseCells"): legacy.pop(key)
         migrated = dict(legacy, invulnerability=False, ergoGain=1, damageFactor=1, defenseFactor=1,
-                        movementFactor=1, guardFactor=1, attackSpeedFactor=1, consumables=False, pulseCells=False)
+                        movementFactor=1, guardFactor=1, attackSpeedFactor=1, weightPenalty=False, consumables=False, pulseCells=False)
         # Simulate a pre-event profile on the test-owned storage only.
         files[0].write_text(json.dumps(dict(stored, settings=legacy)))
         # A replacement Worker preserves old fields but cannot adopt observed
@@ -1032,15 +1206,18 @@ class Workbench(unittest.TestCase):
         bad_movement = dict(stored["settings"], movementFactor=.24)
         bad_guard = dict(stored["settings"], guardFactor=3.01)
         bad_attack = dict(stored["settings"], attackSpeedFactor=1.005)
-        (valid, recent, old, bad_owner, noninteger, invalid_factor, invalid_damage, invalid_defense, invalid_movement, invalid_guard,
-         invalid_attack, listed, loaded_again, deleted, missing) = self.exchange(
-            call("restore_settings", **stored["settings"]), call("restore_settings", **previous), call("restore_settings", **legacy), call("restore_settings", **bad),
+        bad_weight = dict(stored["settings"], weightPenalty=1)
+        (valid, newest, recent, old, bad_owner, noninteger, invalid_factor, invalid_damage, invalid_defense, invalid_movement, invalid_guard,
+         invalid_attack, invalid_weight, listed, loaded_again, deleted, missing) = self.exchange(
+            call("restore_settings", **stored["settings"]), call("restore_settings", **pre_weight), call("restore_settings", **previous),
+            call("restore_settings", **legacy), call("restore_settings", **bad),
             call("restore_settings", **bad_count), call("restore_settings", **bad_factor), call("restore_settings", **bad_damage),
             call("restore_settings", **bad_defense), call("restore_settings", **bad_movement), call("restore_settings", **bad_guard),
-            call("restore_settings", **bad_attack), call("list_profiles"),
+            call("restore_settings", **bad_attack), call("restore_settings", **bad_weight), call("list_profiles"),
             call("load_profile", name="Fixture"), call("delete_profile", name="Fixture"), call("load_profile", name="Fixture"), home=home,
         )
         self.assertEqual(page(valid)["settings"], stored["settings"])
+        self.assertEqual(page(newest)["settings"], pre_weight_migrated)
         self.assertEqual(page(recent)["settings"], previous_migrated)
         self.assertEqual(page(old)["settings"], migrated)
         self.assertFalse(bad_owner["ok"], bad_owner)
@@ -1051,6 +1228,7 @@ class Workbench(unittest.TestCase):
         self.assertFalse(invalid_movement["ok"], invalid_movement)
         self.assertFalse(invalid_guard["ok"], invalid_guard)
         self.assertFalse(invalid_attack["ok"], invalid_attack)
+        self.assertFalse(invalid_weight["ok"], invalid_weight)
         self.assertEqual([row["name"] for row in listed["result"]["profiles"]], ["Fixture"])
         self.assertEqual(page(loaded_again)["settings"], migrated)
         self.assertEqual(loaded_again["result"]["shortcuts"]["keepHealth"], shortcut)

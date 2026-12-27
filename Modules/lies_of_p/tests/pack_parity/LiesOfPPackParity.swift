@@ -41,6 +41,9 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         }
         journey.require(model.state?.controls["consumables"] == nil && model.state?.controls["pulseCells"] == nil,
                         "a cost policy fabricated a live item quantity or charge gauge")
+        journey.require(value("removeWeightPenalty") == .bool(false) && model.state?.controls["removeWeightPenalty"]?.active == nil &&
+                        model.state?.controls["removeWeightPenalty"]?.binding == nil && model.unavailableReason(row("removeWeightPenalty")) != nil,
+                        "a detached stateful weight policy fabricated an owner or affected row")
         let slots: [String?] = ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability",
                                 "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll",
                                 "keepConsumables", "keepPulseCells"]
@@ -60,12 +63,12 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                    ("keepPulseCells", "Pulse Cells Do Not Decrease"), ("ergoGainMultiplier", "Ergo Gain Multiplier"),
                    ("damageMultiplier", "Damage Multiplier"), ("defenseMultiplier", "Defense Multiplier"),
                    ("movementSpeedMultiplier", "Movement Speed Multiplier"), ("attackSpeedMultiplier", "Attack Speed Multiplier"),
-                   ("perfectGuardMultiplier", "Perfect Guard Window Multiplier")]),
+                   ("perfectGuardMultiplier", "Perfect Guard Window Multiplier"), ("removeWeightPenalty", "Remove Weight Penalty")]),
             (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
                      ("keepDurability", "武器耐久保护"), ("keepConsumables", "消耗品不减"), ("keepPulseCells", "脉冲电池不减"),
                      ("ergoGainMultiplier", "自我素获取倍率"), ("damageMultiplier", "伤害倍率"), ("defenseMultiplier", "防御倍率"),
                      ("movementSpeedMultiplier", "移动速度倍率"), ("attackSpeedMultiplier", "攻击速度倍率"),
-                     ("perfectGuardMultiplier", "完美格挡判定窗口倍率")])
+                     ("perfectGuardMultiplier", "完美格挡判定窗口倍率"), ("removeWeightPenalty", "消除负重惩罚")])
         ]
         for (language, titles) in expectedTitles {
             journey.changeLanguage(language)

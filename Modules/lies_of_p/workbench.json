@@ -112,6 +112,10 @@
             {
               "kind": "toggle", "id": "keepPulseCells", "title": "liesOfP.feature.keepPulseCells", "help": "liesOfP.feature.keepPulseCells.help",
               "icon": "flask", "shortcut": true, "action": {"command": "set_feature", "params": {"feature": "pulseCells"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "removeWeightPenalty", "title": "liesOfP.feature.removeWeightPenalty", "help": "liesOfP.feature.removeWeightPenalty.help",
+              "icon": "armor", "action": {"command": "set_weight_penalty", "valueParam": "enabled"}
             }
           ]
         },

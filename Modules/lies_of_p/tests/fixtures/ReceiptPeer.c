@@ -42,12 +42,31 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (request->length != sizeof(words)) _exit(75);
     memcpy(words, request->source, sizeof(words));
     const char *mode = getenv("MGT_LOP_QA_MODE");
+    if(!strncmp(mode,"event-weight",12)) {
+        static unsigned phase=0;
+        static const char off[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":2063,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false,\"weightActive\":false}";
+        static const char bad_off[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":2063,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
+        static const char on[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":2063,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"weightArmed\":true,\"weightPending\":false,\"weightActive\":true}";
+        static const char pending[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":15,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"weightArmed\":false,\"weightPending\":true}";
+        const char *reply=off;
+        if(words[0]==1) {
+            if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
+            mark("read");if(phase==1)reply=on;else if(phase==2)reply=pending;else if(phase==3)phase=0;
+        } else if(words[0]==5 && words[4]==17 && !words[5] && !words[1]) {
+            if(words[3]==1&&phase==0){reservation("weight","weight-on");mark("weight-on");phase=1;reply=!strcmp(mode,"event-weight-malformed")?pending:on;}
+            else if(words[3]==0&&phase==1){reservation("weight","weight-off");mark("weight-off");phase=2;reply=!strcmp(mode,"event-weight-malformed-off")?bad_off:pending;}
+            else _exit(78);
+        } else if(words[0]==6 && phase==2 && !words[1]&&!words[3]&&!words[4]&&!words[5]) {
+            reservation("disableAll","weight-release");mark("weight-release");phase=3;reply=pending;
+        } else _exit(78);
+        finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,reply,strlen(reply),started);return;
+    }
     if(!strcmp(mode,"event-menu")) {
         // An actual owned transport peer confirms dormant policy intent,
         // then the next explicit read witnesses native readiness. No replay.
         static bool chosen=false;
-        static const char menu[]="{\"binding\":\"0\",\"vitals\":[[0,0],[0,0],[0,0],[0,0]],\"valid\":0,\"active\":0,\"capabilities\":0,\"intentCapabilities\":271,\"dilation\":0,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"activeAttributes\":0,\"weapon\":false}";
-        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false}";
+        static const char menu[]="{\"binding\":\"0\",\"vitals\":[[0,0],[0,0],[0,0],[0,0]],\"valid\":0,\"active\":0,\"capabilities\":0,\"intentCapabilities\":271,\"dilation\":0,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"activeAttributes\":0,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
+        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
         const char *reply=menu;
         if(words[0]==1) {
             if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
@@ -131,7 +150,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     int n = snprintf(result, sizeof(result),
         "{\"binding\":\"%u\",\"vitals\":[[%d,100],[%d,80],[%d,300],[%d,100]],"
         "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"damageFactor\":%u,\"defenseFactor\":%u,\"movementFactor\":%u,\"guardFactor\":%u,\"attackSpeedFactor\":%u,\"ergo\":%u,"
-        "\"activeAttributes\":0,\"weapon\":%s,\"sharpness\":%d,\"maxSharpness\":100}", binding, health, stamina, fable, legion, valid, active, capabilities, capabilities&~UINT32_C(64), dilation, speed_owned?"true":"false", p0_mode?gain:0, damage_mode?damage:0, damage_mode?defense:0, p1_mode?movement:0, p1_mode?guard:0, p1_mode?attack_speed:0, returned,p0_mode?"true":"false",sharpness);
+        "\"activeAttributes\":0,\"weapon\":%s,\"sharpness\":%d,\"maxSharpness\":100,\"weightArmed\":false,\"weightPending\":false}", binding, health, stamina, fable, legion, valid, active, capabilities, capabilities&~UINT32_C(64), dilation, speed_owned?"true":"false", p0_mode?gain:0, damage_mode?damage:0, damage_mode?defense:0, p1_mode?movement:0, p1_mode?guard:0, p1_mode?attack_speed:0, returned,p0_mode?"true":"false",sharpness);
     if (n < 0 || (size_t)n >= sizeof(result)) _exit(79);
     finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, result, (size_t)n, started);
 }

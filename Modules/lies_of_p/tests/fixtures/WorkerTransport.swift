@@ -10,6 +10,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private var refills = 0
     private var scene = 0
     private var restartChecks = 0
+    private var pendingCleanupReads = 0
     private var nextStatusFailure: WorkerFailure?
     private let traceFile: URL
     private let scenario: String
@@ -55,6 +56,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private var bound: LiesOfPEventCapabilities {
         guard session.binding != nil, session.state == .connected, scenario != "unsupported-events" else { return [] }
         if scenario == "health-only" { return .health }
+        if session.weightPending || scenario == "weight-no-cap" { return .nativeEvents.subtracting(.weightPenalty) }
         return .nativeEvents
     }
 
@@ -63,6 +65,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private func reported() -> LiesOfPObservation {
         session.intentCapabilities = installed
         session.eventCapabilities = bound
+        if !bound.contains(.weightPenalty) { session.weightActive = nil }
         return session
     }
 
@@ -82,6 +85,11 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.nextLevelErgo = 500
         session.humanity = 2
         session.humanityLevel = 1
+        // The fixture's verified scene retirement releases the old exact
+        // target; no saved preference or pure apply can arm the new owner.
+        session.weightArmed = false
+        session.weightPending = false
+        session.weightActive = bound.contains(.weightPenalty) ? false : nil
         measureEffects()
     }
 
@@ -119,6 +127,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
             // The controlled replacement is visible only after two active probes.
             // No operation may clear the old process fence by itself.
             if restartChecks == 2 { session = .init(state: .available, pid: 43) }
+        }
+        if !passive, session.weightPending, scenario == "weight-cleanup-pending" {
+            pendingCleanupReads += 1
+            if pendingCleanupReads == 2 {
+                // The fixture's external native lifecycle event now proves
+                // old-row cleanup and a new ready owner. An active status
+                // observes that event; no DisableAll retry caused it.
+                enterScene()
+                record("weight-cleanup-proven:\(session.binding!)")
+            }
         }
         if session.state == .connected && session.binding == nil { enterScene() }
         return reported()
@@ -185,7 +203,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         precondition(session.state == .connected)
         // Any effect not advertised by this fake lease is a fixture failure,
         // independent of whether the Workbench claimed it was unavailable.
-        precondition(settings == settings.nativeProjection(policy))
+        precondition(!settings.weightPenalty && settings == settings.nativeProjection(policy))
         record("apply:\(requestID)")
         if requestID == "unknown" {
             restartChecks = 0
@@ -230,6 +248,50 @@ final class LiesOfPTransport: LiesOfPTransporting {
         }
     }
 
+    private func releaseWeight() {
+        let uncertainCleanup = ["weight-cleanup-pending", "weight-disconnect-pending"].contains(scenario)
+        if uncertainCleanup && (session.weightPending || session.weightActive == true) {
+            if !session.weightPending { pendingCleanupReads = 0 }
+            // A known acknowledged cleanup-pending state is not an unknown
+            // mutation, and not confirmation of restored native weight.
+            session.weightArmed = false
+            session.weightPending = true
+            session.weightActive = nil
+        } else {
+            session.weightArmed = false
+            session.weightPending = false
+            session.weightActive = bound.contains(.weightPenalty) ? false : nil
+        }
+    }
+
+    func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        precondition(bound.contains(.weightPenalty) || (!enabled && session.weightArmed))
+        record("weight:\(requestID):\(binding):\(enabled)")
+        if requestID == "weight-lost" {
+            restartChecks = 0
+            session = .init(state: .restartRequired, pid: session.pid)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+        }
+        if enabled {
+            session.weightArmed = true
+            session.weightPending = false
+            session.weightActive = ["weight-heavy", "weight-cleanup-pending", "weight-disconnect-pending"].contains(scenario)
+        } else {
+            releaseWeight()
+        }
+        return reported()
+    }
+
+    func disableAll(requestID: String) throws -> LiesOfPObservation {
+        precondition(session.state == .connected)
+        record("disable-all:\(requestID)")
+        desired = .init()
+        measureEffects()
+        releaseWeight()
+        return reported()
+    }
+
     func refill(binding: String, requestID: String) throws -> LiesOfPObservation {
         try checkOwner(binding, requestID: requestID)
         if requestID == "gauge-race" {
@@ -258,7 +320,10 @@ final class LiesOfPTransport: LiesOfPTransporting {
         precondition(session.state == .connected)
         record("disconnect:\(requestID)")
         desired = .init()
+        if session.weightArmed || session.weightPending { releaseWeight() }
+        let pending = session.weightPending
         session = .init(state: .available, pid: session.pid)
+        if pending { throw WorkerFailure("cleanup_pending", "liesOfP.error.weightCleanupPending") }
     }
 
     func close() {

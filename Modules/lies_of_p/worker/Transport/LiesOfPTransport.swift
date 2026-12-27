@@ -343,6 +343,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
         }
     }
 
+    func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation {
+        try exchange(.weight,value:enabled ? 1 : 0,binding:binding,requestID:requestID)
+    }
+
+    func disableAll(requestID: String) throws -> LiesOfPObservation {
+        do { return try exchange(.disableAll,requestID:requestID) }
+        catch { close();throw error }
+    }
+
     func refill(binding: String, requestID: String) throws -> LiesOfPObservation {
         try exchange(.refill, binding: binding, requestID: requestID)
     }
@@ -357,13 +366,14 @@ final class LiesOfPTransport: LiesOfPTransporting {
         guard let channel, let target = connected else { close(); throw Self.unavailable }
         defer { close() }
         guard channel.isUsable else { throw Self.restart }
-        if channel.speedMayBeOwned {
+        if channel.speedMayBeOwned || channel.weightMayBeOwned {
             // Explicit native coefficient restoration must have its own
             // confirmed receipt before a successful disconnect. A blocked
             // or unknown command still closes the lease in defer; it must
             // never report a restored world without the native readback.
-            let result=try channel.exchange(.apply, requestID: requestID, current: { try current(target) })
-            guard !result.speedOwned && result.activeMask==0 else {
+            let result=try channel.exchange(.disableAll, requestID: requestID, current: { try current(target) })
+            if result.weightPending { throw WorkerFailure("cleanup_pending","liesOfP.error.weightCleanupPending") }
+            guard !result.speedOwned && !result.weightArmed && result.weightActive != true && result.activeMask==0 else {
                 throw Self.unknown
             }
         }

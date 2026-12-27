@@ -149,6 +149,8 @@ def verify(module=MODULE):
     assert zh["liesOfP.feature.movementSpeedMultiplier"] == "移动速度倍率" and en["liesOfP.feature.movementSpeedMultiplier"] == "Movement Speed Multiplier"
     assert zh["liesOfP.feature.attackSpeedMultiplier"] == "攻击速度倍率" and en["liesOfP.feature.attackSpeedMultiplier"] == "Attack Speed Multiplier"
     assert zh["liesOfP.feature.perfectGuardMultiplier"] == "完美格挡判定窗口倍率" and en["liesOfP.feature.perfectGuardMultiplier"] == "Perfect Guard Window Multiplier"
+    assert zh["liesOfP.feature.removeWeightPenalty"] == "消除负重惩罚" and en["liesOfP.feature.removeWeightPenalty"] == "Remove Weight Penalty"
+    assert "尚未确认" in zh["liesOfP.error.weightCleanupPending"] and "not yet confirmed" in en["liesOfP.error.weightCleanupPending"]
     assert not any(key.startswith("liesOfP.stat.boost.") for key in en), "Retired temporary-stat messaging"
     assert zh["liesOfP.section.attributes"] == "角色属性"
     assert zh["liesOfP.metric.durability"] == "武器耐久度"

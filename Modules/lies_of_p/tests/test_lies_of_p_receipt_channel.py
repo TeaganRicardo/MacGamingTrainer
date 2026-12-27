@@ -178,6 +178,21 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), rows)
                     self.assertEqual(journal.exists(), pending)
 
+    def test_weight_dedicated_pending_and_unknown_receipts(self):
+        for mode, result, rows, pending in (
+            ("event-weight", {"confirmed": True}, ["read", "reserved", "weight-on", "reserved", "weight-off", "reserved", "weight-release", "read"], False),
+            ("event-weight-malformed", {"unknown": True}, ["read", "reserved", "weight-on"], True),
+            ("event-weight-malformed-off", {"unknown": True}, ["read", "reserved", "weight-on", "reserved", "weight-off"], True),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), rows)
+                    self.assertEqual(journal.exists(), pending)
+
     def test_independent_movement_guard_attack_exact_receipt(self):
         for mode, result, rows, pending in (
             ("event-p1", {"confirmed": True}, ["read", "reserved", "p1", "read", "reserved", "p1"], False),

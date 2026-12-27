@@ -5,6 +5,7 @@
 static bool lop_waiting_ready_event; // game-thread only
 static void lop_lifecycle_reset(bool hint) {
     atomic_store(&lop_stat_effects,0);
+    (void)lop_weight_suspend(); // retain exact pending cleanup, no native dead/loading write
     (void)lop_item_ergo_factor_set(1);
     lop_damage_clear();lop_p1_clear();
     if(!lop_world_speed_restore())lop_speed_uncertain();
@@ -41,6 +42,7 @@ static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint
     }
     if(lop_hooks_installed()) atomic_store(&lop_structure_validated,true);
     if(same) return true;
+    if(lop_event_binding.token)(void)lop_weight_suspend();
     // The prior effect admission is no longer current. Never replay a
     // command or carry a prior object's ownership into a replacement.
     atomic_store(&lop_stat_effects,0);
@@ -95,6 +97,9 @@ __attribute__((used)) static void lop_pc_ready_entry(void *self) {
         // This is a process-level lifecycle barrier, even while detached.
         lop_waiting_ready_event=false;
         (void)lop_lifecycle_ready(self,true,true);
+        // A genuine completed native ready callback, even detached, may
+        // prove exact retained-row cleanup. No ordinary read or old marker.
+        if(lop_weight_cleanup_pending())(void)lop_weight_resume_cleanup(self);
     }
 }
 __attribute__((used)) static void lop_map_preload_entry(void *self) {

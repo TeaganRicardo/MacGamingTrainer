@@ -18,7 +18,7 @@ def main():
                 fixtures / (name + ".m"), "-framework", "Foundation", "-o", binary,
             ], check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
-        for name in ("damage_native_adapter", "damage_event_policy", "movement_hooks", "attack_speed_hooks"):
+        for name in ("damage_native_adapter", "damage_event_policy", "movement_hooks", "attack_speed_hooks", "weight_native_adapter"):
             binary = Path(directory) / name
             subprocess.run(["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", fixtures / (name + ".c"), "-o", binary], check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
