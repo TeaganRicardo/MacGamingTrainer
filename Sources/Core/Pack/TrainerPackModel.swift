@@ -58,6 +58,10 @@ final class TrainerPackModel: TrainerHostModel {
 
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingSpeed: TrainerDesiredIntents<Double>?
+    /// Locally staged metric target values entered before a live reading arrives.
+    private(set) var pendingMetricTargets: [String: Double] = [:]
+    /// Locally pre-armed metric locks toggled before the Worker reports a lock state.
+    private var pendingUnobservedLocks: [String: Bool] = [:]
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
     var inputRevisions: [String: UInt64] = [:]
@@ -316,6 +320,8 @@ final class TrainerPackModel: TrainerHostModel {
 
     func disableAll(reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)?) {
         guard let action = workbench.session.disableAll, disableAllIssue == nil else { completion?(false); return }
+        pendingMetricTargets = [:]
+        pendingUnobservedLocks = [:]
         send(action, operation: "host.disableAll", reply: reply, failed: failed, completion: completion)
     }
 
@@ -435,6 +441,8 @@ final class TrainerPackModel: TrainerHostModel {
     func retireEdits() {
         pendingToggles = [:]
         pendingSpeed = nil
+        pendingMetricTargets = [:]
+        pendingUnobservedLocks = [:]
         resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
@@ -637,6 +645,10 @@ final class TrainerPackModel: TrainerHostModel {
             let oldScopes = connectedChanged ? [:] : editorInputScopes()
             var retiredEditors = Set<String>()
             if connectedChanged {
+                if !next.connected {
+                    pendingMetricTargets = [:]
+                    pendingUnobservedLocks = [:]
+                }
                 drafts = [:]
                 searches = [:]
                 retireEditorDrafts()
@@ -714,6 +726,7 @@ final class TrainerPackModel: TrainerHostModel {
                 findChoices()
                 retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
             }
+            flushPendingMetricIntents()
             if let asked = actionQuestion,
                asked.generation != controlGeneration(asked.row.id) || next.controls[asked.row.id]?.issue != nil
                 || asked.intent != actionIntent(asked.row) {
@@ -1017,9 +1030,31 @@ final class TrainerPackModel: TrainerHostModel {
         return nil
     }
 
+    func pendingMetricTarget(_ id: String) -> Double? { pendingMetricTargets[id] }
+
+    /// Editable metrics without a live reading still accept a locally staged
+    /// target value unless the Worker reports an explicit control issue,
+    /// disables input, or the host/session has a hard trust barrier.
+    private func unobservedEditIssue(_ metric: Metric) -> TrainerTextToken? {
+        guard let edit = metric.edit else { return .notReported }
+        if let control = state?.controls[metric.id] {
+            if let issue = control.issue { return issue.token }
+            if control.inputEnabled == false { return .notReported }
+        }
+        if !status.backendAvailable || !status.protocolCompatible
+            || status.requiresTargetRestart || status.targetOwnershipIssue != nil {
+            return issue(edit.action, afterBarrier: true) ?? .notReported
+        }
+        if status.blocksFollowingAction || status.hasRepeatableActions { return .busy }
+        return nil
+    }
+
     func unavailableReason(_ metric: Metric) -> TrainerTextToken? {
-        unavailableReason(metric.id, metric.edit?.action, hasReading: reading(metric) != nil)
-            ?? editReason(metric)
+        if reading(metric) != nil {
+            return unavailableReason(metric.id, metric.edit?.action, hasReading: true)
+                ?? editReason(metric)
+        }
+        return unobservedEditIssue(metric)
     }
 
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
@@ -1066,11 +1101,38 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func lockPresentation(_ lock: Metric.Lock) -> TrainerFeaturePresentation {
-        togglePresentation(id: lock.id, reason: lockIssue(lock))
+        if chosen(lock.id) != nil {
+            return togglePresentation(id: lock.id, reason: liveLockIssue(lock))
+        }
+        let preArmed = pendingUnobservedLocks[lock.id] == true
+        return TrainerFeaturePresentation(
+            acknowledged: preArmed,
+            pending: nil,
+            supported: true,
+            connected: connected,
+            observedActive: false,
+            dormant: preArmed,
+            canActivate: false,
+            unavailableReason: unobservedLockIssue(lock)
+        )
+    }
+
+    private func liveLockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
+        unavailableReason(lock.id, lock.action, hasReading: chosen(lock.id) != nil)
+    }
+
+    private func unobservedLockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
+        if let issue = state?.controls[lock.id]?.issue { return issue.token }
+        if !status.backendAvailable || !status.protocolCompatible
+            || status.requiresTargetRestart || status.targetOwnershipIssue != nil {
+            return issue(lock.action, afterBarrier: true) ?? .notReported
+        }
+        if status.blocksFollowingAction || status.hasRepeatableActions { return .busy }
+        return nil
     }
 
     private func lockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
-        unavailableReason(lock.id, lock.action, hasReading: chosen(lock.id) != nil)
+        chosen(lock.id) != nil ? liveLockIssue(lock) : unobservedLockIssue(lock)
     }
 
     private func togglePresentation(id: String, reason: TrainerTextToken?) -> TrainerFeaturePresentation {
@@ -1094,7 +1156,48 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func toggle(_ lock: Metric.Lock, title: String, generation: UInt64) {
-        toggle(lock.id, action: lock.action, title: title, generation: generation, reason: lockIssue(lock))
+        guard generation == controlGeneration(lock.id) else { return }
+        if chosen(lock.id) != nil {
+            toggle(lock.id, action: lock.action, title: title, generation: generation, reason: liveLockIssue(lock))
+            return
+        }
+        guard unobservedLockIssue(lock) == nil else { return }
+        let next = !(pendingUnobservedLocks[lock.id] ?? false)
+        if next {
+            pendingUnobservedLocks[lock.id] = true
+        } else {
+            pendingUnobservedLocks.removeValue(forKey: lock.id)
+        }
+    }
+
+    /// Flush locally staged metric targets and pre-armed locks once the Worker
+    /// reports live readings and admits the commands. Each entry is consumed
+    /// before dispatch so a single staged intent is never replayed.
+    private func flushPendingMetricIntents() {
+        guard !pendingMetricTargets.isEmpty || !pendingUnobservedLocks.isEmpty else { return }
+        let metrics = workbench.sections.flatMap(\.groups).flatMap { group -> [Metric] in
+            if case .metrics(let metrics, _, _) = group { return metrics }
+            return []
+        }
+        for metric in metrics {
+            if let staged = pendingMetricTargets[metric.id],
+               reading(metric) != nil,
+               let edit = metric.edit,
+               unavailableReason(metric.id, edit.action, hasReading: true) == nil,
+               editReason(metric) == nil {
+                pendingMetricTargets.removeValue(forKey: metric.id)
+                set(metric, to: staged, generation: controlGeneration(metric.id))
+            }
+            if let lock = metric.lock,
+               let desired = pendingUnobservedLocks[lock.id],
+               let current = chosen(lock.id),
+               liveLockIssue(lock) == nil {
+                pendingUnobservedLocks.removeValue(forKey: lock.id)
+                if current != desired {
+                    toggle(lock, title: metric.title, generation: controlGeneration(lock.id))
+                }
+            }
+        }
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
@@ -1293,6 +1396,13 @@ final class TrainerPackModel: TrainerHostModel {
            !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) { return }
         if case .percent(let percent) = edit.bounds {
             guard percent.accepts(value, floor: state?.controls[metric.id]?.minimum) else { return }
+        }
+        if reading(metric) == nil || unavailableReason(metric.id, edit.action, hasReading: true) != nil {
+            pendingMetricTargets[metric.id] = value
+            return
+        }
+        pendingMetricTargets.removeValue(forKey: metric.id)
+        if case .percent(let percent) = edit.bounds {
             if let feedback = edit.receiptFeedback {
                 guard number(metric.id)?.bitPattern != value.bitPattern else { return }
                 let owner = binding(metric.id), live = connected

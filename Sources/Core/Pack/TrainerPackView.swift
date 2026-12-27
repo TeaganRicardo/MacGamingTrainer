@@ -119,7 +119,8 @@ private struct TrainerPackMetrics: View {
         let control = model.state?.controls[metric.id], observed = model.reading(metric) != nil
         let title = localization.string(metric.title), icon = TrainerSemanticIcon.declared(metric.icon)
         let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
-        let draft = observed ? $drafts.binding(metric.id, default: text(metric)) : .constant("")
+        let draft = $drafts.binding(metric.id, default: text(metric))
+        let cardAccessory = accessory(metric)
         let commit = { commit($0, metric, generation: generation) }
         switch metric.style {
         case .vital:
@@ -141,22 +142,27 @@ private struct TrainerPackMetrics: View {
                 }, maximumField: maxID,
                 editable: editable, maximumEditable: maxEdit != nil, maximumFieldEnabled: maxIssue == nil,
                 maximumGeneration: maxEdit == nil ? nil : maxGeneration, maximumIssue: maxIssue.map { localization.string($0) },
-                feature: feature(metric), currentObserved: observed, maximumObserved: maxText != nil
+                accessory: cardAccessory
             )
         case .percent:
             if case .percent(let percent)? = metric.edit?.bounds {
                 let help = metric.help.map { localization.string($0) }
+                let currentNumber = model.number(metric.id) ?? model.pendingMetricTarget(metric.id)
+                let resetAction = metric.resetTitle.flatMap { label in
+                    percent.reset.map { reset in
+                        TrainerMetricResetAction(
+                            label: localization.string(label, arguments: [title]),
+                            enabled: editable && focused != metric.id && currentNumber != reset
+                        ) {
+                            model.set(metric, to: reset, generation: generation)
+                        }
+                    }
+                }
                 TrainerMultiplierMetricCard(
                     title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
                     meaning: percent.field.meaning, accessibilityIdentifier: "trainer.metric." + metric.id,
                     editable: editable, placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
-                    fieldHelp: help, feature: feature(metric), reset: metric.resetTitle.flatMap { label in
-                        percent.reset.map { reset in
-                            (localization.string(label, arguments: [title]), focused != metric.id && model.number(metric.id) != reset, {
-                                model.set(metric, to: reset, generation: generation)
-                            })
-                        }
-                    }, onCommit: commit
+                    fieldHelp: help, accessory: cardAccessory, resetAction: resetAction, onCommit: commit
                 )
                 .help(help ?? "")
             }
@@ -172,7 +178,7 @@ private struct TrainerPackMetrics: View {
             let stat = TrainerStatMetricCard(
                 title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
                 unit: unit, accessibilityIdentifier: "trainer.metric." + metric.id, supported: true, available: observed,
-                editable: editable, feature: feature(metric), observed: observed, onCommit: commit
+                editable: editable, accessory: cardAccessory, onCommit: commit
             )
             if let relative = metric.relative, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset {
                 let measured = control?.readback?.value.flatMap(percent.field.reading).map { $0.text + "%" } ?? "—"
@@ -183,7 +189,7 @@ private struct TrainerPackMetrics: View {
                     Divider()
                     Button(localization.string(relative.resetTitle)) {
                         model.set(metric, to: reset, generation: generation)
-                    }.disabled(!editable || model.number(metric.id) == reset)
+                    }.disabled(!editable || (model.number(metric.id) ?? model.pendingMetricTarget(metric.id)) == reset)
                     Button(localization.string(relative.clearTitle)) {
                         model.clear(relative, title: metric.title, generation: clearGeneration)
                     }.disabled(model.clearIssue(relative) != nil)
@@ -196,15 +202,23 @@ private struct TrainerPackMetrics: View {
                 TrainerStatMetricCard(
                     title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
                     unit: .capacity(capacity), supported: true, available: observed, editable: editable,
-                    feature: feature(metric), observed: observed, onCommit: commit
+                    accessory: cardAccessory, onCommit: commit
                 )
             } else {
                 TrainerCounterMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id, detail: control?.detail.map { localization.string($0.token) },
-                    feature: feature(metric), onCommit: commit, editable: editable, observed: observed
+                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    accessory: cardAccessory, onCommit: commit, editable: editable
                 )
             }
         }
+    }
+
+    private func accessory(_ metric: GamePackWorkbench.Metric) -> TrainerMetricAccessory {
+        if let featureLock = feature(metric) {
+            return .feature(featureLock)
+        }
+        let detail = metric.style == .count ? model.state?.controls[metric.id]?.detail.map { localization.string($0.token) } : nil
+        return .readOnly(detail: detail)
     }
 
     private func feature(_ metric: GamePackWorkbench.Metric) -> TrainerMetricFeatureLock? {
@@ -231,12 +245,25 @@ private struct TrainerPackMetrics: View {
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
-        if metric.style == .clock, let seconds = model.number(metric.id), seconds.isFinite, abs(seconds) <= 999_999 {
+        if metric.style == .clock, let seconds = model.number(metric.id) ?? model.pendingMetricTarget(metric.id),
+           seconds.isFinite, abs(seconds) <= 999_999 {
             let whole = Int(seconds.rounded(.down)), magnitude = abs(whole)
             return String(format: "%@%02d:%02d", whole < 0 ? "-" : "", magnitude / 60, magnitude % 60)
         }
-        guard case .percent(let percent)? = metric.edit?.bounds else { return model.readingText(metric) ?? "" }
-        return model.reading(metric).flatMap(percent.field.reading)?.text ?? ""
+        if case .percent(let percent)? = metric.edit?.bounds {
+            if let live = model.reading(metric) {
+                return percent.field.reading(live)?.text ?? ""
+            }
+            if let staged = model.pendingMetricTarget(metric.id) {
+                return percent.field.editable(staged)
+            }
+            return ""
+        }
+        if let live = model.readingText(metric) { return live }
+        if let staged = model.pendingMetricTarget(metric.id) {
+            return BackendValue(number: staged).numberText ?? ""
+        }
+        return ""
     }
 
     private func commit(_ input: TrainerTextField.Completion, _ metric: GamePackWorkbench.Metric, generation: UInt64) -> String {
