@@ -89,6 +89,53 @@ private func verifyEditorLines(_ model: TrainerPackModel, _ localization: Traine
     model.drafts["level"] = nil
 }
 
+/// The actual mounted declaration puts the owner and subject below the first row.
+@MainActor
+private func verifyUnselectedEditor(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) {
+    guard let editor = model.workbench.editors.first(where: { $0.id == "editorFixture" }),
+          let row = editor.rows.first(where: { $0.id == "editorAcquire" }),
+          let subject = editor.inputs.first(where: { $0.id == "editSubject" }),
+          let source = editor.inputs.first(where: { $0.id == "editSource" }) else {
+        fail("The mounted pack has no choice editor fixture")
+    }
+    let page = NSHostingView(rootView: TrainerPackChoiceEditor(model: model, editor: editor)
+        .trainerTheme(.standard).environmentObject(localization))
+    page.sizingOptions = []
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 760, height: 400),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = page
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func popup(_ id: String, in view: NSView) -> NSPopUpButton? {
+        if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == "trainer.input." + id { return button }
+        return view.subviews.lazy.compactMap { popup(id, in: $0) }.first
+    }
+    func pick(_ id: String, _ value: String) {
+        wait("enabled native picker " + id) { popup(id, in: page)?.isEnabled == true }
+        guard let item = popup(id, in: page)?.itemArray.flatMap({ [$0] + ($0.submenu?.items ?? []) })
+                .first(where: { $0.representedObject as? String == value }),
+              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+            fail("Could not pick " + value + " in " + id)
+        }
+    }
+    wait("the worker's preselected subject") { model.selectedSubject(row) == "a" }
+    pick(source.id, "beta")
+    wait("a source with an available but unselected subject") {
+        model.value(of: source, in: row) == .string("beta")
+            && model.selectedSubject(row) == nil
+            && model.choices(subject, in: row).map(\.id) == ["b"]
+    }
+    // Both the owner and subject must stay reachable, independent of where
+    // the pack declared their rows. Neither selection sends a command.
+    wait("both selectors with no selected subject") {
+        popup(source.id, in: page)?.isEnabled == true && popup(subject.id, in: page)?.isEnabled == true
+    }
+    pick(subject.id, "b")
+    wait("the newly picked subject") { model.selectedSubject(row) == "b" }
+}
+
 /// A Core with no game compiled in opens a genuine, separately built pack,
 /// renders its declared native page, receives a real Worker action result, and quits.
 @main
@@ -178,6 +225,7 @@ struct DeclaredPackJourney {
             fail("A stale action was not refused: \(String(describing: refusal))")
         }
         try verifyEditorLines(model, localization)
+        verifyUnselectedEditor(model, localization)
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true && !context.session.isStarted }

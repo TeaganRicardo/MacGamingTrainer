@@ -258,7 +258,11 @@ struct TrainerPackChoiceEditor: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        let lines = editor.lineParts.enumerated().map { $0.offset == 0 || hasSubject($0.element) ? shown($0.element) : [] }
+        let selectors = selectionInputs
+        let selected = editor.rows.filter { model.selectedSubject($0) != nil }
+        let lines = editor.lineParts.enumerated().map {
+            $0.offset == 0 || isReachable($0.element, selectors: selectors, selected: selected) ? shown($0.element) : []
+        }
         TrainerAcquisitionPanel(
             title: localization.string(editor.title), icon: .declared(editor.icon), search: search,
             searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
@@ -289,12 +293,35 @@ struct TrainerPackChoiceEditor: View {
         }
     }
 
-    /// The lines below the first say what else can be done with a picked subject.
-    private func hasSubject(_ parts: [Part]) -> Bool {
+    /// Subjects, search choices and their owners must be reachable before a
+    /// subject is picked, regardless of which lines the pack declares.
+    private var selectionInputs: Set<String> {
+        var selectors = Set(editor.actions.map(\.subject))
+        if let search = editor.searchInput { selectors.insert(search) }
+        // Dependencies precede their input. A grouped choice can also use the
+        // preceding choice in a reading action (TrainerPackInputs.groupedChoices).
+        let rows = editor.rows
+        for input in editor.inputs.reversed() where selectors.contains(input.id) {
+            if let parent = input.dependsOn {
+                selectors.insert(parent)
+            } else {
+                for row in rows where row.inputs.contains(input) {
+                    if let parent = row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) {
+                        selectors.insert(parent.id)
+                    }
+                }
+            }
+        }
+        return selectors
+    }
+
+    /// Other lines contain adjustments and actions for a picked subject.
+    /// A shared input can belong to more than its first reading action.
+    private func isReachable(_ parts: [Part], selectors: Set<String>, selected: [Row]) -> Bool {
         parts.contains { part in
             switch part {
-            case .input(_, let reader, _): model.selectedSubject(reader) != nil
-            case .action(let row): model.selectedSubject(row) != nil
+            case .input(let input, _, _): selectors.contains(input.id) || selected.contains { $0.inputs.contains(input) }
+            case .action(let row): selected.contains { $0.id == row.id }
             }
         }
     }
