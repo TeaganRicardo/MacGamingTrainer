@@ -1007,7 +1007,7 @@ EXPORTED int fixtureReconnect(MGTMailboxSlot *slot, uint64_t hi, uint64_t lo, ch
 
 EXPORTED int fixtureRefusal(int which) {
     const int statuses[] = { DC_NOT_IN_RUN, DC_MALFORMED, DC_LAYOUT_MISMATCH, DC_EXECUTION_ABORTED,
-                             DC_NOT_STARTED };
+                             DC_NOT_STARTED, DC_COMPLETED_UNREADABLE };
     return statuses[which];
 }
 

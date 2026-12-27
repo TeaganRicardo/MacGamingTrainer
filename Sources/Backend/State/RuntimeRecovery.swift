@@ -36,12 +36,18 @@ struct ProcessLifetime: Equatable {
     }
 }
 
+/// Exact terminal receipt released, but the business result was not proved.
+/// WorkerRouter reports this separately from a settled operation.
+struct RecoveredUnconfirmedOutcome: Error {}
+
 enum RecoveryFailure: Error, Equatable {
     case lifetime, unknown, confirmed
 }
 
 enum RecoveryOutcome: String {
-    case unknown, confirmed
+    /// unknown: the dispatch has not been retired; unconfirmed: a verified
+    /// terminal result with an unresolved business effect, not an in-flight write.
+    case unknown, confirmed, unconfirmed
 }
 
 /// The native owner binds an exact request byte sequence to a sequence in
@@ -257,7 +263,10 @@ final class RuntimeRecoveryJournal {
         guard let document else { return }
         guard lifetime.same(document.lifetime) else { throw RecoveryFailure.lifetime }
         if document.requests.contains(where: { $0.outcome == .unknown }) { throw RecoveryFailure.unknown }
-        guard allowConfirmed else { throw RecoveryFailure.confirmed }
+        if !allowConfirmed && (document.requests.isEmpty || document.requests.contains(where: { $0.outcome == .confirmed })) {
+            throw RecoveryFailure.confirmed
+        }
+        // A record of a retired, unconfirmed effect is evidence, not a reservation.
     }
 
     /// Only fresh identification, never a detach or a successful status read,
@@ -306,6 +315,9 @@ final class RuntimeRecoveryJournal {
         try locked {
             let previous = codec.exclusive ? nil : try read()
             try check(previous, lifetime, allowConfirmed)
+            if let requestID, previous?.requests.contains(where: {
+                $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
+            }) == true { throw RecoveryFailure.unknown }
             var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
             let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             document.requests.append(.init(id: id, method: method, requestID: requestID,
@@ -328,9 +340,17 @@ final class RuntimeRecoveryJournal {
                                         requestID: String) -> Int? {
         guard lifetime.same(document.lifetime) else { return nil }
         let unknown = document.requests.indices.filter { document.requests[$0].outcome == .unknown }
-        guard unknown.count == 1, let index = unknown.first else { return nil }
+        guard unknown.count <= 1 else { return nil }
+        let matching = document.requests.indices.filter {
+            let row = document.requests[$0]
+            return (row.outcome == .unknown || row.outcome == .unconfirmed)
+                && row.requestID?.utf8.elementsEqual(requestID.utf8) == true
+        }
+        guard matching.count == 1, let index = matching.first,
+              unknown.isEmpty || unknown.first == index else { return nil }
         let row = document.requests[index]
-        guard row.receipt == nil, let key = row.ownedMailbox,
+        guard row.outcome != .unknown || row.receipt == nil,
+              let key = row.ownedMailbox,
               row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
               key.requestID.utf8.elementsEqual(requestID.utf8) else { return nil }
         return index
@@ -356,6 +376,24 @@ final class RuntimeRecoveryJournal {
         guard let request else { return false }
         try release()
         guard try finish(request) else { throw RecoveryFailure.lifetime }
+        return true
+    }
+
+    /// Release an authenticated terminal mailbox result whose business
+    /// outcome is not proven. Persist the original unresolved record before
+    /// permitting the native slot to run another command.
+    func releaseUnconfirmedOwnedMailbox(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey,
+                                         release: () throws -> Void) throws -> Bool {
+        let preserved: Bool = try locked {
+            guard codec.supportsOwnedMailbox, !codec.exclusive, var document = try read(),
+                  let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
+                  document.requests[index].ownedMailbox == key else { return false }
+            document.requests[index].outcome = .unconfirmed
+            try write(document)
+            return true
+        }
+        guard preserved else { return false }
+        try release()
         return true
     }
 
@@ -406,9 +444,55 @@ final class RuntimeRecoveryJournal {
         try locked {
             guard var document = try read() else { return }
             try check(document, lifetime, true)
-            document.requests.removeAll()
+            guard document.requests.contains(where: { $0.outcome == .confirmed }) else { return }
+            document.requests.removeAll { $0.outcome == .confirmed }
             try write(document)
         }
+    }
+
+    /// A native asynchronous action may publish a terminal uncertainty after
+    /// the initiating receipt. Only the module that can name its original
+    /// request and verified current lifetime may record that evidence.
+    func recordUnconfirmed(_ lifetime: ProcessLifetime, method: String, requestID: String,
+                           receipt: [String: Any]? = nil) throws {
+        try locked {
+            var document = try read() ?? RecoveryDocument(lifetime: lifetime, requests: [])
+            guard !codec.exclusive, lifetime.same(document.lifetime),
+                  !method.isEmpty, !requestID.isEmpty else { throw RecoveryFailure.lifetime }
+            if let index = document.requests.firstIndex(where: {
+                $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
+            }) {
+                guard document.requests[index].method == method,
+                      document.requests[index].outcome == .unconfirmed else { throw RecoveryFailure.unknown }
+                return
+            }
+            document.requests.append(.init(id: UUID().uuidString, method: method, requestID: requestID,
+                                           outcome: .unconfirmed, receipt: receipt))
+            try write(document)
+        }
+    }
+
+    /// Terminal unconfirmed rows remain available to the module's owner/effect
+    /// checks. A fresh observation is necessary before admitting overlapping work.
+    func unconfirmed(in lifetime: ProcessLifetime) throws -> [RecoveryDocument.Entry] {
+        guard let document = try read(), lifetime.same(document.lifetime) else { return [] }
+        return document.requests.filter { $0.outcome == .unconfirmed }
+    }
+
+    /// The reservation's identity, never that of a subsequent rejected request.
+    func unresolvedRequestID(for lifetime: ProcessLifetime) throws -> String? {
+        guard let document = try read(), lifetime.same(document.lifetime) else { return nil }
+        let pending = document.requests.filter { $0.outcome == .unknown }
+        guard pending.count == 1 else { return nil }
+        return pending.first?.requestID
+    }
+
+    /// Call only when the native peer actually reports a retained receipt.
+    /// The last completed unconfirmed action may have been persisted just
+    /// before a worker died without acknowledging it.
+    func recoveryRequestID(for lifetime: ProcessLifetime) throws -> String? {
+        if let active = try unresolvedRequestID(for: lifetime) { return active }
+        return try unconfirmed(in: lifetime).last(where: { $0.ownedMailbox != nil })?.requestID
     }
 
     /// An active reservation is also encoded as unknown. Exclude only the
@@ -428,7 +512,8 @@ final class RuntimeRecoveryJournal {
         let rows = document.requests
         if target == .verifiedReplacement { return (document.lifetime, target, nil, rows.isEmpty) }
         let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
-        let index = unknown ?? rows.indices.last(where: { $0 != active })
+        let confirmed = rows.indices.last(where: { $0 != active && rows[$0].outcome == .confirmed })
+        let index = unknown ?? confirmed ?? rows.indices.last(where: { $0 != active })
         return (document.lifetime, target, index.map { rows[$0] }, rows.isEmpty)
     }
 

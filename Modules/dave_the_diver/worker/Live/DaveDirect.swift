@@ -325,15 +325,27 @@ final class DaveDirect {
         #endif
     }
 
-    func exchange<Result>(_ frame: [UInt8], decode: ([UInt32]) throws -> Result) throws -> Result {
+    // A terminal receipt proves that one packet stopped running, not what it
+    // did. Persist an unconfirmed mutation before releasing its ticket; a
+    // terminal read failure needs no mutation record.
+    func exchange<Result>(_ frame: [UInt8],
+                          unconfirmed: ((UInt64) throws -> Void)? = nil,
+                          decode: ([UInt32]) throws -> Result) throws -> Result {
         #if canImport(Darwin)
         guard let mailbox else { throw NotStarted(targetLost: true) }
         let reply: MailboxCommandReply
         do {
             reply = try mailbox.execute(
-                timeout: Self.packetSeconds, classifyError: { _, reason in .unknown(reason) },
+                timeout: Self.packetSeconds, classifyError: { status, reason in
+                    // DaveControls validates INVALID_PACKET before reading or editing.
+                    status == -1000 ? .refusal(NotStarted(targetLost: false)) : .unknown(reason)
+                },
                 packet: { _ in Data(frame) }
             )
+        } catch let failure as MailboxUnconfirmed {
+            try unconfirmed?(failure.sequence)
+            try mailbox.acknowledge(failure.ticket)
+            throw unconfirmed == nil ? DaveLive.observationUnavailable : DaveLive.unknown.asCompletedUnconfirmed
         } catch MailboxFailure.notStarted(let targetLost) {
             throw NotStarted(targetLost: targetLost)
         } catch MailboxFailure.notSent, MailboxFailure.rejected {
@@ -353,7 +365,13 @@ final class DaveDirect {
             // The new packet was not submitted; a fresh session is required.
             throw NotStarted(targetLost: true, requiresRestart: true)
         }
-        let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))
+        let result: Result
+        do { result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8))) }
+        catch {
+            try unconfirmed?(reply.sequence)
+            try mailbox.acknowledge(reply.ticket)
+            throw unconfirmed == nil ? DaveLive.observationUnavailable : DaveLive.unknown.asCompletedUnconfirmed
+        }
         try mailbox.acknowledge(reply.ticket)
         return result
         #else

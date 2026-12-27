@@ -74,7 +74,21 @@ final class HadesMailboxClock {
     }
 
     func currentSpeed() throws -> Double {
-        try perform(.current, method: "time_warp.current_speed")
+        do {
+            let (reply, _) = try box.control(.init(Operation.current.rawValue, payload: Data()), mutating: false) {
+                classify($0, operation: .current, value: 1)
+            }
+            return HadesPreferences.speedCoefficient(reply.number)
+        } catch {
+            let failure = Self.transportFailure(error)
+            // Read failure can invalidate the route, but cannot create an
+            // unknown speed mutation.
+            if failure.code == "outcome_unknown" {
+                throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable",
+                                    diagnostic: failure.diagnostic)
+            }
+            throw failure
+        }
     }
 
     func setSpeed(_ value: Double) throws -> Double {
@@ -104,7 +118,10 @@ final class HadesMailboxClock {
         // the OK payload as well as the OK envelope. Never mask quarantine.
         if reply.status != MGT_RDV_OK || reply.tainted || (operation == .current && reply.value != 0) {
             switch ClockStatus(rawValue: reply.value) {
-            case .unknown: return .failed(.unknown(reply.diagnostic))
+            case .unknown:
+                return operation == .current
+                    ? refuse("observation_unavailable", "host.backend.error.observationUnavailable")
+                    : .failed(.unknown(reply.diagnostic))
             case .tainted: return .failed(.refusal(MailboxFailure.restartRequired))
             case _ where operation == .current && reply.status == MGT_RDV_OK:
                 return refuse("debugger_protocol", "hades.error.connectionReplyInvalid")

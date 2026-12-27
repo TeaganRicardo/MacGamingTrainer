@@ -1,8 +1,8 @@
 import Foundation
 
-/// Dave the Diver's runtime recovery journal. A version 2 row may carry the mailbox
-/// key that a lost worker's retained receipt must match. Version 1 rows load
-/// without a key, so they stay unknown and can never be proven.
+/// V3 retains completed-but-unconfirmed receipts alongside new requests;
+/// v1/v2 evidence remains readable and is never upgraded into stronger proof.
 enum DaveRecoveryJournal {
-    static let format = JournalFormat.ownedMailboxReceipts(version: 2, migratesReceipts: 1)
+    static let format = JournalFormat.availableReceipts(version: 3,
+        previous: .ownedMailboxReceipts(version: 2, migratesReceipts: 1))
 }

@@ -9,17 +9,19 @@ enum JournalFormat: RecoveryCodec {
     case ownedMailboxRequest(version: Int, migratesRequest: Int? = nil, migratesOwnedRequest: Int? = nil)
     case receipts(version: Int)
     case ownedMailboxReceipts(version: Int, migratesReceipts: Int? = nil)
+    /// The terminal result ledger retains unresolved completed effects beside new reservations.
+    indirect case availableReceipts(version: Int, previous: JournalFormat)
 
     var exclusive: Bool {
         switch self {
         case .singleRequest, .ownedMailboxRequest: return true
-        case .receipts, .ownedMailboxReceipts: return false
+        case .receipts, .ownedMailboxReceipts, .availableReceipts: return false
         }
     }
 
     var supportsOwnedMailbox: Bool {
         switch self {
-        case .ownedMailboxRequest, .ownedMailboxReceipts: return true
+        case .ownedMailboxRequest, .ownedMailboxReceipts, .availableReceipts: return true
         case .singleRequest, .receipts: return false
         }
     }
@@ -28,7 +30,7 @@ enum JournalFormat: RecoveryCodec {
     private var migratedVersion: Int? {
         switch self {
         case .ownedMailboxRequest(_, let previous, _), .ownedMailboxReceipts(_, let previous): return previous
-        case .singleRequest, .receipts: return nil
+        case .singleRequest, .receipts, .availableReceipts: return nil
         }
     }
 
@@ -45,6 +47,9 @@ enum JournalFormat: RecoveryCodec {
         }
         let lifetime = ProcessLifetime(pid: pid, identity: document["identity"] as? String)
         let version = try BackendFiles.schemaVersion(document)
+        if case .availableReceipts(let current, let previous) = self, version != current {
+            return try previous.decode(document)
+        }
         let rows: [RecoveryDocument.Entry]
         switch self {
         case .singleRequest(let current), .ownedMailboxRequest(let current, _, _):
@@ -80,7 +85,7 @@ enum JournalFormat: RecoveryCodec {
                 rows = [.init(id: method, method: method, requestID: requestID,
                               outcome: outcome, receipt: receipt, ownedMailbox: ownedMailbox)]
             }
-        case .receipts(let current), .ownedMailboxReceipts(let current, _):
+        case .receipts(let current), .ownedMailboxReceipts(let current, _), .availableReceipts(let current, _):
             guard version == current || version == migratedVersion else {
                 throw BackendStorageError.unsupportedVersion(version)
             }
@@ -133,7 +138,7 @@ enum JournalFormat: RecoveryCodec {
                     raw["ownedMailbox"] = owned.storedGeneration
                 }
             }
-        case .receipts(let version), .ownedMailboxReceipts(let version, _):
+        case .receipts(let version), .ownedMailboxReceipts(let version, _), .availableReceipts(let version, _):
             raw["schemaVersion"] = version
             raw["requests"] = document.requests.map { row in
                 var value = row.payload

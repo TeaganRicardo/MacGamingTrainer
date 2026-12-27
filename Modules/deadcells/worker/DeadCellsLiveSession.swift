@@ -48,7 +48,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
             if session.isCurrent { return try keeping(session) { try session.status() } }
             close()
         }
-        guard let target = try running(), attaching else { return .stopped }
+        guard attaching, let target = try running() else { return .stopped }
         if let refused, refused.lifetime.same(target.lifetime) { throw refused.failure }
         boundaryThread = nil
         let fresh = try DeadCellsLiveSession(target, game: game, helper: helper, journal: journal, lifecycle: lifecycle) {
@@ -66,6 +66,22 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     }
 
     func runs(_ pid: Int32) -> Bool { (try? locate())?.lifetime.pid == pid }
+
+    func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect] {
+        guard let document = try journal.read() else { return [] }
+        if let current = try? locate(), current.lifetime.replaces(document.lifetime) { return [] }
+        // Observation alone does not retire the record. A bootstrap or old
+        // status row is transport uncertainty, not an unconfirmed effect.
+        return document.requests.compactMap { row in
+            guard row.outcome == .unknown || row.outcome == .unconfirmed,
+                  row.method != "status", row.method != "connect" else { return nil }
+            let preferences = row.receipt?["affectsPreferences"] as? Bool
+                ?? (row.method == "live_apply_preferences" || row.method == "live_disable"
+                    || (row.method == "live_set" && row.ownedMailbox == nil))
+            return DeadCellsUnresolvedEffect(method: row.method, requestID: row.requestID,
+                                             affectsPreferences: preferences)
+        }
+    }
 
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
         guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
@@ -148,8 +164,8 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
 }
 
 /// One bound game process: its rendezvous endpoint, the Core lease, and a
-/// journal record around every exchange. A record that is not resolved keeps
-/// the process fenced across worker restarts until the game restarts.
+/// journal records for mutations. A completed but unconfirmed effect may
+/// coexist with a fresh observation. An in-flight/broken transport may not.
 final class DeadCellsLiveSession {
     typealias Handoff = (MailboxBootstrapRequest) throws -> [String: Any]
     private typealias Session = RuntimeTargetSession<Void, DeadCellsLiveReceipt>
@@ -166,9 +182,9 @@ final class DeadCellsLiveSession {
 
     private static let disconnected = WorkerFailure("not_connected", "deadcells.live.ioError")
     private static let restartRequired = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
-    /// Refuses a request because an earlier one is still unknown. The Host fences
-    /// the game on this answer, also when that one is from before the App restarted.
-    private static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
+    private static let observationUnavailable = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+    /// An earlier unresolved write refuses this new request; keep its original ID.
+    private static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.earlierOutcomeUnresolved")
 
     private struct Refused: Error { let refusal: DeadCellsLiveRefusal }
 
@@ -236,7 +252,8 @@ final class DeadCellsLiveSession {
                 refusedBootstrap = true
                 throw WorkerFailure(code, Self.refusals[code] ?? "deadcells.live.ioError")
             case .unknown:
-                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                // An indeterminate bootstrap is a transport limitation, not a gameplay write.
+                throw Self.restartRequired
             case .released:
                 guard try acquireLease(owner, deadline) else { throw Self.disconnected }
             }
@@ -250,7 +267,7 @@ final class DeadCellsLiveSession {
 
     private func status(deadline: ContinuousClock.Instant) throws -> DeadCellsLiveRead {
         do {
-            return try exchange("status", deadline: deadline, packet: {
+            return try exchange("status", mutating: false, deadline: deadline, packet: {
                 DeadCellsLivePacket.encode(sequence: $0, operation: DeadCellsLivePacket.status)
             }, verdict: { receipt in
                 // An opaque or incomplete observation does not confirm a ready snapshot.
@@ -267,6 +284,11 @@ final class DeadCellsLiveSession {
             return .waiting(pid: target.lifetime.pid)
         } catch let refused as Refused {
             throw refused.refusal.failure
+        } catch let failure as WorkerFailure where failure.code == "runtime_not_ready" {
+            if let owner = session.binding, let previous = session.observed {
+                try session.observe(previous, for: owner, verifiedReady: false)
+            }
+            return .waiting(pid: target.lifetime.pid)
         }
     }
 
@@ -278,7 +300,7 @@ final class DeadCellsLiveSession {
             throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         }
         do {
-            return try exchange("live_set", deadline: deadline, packet: {
+            return try exchange("live_set", affectsPreferences: DeadCellsPreferences.tracks(field: write.field), deadline: deadline, packet: {
                 DeadCellsLivePacket.encode(sequence: $0, operation: write.operation, value: write.argument, run: run)
             }, verdict: { receipt in
                 // Another run lowers the request to a read.
@@ -300,8 +322,9 @@ final class DeadCellsLiveSession {
             throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         }
         do {
-            return try exchange(request.method, recoverableID: request.recoverableID,
-                                recoveryContext: request.recoveryContext, deadline: deadline, packet: { sequence in
+            return try exchange(request.method, requestID: request.requestID, recoverableID: request.recoverableID,
+                                recoveryContext: request.recoveryContext, affectsPreferences: request.affectsPreferences,
+                                deadline: deadline, packet: { sequence in
                 DeadCellsLivePacket.encode(sequence: sequence, operation: request.operation, value: request.value,
                                            run: request.run, target: request.target, payload: request.payload)
             }, verdict: verdict)
@@ -333,23 +356,58 @@ final class DeadCellsLiveSession {
         } catch { throw Self.transport(error) }
     }
 
-    /// One journaled command. The record is written before the packet and
-    /// stays unknown unless the consumer proves that nothing ran or a decoded
-    /// receipt confirms it. Nothing is ever sent again for an unknown one.
-    private func exchange(_ method: String, recoverableID: String? = nil, recoveryContext: Data? = nil,
+    /// A mutation reserves its original identity before dispatch. Reads do not
+    /// reserve a write row. A terminal transport ticket can be acknowledged
+    /// after recording an unconfirmed effect, without claiming it succeeded.
+    private func exchange(_ method: String, requestID: String? = nil, recoverableID: String? = nil,
+                          recoveryContext: Data? = nil, mutating: Bool = true, affectsPreferences: Bool = false,
                           deadline: ContinuousClock.Instant,
                           packet: (UInt64) -> Data?,
                           verdict: (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let owner = session.binding, let lease, valid(owner, deadline) else { throw Self.disconnected }
-        let receiptKey = OwnedMailboxReceiptKey(lease.nextReceiptKey, requestID: recoverableID,
+        let nextKey = lease.nextReceiptKey
+        let receiptKey = OwnedMailboxReceiptKey(nextKey, requestID: recoverableID,
                                                 lifetime: owner.lifetime, proofContext: recoveryContext)
-        let pending = try recovering(owner.lifetime) {
-            try journal.begin(owner.lifetime, method: method, receiptKey: receiptKey)
+        let pending: RecoveryRequest?
+        if mutating {
+            pending = try recovering(owner.lifetime) {
+                try journal.begin(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
+            }
+        } else { pending = nil }
+        func retireObservation() throws {
+            if let previous = session.observed {
+                try session.observe(previous, for: owner, verifiedReady: false)
+            }
         }
-        // Nothing reached the game: withdraw this reservation, and only this one.
         func withdraw(_ error: Error) -> Error {
+            guard let pending else { return error }
             if (try? journal.finish(pending)) == true { return error }
             return unknown("Cannot withdraw the \(method) record")
+        }
+        func transportFailure(_ detail: String) throws -> Never {
+            try retireObservation()
+            if mutating { throw unknown(detail) }
+            throw retire(Self.observationUnavailable)
+        }
+        func completedUnconfirmed(_ ticket: MailboxTicket, _ detail: String) throws -> Never {
+            if let pending {
+                var evidence: [String: Any] = ["method": method, "affectsPreferences": affectsPreferences]
+                evidence["ackSequence"] = nextKey.sequence
+                guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else {
+                    throw unknown("Cannot record the \(method) completion")
+                }
+            }
+            // Exact transport completion is independent of semantic success.
+            // Keep the effect unresolved, but do not strand an otherwise
+            // healthy lease. The next real read must establish readiness.
+            let failure = mutating
+                ? WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
+                                diagnostic: detail).asCompletedUnconfirmed
+                : Self.observationUnavailable
+            do { try lease.acknowledge(ticket) }
+            catch { throw retire(failure) }
+            try retireObservation()
+            throw failure
         }
         guard valid(owner, deadline) else { throw withdraw(Self.disconnected) }
         let (seconds, fraction) = min(Duration.seconds(8), ContinuousClock.now.duration(to: deadline)).components
@@ -363,7 +421,6 @@ final class DeadCellsLiveSession {
                 return data
             })
         } catch let refused as Refused {
-            // The consumer proved that nothing ran, and Core acknowledged it.
             throw withdraw(refused)
         } catch MailboxFailure.notStarted(let lost) {
             throw withdraw(lost ? Self.disconnected : WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun"))
@@ -383,18 +440,22 @@ final class DeadCellsLiveSession {
                 self.lease = nil
             }
             throw failure
+        } catch let terminal as MailboxUnconfirmed {
+            try completedUnconfirmed(terminal.ticket, terminal.detail)
         } catch {
-            throw unknown(String(describing: error))
+            try transportFailure(String(describing: error))
         }
-        guard valid(owner, deadline), reply.sequence > 0,
-              let receipt = DeadCellsLiveReceipt(reply.text, sequence: reply.sequence) else {
-            throw unknown("Unrecognized Dead Cells \(method) receipt")
+        // The transport has already authenticated the exact ticket. A bad
+        // domain receipt is a completed but unconfirmed effect, not an
+        // in-flight command, while a read simply lacks a usable observation.
+        guard let receipt = DeadCellsLiveReceipt(reply.text, sequence: reply.sequence) else {
+            try completedUnconfirmed(reply.ticket, "Unrecognized Dead Cells \(method) receipt")
         }
         let outcome = verdict(receipt)
         var refusal: (failure: WorkerFailure, stateful: Bool)?
         switch outcome {
         case .contradicted:
-            throw unknown("The \(method) receipt contradicts its readback")
+            try completedUnconfirmed(reply.ticket, "The \(method) receipt contradicts its readback")
         case .accepted, .stale:
             break
         case .targetChanged(let failure), .mismatch(let failure):
@@ -402,14 +463,15 @@ final class DeadCellsLiveSession {
         case .refused(let failure):
             refusal = (failure, false)
         }
-        let confirmation: [String: Any] = ["method": method, "ackSequence": reply.sequence, "runId": Int(receipt.runID)]
-        guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else {
-            throw unknown("Cannot record the \(method) receipt")
+        if let pending {
+            let confirmation: [String: Any] = ["method": method, "ackSequence": reply.sequence, "runId": Int(receipt.runID)]
+            guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else {
+                throw unknown("Cannot record the \(method) receipt")
+            }
         }
-        // The receipt is recorded; a lost acknowledgement leaves it confirmed.
-        guard valid(owner, deadline) else { throw retire(Self.restartRequired) }
-        do { try lease.acknowledge(reply.ticket) } catch { throw retire(Self.restartRequired) }
-        guard (try? journal.finish(pending)) == true else { throw retire(Self.restartRequired) }
+        guard valid(owner, deadline) else { throw retire(mutating ? Self.restartRequired : Self.observationUnavailable) }
+        do { try lease.acknowledge(reply.ticket) } catch { throw retire(mutating ? Self.restartRequired : Self.observationUnavailable) }
+        if let pending, (try? journal.finish(pending)) != true { throw retire(Self.restartRequired) }
         do { try session.observe(receipt, for: owner, verifiedReady: true) }
         catch {
             throw retire(WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)))
@@ -441,7 +503,8 @@ final class DeadCellsLiveSession {
         }
         switch reason {
         case let failure as WorkerFailure: return failure
-        case RecoveryFailure.unknown: return earlierUnknown
+        case RecoveryFailure.unknown:
+            return earlierUnknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
         case is RecoveryFailure: return restartRequired
         default: return WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: reason))
         }

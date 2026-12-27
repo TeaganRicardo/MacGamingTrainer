@@ -8,6 +8,7 @@ struct DavePackEvidence {
     let snapshot: DaveLive.Snapshot?
     let desired: DavePreferences
     let settingsAvailable: Bool
+    let recovery: [String: Any]?
     let liveRestartRequired: Bool
     let observedPID: Int32?
     let directState: String
@@ -297,14 +298,16 @@ struct DavePackProjection {
         }
         var sessionIssues = BackendFields()
         if !live || !running || restart { sessionIssues["connect"] = detail }
-        if !connected || restart { sessionIssues["disconnect"] = detail }
+        if !connected && !running { sessionIssues["disconnect"] = detail }
         if !canLaunch { sessionIssues["launch"] = running ? Self.text("daveTheDiver.status.quitFirst") : detail }
-        sessionIssues["disableAll"] = connected ? liveIssue : nil
         var issues = [BackendValue]()
         func current(_ id: String, _ key: String) {
             issues.append(.object(["id": .string("daveTheDiver." + id), "text": Self.text(key)]))
         }
         if restart { current("restartRequired", "host.status.restartRequired") }
+        if let outcome = evidence.recovery?["outcome"] as? String, ["unknown", "unconfirmed"].contains(outcome) {
+            current("recovery", "host.backend.error.targetOutcomeUnknown")
+        }
         if !evidence.settingsAvailable { current("settingsUnavailable", "daveTheDiver.status.settings") }
         if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
         if prep == "newer" { current("preparation", "daveTheDiver.status.newerBackupRecord") }
@@ -321,7 +324,11 @@ struct DavePackProjection {
                 : values["gameSpeed"] == evidence.desired.speed ? "completed" : "unconfirmed"
             report["shortcutFeedback"] = .string(tag)
         } else if command == .disableAll {
-            report["shortcutFeedback"] = .string("completed")
+            report["shortcutFeedback"] = .string(receipt.target["kind"] as? String == "independent" ? "deferred" : "completed")
+        }
+        if let cleanup = payload["localCleanup"] as? String {
+            report["shortcutFeedback"] = .string("unconfirmed")
+            report["notice"] = .object(["text": Self.text(cleanup), "tone": .string("warning")])
         }
         if let changed = payload["changed"] as? NSNumber {
             let names: [SelectedWorkerCommand: String] = [.waterCrops: "waterCrops", .ripenCrops: "ripenCrops", .breedFish: "breedFish"]

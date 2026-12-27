@@ -16,7 +16,7 @@
  * exercise the same nonblocking datagram send on a fixture-owned socket.
  *
  * A module with MGT_MAILBOX_HAS_CONTROL may also define
- * MGT_MAILBOX_RETAINS_RECEIPT and the hook mgtMailboxReceiptIsDefinite. Then a dead or closed producer's definite,
+ * MGT_MAILBOX_RETAINS_RECEIPT. Then a dead or closed producer's terminal,
  * unacknowledged receipt no longer forces a restart: the game keeps a copy,
  * lets the next lease install, and runs nothing until that lease's producer
  * names the receipt's exact key and accepts or rejects it. */
@@ -64,10 +64,6 @@ static _Atomic int process_tainted = 0;
 #error "MGT_MAILBOX_RETAINS_RECEIPT requires MGT_MAILBOX_HAS_CONTROL"
 #endif
 #include "MailboxRendezvousProtocol.h"
-/* Whether a completed receipt is a definite outcome a new producer can prove
- * from its own journal. Return 1 only when it states what happened. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length);
 
 /* For receipts that are text, which may name an unknown outcome anywhere. */
 __attribute__((unused)) static int mgtMailboxContainsMarker(const unsigned char *bytes, size_t length,
@@ -128,7 +124,20 @@ static struct {
     uint32_t length;
 } completed_receipt;
 
-/* Keep a definite receipt from a closed or dead producer's COMPLETE slot. An
+/* Transport completion means this sequence cannot run again. It does not
+ * prove a requested business effect. The replacement Worker verifies that
+ * effect, or records a module-authorized terminal unconfirmed outcome, before
+ * accepting the exact retained key. Unknown/poisoned native routes remain
+ * ineligible. */
+static int mgtMailboxReceiptIsTerminal(uint32_t outcome, int32_t status,
+                                      const unsigned char *result, size_t length) {
+    return ((outcome == MGT_MAILBOX_SUCCESS && status == 0)
+         || (outcome == MGT_MAILBOX_ERROR && status != 0))
+        && result != NULL && length > 0 && length <= MGT_MAILBOX_RESULT_CAPACITY
+        && mgtMailboxIsStrictUtf8(result, length);
+}
+
+/* Keep a terminal receipt from a closed or dead producer's COMPLETE slot. An
  * installation that fails after retiring keeps that lease active, so a later
  * attempt finds the same receipt already kept. */
 static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot) {
@@ -151,7 +160,7 @@ static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot) {
     retained_receipt.length = completed_receipt.length;
     memcpy(retained_receipt.bytes, slot->result, retained_receipt.length);
     /* Judge the game's copy, never bytes the producer can still change. */
-    if (mgtMailboxReceiptIsDefinite(retained_receipt.outcome, retained_receipt.status,
+    if (mgtMailboxReceiptIsTerminal(retained_receipt.outcome, retained_receipt.status,
                                     retained_receipt.bytes, retained_receipt.length) != 1) {
         memset(&retained_receipt, 0, sizeof(retained_receipt));
         return 0;

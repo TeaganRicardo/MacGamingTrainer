@@ -12,8 +12,9 @@ final class DeadCellsPackSession {
     private var statusKey: String?
     /// The game process that will not answer again, and why. Only a restart of the game helps.
     private var refusal: (pid: Int32, failure: WorkerFailure)?
-    /// The failure of this request ended the wait for a run.
+    /// The failure of this request retired an observation or prevented cleanup.
     private var endedWait: WorkerFailure?
+    private var unresolved: [DeadCellsUnresolvedEffect] = []
     private let loadDescriptions: () throws -> [String: [String: String]]
 
     init(loadDescriptions: @escaping () throws -> [String: [String: String]]) { self.loadDescriptions = loadDescriptions }
@@ -74,12 +75,18 @@ final class DeadCellsPackSession {
                 state["shortcutFeedback"] = "deferred"
             }
         }
-        if let refusal {
-            state["currentIssues"] = [["id": "runtime", "text": ["key": refusal.failure.presentation]] as Fields]
+        var issues = unresolved.enumerated().map { index, effect -> Fields in
+            ["id": "runtime.unconfirmed." + (effect.requestID ?? String(index)),
+             "text": ["key": "host.status.outcomeUnresolved"]]
         }
+        if let refusal {
+            issues.append(["id": "runtime", "text": ["key": refusal.failure.presentation]])
+        }
+        if !issues.isEmpty { state["currentIssues"] = issues }
         if let endedWait {
             // Core shows the page of a failed request only with a warning.
             state["notice"] = ["text": ["key": endedWait.presentation], "tone": "warning"] as Fields
+            if endedWait.code == "effects_unconfirmed" { state["shortcutFeedback"] = "unconfirmed" }
         }
         payload["workbench"] = state
         let target = scope ?? (page.pid.map { .process($0) } ?? .observation)
@@ -94,17 +101,44 @@ final class DeadCellsPackSession {
     }
 
     func errorState(_ reply: WorkerReply?, prefs: DeadCellsPreferences) -> WorkerErrorObservation? {
-        guard let reply else { return endedWait == nil ? nil : report(prefs).errorObservation }
+        guard let reply, !detached else { return endedWait == nil ? nil : report(prefs, scope: detached ? .independent : nil).errorObservation }
         observe(reply)
         return report(prefs, scope: .init(evidence: reply.target)).errorObservation
+    }
+
+    private func refreshUnresolved(_ controller: DeadCellsLiveController?) throws {
+        if let controller { unresolved = try controller.unresolvedEffects() }
     }
 
     private func send(_ controller: DeadCellsLiveController?, _ command: String, _ params: Fields,
                       requestID: String, prefs: inout DeadCellsPreferences) throws -> WorkerReply {
         guard let controller else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
-        let reply = try controller.dispatch(command, params: params, requestID: requestID, preferences: &prefs)
-        observe(reply)
-        return reply
+        do {
+            let reply = try controller.dispatch(command, params: params, requestID: requestID, preferences: &prefs)
+            observe(reply)
+            return reply
+        } catch let failure as WorkerFailure where failure.outcomeUnknown || failure.earlierAction
+                || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code) {
+            // stateForError carries a retired (never live) snapshot for the
+            // failed operation. Do not leave a previously ready page active.
+            endedWait = failure
+            if failure.outcomeUnknown || failure.earlierAction {
+                // Keep the initiating failure if the persistent evidence is
+                // currently unreadable; a later refresh may diagnose storage.
+                if let effects = try? controller.unresolvedEffects() { unresolved = effects }
+            }
+            throw failure
+        }
+    }
+
+    private func releaseLocal(_ controller: DeadCellsLiveController?) {
+        controller?.close()
+        live = nil; selectedSlot = nil; detached = true
+        statusKey = "deadcells.status.connectionUnavailable"
+    }
+
+    private func cleanupWarning(_ key: String) -> WorkerFailure {
+        WorkerFailure("effects_unconfirmed", key)
     }
 
     private func ensureEmpty(_ params: Fields) throws {
@@ -127,10 +161,17 @@ final class DeadCellsPackSession {
         // Attaching has performed a fresh, verified observation. Apply only
         // acknowledged durable settings to this exact run through the existing
         // journaled preference command; a failed apply remains unknown.
-        if attaching, ready, prefs.preferencesPending,
+        if ready, prefs.preferencesPending,
            let pid = live?["pid"] as? Int, let runID = live?["runId"] as? Int {
-            _ = try send(controller, "live_apply_preferences", ["pid": pid, "runId": runID],
-                         requestID: requestID, prefs: &prefs)
+            if unresolved.contains(where: \.affectsPreferences) {
+                // A replacement Worker may restore the old desired plan,
+                // but it must not automatically repeat one that might have
+                // executed. Fresh explicit controls remain available.
+                prefs.markPending(false)
+            } else if attaching {
+                _ = try send(controller, "live_apply_preferences", ["pid": pid, "runId": runID],
+                             requestID: requestID, prefs: &prefs)
+            }
         }
         return report(prefs, scope: .init(evidence: reply.target))
     }
@@ -142,11 +183,13 @@ final class DeadCellsPackSession {
         switch request.command {
         case "pack_status":
             try ensureEmpty(params)
+            try refreshUnresolved(controller)
             if let refusal, controller?.runs(refusal.pid) != true { self.refusal = nil }
             if !detached, live != nil { return try observeGame(controller, attaching: false, requestID: request.id, prefs: &prefs) }
             return report(prefs)
         case "pack_connect":
             try ensureEmpty(params)
+            try refreshUnresolved(controller)
             if detached { live = nil; selectedSlot = nil }
             detached = false; statusKey = nil; refusal = nil
             return try observeGame(controller, attaching: true, requestID: request.id, prefs: &prefs)
@@ -156,28 +199,64 @@ final class DeadCellsPackSession {
             return report(prefs, scope: .init(evidence: reply.target))
         case "pack_disconnect", "pack_quit":
             try ensureEmpty(params)
-            guard ready else { return report(prefs) }
-            if request.command == "pack_quit", !workbench(prefs).hasActiveEffects { return report(prefs) }
-            _ = try send(controller, "live_disable", [:], requestID: request.id, prefs: &prefs)
-            guard workbench(prefs).effectsCleared else {
-                throw WorkerFailure("blocked", "deadcells.live.actionUnavailable")
+            let priorPID = live?["pid"] as? Int
+            if ready && (request.command != "pack_quit" || workbench(prefs).hasActiveEffects) {
+                do {
+                    _ = try send(controller, "live_disable", [:], requestID: request.id, prefs: &prefs)
+                    // Local release is still possible when the game did not
+                    // confirm cleanup. Never report that it did.
+                    if !workbench(prefs).effectsCleared {
+                        endedWait = cleanupWarning("host.backend.error.effectsUnconfirmed")
+                    }
+                } catch {
+                    releaseLocal(controller)
+                    endedWait = cleanupWarning("host.backend.error.effectsUnconfirmed")
+                    throw error
+                }
+            } else if priorPID != nil && !ready {
+                endedWait = cleanupWarning("host.backend.error.effectsUnconfirmed")
             }
-            detached = true; selectedSlot = nil
-            statusKey = "deadcells.status.connectionUnavailable"
-            // Keep the process-scoped receipt even while the controls become detached.
-            return report(prefs, scope: (live?["pid"] as? Int).map { .process($0) } ?? .observation)
+            releaseLocal(controller)
+            return report(prefs, scope: priorPID.map { .process($0) } ?? .observation)
+        case "pack_local_disconnect":
+            try ensureEmpty(params)
+            releaseLocal(controller)
+            endedWait = cleanupWarning("host.backend.error.effectsUnconfirmed")
+            return report(prefs, scope: .independent)
         case "pack_disable_all":
             try ensureEmpty(params)
-            guard ready else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
-            _ = try send(controller, "live_disable", ["resetDesired": true], requestID: request.id, prefs: &prefs)
+            // Cancel the future enable plan even if the live cleanup fails.
+            prefs.resetDesired()
+            guard ready else {
+                endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
+                return report(prefs, scope: .independent)
+            }
+            do {
+                _ = try send(controller, "live_disable", ["resetDesired": true], requestID: request.id, prefs: &prefs)
+            } catch {
+                endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
+                throw error
+            }
+            if !workbench(prefs).effectsCleared {
+                endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
+                return report(prefs)
+            }
             return report(prefs, confirming: "disableAll")
+        case "pack_local_disable_all":
+            try ensureEmpty(params)
+            prefs.resetDesired()
+            endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
+            return report(prefs, scope: .independent)
         case "pack_reset_desired":
             try ensureEmpty(params)
             guard !ready else { throw DeadCellsPreferences.invalid }
-            _ = prefs.commit(DeadCellsPreferences.defaults)
+            if !unresolved.isEmpty || live?["phase"] as? String == "unavailable" {
+                prefs.resetDesired()
+                endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
+            } else { _ = prefs.commit(DeadCellsPreferences.defaults) }
             return report(prefs, scope: .independent)
         case "pack_restore":
-            guard !ready && live == nil else { throw DeadCellsPreferences.invalid }
+            guard !ready else { throw DeadCellsPreferences.invalid }
             _ = try prefs.restore(params)
             return report(prefs, scope: .independent)
         case "pack_set_desired":

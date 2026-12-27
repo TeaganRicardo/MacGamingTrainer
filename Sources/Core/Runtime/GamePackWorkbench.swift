@@ -75,6 +75,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// Starts the game. Core sends it once and then waits for the game's process.
         public let launch: Action?
         public let disableAll: Action?
+        /// Pure local alternatives when game-side cleanup is unsafe. Their
+        /// commands release local resources or clear intent, never mutate the game.
+        public let localDisconnect: Action?
+        public let localDisableAll: Action?
+        public let localQuit: Action?
         /// Sent before the App quits, so the Worker can release what must not outlive it.
         public let quit: Action?
         /// Gives a replacement Worker the `settings` that the last one reported.
@@ -115,7 +120,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         /// After Core restores a save, the module needs a fresh observation.
         public let refreshAfterSaveRestore: Bool
 
-        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, quit, restore, reacquire, runtimeReset, observedReadiness, deferAutomaticConnectUntilReady, refreshAfterSaveRestore }
+        private enum CodingKeys: String, CodingKey, CaseIterable { case refresh, passiveRefresh, connect, disconnect, launch, disableAll, localDisconnect, localDisableAll, localQuit, quit, restore, reacquire, runtimeReset, observedReadiness, deferAutomaticConnectUntilReady, refreshAfterSaveRestore }
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
@@ -125,6 +130,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             disconnect = try fields.decodeStrictOptional(Action.self, forKey: .disconnect)
             launch = try fields.decodeStrictOptional(Action.self, forKey: .launch)
             disableAll = try fields.decodeStrictOptional(Action.self, forKey: .disableAll)
+            localDisconnect = try fields.decodeStrictOptional(Action.self, forKey: .localDisconnect)
+            localDisableAll = try fields.decodeStrictOptional(Action.self, forKey: .localDisableAll)
+            localQuit = try fields.decodeStrictOptional(Action.self, forKey: .localQuit)
             quit = try fields.decodeStrictOptional(Action.self, forKey: .quit)
             restore = try fields.decodeStrictOptional(Action.self, forKey: .restore)
             reacquire = try fields.decodeStrictOptional(Action.self, forKey: .reacquire)
@@ -1062,6 +1070,18 @@ extension GamePackWorkbench {
         }
         var workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
                                       prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
+        // These alternatives must never depend on permission to write game
+        // memory. A local-only settings command may still need file ownership.
+        for (name, action) in [("localDisconnect", workbench.session.localDisconnect),
+                               ("localDisableAll", workbench.session.localDisableAll),
+                               ("localQuit", workbench.session.localQuit)] {
+            guard let action else { continue }
+            guard let rule = manifest.commands.first(where: { $0.name == action.live.command }),
+                  !rule.requiresTrustedTarget, !rule.supportsOfflineIntent,
+                  name != "localDisconnect" || !rule.requiresTargetOwnership else {
+                throw GamePackValidationError.invalidField("Pack workbench: session.\(name) must not require a trusted live target.")
+            }
+        }
         // The Host starts a Worker on quit for these paths, and only `quit` tells it why.
         guard manifest.capabilities.quitResetSettingsPaths.isEmpty || workbench.session.quit != nil else {
             throw GamePackValidationError.invalidField("Pack workbench: quitResetSettingsPaths needs session.quit.")
@@ -1185,6 +1205,7 @@ extension GamePackWorkbench {
         for (name, entry) in [("refresh", session.refresh), ("passiveRefresh", session.passiveRefresh), ("connect", session.connect),
                               ("disconnect", session.disconnect), ("launch", session.launch),
                               ("disableAll", session.disableAll), ("quit", session.quit),
+                              ("localDisconnect", session.localDisconnect), ("localDisableAll", session.localDisableAll), ("localQuit", session.localQuit),
                               ("restore", session.restore), ("reacquire", session.reacquire), ("runtimeReset", session.runtimeReset)] {
             if let entry { try action(entry, for: "session." + name, hasValue: false) }
         }
@@ -1194,6 +1215,14 @@ extension GamePackWorkbench {
         }
         if let passive = session.passiveRefresh {
             try require(passive.offline == nil, "session.passiveRefresh has no offline alternative.")
+        }
+        for (name, local, normal) in [("localDisconnect", session.localDisconnect, session.disconnect),
+                                       ("localDisableAll", session.localDisableAll, session.disableAll),
+                                       ("localQuit", session.localQuit, session.quit)] {
+            if let local {
+                try require(normal != nil && local.offline == nil && local.live != normal?.live,
+                            "session.\(name) must be a distinct local-only action.")
+            }
         }
         if let reacquire = session.reacquire {
             try require(reacquire.live.params.isEmpty && reacquire.offline == nil, "session.reacquire has only a command.")
@@ -1447,6 +1476,7 @@ extension GamePackWorkbench {
                     if let refresh = editor.refresh {
                         try action(refresh, for: editor.id, hasValue: false)
                         let other = [session.refresh, session.passiveRefresh, session.connect, session.disconnect, session.launch, session.disableAll,
+                                     session.localDisconnect, session.localDisableAll, session.localQuit,
                                      session.quit, session.restore, session.reacquire, session.runtimeReset,
                                      self.management?.diagnostics?.passive, editor.action, editor.lock].compactMap { $0 }
                         let refreshCommands = Set([refresh.live, refresh.offline].compactMap { $0 }.map(\.command))

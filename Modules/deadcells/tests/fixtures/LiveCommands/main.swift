@@ -4,11 +4,12 @@ import Foundation
 final class FakeRoute: DeadCellsLiveRoute {
     var sequence: UInt64 = 0
     var fenced = false
+    var unresolved: [DeadCellsUnresolvedEffect] = []
     var pid: Int32 = 1234
 
     private func exchange(_ object: [String: Any]) -> [String: Any] {
         if fenced {
-            return ["failure": ["code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"]]
+            return ["failure": ["code": "earlier_action", "presentation": "host.backend.error.earlierOutcomeUnresolved"]]
         }
         let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         print(String(decoding: data, as: UTF8.self))
@@ -19,6 +20,10 @@ final class FakeRoute: DeadCellsLiveRoute {
 
     private func failure(_ reply: [String: Any]) -> WorkerFailure? {
         guard let raw = reply["failure"] as? [String: Any] else { return nil }
+        if raw["code"] as? String == "earlier_action" {
+            return WorkerFailure("outcome_unknown", "host.backend.error.earlierOutcomeUnresolved")
+                .aboutEarlierAction(requestID: unresolved.last?.requestID)
+        }
         return WorkerFailure(raw["code"] as! String, raw["presentation"] as! String)
     }
 
@@ -33,8 +38,7 @@ final class FakeRoute: DeadCellsLiveRoute {
         guard let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
               let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: receipt.sequence),
               observation.outcome == "-" || observation.outcome == "blocked" else {
-            fenced = true
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
         }
         return .ready(pid: pid, receipt: receipt)
     }
@@ -53,11 +57,16 @@ final class FakeRoute: DeadCellsLiveRoute {
             "payload": request.payload.map { String(format: "%02x", $0) }.joined(),
             "proofContext": request.recoveryContext?.base64EncodedString() as Any,
         ])
-        if let failure = failure(reply) { throw failure }
+        if let failure = failure(reply) {
+            if failure.outcomeUnknown && !failure.earlierAction {
+                remember(request)
+                fenced = true
+            }
+            throw failure
+        }
         let text = reply["receipt"] as! String
         guard let receipt = DeadCellsLiveReceipt(text, sequence: sequence) else {
-            fenced = true
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            throw terminalUnconfirmed(request)
         }
         let verdict = verdict(receipt)
         // Whatever this worker may settle, a later one must be able to prove.
@@ -80,10 +89,21 @@ final class FakeRoute: DeadCellsLiveRoute {
         case .refused(let failure):
             throw DeadCellsLiveMismatch(pid: pid, receipt: receipt, failure: failure, stateful: false)
         case .contradicted:
-            fenced = true
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            throw terminalUnconfirmed(request)
         }
     }
+
+    private func remember(_ request: DeadCellsLiveRequest) {
+        unresolved.append(.init(method: request.method, requestID: request.requestID,
+                                affectsPreferences: request.affectsPreferences))
+    }
+
+    private func terminalUnconfirmed(_ request: DeadCellsLiveRequest) -> WorkerFailure {
+        remember(request)
+        return WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+    }
+
+    func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect] { unresolved }
 
     func runs(_ pid: Int32) -> Bool { pid == self.pid && exchange(["call": "runs"])["running"] as? Bool == true }
 
@@ -243,7 +263,7 @@ while let line = readLine() {
         switch command {
         case "fixture_pid":
             let next = params["pid"] as! Int32
-            if route.pid != next { route.pid = next; route.fenced = false }
+            if route.pid != next { route.pid = next; route.fenced = false; route.unresolved = [] }
             emit(["ok": true])
             continue
         case "prove":

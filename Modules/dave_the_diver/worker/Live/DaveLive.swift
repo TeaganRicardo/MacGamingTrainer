@@ -5,8 +5,10 @@ import Foundation
 final class DaveLive {
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
     static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+    static let observationUnavailable = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
     /// An earlier action's result is unknown, so this request was refused.
     static let earlierUnknown = unknown.aboutEarlierAction
+    static let restartRequired = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
     private static let notStarted = WorkerFailure("not_ready", "daveTheDiver.error.notStarted")
     private let direct: DaveDirect
     private let journal: RuntimeRecoveryJournal
@@ -116,15 +118,12 @@ final class DaveLive {
             return reply(pid: target.lifetime.pid, restart: true, issue: .restart)
         }
         if session.binding?.lifetime.same(target.lifetime) != true { close() }
-        do {
-            if let pending = try journal.read(), !target.lifetime.replaces(pending.lifetime),
-               pending.requests.contains(where: { $0.outcome == .unknown }) {
-                close()
-                return reply(pid: target.lifetime.pid, restart: true, issue: .recovery)
-            }
-        } catch {
+        // Journal history is independent of an already verified observational
+        // route. Its admission still belongs to the next mutation.
+        do { _ = try journal.read() }
+        catch {
             close()
-            return reply(pid: target.lifetime.pid, restart: true, issue: .recovery)
+            return reply(pid: target.lifetime.pid, issue: .recovery)
         }
         if let owner = session.binding, !unanswered {
             var stage = StatusIssue.readback
@@ -136,7 +135,7 @@ final class DaveLive {
                 stage = .observation
                 try session.observe(snapshot, for: owner, verifiedReady: true)
                 try saveSettings(session.desired.forSave(snapshot.saveToken))
-                return reply(pid: target.lifetime.pid, restart: !session.ready)
+                return reply(pid: target.lifetime.pid)
             } catch let idle as DaveDirect.NotStarted where !idle.targetLost {
                 if active != nil { return status(unanswered: true) }
                 // Keep the last observation. The next eligible refresh replaces it.
@@ -156,8 +155,12 @@ final class DaveLive {
     /// Withdraw the record of a packet the game never started.
     private func exchange(_ packet: Packet, _ request: RecoveryRequest,
                           for owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding) throws -> Snapshot {
-        do { return try exchange(packet) }
-        catch let idle as DaveDirect.NotStarted {
+        do {
+            return try direct.exchange(packet.frame, unconfirmed: { sequence in
+                try self.session.complete(request, for: owner, outcome: .unconfirmed,
+                    receipt: ["ackSequence": sequence])
+            }) { try Snapshot($0, request: packet) }
+        } catch let idle as DaveDirect.NotStarted {
             try session.complete(request, for: owner)
             throw idle
         }
@@ -165,8 +168,12 @@ final class DaveLive {
 
     private func refused(_ idle: DaveDirect.NotStarted) -> WorkerFailure {
         guard idle.targetLost else { return Self.notStarted }
+        let owner = session.binding?.lifetime
         close()
-        if idle.priorOutcomeUnknown { return Self.earlierUnknown }
+        if idle.priorOutcomeUnknown, let owner,
+           let id = try? journal.unresolvedRequestID(for: owner) {
+            return Self.unknown.aboutEarlierAction(requestID: id)
+        }
         if idle.requiresRestart { return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         return Self.unavailable
     }
@@ -176,7 +183,11 @@ final class DaveLive {
     private func notAdmitted(_ error: Error) -> WorkerFailure {
         switch error {
         case RecoveryFailure.unknown:
+            let owner = session.binding?.lifetime
             close()
+            if let owner, let id = try? journal.unresolvedRequestID(for: owner) {
+                return Self.unknown.aboutEarlierAction(requestID: id)
+            }
             return Self.earlierUnknown
         case is RecoveryFailure:
             close()
@@ -239,7 +250,7 @@ final class DaveLive {
             close()
             throw (error as? WorkerFailure) ?? Self.unavailable
         }
-        guard direct.state != .restart else { close(); throw Self.earlierUnknown }
+        guard direct.state != .restart else { close(); throw Self.restartRequired }
         do {
             if session.binding?.lifetime.same(target.lifetime) != true {
                 close()
@@ -278,7 +289,7 @@ final class DaveLive {
                     }
                     try requireTime(DaveDirect.rendezvousSeconds)
                     guard let pong = try direct.ping() else { throw Self.unavailable }
-                    guard !pong.tainted else { throw Self.earlierUnknown }
+                    guard !pong.tainted else { throw Self.restartRequired }
                     guard pong.ready else { throw WorkerFailure("not_ready", "daveTheDiver.status.waiting") }
                 }
                 #endif
@@ -320,6 +331,7 @@ final class DaveLive {
             }
             if let result { try session.observe(result, for: owner, verifiedReady: true) }
         } catch let idle as DaveDirect.NotStarted { throw idle }
+        catch let failure as WorkerFailure where failure.completedUnconfirmed { throw failure }
         catch { throw admitted ? Self.unknown : notAdmitted(error) }
         if let observed = session.observed { try saveSettings(session.desired.forSave(observed.saveToken)) }
     }
@@ -355,21 +367,35 @@ final class DaveLive {
     var packEvidence: DavePackEvidence {
         DavePackEvidence(owner: session.binding, snapshot: session.observed, desired: session.desired,
                          settingsAvailable: settingsAvailable,
+                         recovery: try? journal.describe(observing: session.binding?.lifetime),
                          liveRestartRequired: direct.state == .restart, observedPID: direct.observedPID, directState: direct.state.rawValue)
     }
 
     func quit(requestID: String) throws -> WorkerReply {
         let owner = session.binding
+        defer { close() }
         var reset: WorkerReply?
         var resetError: Error?
         do { reset = try resetDesired() } catch { resetError = error }
         // Release the same ready owner if it still exists. The disconnect
         // path itself re-verifies the process and unresolved-request journal.
-        if let owner, owner == session.binding, session.ready {
+        if let owner, owner == session.binding {
             reset = try change(.disconnect, params: [:], requestID: requestID)
         }
         if let resetError { throw resetError }
         return reset!
+    }
+
+    func localCleanup(reset: Bool) throws -> WorkerReply {
+        defer { close() }
+        close()
+        if reset { _ = try resetDesired() }
+        var payload = status().payload
+        if direct.observedPID != nil || direct.targetIssue != nil {
+            payload["localCleanup"] = reset ? "host.backend.error.intentClearedEffectsUnconfirmed"
+                                               : "host.backend.error.effectsUnconfirmed"
+        }
+        return WorkerReply(payload)
     }
 
     func resetDesired() throws -> WorkerReply {
@@ -380,16 +406,34 @@ final class DaveLive {
     func change(_ command: SelectedWorkerCommand, params: [String: Any], requestID: String) throws -> WorkerReply {
         let previous = session.desired
         let settings = try previous.setting(command, params)
-        if let settings, session.binding == nil {
-            try saveSettings(settings)
-            return WorkerReply(settings.payload, target: ["kind": "independent"])
+        let resetting = command == .disableAll
+        let disconnecting = command == .disconnect
+        var resetFailure: Error?
+        if resetting, let settings {
+            do { try saveSettings(settings) } catch { resetFailure = error }
+        }
+        defer { if disconnecting { close() } }
+        if session.binding == nil {
+            if let resetFailure { throw resetFailure }
+            if disconnecting {
+                guard params.isEmpty else { throw WorkerFailure.invalid("Unsupported parameters.") }
+                return status()
+            }
+            if let settings {
+                if !resetting { try saveSettings(settings) }
+                // Detached settings are not proof of game-side removal.
+                if resetting, direct.observedPID != nil {
+                    throw WorkerFailure("effects_unconfirmed", "host.backend.error.intentClearedEffectsUnconfirmed")
+                }
+                return WorkerReply(settings.payload, target: ["kind": "independent"])
+            }
         }
         let packet: Packet
         if let settings, command != .disableAll { packet = Self.settingsPacket(settings) }
         else { packet = try Self.packet(command, params, observed: session.observed) }
         guard let owner = session.binding, let target = try? direct.locate(),
               target.lifetime.same(owner.lifetime) else { close(); throw direct.targetIssue ?? Self.unavailable }
-        if direct.state == .restart { close(); throw Self.earlierUnknown }
+        if direct.state == .restart { close(); throw Self.restartRequired }
         guard direct.state == .ready else { close(); throw Self.unavailable }
         try requireReady(owner)
         // A generic text editor compares its Double display value. The game
@@ -411,7 +455,7 @@ final class DaveLive {
                 }
             }
         }
-        var stagedSettings = settings
+        var stagedSettings = resetting ? nil : settings
         if command == .setLock, let field = params["field"] as? String {
             guard settingsAvailable else { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
             guard let observed = session.observed else { throw Self.unavailable }
@@ -433,21 +477,28 @@ final class DaveLive {
         do {
             request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
         } catch {
-            try rejectUnsent(notAdmitted(error), previous: previous)
+            let failure = notAdmitted(error)
+            if resetting || disconnecting { throw failure }
+            try rejectUnsent(failure, previous: previous)
         }
         do {
             result = try exchange(packet, request, for: owner)
             try session.complete(request, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
         } catch let idle as DaveDirect.NotStarted {
-            try rejectUnsent(refused(idle), previous: previous)
+            let failure = refused(idle)
+            if resetting || disconnecting { throw failure }
+            try rejectUnsent(failure, previous: previous)
+        } catch let failure as WorkerFailure where failure.completedUnconfirmed {
+            close()
+            throw failure
         } catch {
             close()
             throw Self.unknown
         }
-        if command == .disconnect { close() }
+        if disconnecting { close() }
         guard result.accepted else {
-            try saveSettings(previous.forSave(result.saveToken))
+            if !resetting { try saveSettings(previous.forSave(result.saveToken)) }
             throw WorkerFailure("not_ready", command == .setItemCount ? "daveTheDiver.error.itemKept"
                                                                       : "daveTheDiver.status.waiting")
         }
@@ -455,6 +506,7 @@ final class DaveLive {
         if command == .setLock, packet.enabled, let field = params["field"] as? String, let actual = result.values[field] {
             confirmed = try confirmed.withLock(field, value: actual, owner: result.saveToken)
         }
+        if let resetFailure { throw resetFailure }
         try saveSettings(confirmed)
         let latest = reply(pid: target.lifetime.pid)
         var payload = latest.payload
@@ -472,9 +524,8 @@ final class DaveLive {
     func observeItems() throws -> WorkerReply {
         guard let owner = session.binding, let target = try? direct.locate(),
               target.lifetime.same(owner.lifetime) else { close(); throw direct.targetIssue ?? Self.unavailable }
-        if direct.state == .restart { close(); throw Self.earlierUnknown }
+        if direct.state == .restart { close(); throw Self.restartRequired }
         guard direct.state == .ready else { close(); throw Self.unavailable }
-        try requireReady(owner)
         do {
             let asked = session.observed
             let counts = try direct.exchange(Packet.counts.frame) { try ItemCounts($0) }
@@ -493,7 +544,7 @@ final class DaveLive {
             return reply(pid: target.lifetime.pid)
         } catch {
             close()
-            throw Self.unavailable
+            throw Self.observationUnavailable
         }
     }
 

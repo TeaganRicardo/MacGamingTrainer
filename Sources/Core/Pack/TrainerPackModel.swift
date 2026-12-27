@@ -117,6 +117,18 @@ final class TrainerPackModel: TrainerHostModel {
             guard let self else { return }
             let speedWasAdmitted = self.admitsSpeed
             if self.status != current { self.status = current }
+            if current.outcomeRevision != previous.outcomeRevision {
+                self.retireReadings()
+                self.hotkeys.invalidateHeldPresses()
+                // Read, don't reconnect or apply a pending setting to settle an
+                // unconfirmed effect. Later work uses the new owner report.
+                let observed = self.services.targetObservation
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.following.ending, self.services.targetObservation == observed,
+                          self.sessionIssue(.refresh) == nil else { return }
+                    self.send(self.refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+                }
+            }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
             if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
             if self.workbench.session.refreshAfterSaveRestore,
@@ -190,18 +202,32 @@ final class TrainerPackModel: TrainerHostModel {
         return .init(command: "diagnostics", params: [:], valueParam: nil)
     }
 
+    private func localSessionAction(_ role: WorkbenchState.SessionRole) -> Action? {
+        guard readsWithoutLiveTarget else { return nil }
+        switch role {
+        case .disconnect: return workbench.session.localDisconnect
+        case .disableAll: return workbench.session.localDisableAll
+        default: return nil
+        }
+    }
+
+    private func sessionAction(_ role: WorkbenchState.SessionRole) -> Action? {
+        if let local = localSessionAction(role) { return local }
+        let session = workbench.session
+        switch role {
+        case .refresh: return refreshAction
+        case .connect: return session.connect
+        case .disconnect: return session.disconnect
+        case .launch: return session.launch
+        case .disableAll: return session.disableAll
+        }
+    }
+
     func sessionIssue(_ role: WorkbenchState.SessionRole, afterBarrier: Bool = false) -> TrainerTextToken? {
         let session = workbench.session
-        let action: Action? = switch role {
-        case .refresh: refreshAction
-        case .connect: session.connect
-        case .disconnect: session.disconnect
-        case .launch: session.launch
-        case .disableAll: session.disableAll
-        }
-        guard let action else { return .notReported }
+        guard let action = sessionAction(role) else { return .notReported }
         if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
-        if role == .refresh, readsWithoutLiveTarget, session.passiveRefresh != nil { return nil }
+        if localSessionAction(role) != nil || role == .refresh && readsWithoutLiveTarget && session.passiveRefresh != nil { return nil }
         if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
         return state?.sessionIssues?[role.rawValue]?.token
     }
@@ -227,8 +253,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func disconnectFromHost() {
-        guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
-              !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
+        guard let disconnect = sessionAction(.disconnect), transportActionsEnabled, sessionIssue(.disconnect) == nil,
+              localSessionAction(.disconnect) != nil || !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
         following.runtimeReadiness = nil
         launchReadiness.cancel()
@@ -315,8 +341,9 @@ final class TrainerPackModel: TrainerHostModel {
     func disableAll() { disableAll(completion: nil) }
 
     func disableAll(reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)?) {
-        guard let action = workbench.session.disableAll, disableAllIssue == nil else { completion?(false); return }
-        send(action, operation: "host.disableAll", reply: reply, failed: failed, completion: completion)
+        guard let action = sessionAction(.disableAll), disableAllIssue == nil else { completion?(false); return }
+        send(action, operation: "host.disableAll", announceSuccess: localSessionAction(.disableAll) == nil,
+             reply: reply, failed: failed, completion: completion)
     }
 
     /// Only a new Worker needs the settings, and before anything else.
@@ -755,7 +782,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
-        guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
+        let selected = readsWithoutLiveTarget ? workbench.session.localQuit ?? workbench.session.quit : workbench.session.quit
+        guard let quit = selected, status.backendAvailable, issue(quit) == nil else { completion(); return }
         send(quit, operation: "host.disableAll", announceSuccess: false, completion: { _ in completion() })
     }
 

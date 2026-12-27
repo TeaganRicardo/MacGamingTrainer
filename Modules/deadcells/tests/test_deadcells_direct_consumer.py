@@ -42,7 +42,7 @@ INDEX = {field.name: index for index, field in enumerate(FIELDS)}
 TRAILING = ("item", "level", "outcome", "detail", "biome", "scene", "remaining", "total", "revealed", "dlc",
             "mutations", *EQUIPMENT_SLOTS, "shop", "collector", "wardrobe")
 TRAIL = {name: index for index, name in enumerate(TRAILING)}
-NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED = range(5)
+NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED, COMPLETED_UNREADABLE = range(6)
 
 
 class DeadCellsDirectConsumerTests(unittest.TestCase):
@@ -533,15 +533,27 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
         self.assertEqual(self.connect(2), INSTALL_RESTART_REQUIRED)
 
-    def test_hard_rule_2_fences_unknown_on_invalid_receipt(self):
+    def test_completed_unreadable_mutation_preserves_transport_without_replay(self):
         self.ready()
         self.api.fixtureBadReceiptNext(1)
         sequence = self.submit(MONEY, 777)
         outcome, status, text = self.read(sequence)
-        self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)), text)
-        self.assertTrue(self.api.fixtureTainted())
+        self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(COMPLETED_UNREADABLE)), text)
+        self.assertFalse(self.api.fixtureTainted())
+        executions = self.api.fixtureBootExecutions()
         self.api.fixtureTickBootUpdate()
+        self.assertEqual(self.api.fixtureBootExecutions(), executions)
         self.assertEqual(self.api.fixtureMoney(), 777)
+        self.assertEqual(self.field(self.observe(), "money"), "777")
+
+    def test_completed_unreadable_status_preserves_transport(self):
+        self.ready()
+        self.api.fixtureBadReceiptNext(1)
+        sequence = self.submit()
+        outcome, status, text = self.read(sequence)
+        self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(COMPLETED_UNREADABLE)), text)
+        self.assertFalse(self.api.fixtureTainted())
+        self.assertEqual(self.field(self.observe(), "money"), "606")
 
     def test_request_that_boot_update_never_started_is_refused_and_never_runs_late(self):
         self.ready()

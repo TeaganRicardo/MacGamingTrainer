@@ -89,6 +89,14 @@ final class HadesColdConnect {
         var generationChanged = false
     }
 
+    /// The native sequence completed, but the requested effect is not proved.
+    /// The caller must keep its exact reservation before acknowledging.
+    struct CompletedFailure: Error {
+        let id: String
+        let sequence: UInt64
+        let acknowledge: () throws -> Void
+    }
+
     struct Receipt {
         let bytes: Data
         let sequence: UInt64
@@ -129,7 +137,8 @@ final class HadesColdConnect {
             do { try journal.requireClear(lifetime) } catch { reason = error }
         }
         switch reason {
-        case RecoveryFailure.unknown: return earlierUnknown
+        case RecoveryFailure.unknown:
+            return earlierUnknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
         case RecoveryFailure.confirmed: return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         case RecoveryFailure.lifetime: return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         default: return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: reason))
@@ -290,7 +299,7 @@ final class HadesColdConnect {
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
         let pending = try checkingRecovery(owner.lifetime) {
-            try journal.begin(owner.lifetime, method: read.method, receiptKey: receiptKey)
+            try journal.begin(owner.lifetime, method: read.method, requestID: requestID, receiptKey: receiptKey)
         }
         guard valid() else {
             guard (try? journal.finish(pending)) == true else { throw unknown }
@@ -298,8 +307,20 @@ final class HadesColdConnect {
         }
         // A keyed request carries the Host's own ID, so that its receipt names it.
         let id = receiptKey?.requestID ?? pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        func completeUnconfirmed(sequence: UInt64, acknowledge: () throws -> Void) throws -> Never {
+            guard valid(), sequence > 0 else { throw unknown }
+            var evidence: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": sequence]
+            if let requestID { evidence["requestId"] = requestID }
+            guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else { throw unknown }
+            try acknowledge()
+            throw unknown.asCompletedUnconfirmed
+        }
         let receipt: Receipt
         do { receipt = try dispatch(id) }
+        catch let failure as CompletedFailure {
+            guard failure.id.utf8.elementsEqual(id.utf8) else { throw unknown }
+            try completeUnconfirmed(sequence: failure.sequence, acknowledge: failure.acknowledge)
+        }
         catch let refusal as NotStarted {
             guard refusal.id == id, session.binding == owner, (try? journal.finish(pending)) == true else { throw unknown }
             // Only a native, acknowledged generation change proves the old
@@ -316,9 +337,11 @@ final class HadesColdConnect {
                   (try? journal.finish(pending)) == true else { throw unknown }
             throw refusal
         } catch { throw unknown }
-        guard valid(), receipt.sequence > 0,
-              let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid),
-              validate(observation) else { throw unknown }
+        guard valid(), receipt.sequence > 0 else { throw unknown }
+        guard let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid),
+              validate(observation) else {
+            try completeUnconfirmed(sequence: receipt.sequence, acknowledge: receipt.acknowledge)
+        }
         var confirmation: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": receipt.sequence,
                                            "connected": true, "heroId": observation.heroID]
         if let requestID { confirmation["requestId"] = requestID }

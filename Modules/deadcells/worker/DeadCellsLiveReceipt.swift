@@ -253,10 +253,15 @@ struct DeadCellsLiveRequest {
     let payload: Data
     /// The Host's ID, when a later worker can settle this command from its receipt.
     let recoverableID: String?
+    /// Every submitted mutation has an identity; only selected requests have
+    /// enough evidence to recover an interrupted receipt.
+    let requestID: String?
     let recoveryContext: Data?
+    let affectsPreferences: Bool
 
     init(method: String, operation: Int32, value: Int32 = 0, run: Int32, target: Int32 = 0,
-         payload: Data = Data(), recoverableID: String? = nil, recoveryContext: Data? = nil) {
+         payload: Data = Data(), recoverableID: String? = nil, requestID: String? = nil,
+         recoveryContext: Data? = nil, affectsPreferences: Bool = false) {
         self.method = method
         self.operation = operation
         self.value = value
@@ -264,7 +269,9 @@ struct DeadCellsLiveRequest {
         self.target = target
         self.payload = payload
         self.recoverableID = recoverableID
+        self.requestID = requestID ?? recoverableID
         self.recoveryContext = recoveryContext
+        self.affectsPreferences = affectsPreferences
     }
 }
 
@@ -295,6 +302,13 @@ struct DeadCellsLiveMismatch: Error {
     let stateful: Bool
 }
 
+/// Unresolved effect evidence belongs to the Worker, not its transient view.
+struct DeadCellsUnresolvedEffect {
+    let method: String
+    let requestID: String?
+    let affectsPreferences: Bool
+}
+
 /// A live run reached over the Direct route (#1724).
 protocol DeadCellsLiveRoute: AnyObject {
     /// Launch Dead Cells via Steam when no instance is running. Never connects.
@@ -311,6 +325,7 @@ protocol DeadCellsLiveRoute: AnyObject {
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
     /// Settle a lost worker's command from the receipt the game kept.
     func recoverOutcome(requestID: String) throws -> Bool
+    func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect]
     /// Observe lifecycle hints scoped to this route's installed game lease.
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
     func close()
@@ -321,5 +336,6 @@ extension DeadCellsLiveRoute {
         throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
     }
     func recoverOutcome(requestID: String) throws -> Bool { false }
+    func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect] { [] }
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? { nil }
 }

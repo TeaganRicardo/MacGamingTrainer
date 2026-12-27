@@ -21,10 +21,10 @@ extension RuntimeRecoveryJournal {
     /// Only this lifetime's one unknown row, keyed before its submission with
     /// these exact request ID bytes, can be proven, and only by a successful
     /// receipt under that key for which `prove` returns the record to journal.
-    /// Installing the lease is what makes the game keep the lost lease's
-    /// receipt. A receipt that proves nothing is rejected, which leaves the game
-    /// needing a restart. Another key's receipt cannot be dropped without that
-    /// key; it blocks every command until the game restarts.
+    /// A structurally authenticated terminal receipt may release transport
+    /// without proving the business effect only when the module confirms the
+    /// runtime route itself remains usable; its unresolved row stays.
+    /// A different key or invalid transport never receives that release.
     ///
     /// True only when the row is settled and the game unblocked. Fails with
     /// `waiting`, having settled nothing, when the game was briefly too busy to
@@ -33,6 +33,7 @@ extension RuntimeRecoveryJournal {
     func recoverOutcome(
         _ owner: ProcessLifetime, requestID: String, now: () -> ContinuousClock.Instant = { .now },
         acquire: (ContinuousClock.Instant) throws -> (any RetainedReceiptLease)?,
+        mayReleaseUnconfirmed: (_ row: RecoveryDocument.Entry, _ receipt: MailboxRetainedReceipt) -> Bool = { _, _ in false },
         prove: (_ row: RecoveryDocument.Entry, _ receipt: MailboxRetainedReceipt) -> [String: Any]?
     ) throws -> Bool {
         let deadline = now().advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline))
@@ -49,6 +50,19 @@ extension RuntimeRecoveryJournal {
                try Self.accept(key.retained, on: lease, until: deadline, now: now)
            }) {
             return true
+        }
+        // Transport completion and business success are different facts.
+        // The authenticated retained envelope is terminal, even when the
+        // module cannot prove the requested effect. Keep the original row;
+        // never acknowledge it as a confirmed game mutation.
+        let complete = receipt.key == key.retained &&
+            (receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue && receipt.status == 0 ||
+             receipt.outcome == MGT_MAILBOX_ERROR.rawValue && receipt.status != 0)
+        if complete, mayReleaseUnconfirmed(row, receipt),
+           try releaseUnconfirmedOwnedMailbox(owner, key: key, release: {
+            try Self.accept(key.retained, on: lease, until: deadline, now: now)
+        }) {
+            throw RecoveredUnconfirmedOutcome()
         }
         try Self.unsettled { try lease.resolveRetained(key.retained, accept: false) }
         return false

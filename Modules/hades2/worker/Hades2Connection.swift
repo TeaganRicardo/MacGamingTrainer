@@ -91,7 +91,8 @@ struct Hades2Connection {
             if try journal.describe()?["method"] as? String == "transport.bootstrap_mailbox" {
                 throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
             }
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                .aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: peer.target.lifetime))
         } catch RecoveryFailure.confirmed, MailboxFailure.restartRequired {
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         }

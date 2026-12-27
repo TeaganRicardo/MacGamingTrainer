@@ -91,10 +91,12 @@ final class RuntimeTargetSession<Settings, Observation> {
         return request
     }
 
-    func complete(_ request: RecoveryRequest, for owner: Binding) throws {
+    func complete(_ request: RecoveryRequest, for owner: Binding,
+                  outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil) throws {
         guard binding == owner, inFlight?.dispatchID == request.dispatchID,
-              try journal.finish(request) else { throw RecoveryFailure.lifetime }
+              try journal.finish(request, outcome: outcome, receipt: receipt) else { throw RecoveryFailure.lifetime }
         inFlight = nil
+        if outcome == .unconfirmed { verifiedReady = false; observed = nil }
     }
 
     /// A one-shot command is never stored in desired or sent by this method.

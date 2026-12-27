@@ -105,6 +105,9 @@ final class HadesResidentMailbox: HadesDirectMailbox {
                 default: return .unknown(diagnostic)
                 }
             }
+        } catch let failure as MailboxUnconfirmed {
+            throw HadesColdConnect.CompletedFailure(id: id, sequence: failure.sequence,
+                                                     acknowledge: { try lease.acknowledge(failure.ticket) })
         } catch MailboxFailure.notStarted(let lost) {
             let failure = lost ? WorkerFailure("not_connected", "hades.error.notConnected")
                                : WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")

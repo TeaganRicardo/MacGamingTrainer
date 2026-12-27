@@ -192,7 +192,7 @@ final class HadesWorkerSession {
         state["heroReady"] = connection.ready
         state["version"] = process.version
         state["releaseMetadataWarnings"] = process.warnings ?? []
-        state["recovery"] = NSNull()
+        state["recovery"] = try journal.describe(observing: owner.lifetime) as Any? ?? NSNull()
         return WorkerReply(state, target: reply.target)
     }
 
@@ -217,9 +217,9 @@ final class HadesWorkerSession {
         try close()
     }
 
-    func close() throws {
+    func close(allowSpeedReset: Bool = true) throws {
         defer { connection.detach() }
-        if resetSpeedOnClose && current() != nil {
+        if allowSpeedReset && resetSpeedOnClose && current() != nil {
             do {
                 // Losing a scene can invalidate the observation before close.
                 // The process lease and durable journal still own this reset.

@@ -80,9 +80,13 @@ final class WorkerRouter {
               Self.validID(requestID) != nil else {
             throw WorkerFailure.invalid("requestId must be a UTF-8 string of 1 to 128 characters")
         }
-        let settled = try adapter.recoverOutcome(requestID: requestID)
-        return TypedWorkerReply(body: BackendOutcomeRecovery.Reply(requestId: requestID, settled: settled),
-                                target: .independent)
+        let result: BackendOutcomeRecovery.Reply
+        do {
+            result = .init(requestId: requestID, settled: try adapter.recoverOutcome(requestID: requestID))
+        } catch is RecoveredUnconfirmedOutcome {
+            result = .init(requestId: requestID, settled: false, releasedUnconfirmed: true)
+        }
+        return TypedWorkerReply(body: result, target: .independent)
     }
 
     func route(_ request: BackendInboundRequest) throws -> Data {

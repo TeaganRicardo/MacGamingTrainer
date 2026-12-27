@@ -181,7 +181,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
                 self.assertIsNotNone(self.ask("refusal", self.api.fixtureRefusal(which))["code"])
         # Execution abort after startedSequence commit is UNKNOWN, never a refusal.
         # Neither is a status that the native library does not send.
-        for status in (self.api.fixtureRefusal(EXECUTION_ABORTED), -1101, -1103):
+        for status in (self.api.fixtureRefusal(EXECUTION_ABORTED), -1107, -1101, -1103):
             with self.subTest(status=status):
                 self.assertIsNone(self.ask("refusal", status)["code"])
 

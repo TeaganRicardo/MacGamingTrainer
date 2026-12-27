@@ -70,7 +70,7 @@ struct Hades2DetachedScan {
         fields.merge([
             "pid": pid as Any? ?? NSNull(), "warnings": warnings, "warningArguments": arguments,
             "steamBuild": identity.build as Any? ?? NSNull(), "runtimeImageRequired": presence.requiresImage(current?.lifetime),
-            "status": recovery != nil ? "restart_required" : pid == nil ? "not_running" : "disconnected",
+            "status": recovery != nil && recovery?["outcome"] as? String != "unconfirmed" ? "restart_required" : pid == nil ? "not_running" : "disconnected",
         ]) { _, current in current }
     }
 
@@ -80,7 +80,7 @@ struct Hades2DetachedScan {
 
     mutating func refreshRecovery(from presence: Hades2Presence) {
         recovery = presence.recovery()
-        if recovery != nil {
+        if recovery != nil && recovery?["outcome"] as? String != "unconfirmed" {
             fields["status"] = "restart_required"
         } else if fields["status"] as? String == "restart_required" {
             fields["status"] = pid == nil ? "not_running" : "disconnected"
@@ -94,7 +94,7 @@ struct Hades2DetachedScan {
         fields["status"] = "disconnected"
         if let presence {
             recovery = presence.recovery()
-            if recovery != nil { fields["status"] = "restart_required" }
+            if recovery != nil && recovery?["outcome"] as? String != "unconfirmed" { fields["status"] = "restart_required" }
         }
     }
 

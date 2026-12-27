@@ -37,7 +37,8 @@ struct HadesPresence {
             state["version"] = version
             state["releaseMetadataWarnings"] = error ? warnings ?? [] : warnings
             state["recovery"] = recovery as Any
-            let requiresRestart = recovery != nil && (recovery?["outcome"] as? String == "unavailable" ||
+            let requiresRestart = recovery != nil && recovery?["outcome"] as? String != "unconfirmed" &&
+                (recovery?["outcome"] as? String == "unavailable" ||
                 pid == nil || (recovery?["pid"] as? NSNumber)?.int32Value == pid)
             state["status"] = requiresRestart ? "restart_required" : status
             let target: [String: Any] = pid.map { ["kind": "process", "pid": $0] } ?? ["kind": "observation"]

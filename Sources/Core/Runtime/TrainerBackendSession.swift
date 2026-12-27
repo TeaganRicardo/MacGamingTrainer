@@ -6,6 +6,10 @@ package struct TrainerBackendStatus: Equatable {
     package var backendModuleProtocolVersion: Int?
     package var protocolCompatible = true
     package var requiresTargetRestart = false
+    /// Persistent business uncertainty, separate from current request feedback.
+    package var unresolvedOutcome: TrainerTextToken?
+    /// Retires old game readings and queued edits once for each new uncertainty.
+    package var outcomeRevision: UInt64 = 0
     /// Why another Host instance owns this game's target, if one does.
     package var targetOwnershipIssue: TrainerTextToken?
     package var busy = false
@@ -240,6 +244,9 @@ package final class TrainerBackendSession {
     private var activeRequestID: String?
     private var activeRequestOperation: TrainerTextToken?
     private var uncertainFailure: (failure: BackendFailure, operation: TrainerTextToken?)?
+    private var completedUncertainty: (failure: BackendFailure, operation: TrainerTextToken?)?
+    private var outcomeRevision: UInt64 = 0
+    private var lastRecoveryAttempt: (worker: UUID, lifetime: UUID, request: String)?
     private var untrustedTargetLifetimeID: UUID?
     /// The one request whose unknown outcome set the trust gate, while it is the
     /// only one. A restarted worker may prove that request's outcome from the
@@ -821,7 +828,10 @@ package final class TrainerBackendSession {
         targetLifetimeID = UUID()
         untrustedTargetLifetimeID = nil
         unknownOutcomeRequestID = nil
-        if uncertainFailure != nil {
+        lastRecoveryAttempt = nil
+        let hadCompleted = completedUncertainty != nil
+        completedUncertainty = nil
+        if uncertainFailure != nil || hadCompleted {
             uncertainFailure = nil
             updateStatus {
                 $0.errorCode = nil
@@ -834,23 +844,57 @@ package final class TrainerBackendSession {
         }
     }
 
-    @discardableResult
-    private func markUnknownTargetOutcome(_ failure: BackendFailure) -> Bool {
-        guard failure.outcomeUnknown,
-              activeRequestRequiresTrustedTarget,
-              let requestTargetLifetimeID = activeRequestTargetLifetimeID,
-              requestTargetLifetimeID == targetLifetimeID else { return false }
-        if untrustedTargetLifetimeID != targetLifetimeID {
-            unknownOutcomeRequestID = activeRequestID
-        } else if let recorded = unknownOutcomeRequestID, let active = activeRequestID,
-                  recorded.utf8.elementsEqual(active.utf8) {
-            // The same request reported unknown again.
-        } else {
-            // Another unknown outcome on this target: one receipt cannot prove both.
-            unknownOutcomeRequestID = nil
+    private func preserveUnknownOutcome(_ failure: BackendFailure) {
+        guard activeRequestTargetLifetimeID == targetLifetimeID else { return }
+        if failure.code == "restart_required", !failure.outcomeUnknown {
+            // A truly unavailable native route can have a known operation
+            // outcome. It blocks live route work, not independent local work.
+            if untrustedTargetLifetimeID != targetLifetimeID {
+                untrustedTargetLifetimeID = targetLifetimeID
+                outcomeRevision &+= 1
+                invalidateTargetObservation()
+                updateStatus { _ in }
+            }
+            return
         }
+        guard failure.outcomeUnknown,
+              activeRequestRequiresTrustedTarget || failure.earlierAction else { return }
+        let operation = failure.earlierAction
+            ? TrainerTextToken(key: "host.backend.operation.earlier") : activeRequestOperation
+        if failure.completedUnconfirmed {
+            // A completed business result is uncertain, but not an execution
+            // barrier. Keep its warning independent of unrelated receipts.
+            let newlyObserved = !failure.earlierAction || completedUncertainty == nil
+            if completedUncertainty == nil { completedUncertainty = (failure, operation) }
+            if newlyObserved {
+                outcomeRevision &+= 1
+                invalidateTargetObservation()
+                updateStatus { _ in }
+            }
+            return
+        }
+
+        let original = failure.earlierAction ? failure.earlierRequestID : activeRequestID
+        let firstFence = untrustedTargetLifetimeID != targetLifetimeID
+        let newlyIdentified = unknownOutcomeRequestID == nil && original != nil
+        if firstFence || newlyIdentified { unknownOutcomeRequestID = original }
+        // A later refusal says nothing about the action that held the route.
         untrustedTargetLifetimeID = targetLifetimeID
-        return true
+        if uncertainFailure == nil { uncertainFailure = (failure, operation) }
+        if firstFence {
+            outcomeRevision &+= 1
+            invalidateTargetObservation()
+            updateStatus { _ in }
+        }
+        if failure.earlierAction && (firstFence || newlyIdentified) && original != nil {
+            // A fresh Host can discover the old request on its first status
+            // or connect refusal. Its replacement worker is already running.
+            let lifetime = targetLifetimeID, worker = lifecycleID
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.targetLifetimeID == lifetime, self.lifecycleID == worker else { return }
+                self.recoverUnknownOutcome()
+            }
+        }
     }
 
     /// Ask a restarted worker to prove the fenced request's outcome from the
@@ -865,6 +909,11 @@ package final class TrainerBackendSession {
               untrustedTargetLifetimeID == targetLifetimeID else { return }
         let lockedTargetLifetimeID = targetLifetimeID
         let worker = lifecycleID
+        if attempt == 0 {
+            if let last = lastRecoveryAttempt, last.worker == worker,
+               last.lifetime == lockedTargetLifetimeID, last.request.utf8.elementsEqual(requestID.utf8) { return }
+            lastRecoveryAttempt = (worker, lockedTargetLifetimeID, requestID)
+        }
         send(BackendOutcomeRecovery.command, params: ["requestId": requestID],
              operation: "host.backend.operation.recover", announceSuccess: false,
              timeout: BackendOutcomeRecovery.hostTimeout,
@@ -872,8 +921,9 @@ package final class TrainerBackendSession {
              reply: { [weak self] reply in
                  guard let self else { return }
                  let result = reply.result
-                 let proven = reply.success && result?["settled"] as? Bool == true
-                     && (result?["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true
+                 let exact = reply.success && (result?["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true
+                 let proven = exact && result?["settled"] as? Bool == true
+                 let releasedUnconfirmed = exact && result?["releasedUnconfirmed"] as? Bool == true
                  let sameFence = self.untrustedTargetLifetimeID == lockedTargetLifetimeID
                      && self.targetLifetimeID == lockedTargetLifetimeID
                      && self.unknownOutcomeRequestID?.utf8.elementsEqual(requestID.utf8) == true
@@ -881,7 +931,10 @@ package final class TrainerBackendSession {
                      self.configuration?.log("Outcome recovery for request \(requestID) ended after the target changed.")
                      return
                  }
-                 if proven {
+                 if proven || releasedUnconfirmed {
+                     if releasedUnconfirmed, let uncertain = self.uncertainFailure, self.completedUncertainty == nil {
+                         self.completedUncertainty = uncertain
+                     }
                      self.untrustedTargetLifetimeID = nil
                      self.unknownOutcomeRequestID = nil
                      self.uncertainFailure = nil
@@ -890,15 +943,14 @@ package final class TrainerBackendSession {
                          $0.error = ""
                          $0.errorArguments = []
                      }
-                     self.configuration?.log("Outcome recovery proved request \(requestID); no target restart is required.")
+                     self.configuration?.log(proven
+                         ? "Outcome recovery proved request \(requestID); the route is available."
+                         : "Outcome recovery released the completed request \(requestID); its effect remains unconfirmed.")
                      self.configuration?.outcomeRecovered?()
                      return
                  }
                  self.configuration?.log("Outcome recovery did not prove request \(requestID); the target still requires a restart.")
-                 guard reply.failure?.code == "waiting", attempt < Self.outcomeRecoveryRetries else {
-                     self.unknownOutcomeRequestID = nil
-                     return
-                 }
+                 guard reply.failure?.code == "waiting", attempt < Self.outcomeRecoveryRetries else { return }
                  let deadline = SuspendingClock.now + .seconds(0.5)
                  Task { @MainActor [weak self] in
                      do { try await Task.sleep(until: deadline, clock: .suspending) }
@@ -913,18 +965,9 @@ package final class TrainerBackendSession {
                        self.untrustedTargetLifetimeID == lockedTargetLifetimeID,
                        self.targetLifetimeID == lockedTargetLifetimeID,
                        self.unknownOutcomeRequestID?.utf8.elementsEqual(requestID.utf8) == true else { return }
-                 self.unknownOutcomeRequestID = nil
                  self.configuration?.log(
-                     "Outcome recovery for request \(requestID) was lost with the worker; the target still requires a restart.")
+                     "Outcome recovery for request \(requestID) was lost with the worker; the game route remains unavailable.")
              })
-    }
-
-    private func preserveUnknownOutcome(_ failure: BackendFailure) {
-        guard markUnknownTargetOutcome(failure) else { return }
-        if uncertainFailure == nil {
-            uncertainFailure = (failure, failure.earlierAction
-                ? TrainerTextToken(key: "host.backend.operation.earlier") : activeRequestOperation)
-        }
     }
 
     private var activeRequestBelongsToCurrentTarget: Bool {
@@ -1298,13 +1341,14 @@ package final class TrainerBackendSession {
         next.packRepeatableRequests = packRepeatableRequests
         next.requiresTargetRestart = untrustedTargetLifetimeID == targetLifetimeID
         next.targetOwnershipIssue = targetOwnershipIssue
-        next.errorOperation = uncertainFailure?.operation
-        if let failure = uncertainFailure?.failure {
-            next.errorCode = "outcome_unknown"
-            next.error = failure.code == "outcome_unknown" ? failure.presentation :
-                (next.requiresTargetRestart ? "host.backend.error.targetOutcomeUnknown" : "host.backend.error.outcomeUnknown")
-            next.errorArguments = failure.code == "outcome_unknown" ? failure.presentationArguments : []
+        next.outcomeRevision = outcomeRevision
+        let unresolved = uncertainFailure ?? completedUncertainty
+        next.unresolvedOutcome = unresolved.map { entry in
+            let failure = entry.failure
+            let key = failure.code == "outcome_unknown" ? failure.presentation : "host.backend.error.outcomeUnknown"
+            return TrainerTextToken(key: key, arguments: failure.presentationArguments).about(entry.operation)
         }
+        next.errorOperation = next.errorCode == "outcome_unknown" ? unresolved?.operation : nil
         publishStatus(next)
     }
 

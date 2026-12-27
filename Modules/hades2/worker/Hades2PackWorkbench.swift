@@ -49,7 +49,7 @@ enum Hades2PackWorkbench {
         let live = connected && state["hasCurrentRuntimeObservations"] != .bool(false)
         let generation = live ? string(state["catalogGeneration"]) : nil
         let binding: BackendFields? = generation.map { ["expectedGeneration": .string($0)] }
-        let canMutate = generation != nil && state["status"] != .string("restart_required")
+        let canMutate = generation != nil && state["status"] != .string("restart_required") && state["runtimeOutcomeUnknown"] != .bool(true)
         let desired = object(state["desiredFeatures"]), active = object(state["activeFeatures"]), support = object(state["featureSupport"])
         let capabilities = object(state["capabilities"]), locks = object(state["desiredLocks"])
         let unavailable = Text("host.workbench.unavailable")
@@ -201,7 +201,7 @@ enum Hades2PackWorkbench {
                    title: BackendFiles.localizedTextIfPresent(title, "en") == nil ? nil : .init(title))
         }
         switch string(object(state["recovery"])["outcome"]) {
-        case "unknown": append("recovery", .init("host.backend.error.targetOutcomeUnknown"))
+        case "unknown", "unconfirmed": append("recovery", .init("host.backend.error.targetOutcomeUnknown"))
         case "confirmed": append("recovery", .init("hades2.recovery.confirmed"))
         case "unavailable": append("recovery", .init("hades2.error.recoveryFailed"))
         default:
@@ -253,7 +253,7 @@ enum Hades2PackWorkbench {
         return issues
     }
 
-    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeImageRequired",
+    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
         "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
@@ -279,7 +279,9 @@ enum Hades2PackWorkbench {
         state.notice = notice
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
         var report = object(try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)))
-        if let request, let feedback = shortcutFeedback(request, state: input) {
+        if string(input["localCleanup"]) != nil {
+            report["shortcutFeedback"] = .string("unconfirmed")
+        } else if let request, let feedback = shortcutFeedback(request, state: input) {
             report["shortcutFeedback"] = .string(feedback)
         }
         output[WorkbenchState.payloadKey] = .object(report)

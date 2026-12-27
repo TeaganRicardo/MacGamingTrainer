@@ -48,7 +48,7 @@ static char registry_key;
 static _Atomic int hook_installed;
 #endif
 
-/* A successful Lua receipt can be proven by a new worker's journal. */
+/* A replacement Worker may settle the exact terminal Lua receipt. */
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
@@ -61,25 +61,6 @@ static int mgtLuaPrepareChunk(lua_State *state, char *diagnostic, size_t capacit
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return mgtLuaStatusProvesUnevaluated(status);
-}
-
-/* Only a clean, nonempty Lua string receipt is definite for reconnect proof;
- * the worker treats invalid UTF-8 as unknown. A marker counts anywhere in the
- * text: error() prefixes the chunk position, and some handlers return the
- * marker as a value. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length) {
-    static const char *const unsettled[] = {
-        "MGT_OUTCOME_UNKNOWN:", "MGT_RESIDENT_RESTART_REQUIRED:",
-#if defined(MGT_LUA_UNSETTLED_MARKERS)
-        MGT_LUA_UNSETTLED_MARKERS
-#endif
-    };
-    if (outcome != MGT_MAILBOX_SUCCESS || status != 0 || result == NULL || length == 0
-        || !mgtMailboxIsStrictUtf8(result, length)) return 0;
-    for (size_t index = 0; index < sizeof(unsettled) / sizeof(unsettled[0]); ++index)
-        if (mgtMailboxContainsMarker(result, length, unsettled[index])) return 0;
-    return 1;
 }
 
 static int writeRegistryToken(lua_State *state) {

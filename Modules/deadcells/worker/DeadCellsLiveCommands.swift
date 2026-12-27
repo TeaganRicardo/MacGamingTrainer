@@ -96,6 +96,14 @@ final class DeadCellsLiveController {
 
     func close() {
         route.close()
+        observed = nil
+        pid = nil
+        lastAttachingPID = nil
+        presenter.reset()
+    }
+
+    func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect] {
+        try route.unresolvedEffects()
     }
 
     func runs(_ pid: Int32) -> Bool { route.runs(pid) }
@@ -149,6 +157,19 @@ final class DeadCellsLiveController {
             recordMismatch(mismatch, preferences: &preferences,
                            publishApplyReadback: command == "live_apply_preferences" && !mismatch.failure.outcomeUnknown)
             throw mismatch.failure
+        } catch let failure as WorkerFailure where failure.outcomeUnknown || failure.earlierAction
+                || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code) {
+            // No fresh receipt authorizes the old run. Preserve the durable
+            // settings, retire live controls, and let a later pure observation
+            // independently establish the current run.
+            let phase = failure.code == "runtime_not_ready" ? "waiting" : "unavailable"
+            var live: [String: Any] = ["phase": phase, "rows": []]
+            live["pid"] = pid.map(Int.init)
+            observed = nil
+            presenter.reset()
+            errorState = WorkerReply(["live": live, "connected": false, "desired": preferences.desired],
+                                     scope: pid.map { .process(Int($0)) } ?? .observation)
+            throw failure
         }
     }
 
@@ -264,12 +285,12 @@ final class DeadCellsLiveController {
         case .ready(let pid, let receipt):
             let catalog = try loadCatalog()
             guard var observation = Self.decodeObservation(receipt) else {
-                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
+                throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
             observation.blueprintDiscovery = DeadCellsLiveObservation.detailIdentifiers(observation.detail)
             guard var live = presenter.confirmed(observation, pid: pid, catalog: catalog) else {
-                throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
+                throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable",
                                     diagnostic: "Unrecognized Dead Cells live observation.")
             }
             observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
@@ -292,7 +313,10 @@ final class DeadCellsLiveController {
         throws -> (pid: Int32, observation: DeadCellsLiveObservation) {
         let request = DeadCellsLiveRequest(method: method, operation: operation, value: value, run: run,
                                            target: target, payload: payload,
-                                           recoverableID: recoverable ? activeRequestID : nil, recoveryContext: recoveryContext)
+                                           recoverableID: recoverable ? activeRequestID : nil, requestID: activeRequestID,
+                                           recoveryContext: recoveryContext,
+                                           affectsPreferences: method == "live_apply_preferences" || method == "live_disable"
+                                               || (method == "live_set" && !recoverable))
         let read = try route.perform(request, verdict: verdict)
         guard case .ready(let pid, let receipt) = read,
               let observation = Self.decodeObservation(receipt) else {
