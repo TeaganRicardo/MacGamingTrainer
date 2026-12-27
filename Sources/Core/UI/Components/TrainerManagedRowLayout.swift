@@ -7,7 +7,6 @@ import SwiftUI
 package enum TrainerManagedRowLayout {
     package static let rowSpacing = TrainerTheme.inlineGroupSpacing
     package static let trailingActionWidth: CGFloat = 132
-    package static let searchWidth: CGFloat = TrainerTheme.standard.panelSearchWidth
 
     package static func numericAdjustmentWidth(
         compactActionWidth: CGFloat,
