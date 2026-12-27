@@ -38,6 +38,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* Some engines own their world on a dedicated game thread. Installation
+ * and command execution must use the very same thread predicate. */
+#ifndef MGT_MAILBOX_ON_GAME_THREAD
+#define MGT_MAILBOX_ON_GAME_THREAD() pthread_main_np()
+#endif
+
 enum {
     INSTALL_FAILURE = MGT_MAILBOX_INSTALL_FAILURE,
     INSTALL_RESTART_REQUIRED = MGT_MAILBOX_INSTALL_RESTART_REQUIRED
@@ -460,10 +466,15 @@ static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
 __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     /* A callback from any other engine thread may keep running its original
      * update, but it must never read/write the main-thread payload owner. */
-    if (!pthread_main_np()) return;
+    if (!MGT_MAILBOX_ON_GAME_THREAD()) return;
 #if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
     if (!in_pump && !installing && atomic_load_explicit(&mgt_rdv_pending, memory_order_acquire) != 0) {
         mgtRdvDrainMainThread();
+#if defined(MGT_MAILBOX_RDV_WORK_EXCLUSIVE)
+        // Event consumers receive an independent wake for a publication.
+        // A rendezvous turn cannot also consume a just-published command.
+        return;
+#endif
     }
 #endif
     MailboxLease *lease = &active_lease;
@@ -514,7 +525,7 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
  * lease only when that lease's outcome is known. */
 static int mgtMailboxBeginInstall(char *output, size_t capacity) {
     if (output != NULL && capacity != 0) output[0] = 0;
-    if (!pthread_main_np() || in_pump || installing)
+    if (!MGT_MAILBOX_ON_GAME_THREAD() || in_pump || installing)
         return failure(output, capacity, INSTALL_FAILURE, "Mailbox installation requires an idle game main thread");
     return canRetireLease(output, capacity);
 }

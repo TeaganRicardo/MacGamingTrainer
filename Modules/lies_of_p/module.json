@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "lies_of_p",
+  "displayName": "Lies of P",
+  "packVersion": "1.1.0",
+  "protocolVersion": 1,
+  "commandContract": {
+    "metadata": "commands.json",
+    "enumName": "LiesOfPCommand",
+    "portableNumericTest": "test_lies_of_p_workbench.py",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "steamAppId": "1627720",
+  "buildRequirements": {
+    "swiftWorker": true,
+    "architectures": ["arm64"],
+    "minimumMacOS": "26.0",
+    "debuggerEntitlement": true,
+    "entitlements": "signing/trainer-entitlements.plist"
+  },
+  "targetApplication": {
+    "processName": "LiesofP",
+    "bundleIdentifier": "com.neowiz.game.lop.steam"
+  },
+  "hostCapabilities": {
+    "recoversLostOutcomes": false,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "liesOfP.",
+    "sidebarIconResource": "SidebarIcon.icns",
+    "workbench": "workbench.json"
+  },
+  "saveManagement": {
+    "roots": [{
+      "id": "local",
+      "path": "~/Library/Application Support/Neowiz/LiesofP/Saved/SaveGames",
+      "include": ["[0-9]*/*.sav"]
+    }],
+    "hotBackup": false,
+    "restorePolicy": "stoppedOnly",
+    "stagedRestore": false
+  },
+  "nativeLibraries": [{
+    "source": "native/CommandMailbox.c",
+    "filename": "libMGTLiesOfP.dylib",
+    "architectures": ["arm64"]
+  }],
+  "appResources": [
+    {"source": "workbench.json", "destination": "workbench.json"},
+    {"source": "data/item_names.json", "destination": "item_names.json"},
+    {"source": "data/save_rules.json", "destination": "save_rules.json"},
+    {"source": "presentation/Localization/lies_of_p.en.json", "destination": "lies_of_p.en.json"},
+    {"source": "presentation/Localization/lies_of_p.zh-CN.json", "destination": "lies_of_p.zh-CN.json"},
+    {"source": "presentation/SidebarIcon.icns", "destination": "SidebarIcon.icns"}
+  ],
+  "supportedBuild": {
+    "architecture": "arm64",
+    "buildVersion": "1.14.0",
+    "steamBuildID": "25227444",
+    "uuid": "0F3CE7C1-0CBC-371B-99D6-28656270D8D7",
+    "originalExecutableSHA256": "aaf6739841305bd2193beeaa58d26734454b0e71d546510cb52f1a9a8d6f21b9",
+    "nativeUUIDHeader": "native/SupportedBuildIdentity.h",
+    "referenceDirectory": "evidence/1.14.0-25227444"
+  }
+}

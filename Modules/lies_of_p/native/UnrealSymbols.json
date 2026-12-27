@@ -1,0 +1,21 @@
+{
+  "UE_APPLE_ASYNC_TASK": "_OBJC_CLASS_$_FAppleAsyncTask",
+  "UE_GAME_THREAD_ID": "_GGameThreadId",
+  "UE_GAME_THREAD_INITIALIZED": "_GIsGameThreadIdInitialized",
+  "UE_RUNNING": "_GIsRunning",
+  "UE_EXIT_REQUESTED": "_GIsRequestingExit",
+  "UE_GARBAGE_COLLECTING": "_GIsGarbageCollecting",
+  "UE_ENGINE": "_GEngine",
+  "UE_WORLD": "_GWorld",
+  "UE_IS_GAME_WORLD": "__ZNK6UWorld11IsGameWorldEv",
+  "UE_HAS_BEGUN_PLAY": "__ZNK6UWorld12HasBegunPlayEv",
+  "UE_GET_PLAYER": "__ZN16UGameplayStatics18GetPlayerCharacterEPK7UObjecti",
+  "UE_IS_LOCAL": "__ZNK5APawn19IsLocallyControlledEv",
+  "UE_GET_CLASS": "__ZN16UGameplayStatics14GetObjectClassEPK7UObject",
+  "UE_IS_CHILD": "__ZN18UKismetMathLibrary14ClassIsChildOfE11TSubclassOfI7UObjectES2_",
+  "UE_WEAK_ASSIGN": "__ZN14FWeakObjectPtraSEPK7UObject",
+  "UE_WEAK_GET": "__ZNK14FWeakObjectPtr3GetEv",
+  "UE_WORLD_SETTINGS": "__ZNK6UWorld16GetWorldSettingsEbb",
+  "UE_GET_DILATION": "__ZN16UGameplayStatics21GetGlobalTimeDilationEPK7UObject",
+  "UE_SET_DILATION": "__ZN16UGameplayStatics21SetGlobalTimeDilationEPK7UObjectf"
+}

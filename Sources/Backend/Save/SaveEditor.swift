@@ -78,6 +78,9 @@ protocol SaveEditorCodec {
     associatedtype Document
     var batchPlanner: SaveBatchPlanner<Document>? { get }
     var defaultTarget: Bool { get }
+    /// An in-place edit may address records by their position in the
+    /// selected file. Such codecs must not rebind a draft to newer bytes.
+    var pinsTargetContents: Bool { get }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self
     func acceptsTarget(_ key: SaveKey) -> Bool
@@ -103,6 +106,7 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
+    var pinsTargetContents: Bool { false }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure { refusal.failure }
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
@@ -283,9 +287,14 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return file
     }
 
-    private func target(_ key: SaveKey, codec: Codec) throws -> (SaveTarget, [String]) {
-        let file = try targetFile(key, codec: codec)
+    private func target(_ key: SaveKey, for doc: Document) throws -> (SaveTarget, [String]) {
+        let file = try targetFile(key, codec: doc.codec)
         let selection = try SaveTarget(key: key, path: file.physicalPath, digest: file.digest())
+        // A managed backup is an explicit independent source. For a live
+        // in-place edit, even the first target choice can follow a rotation.
+        if doc.codec.pinsTargetContents, key == doc.liveSource, selection.digest != doc.sourceHash {
+            throw SaveFailure("stale_baseline", "host.saveEditor.staleBaseline", "The open source changed.")
+        }
         return try (selection, service.unresolved(for: [key]).map(\.savePhysicalPath))
     }
 
@@ -376,12 +385,12 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         let selected = try codec.selected(for: key, snapshotID: snapshotID)
         let doc = try Document(codec: selected, contract: contract, source: key, snapshotID: snapshotID, raw: raw)
         // The generic picker may carry a previous format's target on source
-        // change. Explicit retargeting always goes through target(_:codec:).
+        // change. Explicit retargeting always goes through target(_:for:).
         let carried = try params["target"].flatMap { $0 is NSNull ? nil : try SaveKey(selection: $0) }
         if let carried, selected.acceptsTarget(carried) {
-            (doc.destination, doc.recovery) = try target(carried, codec: selected)
+            (doc.destination, doc.recovery) = try target(carried, for: doc)
         } else if selected.defaultTarget, try selected.targets(service.resolve()).contains(where: { SaveKey(row: $0) == key }) {
-            (doc.destination, doc.recovery) = try target(key, codec: selected)
+            (doc.destination, doc.recovery) = try target(key, for: doc)
         }
         let answer = try summary(doc, language)
         if documents.count >= 8, let evict { documents.remove(at: evict) }
@@ -588,7 +597,9 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                 }
                 if try file.digest() == hash { throw SaveFailure.editor("No changes to apply.") }
             }
-            result = try service.replace([key: bytes], expectedPaths: [key: destination.path], allowRunning: hot) {
+            let expectedHashes = doc.codec.pinsTargetContents ? [key: destination.digest] : [:]
+            result = try service.replace([key: bytes], expectedPaths: [key: destination.path],
+                                         expectedHashes: expectedHashes, allowRunning: hot) {
                 guard try doc.codec.encode(doc.codec.decode(file.data())) == bytes else {
                     throw SaveFailure.restore("Installed data did not round-trip.")
                 }
@@ -659,7 +670,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         documents.append(documents.remove(at: index))
         switch command {
         case "save_editor_target":
-            let selected = try target(SaveKey(selection: params["target"]), codec: doc.codec)
+            let selected = try target(SaveKey(selection: params["target"]), for: doc)
             let previous = (doc.destination, doc.recovery)
             (doc.destination, doc.recovery) = selected
             do { return try summary(doc, language) }
