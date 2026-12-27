@@ -72,7 +72,7 @@ Open the static `Package.swift` in Xcode, or use Swift 6.1 or newer on macOS for
 ./build.sh                       # signed Core App
 ./build.sh --typecheck           # Core typecheck
 swift build --product hades-worker
-python3 tests/test_reference_template.py  # independent, offline Linux/macOS Reference XCTest suite
+python3 tests/test_core_backend_swiftpm.py  # independent, offline Linux/macOS Core/Backend XCTest suite
 ```
 
 For a standalone Worker, use the same native builders without building the Host:

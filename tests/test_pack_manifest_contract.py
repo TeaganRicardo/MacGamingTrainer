@@ -633,8 +633,11 @@ done
                     )
                 module = json.loads((module_dir / "module.json").read_bytes())
                 native = set(native_resource_paths(module))
-                self.assertTrue(native.issubset(set(pack["resources"])), (game_id, native))
-                self.assertTrue(native.issubset({entry["path"] for entry in pack["files"]}), game_id)
+                self.assertIs(module["buildRequirements"]["swiftWorker"], True, game_id)
+                declared = {row["destination"] for row in module["appResources"]} | native
+                self.assertEqual(set(pack["resources"]), declared, game_id)
+                self.assertEqual({entry["path"] for entry in pack["files"]},
+                                 declared | {pack["worker"]["path"]}, game_id)
                 resident = set(module.get("hostCapabilities", {}).get("residentResources", []))
                 resident.update(path for path in native if path.endswith(".dylib"))
                 self.assertEqual(set(pack["capabilities"].get("residentResources", [])), resident, game_id)
@@ -723,6 +726,16 @@ done
             wrong_before = files(wrong_pack)
             build(wrong_pack, check=False)
             self.assertEqual(files(wrong_pack), wrong_before)
+
+            # Only a Swift Worker may be built, including when the declaration
+            # omits the field. Refuse before invoking a compiler on either lane.
+            missing = json.loads(original_manifest)
+            del missing["buildRequirements"]["swiftWorker"]
+            manifest.write_text(json.dumps(missing))
+            result = build(output, check=False)
+            self.assertIn("swiftWorker", result.stderr)
+            self.assertEqual(files(output), prior)
+            manifest.write_bytes(original_manifest)
 
             # External module declarations must follow the normal native source
             # and output rules *before* invoking either compiler.

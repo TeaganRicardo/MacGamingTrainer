@@ -4,7 +4,8 @@ import TrainerCore
 
 /// The page is one view per workbench section. Each section reads only the
 /// model state it shows, so a change redraws that section, not the page. The
-/// page itself reads only the sheet flags from the model.
+/// Only the legacy numeric/control and multi-context fixture journeys use this page.
+/// Actual management sheets are exercised through the declared Reference pack.
 struct ReferenceFixtureView: View {
     @Environment(\.trainerTheme) private var theme
     let model: ReferenceFixtureModel
@@ -15,19 +16,5 @@ struct ReferenceFixtureView: View {
             ReferenceFixtureCommonControlsSection(model: model)
             ReferenceFixtureManagementSection()
         }
-        .sheet(isPresented: Bindable(model.management).shortcutSettingsPresented) {
-            ReferenceFixtureShortcutSettingsView(model: model)
-        }
-        .sheet(isPresented: Bindable(model.management).profilesPresented) {
-            ReferenceFixtureProfileManagerView(model: model)
-        }
-        .sheet(isPresented: Bindable(model.management).diagnosticsPresented) {
-            ReferenceFixtureDiagnosticsView(model: model)
-        }
-        .trainerDismissOnPageHidden([
-            Bindable(model.management).shortcutSettingsPresented,
-            Bindable(model.management).profilesPresented,
-            Bindable(model.management).diagnosticsPresented,
-        ])
     }
 }
