@@ -26,6 +26,86 @@ package struct TrainerMetricFeatureLock: View {
     }
 }
 
+/// Primary header-slot contract for every shared metric card.
+/// Writable cards expose a unified lock (`.lock` or `.feature`); read-only
+/// telemetry and editable cards without a declared real lock reserve `.readOnly`.
+/// This describes the accessory, not the numeric field. Reset-to-default actions
+/// are intentionally excluded from the primary slot and belong in secondary
+/// context menus (`TrainerMetricResetAction`).
+package enum TrainerMetricAccessory {
+    case lock(locked: Bool, awaitingEffect: Bool = false, enabled: Bool, accessibilityIdentifier: String? = nil, action: () -> Void)
+    case feature(TrainerMetricFeatureLock)
+    case readOnly(detail: String? = nil)
+
+    var isInteractiveLock: Bool {
+        switch self {
+        case .lock(_, _, let enabled, _, _): enabled
+        case .feature(let feature): feature.state.isInteractive
+        case .readOnly: false
+        }
+    }
+}
+
+/// Secondary reset-to-default action rendered inside a metric card's context menu.
+package struct TrainerMetricResetAction {
+    package let label: String
+    package let enabled: Bool
+    package let action: () -> Void
+
+    package init(label: String, enabled: Bool, action: @escaping () -> Void) {
+        self.label = label
+        self.enabled = enabled
+        self.action = action
+    }
+}
+
+private struct TrainerMetricAccessoryView: View {
+    let title: String
+    let accessory: TrainerMetricAccessory
+
+    var body: some View {
+        switch accessory {
+        case .feature(let feature):
+            feature
+        case .lock(let locked, let awaitingEffect, let enabled, let accessibilityIdentifier, let action):
+            TrainerLockButton(
+                title: title,
+                locked: locked,
+                enabled: enabled,
+                accessibilityIdentifier: accessibilityIdentifier,
+                action: action
+            )
+            .environment(\.trainerLockAwaitingEffect, awaitingEffect)
+        case .readOnly(let detail):
+            ZStack(alignment: .trailing) {
+                // Reserve the same header footprint on read-only cards.
+                TrainerLockSlot()
+                if let detail {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func trainerMetricResetContextMenu(_ resetAction: TrainerMetricResetAction?) -> some View {
+        if let resetAction {
+            self.contextMenu {
+                Button(resetAction.label, action: resetAction.action)
+                    .disabled(!resetAction.enabled)
+            }
+        } else {
+            self
+        }
+    }
+}
+
 package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let title: String
     let icon: TrainerSemanticIcon
@@ -37,19 +117,33 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     var onCurrentCommit: (TrainerTextField.Completion) -> String = { $0.text }
     var onMaximumCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let maximumField: Field
-    let locked: Bool
     let editable: Bool
     let maximumEditable: Bool
     let maximumFieldEnabled: Bool
     let maximumGeneration: UInt64?
     let maximumIssue: String?
-    let lockEditable: Bool
-    let feature: TrainerMetricFeatureLock?
-    let currentObserved: Bool?
-    let maximumObserved: Bool?
-    let onLock: (() -> Void)?
+    let accessory: TrainerMetricAccessory
+    let resetAction: TrainerMetricResetAction?
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color, current: Binding<String>, maximum: Binding<String>, focus: Binding<Field?>, currentField: Field, onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, maximumField: Field, locked: Bool = false, editable: Bool, maximumEditable: Bool = true, maximumFieldEnabled: Bool? = nil, maximumGeneration: UInt64? = nil, maximumIssue: String? = nil, lockEditable: Bool? = nil, feature: TrainerMetricFeatureLock? = nil, currentObserved: Bool? = nil, maximumObserved: Bool? = nil, onLock: (() -> Void)? = nil) {
+    package init(
+        title: String,
+        icon: TrainerSemanticIcon,
+        tint: Color,
+        current: Binding<String>,
+        maximum: Binding<String>,
+        focus: Binding<Field?>,
+        currentField: Field,
+        onCurrentCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
+        onMaximumCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
+        maximumField: Field,
+        editable: Bool,
+        maximumEditable: Bool = true,
+        maximumFieldEnabled: Bool? = nil,
+        maximumGeneration: UInt64? = nil,
+        maximumIssue: String? = nil,
+        accessory: TrainerMetricAccessory,
+        resetAction: TrainerMetricResetAction? = nil
+    ) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -60,50 +154,64 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.onCurrentCommit = onCurrentCommit
         self.onMaximumCommit = onMaximumCommit
         self.maximumField = maximumField
-        self.locked = locked
         self.editable = editable
         self.maximumEditable = maximumEditable
         self.maximumGeneration = maximumGeneration
         self.maximumIssue = maximumIssue
         self.maximumFieldEnabled = maximumFieldEnabled ?? editable
-        self.lockEditable = lockEditable ?? editable
-        self.feature = feature
-        self.currentObserved = currentObserved
-        self.maximumObserved = maximumObserved
-        self.onLock = onLock
+        self.accessory = accessory
+        self.resetAction = resetAction
     }
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            if let feature {
-                feature
-            } else if let onLock {
-                TrainerLockButton(title: title, locked: locked, enabled: lockEditable, action: onLock)
-            } else {
-                TrainerLockSlot()
-            }
+            TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             HStack(spacing: 2) {
-                TrainerTextField(title: "—", text: currentObserved == false ? .constant("") : $current, accessibilityIdentifier: title + ".current", onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField), onCommit: onCurrentCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
-                    .frame(width: 54)
-                    .disabled(!editable)
-                    .id(currentObserved)
-                Text("/").foregroundStyle(.secondary)
+                TrainerTextField(
+                    title: "—",
+                    text: $current,
+                    accessibilityIdentifier: title + ".current",
+                    onEditingChanged: TrainerTextField.editingTracker(focus, equals: currentField),
+                    onCommit: onCurrentCommit,
+                    style: .plain,
+                    alignment: .center,
+                    font: TrainerTextField.metricFont(size: 19)
+                )
+                .frame(minWidth: 54, maxWidth: .infinity)
+                .disabled(!editable)
+                Text("/")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 if maximumEditable {
-                    TrainerTextField(title: "—", text: maximumObserved == false ? .constant("") : $maximum, accessibilityIdentifier: title + ".maximum", onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField), onCommit: onMaximumCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 19))
-                        .frame(width: 54)
-                        .disabled(!maximumFieldEnabled)
-                        .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
-                        .transformEnvironment(\.trainerUnavailableFieldHelp) { if maximumGeneration != nil { $0 = maximumIssue } }
-                        .id(maximumObserved)
+                    TrainerTextField(
+                        title: "—",
+                        text: $maximum,
+                        accessibilityIdentifier: title + ".maximum",
+                        onEditingChanged: TrainerTextField.editingTracker(focus, equals: maximumField),
+                        onCommit: onMaximumCommit,
+                        style: .plain,
+                        alignment: .center,
+                        font: TrainerTextField.metricFont(size: 19)
+                    )
+                    .frame(minWidth: 54, maxWidth: .infinity)
+                    .disabled(!maximumFieldEnabled)
+                    .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
+                    .transformEnvironment(\.trainerUnavailableFieldHelp) { if maximumGeneration != nil { $0 = maximumIssue } }
                 } else {
                     Text(maximum.isEmpty ? "—" : maximum)
                         .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .frame(width: 54)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.72)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 54, maxWidth: .infinity)
                 }
             }
         }
+        .trainerMetricResetContextMenu(resetAction)
     }
 }
 
@@ -114,12 +222,10 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
-    let locked: Bool
     let editable: Bool
-    let lockEnabled: Bool
     let placeholder: String
-    let observed: Bool?
-    let onLock: () -> Void
+    let accessory: TrainerMetricAccessory
+    let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     package init(
@@ -129,13 +235,10 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
         text: Binding<String>,
         focus: Binding<Field?>,
         focusValue: Field,
-        locked: Bool,
         editable: Bool,
-        lockEnabled: Bool = true,
-        lockEditable: Bool? = nil,
         placeholder: String = "—",
-        observed: Bool? = nil,
-        onLock: @escaping () -> Void,
+        accessory: TrainerMetricAccessory,
+        resetAction: TrainerMetricResetAction? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
         self.title = title
@@ -144,24 +247,31 @@ package struct TrainerAmountMetricCard<Field: Hashable>: View {
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
-        self.locked = locked
         self.editable = editable
-        self.lockEnabled = lockEnabled && (lockEditable ?? editable)
         self.placeholder = placeholder
-        self.observed = observed
-        self.onLock = onLock
+        self.accessory = accessory
+        self.resetAction = resetAction
         self.onCommit = onCommit
     }
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            TrainerLockButton(title: title, locked: locked, enabled: lockEnabled, action: onLock)
+            TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
-            TrainerTextField(title: placeholder, text: observed == false ? .constant("") : $text, accessibilityIdentifier: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
-                .frame(maxWidth: .infinity, alignment: .center)
-                .disabled(!editable)
-                .id(observed)
+            TrainerTextField(
+                title: placeholder,
+                text: $text,
+                accessibilityIdentifier: title,
+                onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
+                onCommit: onCommit,
+                style: .plain,
+                alignment: .center,
+                font: TrainerTextField.metricFont(size: 20)
+            )
+            .frame(maxWidth: .infinity, alignment: .center)
+            .disabled(!editable)
         }
+        .trainerMetricResetContextMenu(resetAction)
     }
 }
 
@@ -172,45 +282,63 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
+    let accessory: TrainerMetricAccessory
     let detail: String?
-    let feature: TrainerMetricFeatureLock?
+    let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
-    let observed: Bool?
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, detail: String?, feature: TrainerMetricFeatureLock? = nil, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, editable: Bool, observed: Bool? = nil) {
+    package init(
+        title: String,
+        icon: TrainerSemanticIcon,
+        tint: Color,
+        text: Binding<String>,
+        focus: Binding<Field?>,
+        focusValue: Field,
+        accessory: TrainerMetricAccessory,
+        detail: String? = nil,
+        resetAction: TrainerMetricResetAction? = nil,
+        onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
+        editable: Bool
+    ) {
         self.title = title
         self.icon = icon
         self.tint = tint
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
+        self.accessory = accessory
         self.detail = detail
-        self.feature = feature
+        self.resetAction = resetAction
         self.onCommit = onCommit
         self.editable = editable
-        self.observed = observed
     }
 
     package var body: some View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            if let feature {
-                feature
-            } else {
-                ZStack(alignment: .trailing) {
-                    // Reserve the same header footprint on cards without a feature.
-                    TrainerLockSlot()
-                    if let detail {
-                        Text(detail).font(.caption2).foregroundStyle(.secondary)
-                    }
+            TrainerMetricAccessoryView(title: title, accessory: accessory)
+        } content: {
+            HStack(spacing: 4) {
+                TrainerTextField(
+                title: "—",
+                text: $text,
+                accessibilityIdentifier: title,
+                onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
+                onCommit: onCommit,
+                style: .plain,
+                alignment: .center,
+                font: TrainerTextField.metricFont(size: 20)
+            )
+            .frame(maxWidth: .infinity, alignment: .center)
+                .disabled(!editable)
+                if let detail {
+                    Text(detail).font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75).truncationMode(.tail)
+                        .help(detail)
                 }
             }
-        } content: {
-            TrainerTextField(title: "—", text: observed == false ? .constant("") : $text, accessibilityIdentifier: title, onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue), onCommit: onCommit, style: .plain, alignment: .center, font: TrainerTextField.metricFont(size: 20))
-                .frame(maxWidth: .infinity, alignment: .center)
-                .disabled(!editable)
-                .id(observed)
         }
+        .trainerMetricResetContextMenu(resetAction)
     }
 }
 
@@ -242,23 +370,30 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let accessibilityIdentifier: String?
 
-    let locked: Bool
     let supported: Bool
     let available: Bool
     let editable: Bool
-    let lockEnabled: Bool
-    let feature: TrainerMetricFeatureLock?
-    let observed: Bool?
-    let onLock: (() -> Void)?
+    let accessory: TrainerMetricAccessory
+    let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    package init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>,
-                 focus: Binding<Field?>, focusValue: Field, unit: TrainerStatMetricUnit,
-                 observedReading: String? = nil, accessibilityIdentifier: String? = nil,
-                 locked: Bool = false, supported: Bool, available: Bool,
-                 editable: Bool, lockEnabled: Bool = true, feature: TrainerMetricFeatureLock? = nil,
-                 observed: Bool? = nil, onLock: (() -> Void)? = nil,
-                 onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    package init(
+        title: String,
+        icon: TrainerSemanticIcon,
+        tint: Color? = nil,
+        text: Binding<String>,
+        focus: Binding<Field?>,
+        focusValue: Field,
+        unit: TrainerStatMetricUnit,
+        observedReading: String? = nil,
+        accessibilityIdentifier: String? = nil,
+        supported: Bool,
+        available: Bool,
+        editable: Bool,
+        accessory: TrainerMetricAccessory,
+        resetAction: TrainerMetricResetAction? = nil,
+        onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
+    ) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -268,30 +403,20 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.unit = unit
         self.observedReading = observedReading
         self.accessibilityIdentifier = accessibilityIdentifier
-
-        self.locked = locked
         self.supported = supported
         self.available = available
         self.editable = editable
-        self.lockEnabled = lockEnabled
-        self.feature = feature
-        self.observed = observed
-        self.onLock = onLock
+        self.accessory = accessory
+        self.resetAction = resetAction
         self.onCommit = onCommit
     }
 
-    private var isEditable: Bool { editable && supported && available }
+    private var isEditable: Bool { editable && supported }
 
     package var body: some View {
         let suffix = unit.suffix(using: localization)
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
-            if let feature {
-                feature
-            } else if let onLock {
-                TrainerLockButton(title: title, locked: locked, enabled: isEditable && lockEnabled, action: onLock)
-            } else {
-                TrainerLockSlot()
-            }
+            TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             TrainerMetricStatField(
                 title: title,
@@ -303,15 +428,17 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 enabled: isEditable,
                 onCommit: onCommit
             )
-            .id(observed)
         }
-        // A named feature can be armed while its live amount is unavailable.
-        .opacity(supported ? (available || feature != nil ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
+        .trainerMetricResetContextMenu(resetAction)
+        // A pre-editable or lockable metric stays at full contrast while awaiting a live reading.
+        .opacity(supported ? (available || isEditable || accessory.isInteractiveLock ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
     }
 }
 
 /// Numeric multiplier metric. Same card geometry, typography and suffix
-/// treatment as `TrainerStatMetricCard`. A declared lock or reset uses the header slot.
+/// treatment as `TrainerStatMetricCard`. The header slot is reserved for
+/// `TrainerMetricAccessory` (unified lock); reset-to-default belongs in
+/// `resetAction` (context menu).
 struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -326,13 +453,26 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     let editable: Bool
     let placeholder: String
     let fieldHelp: String?
-    let feature: TrainerMetricFeatureLock?
-    let reset: (label: String, enabled: Bool, action: () -> Void)?
+    let accessory: TrainerMetricAccessory
+    let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
-    init(title: String, icon: TrainerSemanticIcon, tint: Color? = nil, text: Binding<String>, focus: Binding<Field?>, focusValue: Field, meaning: TrainerPercentField.Meaning, accessibilityIdentifier: String, editable: Bool,
-         placeholder: String, fieldHelp: String?, feature: TrainerMetricFeatureLock? = nil, reset: (label: String, enabled: Bool, action: () -> Void)?,
-         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }) {
+    init(
+        title: String,
+        icon: TrainerSemanticIcon,
+        tint: Color? = nil,
+        text: Binding<String>,
+        focus: Binding<Field?>,
+        focusValue: Field,
+        meaning: TrainerPercentField.Meaning,
+        accessibilityIdentifier: String,
+        editable: Bool,
+        placeholder: String,
+        fieldHelp: String?,
+        accessory: TrainerMetricAccessory,
+        resetAction: TrainerMetricResetAction? = nil,
+        onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
+    ) {
         self.title = title
         self.icon = icon
         self.tint = tint
@@ -344,8 +484,8 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
         self.editable = editable
         self.placeholder = placeholder
         self.fieldHelp = fieldHelp
-        self.feature = feature
-        self.reset = reset
+        self.accessory = accessory
+        self.resetAction = resetAction
         self.onCommit = onCommit
     }
 
@@ -357,13 +497,7 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
     var body: some View {
         let suffix = self.suffix
         TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
-            if let feature {
-                feature
-            } else if let reset {
-                TrainerResetButton(title: reset.label, enabled: editable && reset.enabled, action: reset.action)
-            } else {
-                TrainerLockSlot()
-            }
+            TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             TrainerMetricStatField(
                 title: title,
@@ -378,6 +512,7 @@ struct TrainerMultiplierMetricCard<Field: Hashable>: View {
                 onCommit: onCommit
             )
         }
+        .trainerMetricResetContextMenu(resetAction)
     }
 }
 
@@ -409,10 +544,20 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 alignment: .center,
                 font: TrainerTextField.metricFont(size: 20)
             )
-            .frame(width: suffix == "%" ? theme.resourceFieldWidth : theme.compactFieldWidth)
+            .frame(
+                minWidth: suffix == "%" ? theme.resourceFieldWidth : max(theme.compactFieldWidth, 72),
+                maxWidth: suffix.isEmpty ? .infinity : max(theme.resourceFieldWidth, 128)
+            )
+            .layoutPriority(1)
             .disabled(!enabled)
             if !suffix.isEmpty {
-                Text(suffix).font(.caption).foregroundStyle(.secondary)
+                Text(suffix)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.75)
+                    .truncationMode(.tail)
             }
         }
     }

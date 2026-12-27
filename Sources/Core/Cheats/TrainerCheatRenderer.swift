@@ -109,7 +109,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
     private let fieldHelp: String?
 
     let editable: Bool
-    let reset: (label: String, enabled: Bool, action: () -> Void)?
+    let accessory: TrainerMetricAccessory
+    let resetAction: TrainerMetricResetAction?
     let onCommit: (TrainerTextField.Completion) -> String
 
     package init(
@@ -122,7 +123,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         editable: Bool,
         placeholder: String = "—",
         fieldHelp: String? = nil,
-        reset: (label: String, enabled: Bool, action: () -> Void)? = nil,
+        accessory: TrainerMetricAccessory,
+        resetAction: TrainerMetricResetAction? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
     ) {
         precondition(field.binding == nil || field.binding?.valueID == definition.id)
@@ -135,7 +137,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
         self.placeholder = placeholder
         self.fieldHelp = fieldHelp
         self.editable = editable
-        self.reset = reset
+        self.accessory = accessory
+        self.resetAction = resetAction
         self.onCommit = onCommit
     }
 
@@ -153,7 +156,8 @@ package struct TrainerCheatMultiplierCard<FocusValue: Hashable>: View {
             editable: editable,
             placeholder: placeholder,
             fieldHelp: fieldHelp,
-            reset: reset,
+            accessory: accessory,
+            resetAction: resetAction,
             onCommit: onCommit
         )
     }

@@ -56,6 +56,14 @@ enum DavePackParity: MountedPackParityOwner {
         journey.wait("visible oxygen card and unavailable gold lock") {
             journey.shows("Oxygen") && journey.control("trainer.lock.goldLock")?.enabled == false
         }
+        let gold = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let cards, _, _) = group { return cards }; return []
+        }.first { $0.id == "gold" }!
+        journey.require(model.metricEditIssue(gold) != nil, "offline gold has no admitted numeric owner")
+        model.set(gold, to: 500, generation: model.controlGeneration(gold.id))
+        model.toggle(gold.lock!, title: gold.title, generation: model.controlGeneration(gold.lock!.id))
+        journey.require(model.pendingMetricTarget(gold.id) == nil && !model.lockPresentation(gold.lock!).enabled,
+                        "explicitly unavailable gold was staged for a future owner")
         journey.press("trainer.lock.oxygen")
         settled("offline requested oxygen") { value("oxygen") == .bool(true) }
         journey.require(model.state?.controls["oxygen"]?.active == false && value("oxygenLevel") == nil, "requested oxygen became observed")
