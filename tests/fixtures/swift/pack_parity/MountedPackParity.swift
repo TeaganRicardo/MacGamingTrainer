@@ -23,7 +23,6 @@ final class MountedPackParity {
         self.home = home
         self.defaults = defaults
         let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
-        localization.language = .en
         self.localization = localization
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         self.application = application
@@ -237,12 +236,18 @@ struct FourPackParityJourney {
         enableNativeAccessibility()
         let allCases = MountedPackParityRegistry.cases
         let scope = CommandLine.arguments[2]
+        let home = URL(fileURLWithPath: CommandLine.arguments[1])
+        if scope == "upgrade" {
+            try ReleasedDataUpgrade.run(home: home, ids: allCases.map(\.id))
+            print("stage5_pack_parity_scope_ok_upgrade")
+            return
+        }
         let cases = scope == "all" ? allCases : allCases.filter { $0.id == scope }
         guard !cases.isEmpty else { throw CocoaError(.fileReadUnknown) }
         let expected = Set(cases.map(\.id))
         let defaults = InMemoryDefaults()
         for entry in cases { entry.prepare(defaults) }
-        let journey = MountedPackParity(home: URL(fileURLWithPath: CommandLine.arguments[1]), defaults: defaults)
+        let journey = MountedPackParity(home: home, defaults: defaults)
         journey.start(expected: expected)
         for entry in cases {
             journey.changeLanguage(.en)

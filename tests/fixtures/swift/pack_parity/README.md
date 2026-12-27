@@ -20,3 +20,49 @@ Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an 
 - Worker, runtime and save-format tests stay with the game and need no page.
 
 The packs run here without a game. Connecting to a real game, Rosetta, downloaded packs and notarization are not covered.
+
+### Last released built-in data upgrade
+
+The additional `upgrade` scope reuses the same compiled Core harness and exact
+signed Pack candidates from this job. It does not build Workers again or fetch
+an earlier release during CI. It uses its own fresh HOME and checks the old
+release's data **before** deliberate preset loads and restores.
+
+`released_v0.6.1.json` contains byte-exact synthetic data captured from the four
+actual Workers extracted from the official `v0.6.1` build 12 ZIP
+(`b3b66c4a63ebda92693b17345a877ed612568bd1`, ZIP SHA-256
+`22a11c8009bc5edaea58e5b195f49bac7dbfcefc6efc46179a26d0cc474c46f0`).
+All four old Worker signatures were verified with `codesign --verify --strict
+--all-architectures` before sending offline requests through the old
+`Tools/headless_worker.py` protocol (Host v6 and matching game manifest), in a
+private temporary HOME without launching the App or a game. The captured files
+are not user saves: each game was given one synthetic save. The old Workers
+acknowledged:
+
+- Hades: `set_feature(gameSpeed, 1.75)`, `set_feature(infiniteHealth, true)`,
+  `save_profile("Released preset")`, then `set_feature(gameSpeed, 1.25)`.
+- Hades II: `set_desired(gameSpeed, 1.75)`, `set_desired(invincibility, true)`,
+  `save_profile("Released preset")`, then `set_desired(gameSpeed, 1.25)`.
+- Dead Cells: `set_desired(gameSpeed, 2)`, `set_desired(infiniteHealth, true)`,
+  `save_profile("Released preset")`.
+- Dave: `set_feature(oxygen, true)`, `set_game_speed(1.5)` (no persisted presets
+  in that release).
+- Each Worker: `core.save.backup(name: "Released backup")`.
+
+All three presets were submitted with the old UI's profile shortcut schema
+marker `_layoutVersion: 1` and a non-default Command-F3 chord. The local
+`com.gao.macgamingtrainer` preference domain is a separate synthetic plist in
+the fixture HOME using the released UI's actual scoped layout versions/key
+names and a different non-default chord, Command-X. The mounted harness reads
+that copied plist into its normal in-memory UserDefaults adapter rather than
+contacting macOS's real preferences service.
+
+The test verifies durable Hades/Hades II settings, Dead Cells' intentionally
+session-local detached state, Dave's existing new-trainer reset (the old
+settings file remains untouched by startup), each pack's local shortcut,
+three actual preset loads including their saved shortcut, and a validated,
+byte-exact restore of each old backup while preserving the displaced current
+save. Old profile and backup bytes must remain unchanged even after the new
+Workers have retired. A selected-Pack job checks only its applicable released
+data; a full job checks all four. This is an isolated upgrade-data acceptance,
+not a real-game, downloaded/quarantined-App, or Gatekeeper acceptance.
