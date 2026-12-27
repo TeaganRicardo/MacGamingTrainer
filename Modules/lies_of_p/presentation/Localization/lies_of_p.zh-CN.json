@@ -14,7 +14,7 @@
     "liesOfP.metric.humanity": "人性",
     "liesOfP.metric.humanityLevel": "人性等级",
     "liesOfP.feature.keepHealth": "保持满血",
-    "liesOfP.feature.keepHealth.help": "在已支持的伤害结算中阻止生命值扣减，保留原生受击反馈。不会补回已损失的生命，也不会阻止剧情死亡或未确认的伤害。",
+    "liesOfP.feature.keepHealth.help": "阻止已验证的普通敌人攻击及符合条件的有明确来源的异常伤害扣减生命，保留原生受击反馈。不会补回已损失的生命。剧情死亡、致死区域、坠落及未验证的环境伤害仍按原生规则处理。",
     "liesOfP.feature.keepStamina": "无限精力",
     "liesOfP.feature.keepStamina.help": "在已验证的动作消耗结算中防止精力扣减。不会补满已有亏损，也不改变未确认的消耗。",
     "liesOfP.feature.keepFable": "无限虚构",

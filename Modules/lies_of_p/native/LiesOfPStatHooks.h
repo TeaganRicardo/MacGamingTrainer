@@ -132,16 +132,51 @@ static inline bool lop_stat_hook_scope(LOPStatHookScope *context, void *componen
     return true;
 }
 
+// KeepHealth is not a blanket LR policy: both native HP debit callers
+// are shared by ordinary combat AND actorless/scripted death. A finite
+// stack-owned ticket exists only during the already installed original
+// ReceiveDamage / OnDamagedByAbnormal call. No pointer survives the turn.
+typedef struct {
+    LOPEventBinding binding;
+    void *component;
+    uintptr_t inner_lr;
+    uint64_t generation;
+    LOPOwnerFence source;
+    bool claimed;
+} LOPHealthSourceTicket;
+static LOPHealthSourceTicket *lop_health_source; // UE game thread only
+static uint64_t lop_health_source_generation=1; // process monotonic, never wraps
+static inline void lop_health_source_invalidate(void){
+    if(lop_health_source_generation!=UINT64_MAX)++lop_health_source_generation;
+}
+static inline LOPHealthSourceTicket lop_health_source_ticket(const LOPStatHookScope *s,uintptr_t lr,
+    uint64_t generation,LOPOwnerFence source){
+    return (LOPHealthSourceTicket){.binding=s->binding,.component=s->scope.stat_owner.component,
+        .inner_lr=lr,.generation=generation,.source=source};
+}
+static inline bool lop_health_source_claim(uintptr_t image,uintptr_t lr,const LOPStatHookScope *scope,void *component){
+    LOPHealthSourceTicket *t=lop_health_source;
+    if(!t||t->claimed||!image||lr<image||lr-image!=t->inner_lr||t->component!=component||
+       t->binding.epoch!=scope->epoch||t->binding.token!=scope->binding.token||
+       t->generation!=lop_health_source_generation||t->generation==UINT64_MAX||
+       !lop_event_binding_current(t->binding)||!t->source.current)return false;
+    t->claimed=true; // exact native settlement may be admitted once
+    return lop_owner_current(t->source)&&lop_health_source==t&&t->generation==lop_health_source_generation&&lop_event_binding_current(t->binding)&&
+        lop_stat_effect_current(t->binding,LOP_EFFECT_KEEP_HEALTH);
+}
+
 typedef bool (*LOPConsumeOriginal)(void *,uint32_t,int32_t,bool);
 static inline bool lop_consume_dispatch(LOPConsumeOriginal original, uintptr_t image, uintptr_t lr,
                                        void *component, uint32_t stat, int32_t amount, bool exceptional) {
     uint32_t effects = atomic_load(&lop_stat_effects);
     LOPStatEvent event = effects ? lop_consume_event(image,lr,stat) : LOP_STAT_UNVERIFIED_EVENT;
+    if(stat==1&&(!MGT_MAILBOX_ON_GAME_THREAD()||!lop_health_source))return original(component,stat,amount,exceptional);
     if (event != LOP_STAT_UNVERIFIED_EVENT && amount > 0) {
         LOPStatHookScope context;
         LOPEventOwner owner;
         if (lop_stat_hook_scope(&context,component,&owner) &&
             lop_event_skip_consumption(&api.stats,effects,owner,component,(uint8_t)stat,amount,event) &&
+            (stat!=1||lop_health_source_claim(image,lr,&context,component)) &&
             lop_stat_effect_current(context.binding,lop_stat_effect_bit(stat))) return true;
     }
     return original(component,stat,amount,exceptional);

@@ -43,6 +43,22 @@ int main(void) {
         LOPOrdinaryHitWitness guard=standard();guard.processed_guard=(uint16_t)f;
         assert(!lop_damage_native_ordinary(guard)); // params flags remain zero
     }
+    // Exact KeepHealth-only ordinary guarded chip is independent of
+    // multiplier admission. Actorless/script/fall/death/reflect unknown
+    // are never promoted merely because the inner native LR is shared.
+    LOPOrdinaryHitWitness health=standard();assert(lop_damage_native_health_hit(health));
+    health.flags=1;health.processed_guard=8;assert(lop_damage_native_health_hit(health));
+    assert(!lop_damage_native_ordinary(health));
+    health.processed_guard=16;assert(lop_damage_native_health_hit(health));
+    health.processed_guard=0;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.flags=4;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.processed_guard=1;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.processed_guard=2;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.processed_guard=0x20;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.processed_guard=0x40;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.attacker=NULL;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.row_skill=12;assert(!lop_damage_native_health_hit(health));
+    health=standard();health.skill_type=10;assert(!lop_damage_native_health_hit(health));
     // Native protected-story HP floor / stat block qualify the stronger
     // ordinary outgoing one-hit independently of plain damage factors.
     LOPOrdinaryHitWitness defeat=standard();

@@ -14,7 +14,7 @@
     "liesOfP.metric.humanity": "Humanity",
     "liesOfP.metric.humanityLevel": "Humanity Level",
     "liesOfP.feature.keepHealth": "Keep Health Full",
-    "liesOfP.feature.keepHealth.help": "Prevents health loss from supported damage while preserving native hit reactions. Does not refill missing health or block scripted death or unverified damage.",
+    "liesOfP.feature.keepHealth.help": "Prevents HP loss from verified ordinary hostile hits and qualifying sourced abnormal damage while preserving native hit reactions. Does not refill missing health. Scripted deaths, kill zones, falling and unverified environmental damage follow the game’s original rules.",
     "liesOfP.feature.keepStamina": "Unlimited Stamina",
     "liesOfP.feature.keepStamina.help": "Prevents verified stamina costs during eligible actions. Does not refill missing stamina or change unverified costs.",
     "liesOfP.feature.keepFable": "Unlimited Fable",

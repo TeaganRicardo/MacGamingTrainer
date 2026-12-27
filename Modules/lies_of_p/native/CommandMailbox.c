@@ -290,11 +290,25 @@ static inline float lop_ergo_desired(void) {
 static inline void lop_ergo_desire(float factor) {
     uint32_t bits;memcpy(&bits,&factor,sizeof bits);atomic_store(&lop_ergo_desired_bits,bits);
 }
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+extern bool fixtureLopKeepHealthVerified(void);
+#endif
+static inline bool lop_keep_health_verified(void){
+    if(lop_health_source_generation==UINT64_MAX)return false;
+#if defined(MGT_LOP_RUNTIME_FIXTURE)
+    return fixtureLopKeepHealthVerified();
+#elif defined(MGT_LOP_DIRECT_FIXTURE)
+    return false;
+#else
+    return lop_current_damage_verified&&lop_damage_hook_ready()&&
+        lop_current_abnormal_invul_verified&&lop_abnormal_invul_entry_ready();
+#endif
+}
 // Installed, freshly verified pure policy support may accept explicit
 // lease intent while no character is ready. It is not active capability.
 static inline uint32_t lop_intent_capabilities(void) {
     if(!lop_hooks_installed())return 0;
-    return LOP_EVENT_MASK|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
+    return (LOP_EVENT_MASK&~1u)|(lop_keep_health_verified()?1u:0u)|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
         (lop_current_items_verified&&lop_item_debit_hook_ready()?(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS):0)|
         (lop_current_durability_verified&&lop_durability_direct_hook_ready()?LOP_REPAIR:0)|
         (lop_current_damage_verified&&lop_damage_hook_ready()?(LOP_CAP_DAMAGE|LOP_CAP_DEFENSE|LOP_ONE_HIT_ORDINARY):0)|
@@ -348,6 +362,10 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     float enemy=(caps&LOP_CAP_ENEMY_ANIMATION)?lop_enemy_anim_desired:1;
     (void)lop_enemy_anim_factor_set(enemy);
     if(enemy!=1)effects|=LOP_ENEMY_ANIM_EFFECT_BIT;
+    // Disarm/rearm on the same physical owner cannot resurrect an old
+    // synchronous source ticket. All actual activation passes here, even
+    // after an error path immediately cleared the atomic effects.
+    if((atomic_load(&lop_stat_effects)^effects)&LOP_EFFECT_KEEP_HEALTH)lop_health_source_invalidate();
     atomic_store(&lop_stat_effects,effects);
 }
 #include "LiesOfPWorldSpeed.h"
@@ -620,6 +638,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                         // User explicitly requests all restoration. Known
                         // pending weight is an evaluated partial receipt,
                         // not an unevaluated error or ambiguous native write.
+                        lop_health_source_invalidate();
                         atomic_store(&lop_stat_effects,0);atomic_store(&lop_stat_desired,0);
                         lop_ergo_desire(1);(void)lop_item_ergo_factor_set(1);
                         lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
@@ -716,6 +735,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 
 static bool releaseSettings(void) {
     lop_clear_optional_admission();
+    lop_health_source_invalidate();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
     lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
@@ -901,6 +921,7 @@ static void retireClosedLease(void) {
     if (slot && lost) (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
     if (slot && !process_tainted && !mgt_mailbox_flags(slot)) return;
     lop_clear_optional_admission();
+    lop_health_source_invalidate();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
     lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
