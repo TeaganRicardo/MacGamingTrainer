@@ -53,12 +53,35 @@ end
 SpendResource = function(id, amount)
   GameState.Resources[id] = (GameState.Resources[id] or 0) - amount
 end
+round = function(value) return math.floor(value + 0.5) end
+CheckQuestStatus = noop; ResourceSpendPresentation = noop
+CallFunctionName = function(name, ...) return _G[name](...) end
+thread = function(fn, ...) return fn(...) end
+GetHeroTraitValues = GetHeroTraitValues or function() return {} end
+ShallowCopyTable = ShallowCopyTable or function(t) return t end
+MergeTables = MergeTables or function(a) return a end
+ApplyEffect = ApplyEffect or function() end
+ChargeSpell = ChargeSpell or function() end
+EmptyWeaponCharge = function() end
+GetManaCost = GetManaCost or function() return 1 end
+CheckClearCastManaRefund = function() end
+CheckOverTimeManaRefund = function() end
+IsEmpty = IsEmpty or function(value) return next(value) == nil end
+CreateAnimation = CreateAnimation or function() end
+HeraManaRestoreEligible = function() return false end
+ClearCastRestoreEligible = function() return false end
+GetHeroTrait = noop; CheckOnManaSpendPowers = noop; killTaggedThreads = noop
+ManaRegen = noop; ReserveMana = noop; ChaosManaDrainPresentation = noop
 HeroHasTrait = function() return false end
 local spawnedObject = 1000
 SpawnObstacle = function() spawnedObject = spawnedObject + 1; return spawnedObject end
 CreateConsumableItem = function(id) return { ObjectId = id } end
 OpenUpgradeChoiceMenu = noop; CreateBoonLootButtons = noop
 AttemptPanelReroll = noop; RerollBoonLoot = noop; DestroyBoonLootButtons = noop
+AttemptReroll = noop; AddInputBlock = noop; RemoveInputBlock = noop
+HideTopMenuScreenTooltips = noop; IncrementTableValue = noop; RandomSynchronize = noop
+InvalidateCheckpoint = noop; wait = noop; PreRerollPanelPresentation = noop; PostRerollPanelPresentation = noop
+RerollSpendPresentation = noop; RandomInt = noop; PreRerollPresentation = noop; PostRerollPresentation = noop
 
 local upgradeQueries = 0
 if traitCount > 0 or catalogTraitCount > 0 then

@@ -250,13 +250,13 @@ struct DavePackProjection {
                 case "oxygenLevel": control["ceiling"] = BackendValue(number: max(1, Double(values["oxygenCapacity"] ?? 1)))
                 case "oxygenCapacity": control["minimum"] = BackendValue(number: min(9999, max(1, Double(values["oxygenLevel"] ?? 1))))
                 case "rounds":
-                    control["minimum"] = .integer(active.contains("ammo") ? 1 : 0)
+                    control["minimum"] = .integer(0)
                     control["ceiling"] = BackendValue(number: max(1, Double(values["magazine"] ?? 1)))
                 case "magazine": control["minimum"] = BackendValue(number: min(999, max(Double(snapshot.baseRounds), Double(values["rounds"] ?? 0))))
                 case "drones", "traps", "wasabi":
-                    control["minimum"] = .integer(Self.paired[field].map(active.contains) == true ? 1 : 0)
+                    control["minimum"] = .integer(0)
                     if field == "wasabi" { control["ceiling"] = .integer(Int64(max(1, snapshot.maxWasabi))) }
-                case "stamina": control["minimum"] = .real(active.contains("infiniteStamina") ? 0.01 : 0)
+                case "stamina": control["minimum"] = .real(0)
                 case "battery": control["minimum"] = .real(active.contains("infiniteItems") ? 0.01 : 0)
                 default: break
                 }

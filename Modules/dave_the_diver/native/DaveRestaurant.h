@@ -28,8 +28,6 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
     a->grater = method(operation, "WasabiGraters", false, grater, a->place);
     a->get[WASABI] = method(grater, "get_NowCount", false, a->integer, NULL);
     a->update = signature(grater, "UpdateWasabiCount", false, a->boolean, 2, (Class *[]){a->place, a->integer});
-    a->tutorialManager = engine.class_from_name(game, "", "TutorialManager");
-    a->tutorialDone = method(a->tutorialManager, "get_TutorialAllDone", false, a->boolean, NULL);
     a->rank = engine.class_from_name(game, "", "SNSInfoManager");
     a->nowRank = method(a->rank, "get_NowCookStar", false, engine.class_from_name(game, "DR", "CookStarEntity"), NULL);
     // The game spells the capacity "MaxWasibiCount". WasabiAmount is one grind.
@@ -104,6 +102,7 @@ static void readRestaurant(Scene *s, DaveFrame *f) {
         readValue(a->get[STAMINA], s->movement, &energy, sizeof(energy)) &&
         energy >= 0 && energy <= s->staminaMax) {
         daveRecord(f, STAMINA, energy / s->staminaMax);
+        if (ruleReady(DAVE_STAMINA)) f->supported |= DAVE_STAMINA;
     }
     if (s->locks && !(s->locks & DAVE_WASABI)) return;
     int32_t place = a->main, count, max;
@@ -114,10 +113,7 @@ static void readRestaurant(Scene *s, DaveFrame *f) {
         readValue(a->get[WASABI], s->grater, &count, sizeof(count)) && count >= 0 && count <= max) {
         f->max_wasabi = max;
         daveRecord(f, WASABI, count);
-        // During the tutorial UpdateWasabiCount can acknowledge without
-        // changing the count. Do not attempt an empty refill there.
-        Object *tutorial = count == 0 ? existing(a->tutorialManager) : NULL;
-        if (a->places && ruleReady(DAVE_WASABI) && (count > 0 || (tutorial && flag(tutorial, a->tutorialDone, true))))
+        if (a->places && ruleReady(DAVE_WASABI))
             f->supported |= DAVE_WASABI;
     }
     if (!s->locks) readServiceValues(s, f, staff);

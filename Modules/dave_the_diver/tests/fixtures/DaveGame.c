@@ -7,7 +7,7 @@
 
 static DaveFrame frame = {
     .region = DIVING, .actor = 1, .weapon = 1, .accessory = 101, .profile = 7, .saveObject = 1, .base_rounds = 6,
-    .buffs = 22, .supported = DAVE_TOOLS | DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE,
+    .buffs = 22, .supported = DAVE_TOOLS | DAVE_WEIGHT | DAVE_STEALTH | DAVE_CATCH | DAVE_HARPOON | DAVE_FREEZE | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS,
     .metrics = ((1u << METRIC_COUNT) - 1) & ~((1u << STAMINA) | (1u << WASABI) | (1u << SERVING) | (1u << LIKES) |
         (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES) | (1u << ITEMS)),
     .value = {[AIR] = 40, [CAPACITY] = 90, [SPEED] = 1, [ROUNDS] = 4, [MAGAZINE] = 6,
@@ -184,7 +184,7 @@ int fixtureStep(int step) {
     switch (step) {
         case 1:
             if (!(frame.protected & DAVE_OXYGEN)) frame.value[AIR] -= 1;
-            if (frame.value[ROUNDS] > 0) frame.value[ROUNDS] -= 1;
+            if (!(running & DAVE_AMMO) && frame.value[ROUNDS] > 0) frame.value[ROUNDS] -= 1;
             break;
         case 2: frame.weapon++; frame.value[ROUNDS] = 1; break;
         case 3: frame.value[SPEED] = 0; break;
@@ -195,7 +195,7 @@ int fixtureStep(int step) {
         case 8: return frame.protected;
         case 9: frame.protected = DAVE_OXYGEN | DAVE_DAMAGE; break;
         case 10: frame.protected = 0; break;
-        case 11: frame.value[DRONES]--; frame.value[TRAPS]--; break;
+        case 11: if (!(running & DAVE_DRONES)) frame.value[DRONES]--; if (!(running & DAVE_TRAPS)) frame.value[TRAPS]--; break;
         case 13: return running;
         case 14:
             dive = frame;
@@ -208,13 +208,13 @@ int fixtureStep(int step) {
             frame.actor = 7; frame.region = RESTAURANT; frame.report = 44;
             frame.metrics |= (1u << WASABI) | (1u << STAMINA) | (1u << LIKES) | (1u << SERVING);
             frame.metrics |= (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES);
-            frame.supported = DAVE_PATIENCE | DAVE_WASABI | DAVE_MENU;
+            frame.supported = DAVE_PATIENCE | DAVE_WASABI | DAVE_MENU | DAVE_STAMINA;
             frame.value[WASABI] = 5; frame.max_wasabi = 12;
             frame.value[STAMINA] = 1; frame.value[SERVING] = 100;
             break;
         case 16:
             if (!(running & DAVE_WASABI)) frame.value[WASABI]--;
-            frame.value[STAMINA] -= 0.25f;
+            if (!(running & DAVE_STAMINA)) frame.value[STAMINA] -= 0.25f;
             break;
         case 17: return (int)(frame.value[WASABI] * 1000 + frame.value[STAMINA] * 100);
         case 18: frame = dive; break;

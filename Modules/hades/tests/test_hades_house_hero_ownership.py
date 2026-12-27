@@ -48,7 +48,7 @@ function AddResource(name, amount)
   if type(UpdateResourceUI) == "function" then UpdateResourceUI(name, GameState.Resources[name]) end
 end
 local nextObjectId = 40000
-local function baseProperties() return { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4 } end
+local function baseProperties() return { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4, MaxAmmo = 12 } end
 -- RoomManager.lua SetupHeroObject: bind this map's _PlayerUnit, then clear
 -- per-room protection. It never clears IsDead.
 function SetupHeroObject(run)
@@ -90,10 +90,8 @@ local function assertWaiting(label)
   end
   return state
 end
-local function castRefills(unit)
-  refills = {}
-  UpdateAmmoUI({ Ammo = 0 })
-  return #refills == 1 and refills[1] == tostring(unit.ObjectId) .. ":RangedWeapon"
+local function gunAmmoMounted(unit)
+  return unit.Weapons and unit.Weapons.GunWeapon == true and unit.properties.MaxAmmo == -1
 end
 local function hasTrait(unit, name)
   for _, trait in pairs(unit.Traits or {}) do
@@ -105,6 +103,7 @@ end
 -- In a run: every Hero-owned control is mounted and observed.
 local unit = CurrentRun.Hero
 unit.Weapons.RangedWeapon = true
+unit.Weapons.GunWeapon = true
 unit.IncomingDamageModifiers = {}
 CurrentRun.CurrentRoom = { Name = "A_Combat01" }
 SetupHeroObject(CurrentRun)
@@ -116,7 +115,7 @@ runtime.configure({
   boonRarityEnabled = true, moneyMultiplierEnabled = true,
 })
 local runState = assertActive("run", unit, heroOwned)
-assert(runState.scene == "run" and castRefills(unit), "run Cast was not refilled")
+assert(runState.scene == "run" and gunAmmoMounted(unit) and #refills == 0, "run GunWeapon MaxAmmo was not mounted natively")
 local runOnly = {
   "moneyNoDecrease", "rerollsNoDecrease", "forceRerolls",
   "boonRarityEnabled", "moneyMultiplierEnabled",
@@ -154,7 +153,7 @@ CurrentRun.Money = 100
 AddMoney(10, "RoomReward")
 assert(CurrentRun.Money == 120, "money multiplier did not affect a run reward")
 CurrentRun.Money = 100
-SpendMoney(10)
+SpendMoney(10, "shop")
 assert(CurrentRun.Money == 100, "money no-decrease did not preserve a run purchase")
 CurrentRun.NumRerolls = 3
 AttemptBoonLootReroll()
@@ -171,7 +170,7 @@ assert(runRarity == "Heroic", "boon rarity hook did not affect a run offer")
 unit.HandlingDeath = true
 unit.IsDead = true
 assert(assertWaiting("dying").scene == "loading")
-assert(not castRefills(unit) and #refills == 0, "a dying Hero's Cast was refilled")
+assert(#refills == 0, "a dying Hero triggered RefillAmmo")
 Damage(unit, { DamageAmount = 1000 })
 assert(unit.Health == 0, "Full Health held a dying Hero above zero")
 CurrentDeathAreaRoom = { Name = "DeathArea" }
@@ -198,7 +197,7 @@ CurrentRun.Money = 100
 AddMoney(10, "RoomReward")
 assert(CurrentRun.Money == 110, "money multiplier leaked into the House")
 CurrentRun.Money = 100
-SpendMoney(10)
+SpendMoney(10, "shop")
 assert(CurrentRun.Money == 90, "money no-decrease leaked into the House")
 nativeMetaSelected = true
 CurrentRun.NumRerolls = 3
@@ -232,7 +231,7 @@ assertActive("house", unit, { "resourceMultiplierEnabled" })
 local gems = GameState.Resources.Gems
 AddResource("Gems", 3, "NativeReward")
 assert(GameState.Resources.Gems == gems + 6, "House resource gain was not multiplied")
-assert(castRefills(unit), "House Cast was not refilled")
+assert(gunAmmoMounted(unit), "House GunWeapon MaxAmmo was not mounted")
 
 -- Hero- and run-owned one-shots remain available while their native owners
 -- exist. Their values/ordinary traits are replaced by StartNewRun.
@@ -270,7 +269,9 @@ assert(unit.Weapons.FuryAssistWeapon == true and #unit.AssistWeapons == 1,
 -- The Courtyard: a new map binds a new unit; combat controls follow it.
 unit.Health = 30
 deathAreaRoomTransition("RoomPreRun")
-assert(unit.Health == unit.MaxHealth, "Full Health was not reapplied in the Courtyard")
+assert(unit.Health == 30, "Keep Health fabricated health on Courtyard transition")
+Damage(unit, { DamageAmount = 20 })
+assert(unit.Health == 30, "Keep Health did not prevent Courtyard damage debit")
 local courtyardState = assertActive("courtyard", unit, heroOwned)
 assert(courtyardState.scene == "courtyard" and courtyardState.heroId ~= houseState.heroId)
 assert(courtyardState.world == nil and courtyardState.roomName == "RoomPreRun",
@@ -279,9 +280,9 @@ for _, name in ipairs(runOnly) do
   assert(courtyardState.activeFeatures[name] == false and courtyardState.dormantFeatures[name] == true,
     "run-only feature was reported active in the Courtyard: " .. name)
 end
-assert(castRefills(unit), "Courtyard Cast was not refilled")
+assert(gunAmmoMounted(unit), "Courtyard GunWeapon MaxAmmo was not mounted")
 Damage(unit, { DamageAmount = 40 })
-assert(unit.Health == unit.MaxHealth, "Full Health let Courtyard damage through")
+assert(unit.Health == 30, "Full Health let Courtyard damage through")
 runtime.set_feature("fullHealth", false)
 unit.Health = 60
 runtime.lock_vital("health", true)
@@ -301,21 +302,21 @@ assert(unit.Health == 40 and CurrentRun.Money == 77 and CurrentRun.NumRerolls ==
 local houseHero = unit
 CurrentDeathAreaRoom = nil
 CurrentRun = {
-  Hero = { Traits = {}, Weapons = { SwordWeapon = true, RangedWeapon = true }, Health = 50, MaxHealth = 50,
+  Hero = { Traits = {}, Weapons = { GunWeapon = true, RangedWeapon = true }, Health = 50, MaxHealth = 50,
     InvulnerableFlags = {}, OutgoingDamageModifiers = {}, IncomingDamageModifiers = {},
     SuperMeter = 0, SuperMeterLimit = 100, properties = baseProperties() },
   Money = 0, NumRerolls = 0, InvulnerableFlags = {},
 }
 local between = assertWaiting("between House and run")
 assert(between.heroReady == false and between.status == "waiting" and between.scene == "loading")
-assert(not castRefills(houseHero) and #refills == 0, "the House Hero was refilled after StartOver")
+assert(#refills == 0, "no RefillAmmo calls should ever occur")
 CurrentRun.CurrentRoom = { Name = "RoomOpening" }
 SetupHeroObject(CurrentRun)
 local newHero = CurrentRun.Hero
 assert(newHero.IsDead == nil)
 local newState = assertActive("new run", newHero, heroOwned)
 assert(newState.scene == "run" and newState.heroId ~= courtyardState.heroId)
-assert(castRefills(newHero), "the new run's Cast was not refilled")
+assert(gunAmmoMounted(newHero) and #refills == 0, "the new run's GunWeapon MaxAmmo was not mounted")
 assert(houseHero.properties.Speed == houseSpeed, "the new run's mount changed the House Hero")
 assert(CurrentRun.Money == 0 and CurrentRun.NumRerolls == 0,
   "run-owned balances must reset with StartNewRun")

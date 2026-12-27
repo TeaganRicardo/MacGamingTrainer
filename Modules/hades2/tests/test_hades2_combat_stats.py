@@ -1082,6 +1082,28 @@ Damage = function(hero, args)
   hero.Health = math.max(args.MinHealth or 0, hero.Health - args.DamageAmount)
 end
 SacrificeHealth = function() end
+GetHeroTraitValues = GetHeroTraitValues or function() return {} end
+ShallowCopyTable = ShallowCopyTable or function(t) return t end
+MergeTables = MergeTables or function(a) return a end
+ApplyEffect = ApplyEffect or function() end
+ChargeSpell = ChargeSpell or function() end
+EmptyWeaponCharge = function() end
+GetManaCost = GetManaCost or function() return 1 end
+CheckClearCastManaRefund = function() end
+CheckOverTimeManaRefund = function() end
+IsEmpty = IsEmpty or function(value) return next(value) == nil end
+CreateAnimation = CreateAnimation or function() end
+HeraManaRestoreEligible = function() return false end
+ClearCastRestoreEligible = function() return false end
+GetHeroTrait = GetHeroTrait or function() end
+CallFunctionName = CallFunctionName or function(name, ...) return _G[name](...) end
+thread = thread or function(fn, ...) return fn(...) end
+CheckOnManaSpendPowers = function() end
+killTaggedThreads = function() end
+ManaRegen = function() end
+HeroHasTrait = HeroHasTrait or function() return false end
+ReserveMana = function() end
+ChaosManaDrainPresentation = function() end
 ManaDelta = function(delta) CurrentRun.Hero.Mana = CurrentRun.Hero.Mana + delta end
 
 local M = __MacGamingTrainerV1
@@ -1108,7 +1130,7 @@ for _, pair in ipairs({ { "health", "infiniteHealth" }, { "mana", "infiniteMana"
     assert(state[vital .. "Locked"] and state.activeFeatures[feature])
     UpdateTimers(0)
     local captured = observe()[vital]
-    local expected = (vital == "mana" and not lock_first) and 50 or 31
+    local expected = 31
     assert(captured == expected, vital .. " lock_first=" .. tostring(lock_first) .. " got " .. tostring(captured))
 
     state = send("set_vital", { vital = vital, field = "current", value = 19 })
@@ -1118,7 +1140,7 @@ for _, pair in ipairs({ { "health", "infiniteHealth" }, { "mana", "infiniteMana"
       assert(CurrentRun.Hero.Health == 19)
     else
       ManaDelta(-8)
-      assert(CurrentRun.Hero.Mana == 50)
+      assert(CurrentRun.Hero.Mana == 19)
     end
     UpdateTimers(0)
     assert(observe()[vital] == 19, "timer did not reapply the fixed target")

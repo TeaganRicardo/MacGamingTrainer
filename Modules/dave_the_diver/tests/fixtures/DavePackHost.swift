@@ -813,11 +813,12 @@ private struct DavePackHost {
         waitForPack("actual restaurant percentage") { probe.values[.stamina] == 0.5 && probe.ready }
         precondition(step(17) == 5050 && step(41) == beforeService + 1)
         press("trainer.lock.infiniteStamina")
-        waitForPack("active stamina control floor") {
-            probe.active.contains("infiniteStamina") && probe.control("stamina")?.minimum?.number == 0.01 && probe.ready
+        waitForPack("active stamina debit guard has no refill floor") {
+            probe.active.contains("infiniteStamina") && probe.control("stamina")?.minimum?.number == 0 && probe.ready
         }
         enter("0%", in: fieldID(.stamina))
-        precondition(step(17) == 5050 && step(41) == beforeService + 1)
+        waitForPack("explicit empty stamina remains active") { probe.values[.stamina] == 0 && probe.active.contains("infiniteStamina") && probe.ready }
+        precondition(step(17) == 5000 && step(41) == beforeService + 2)
         sounds.removeAll()
         model.performShortcut("oxygen", play: { sounds.append($0) })
         waitForPack("scene-ineligible shortcut is a confirmed deferred setting") {

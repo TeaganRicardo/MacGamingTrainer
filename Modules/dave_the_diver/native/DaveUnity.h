@@ -171,6 +171,7 @@ static void readWeapon(Scene *scene, DaveFrame *frame) {
     frame->base_rounds = base;
     daveRecord(frame, ROUNDS, rounds);
     daveRecord(frame, MAGAZINE, base + extra);
+    if (ruleReady(DAVE_AMMO)) frame->supported |= DAVE_AMMO;
 }
 
 // Unity publishes the player before the game finishes initializing it.
@@ -206,8 +207,11 @@ static DaveFrame sampleDive(Scene *scene) {
         if (!dive.get[key] || !dive.set[key]) continue;
         if (key == DRONES || key == TRAPS) {
             int32_t count;
-            if (readValue(dive.get[key], player, &count, sizeof(count)) && count >= 0)
+            if (readValue(dive.get[key], player, &count, sizeof(count)) && count >= 0) {
                 daveRecord(&frame, key, count);
+                DaveFlags bit = key == DRONES ? DAVE_DRONES : DAVE_TRAPS;
+                if (ruleReady(bit)) frame.supported |= bit;
+            }
         } else {
             float value;
             Object *owner = key == BREATH_TIME ? breath : player;
