@@ -1371,6 +1371,333 @@ private func ending(_ app: Journey, gameEnds: Bool) throws {
     files.set("unapplied", false)
 }
 
+/// Preserve the former two-game fixture's actual Host lifecycle assertions with verified declarative packs.
+@MainActor
+private func multiGame(_ app: Journey, game: String) throws {
+    let firstPack = try TrainerGamePack(verifying: app.pack("multi-game-v1"))
+    let otherPack = try TrainerGamePack(verifying: app.pack("other"))
+    let launchingPack = try TrainerGamePack(verifying: app.pack("launching"))
+    guard firstPack.identity.presentationKeyPrefix == "referencePack.",
+          otherPack.identity.presentationKeyPrefix == "otherPack.",
+          launchingPack.identity.presentationKeyPrefix == "otherPack." else {
+        fail("The verified multi-game pack manifests do not provide distinct presentation owners")
+    }
+    let defaults = InMemoryDefaults()
+    func make(_ pack: TrainerGamePack, monitor: TrainerTargetProcessMonitor? = nil) -> TrainerGameContext<TrainerPackGame> {
+        if let monitor {
+            return TrainerGameContext<TrainerPackGame>(
+                identity: pack.identity,
+                session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
+                                               admission: pack.commands, recoversLostOutcomes: pack.identity.recoversLostOutcomes),
+                targetMonitor: monitor, startsBackendOnDemand: true,
+                makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults) })
+        }
+        return TrainerGameContext<TrainerPackGame>(pack: pack, defaults: defaults)
+    }
+    func coordinator(_ first: TrainerGameContext<TrainerPackGame>, _ second: TrainerGameContext<TrainerPackGame>,
+                     localization: TrainerLocalizationStore? = nil) -> TrainerApplicationCoordinator {
+        // A subsequent application launch has a new presentation registry. Quitting
+        // does not unregister the prior process's module prefixes.
+        let store = localization ?? TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+        return TrainerApplicationCoordinator(contexts: [AnyTrainerGameContext(first), AnyTrainerGameContext(second)], localization: store)
+    }
+    func gold(_ c: TrainerGameContext<TrainerPackGame>) -> BackendValue? { c.model.state?.controls["gold"]?.value }
+    func idle(_ c: TrainerGameContext<TrainerPackGame>) -> Bool { c.backendStatus.backendAvailable && !c.backendStatus.busy && c.model.state != nil }
+    func stop(_ c: TrainerGameContext<TrainerPackGame>) {
+        c.session.stop(suppressTerminationError: true)
+        app.wait("the fixture Worker stopped") { !c.session.isStarted }
+        c.session.releaseTargetOwnership()
+    }
+
+    let first = make(firstPack), second = make(otherPack)
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let application = coordinator(first, second, localization: localization)
+    guard application.mountedGameIDs == [Journey.game], first.session.isStarted, !second.session.isStarted,
+          !second.canOpenSaveManagementFromHost else { fail("A dormant, unselected game was opened") }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: TrainerGamePages(application: application)
+        .trainerTheme(.standard).environmentObject(localization))
+    window.contentView = host
+    window.orderBack(nil)
+    func scrollViews() -> Set<ObjectIdentifier> {
+        host.layoutSubtreeIfNeeded()
+        func collect(_ view: NSView) -> [ObjectIdentifier] {
+            (view is NSScrollView ? [ObjectIdentifier(view)] : []) + view.subviews.flatMap(collect)
+        }
+        return Set(collect(host))
+    }
+    app.wait("the first page's scroll view") { !scrollViews().isEmpty }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+    let initial = scrollViews()
+    application.selectedGameID = Journey.other
+    guard second.session.isStarted else { fail("Selecting the other game did not start its Worker") }
+    app.wait("the other page builds only on selection") { scrollViews().isStrictSuperset(of: initial) }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+    let both = scrollViews()
+    application.selectedGameID = Journey.game
+    RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+    guard scrollViews() == both, application.mountedGameIDs == [Journey.game, Journey.other] else {
+        fail("Switching games rebuilt a mounted page")
+    }
+    window.contentView = nil
+    window.close()
+
+    app.wait("both Workers and Save Management available") { idle(first) && idle(second) && second.canOpenSaveManagementFromHost }
+
+    // The original two-game test used two connected Workers. Keep actual
+    // distinct target lifetimes and record the Worker PIDs independently of Core.
+    let firstData = BackendDataLayout.directory(gameID: Journey.game)
+    let otherFiles = GameFiles()
+    func gameProcess(_ executable: URL, data: URL) throws -> Process {
+        let process = Process()
+        process.executableURL = executable
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        try Data(String(process.processIdentifier).utf8).write(to: data.appendingPathComponent("external.pid"))
+        return process
+    }
+    func endGame(_ process: Process, data: URL) {
+        if process.isRunning { process.terminate(); process.waitUntilExit() }
+        try? FileManager.default.removeItem(at: data.appendingPathComponent("external.pid"))
+    }
+    let firstTarget = try gameProcess(URL(fileURLWithPath: game), data: firstData)
+    defer { endGame(firstTarget, data: firstData) }
+    let otherTarget = try gameProcess(URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-othergame"),
+                                     data: otherFiles.data)
+    defer { endGame(otherTarget, data: otherFiles.data) }
+    func connect(_ context: TrainerGameContext<TrainerPackGame>, to process: Process) {
+        context.services.refreshTargetPresence()
+        app.wait("target \(process.processIdentifier) observed") {
+            idle(context) && context.services.targetObservation.processIdentifier == process.processIdentifier
+        }
+        if !context.model.connected { context.performConnectionAction() }
+        app.wait("connected to \(process.processIdentifier)") { idle(context) && context.model.connected }
+    }
+    func workerPID(_ data: URL) -> Int32? {
+        (try? String(contentsOf: data.appendingPathComponent("worker.pid"), encoding: .utf8)).flatMap(Int32.init)
+    }
+    connect(first, to: firstTarget)
+    connect(second, to: otherTarget)
+    guard let firstPID = workerPID(firstData), let secondPID = workerPID(otherFiles.data),
+          firstPID != secondPID else { fail("The two connected contexts did not start different actual Worker processes") }
+    func setGold(_ c: TrainerGameContext<TrainerPackGame>, from old: Int, to new: Int, completion: @escaping (Bool) -> Void) {
+        c.session.send(commandName: "set_gold", connected: c.model.connected, params: ["expectedGold": old, "value": new],
+                       operation: "multi-game mutation", completion: completion)
+    }
+    application.selectedGameID = Journey.other
+    var hidden: Bool?, visible: Bool?
+    setGold(first, from: 100, to: 14) { hidden = $0 }
+    setGold(second, from: 100, to: 21) { visible = $0 }
+    guard first.backendStatus.busy, hidden == nil else { fail("The hidden request was not in flight") }
+    application.selectedGameID = Journey.game
+    app.wait("the two independently owned callbacks") { hidden != nil && visible != nil && idle(first) && idle(second) }
+    guard hidden == true, visible == true, gold(first) == .integer(14), gold(second) == .integer(21),
+          application.context(id: Journey.game)?.typed(as: TrainerPackGame.self) === first else {
+        fail("Switching pages redirected a Worker callback or its receipt")
+    }
+    let oldFirst = first.session.lifecycleID, heldSecond = second.session.lifecycleID
+    first.restartBackend()
+    app.wait("the first Worker alone restarts") { idle(first) && first.session.lifecycleID != oldFirst && gold(first) == .integer(100) }
+    guard let replacementPID = workerPID(firstData), replacementPID != firstPID,
+          workerPID(otherFiles.data) == secondPID, second.session.lifecycleID == heldSecond,
+          second.model.connected, gold(second) == .integer(21), idle(second) else {
+        fail("Restarting one Worker restarted its connected sibling or replayed the old receipt")
+    }
+    connect(first, to: firstTarget)
+
+    let firstJournal = BackendDataLayout.directory(gameID: Journey.game).appendingPathComponent("commands.log")
+    func firstCommands() -> [String] {
+        ((try? String(contentsOf: firstJournal, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+    // The delayed write must drain before either game's shutdown proceeds.
+    // The other game is idle, so only the quit fence rejects its connection request.
+    guard second.model.hostActionsEnabled && second.model.connectionMode != .offlineOnly else {
+        fail("The other game cannot exercise connection admission before quit")
+    }
+    hidden = nil
+    setGold(first, from: 100, to: 14) { hidden = $0 }
+    guard first.backendStatus.busy && hidden == nil else { fail("No pending write to drain at quit") }
+    var done = false
+    let beforeQuit = otherFiles.commands
+    let hold = firstData.appendingPathComponent("quit-hold"), held = firstData.appendingPathComponent("quit-held")
+    try Data().write(to: hold)
+    application.prepareForTermination { done = $0 }
+    guard !done && application.terminationRequested && !first.toolWindows.interactionEnabled &&
+            !second.toolWindows.interactionEnabled && first.session.isStarted && second.session.isStarted else {
+        fail("Quit bypassed a pending write or did not suspend both pages")
+    }
+    first.performConnectionAction()
+    second.performConnectionAction()
+    guard otherFiles.commands == beforeQuit else { fail("Quit admitted a new connection") }
+    // Once the admitted write has settled, the first Worker's quit request
+    // is itself held before acknowledgement; neither process may stop yet.
+    app.wait("the pending write drains into the held quit hook") {
+        hidden == true && FileManager.default.fileExists(atPath: held.path)
+    }
+    guard !done && first.session.isStarted && second.session.isStarted &&
+          workerPID(firstData) == replacementPID && workerPID(otherFiles.data) == secondPID &&
+          otherFiles.commands == beforeQuit else { fail("A Worker stopped or accepted work before the held quit hook finished") }
+    guard second.model.hostActionsEnabled && !second.backendStatus.busy else { fail("The sibling cannot test its drained quit fence") }
+    first.performConnectionAction()
+    second.performConnectionAction()
+    guard otherFiles.commands == beforeQuit && !second.backendStatus.busy else {
+        fail("A new request entered the drained sibling during the held quit hook")
+    }
+    try FileManager.default.removeItem(at: held)
+    app.wait("the held hook finishes and both Workers quit") { done && hidden == true && !first.session.isStarted && !second.session.isStarted }
+    guard Array(otherFiles.commands.dropFirst(beforeQuit.count)) == ["disable_all"] else {
+        fail("The other game received a connection request while quitting")
+    }
+    stop(first)
+    stop(second)
+
+    // Swap the held request. Now the first pack has a real declared connect
+    // action and is idle while the other pack prevents finalization.
+    let waitingFirst = make(firstPack), waitingSecond = make(otherPack)
+    let waitingApplication = coordinator(waitingFirst, waitingSecond)
+    waitingApplication.selectedGameID = Journey.other
+    app.wait("both replacement Workers ready") { idle(waitingFirst) && idle(waitingSecond) }
+    connect(waitingFirst, to: firstTarget)
+    connect(waitingSecond, to: otherTarget)
+    guard waitingFirst.model.hostActionsEnabled && waitingFirst.model.connectionMode == .attachable
+          && waitingFirst.model.issue(waitingFirst.model.workbench.session.disconnect!) == nil else {
+        fail("The first game cannot exercise connection admission before quit")
+    }
+    otherFiles.set("hold")
+    waitingSecond.model.refresh()
+    app.wait("the sibling's held report") { otherFiles.exists("held") }
+    let beforeFirstQuit = firstCommands().count, beforeSecondQuit = otherFiles.commands.count
+    try Data().write(to: hold)
+    var waitingDone = false
+    waitingApplication.prepareForTermination { waitingDone = $0 }
+    guard !waitingDone && waitingApplication.terminationRequested &&
+          !waitingFirst.backendStatus.busy && waitingSecond.backendStatus.busy &&
+          waitingFirst.session.isStarted && waitingSecond.session.isStarted &&
+          !FileManager.default.fileExists(atPath: held.path) else {
+        fail("The sibling's admitted request did not hold the quit fence")
+    }
+    waitingFirst.performConnectionAction()
+    guard !waitingFirst.backendStatus.busy && firstCommands().count == beforeFirstQuit else {
+        fail("Quit admitted a connection in the first game")
+    }
+    otherFiles.set("held", false)
+    app.wait("the sibling drains before the first quit hook starts") { FileManager.default.fileExists(atPath: held.path) }
+    guard !waitingDone && waitingFirst.session.isStarted && waitingSecond.session.isStarted &&
+          !waitingSecond.backendStatus.busy && waitingSecond.model.hostActionsEnabled &&
+          otherFiles.commands.count == beforeSecondQuit else {
+        fail("The sibling did not drain before finalization, or stopped before the first game")
+    }
+    waitingSecond.performConnectionAction()
+    guard !waitingSecond.backendStatus.busy && otherFiles.commands.count == beforeSecondQuit else {
+        fail("A drained second context admitted a connection while the first quit hook was held")
+    }
+    try FileManager.default.removeItem(at: held)
+    app.wait("both held-quit Workers retire") { waitingDone && !waitingFirst.session.isStarted && !waitingSecond.session.isStarted }
+    guard Array(firstCommands().dropFirst(beforeFirstQuit)) == ["disable_all"] &&
+          Array(otherFiles.commands.dropFirst(beforeSecondQuit)) == ["disable_all"] else {
+        fail("A game received a connection request while quitting")
+    }
+    stop(waitingFirst)
+    stop(waitingSecond)
+    endGame(firstTarget, data: firstData)
+    endGame(otherTarget, data: otherFiles.data)
+
+    // A genuine target exists but the page was never selected. The actual
+    // declared Worker follows the target, not selection, with a definitive
+    // synthetic monitor event of the kind used by the old fixture.
+    let target = Process()
+    target.executableURL = URL(fileURLWithPath: game).deletingLastPathComponent().appendingPathComponent("mgt-launched")
+    target.standardOutput = FileHandle.nullDevice
+    target.standardError = FileHandle.nullDevice
+    try target.run()
+    defer { if target.isRunning { target.terminate(); target.waitUntilExit() } }
+    let external = otherFiles.data.appendingPathComponent("external.pid")
+    try FileManager.default.createDirectory(at: otherFiles.data, withIntermediateDirectories: true)
+    try Data(String(target.processIdentifier).utf8).write(to: external)
+    defer { try? FileManager.default.removeItem(at: external) }
+    let running = make(launchingPack)
+    guard running.session.isStarted else { fail("A running game did not start its dormant Worker at construction") }
+    app.wait("the already-running target report") { idle(running) }
+    stop(running)
+    app.wait("the previous target Worker stopped") { !running.session.isStarted }
+    var observation = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+    let monitor = TrainerTargetProcessMonitor(snapshot: { observation })
+    let late = make(launchingPack, monitor: monitor)
+    guard !late.session.isStarted else { fail("A never-selected stopped game started its Worker") }
+    let before = otherFiles.commands.count
+    observation = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: target.processIdentifier)
+    monitor.refresh()
+    guard late.session.isStarted else { fail("A definitive target launch did not start its dormant Worker") }
+    app.wait("the late Worker connects to the one reported lifetime") { idle(late) && late.model.connected }
+    let trace = Array(otherFiles.commands.dropFirst(before))
+    guard let connect = trace.firstIndex(of: "connect"), let status = trace.firstIndex(of: "status"), status < connect,
+          trace.filter({ $0 == "connect" }).count == 1,
+          late.services.targetObservation == observation, !late.backendStatus.requiresTargetRestart else {
+        fail("A late Worker rewrote its lifetime or connected before readiness: \(trace)")
+    }
+    stop(late)
+    target.terminate()
+    target.waitUntilExit()
+    try FileManager.default.removeItem(at: external)
+    app.wait("the late Worker stopped") { !late.session.isStarted }
+
+    // A real backup and a restore staged by an earlier session wake a dormant Worker.
+    let home = BackendDataLayout.home, slot = home.appendingPathComponent("ReferencePack/Saves/Slot1.sav")
+    let original = "name=Hero\ngold=100\n"
+    try FileManager.default.createDirectory(at: slot.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data(original.utf8).write(to: slot)
+    let backup = make(firstPack)
+    guard !backup.session.isStarted else { fail("A stopped unselected save owner started") }
+    backup.startBackendIfNeeded()
+    app.wait("the backup Worker ready") { idle(backup) }
+    backup.saveManager.backup(name: "staged")
+    app.wait("the real backup snapshot") { !backup.saveManager.busy && !backup.saveManager.snapshots.isEmpty }
+    guard backup.saveManager.error.isEmpty else { fail("The staged backup failed") }
+    let snapshot = backup.saveManager.snapshots[0].id
+    stop(backup)
+    app.wait("the earlier backup Worker stopped") { !backup.session.isStarted }
+    try Data("name=Hero\ngold=200\n".utf8).write(to: slot)
+    let staged = BackendDataLayout.stagedRestore(in: BackendDataLayout.directory(gameID: Journey.game))
+    try JSONSerialization.data(withJSONObject: ["snapshotId": snapshot, "preserveCurrent": true, "stagedAt": "2026-12-08T00:00:00"]).write(to: staged)
+    let restored = make(firstPack)
+    guard restored.session.isStarted else { fail("A staged restore did not wake its dormant Worker") }
+    app.wait("the dormant staged restore applies on launch") {
+        !restored.saveManager.busy && !FileManager.default.fileExists(atPath: staged.path) &&
+            (try? String(contentsOf: slot, encoding: .utf8)) == original
+    }
+    stop(restored)
+    app.wait("the restored Worker stopped") { !restored.session.isStarted }
+
+    // Quitting resets persisted settings only when they exist. In each case
+    // the other game is selected and this pack stays dormant until quit.
+    let reset = BackendDataLayout.directory(gameID: Journey.game).appendingPathComponent("quit-reset")
+    for hasSettings in [false, true] {
+        if hasSettings {
+            try Data("enabled".utf8).write(to: reset)
+        }
+        let chosen = make(otherPack), dormant = make(firstPack)
+        let quitApplication = coordinator(chosen, dormant)
+        let dormantLifecycle = dormant.session.lifecycleID
+        guard chosen.session.isStarted && !dormant.session.isStarted else { fail("Quit test did not begin dormant") }
+        app.wait("the selected Worker settles") { idle(chosen) }
+        var quit = false
+        quitApplication.prepareForTermination { quit = $0 }
+        app.wait("the dormant-worker quit") { quit && !chosen.session.isStarted && !dormant.session.isStarted }
+        if hasSettings {
+            guard (try? String(contentsOf: reset, encoding: .utf8)) == "disabled" else { fail("Quit skipped dormant persisted settings") }
+        } else {
+            guard dormant.session.lifecycleID == dormantLifecycle && dormant.backendStatus.errorCode == nil else {
+                fail("Quit started an unused Worker with no settings")
+            }
+        }
+        stop(chosen)
+        stop(dormant)
+    }
+}
+
 /// Can be in front for Core without taking the keyboard from the person at the Mac.
 private final class JourneyApplication: NSApplication {
     static var inFront = false
@@ -1389,6 +1716,7 @@ struct PackLifecycleJourney {
             let app = Journey(packs: packs)
             switch CommandLine.arguments[1] {
             case "changes": try changes(app, game: CommandLine.arguments[3])
+            case "multi-game": try multiGame(app, game: CommandLine.arguments[3])
             case "recovery": try recovery(app)
             case "launch":
                 try launch(app, game: CommandLine.arguments[3])

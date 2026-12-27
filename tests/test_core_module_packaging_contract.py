@@ -78,6 +78,17 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
 
         manifest_path = module / "module.json"
         base_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert base_manifest["buildRequirements"]["swiftWorker"] is True
+        plan = json.loads(tool(project, "product_support.py", MODULE_ID).stdout)
+        assert plan["swiftWorkerIDs"] == [MODULE_ID] and plan["pythonModuleIDs"] == []
+        missing_worker = {**base_manifest, "buildRequirements": {**base_manifest["buildRequirements"]}}
+        missing_worker["buildRequirements"].pop("swiftWorker")
+        manifest_path.write_text(json.dumps(missing_worker), encoding="utf-8")
+        rejected = tool(project, "product_support.py", MODULE_ID, check=False)
+        assert rejected.returncode == 2 and "swiftWorker" in rejected.stderr
+        manifest_path.write_text(json.dumps(base_manifest), encoding="utf-8")
+        tool(project, "generate_module_commands.py", "--all", "--check")
+
         minimal = dict(base_manifest)
         minimal.pop("appResources", None)
         minimal.pop("commandContract", None)
@@ -105,6 +116,8 @@ def test_reference_module_manifest_bindings_and_purity() -> None:
         resources = Path(td) / "Reference.app/Contents/Resources"
         assert not stage_project(project, resources).exists()
         staged_module = resources / "Modules" / MODULE_ID
+        actual = {p.relative_to(staged_module).as_posix() for p in staged_module.rglob("*") if p.is_file()}
+        assert actual == {"module.json", *(item["destination"] for item in base_manifest["appResources"])}
         assert (staged_module / "SidebarIcon.icns").read_bytes() == (frontend / "Presentation/SidebarIcon.icns").read_bytes()
         assert (staged_module / "commands.json").read_bytes() == (module / "commands.json").read_bytes()
         assert not (resources / "Modules" / MODULE_ID / "backend").exists()

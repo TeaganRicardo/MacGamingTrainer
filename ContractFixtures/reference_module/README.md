@@ -1,10 +1,14 @@
 # Swift Reference module
 
-Start here for a new game module: `module.json` declares a Swift worker, `commands.json`
-owns the command contract, `frontend/` owns the Host UI and `worker/` owns the
-offline synthetic target and Save implementation. `native/CommandMailbox.c` is a
-separate synthetic mailbox fixture; the Reference worker does not attach to a
-game. No Python adapter, LLDB, or Xcode runtime is part of this template.
+This is a test-only legacy fixture, not the template for a shipping game. New
+modules use the [declared pack](../reference_pack/) and the
+[workbench contract](../../docs/development/game-pack-workbench.md).
+`module.json` and `commands.json` declare the Swift Worker contract; the remaining
+`frontend/` code exists for legacy native numeric, session and multi-context
+journeys. Management sheets now run in the declared-pack journey instead.
+`worker/` owns the synthetic target and Save fixtures, and `native/CommandMailbox.c`
+is a separate synthetic mailbox fixture. No Python adapter or game injection is
+involved.
 
 Use a Swift 6 toolchain on PATH. Repository Python is needed for the sample project setup and offline scenario drivers, not for either Worker build. On Linux, also
 install OpenSSL development headers (Ubuntu/Debian: `libssl-dev`) and use a
@@ -100,16 +104,7 @@ Run `python3 tests/test_core_percent_fields.py` for conversion examples,
 `python3 tests/test_reference_swift_worker.py` for Profile persistence and
 `python3 tests/test_reference_save_percent.py` for a disposable Save round trip.
 
-For a new standard field, start from the matching `numeric` control declaration,
-choose the real basis and encoded unit, and leave the existing encoding unchanged.
-A new module runs the same scope check even before it is listed in `app.json`.
-
-- `bash Tools/generate_module_commands.sh --check --scope core` for the template.
-- `bash Tools/generate_module_commands.sh --check --scope <id>` for the new
-  standalone module, after regenerating its Host binding.
-- Add a portable expected-value fixture and a macOS model/UI journey to the
-  selected scope. For custom editors, enumerate editable IDs independently
-  from the presentation and command or Save provider. Compare both sides,
-  then verify exact stored values, rejected inputs and no-op reads. New
-  fields do not inherit a legacy exception. See
-  [module standard §§5 and 11](../../docs/development/game-module-standard.md).
+The legacy numeric declarations remain under the scoped Core contract check:
+`bash Tools/generate_module_commands.sh --check --scope core`. For production
+pack authoring, follow the [module standard](../../docs/development/game-module-standard.md)
+and [declared workbench contract](../../docs/development/game-pack-workbench.md).
