@@ -1,77 +1,70 @@
 import AppKit
+import SwiftUI
 import TrainerCore
 
 @MainActor
 enum LiesOfPPackLayout {
     static func verify(_ journey: MountedPackParity, model: TrainerPackModel) throws {
-        let original = journey.window.contentView!.frame.size
+        // Use the same fixed-width content mount as Core.checkEditorLayouts.
+        // The desktop can constrain an NSWindow resize or reserve space for
+        // scrollbars. Neither should change the width under test.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 4000),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
         let expanded = model.expandedSections.contains("values")
         defer {
             if expanded { model.expandedSections.insert("values") } else { model.expandedSections.remove("values") }
-            journey.window.setContentSize(original)
+            window.contentView = nil
+            window.close()
             journey.changeLanguage(.en)
         }
-        func fields(_ ids: [String]) -> [NSTextField] { ids.compactMap { journey.field($0) } }
-        func frames(_ views: [NSTextField]) -> [NSRect] {
-            views.map { $0.convert($0.bounds, to: journey.host) }
-        }
-        func rowFits(_ row: [NSRect], _ count: Int) -> Bool {
-            guard row.count == count, let first = row.first, let last = row.last else { return false }
-            return first.minX >= -1 && last.maxX <= journey.host.bounds.width + 1
-                && row.allSatisfy { !$0.isEmpty && abs($0.midY - first.midY) <= 1 }
-                && zip(row, row.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 }
-        }
-        // The documented 760pt content minimum includes a 260pt sidebar, 1pt
-        // divider and 28pt page gutters: the real window minimum is 1077pt.
-        let captureDirectory = ProcessInfo.processInfo.environment["MGT_LOP_LAYOUT_CAPTURE_DIR"]
-        func capture(_ name: String) throws {
-            guard let path = captureDirectory else { return }
-            // The native fields can appear before the 0.24s disclosure
-            // presentation completes. Capture only the settled view.
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            let host = journey.host
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
-                journey.fail("could not capture mounted layout")
-            }
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                journey.fail("could not encode mounted layout")
-            }
-            try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
-        }
-
-        func scrollNear(_ field: NSTextField, before: CGFloat = 80) {
-            guard let scroll = field.enclosingScrollView, let document = scroll.documentView else {
-                journey.fail("mounted field has no workbench viewport")
-            }
-            let frame = field.convert(field.bounds, to: document)
-            var bounds = scroll.contentView.bounds
-            bounds.origin.y = document.isFlipped ? frame.minY - before : frame.maxY - bounds.height + before
-            scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-
-        for width: CGFloat in [1077, 1160] {
-            journey.window.setContentSize(.init(width: width, height: original.height))
+        for width: CGFloat in [760, 843] {
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 journey.changeLanguage(language)
                 model.expandedSections.remove("values")
+                let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: width)
+                    .environmentObject(journey.localization).trainerTheme(.standard))
+                host.sizingOptions = []
+                window.contentView = host
+                func fields(_ ids: [String]) -> [NSTextField] { ids.compactMap { journey.field($0, in: host) } }
+                func frames(_ views: [NSTextField]) -> [NSRect] {
+                    views.map { $0.convert($0.bounds, to: host) }
+                }
+                func rowFits(_ row: [NSRect], _ count: Int) -> Bool {
+                    guard row.count == count, let first = row.first, let last = row.last else { return false }
+                    let left = host.bounds.midX - width / 2
+                    return first.minX >= left - 1 && last.maxX <= left + width + 1
+                        && row.allSatisfy { !$0.isEmpty && abs($0.midY - first.midY) <= 1 }
+                        && zip(row, row.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 }
+                }
+                let captureDirectory = ProcessInfo.processInfo.environment["MGT_LOP_LAYOUT_CAPTURE_DIR"]
+                func capture(_ name: String) throws {
+                    guard let path = captureDirectory else { return }
+                    // The native fields can appear before the 0.24s disclosure
+                    // presentation completes. Capture only the settled view.
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+                    host.layoutSubtreeIfNeeded()
+                    host.displayIfNeeded()
+                    guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+                        journey.fail("could not capture mounted layout")
+                    }
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                        journey.fail("could not encode mounted layout")
+                    }
+                    try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+                }
+
                 let first = ["health", "stamina", "fable", "legion"].map {
                     journey.localization.string("liesOfP.vital." + $0) + ".current"
                 }
                 let stamp = "\(language.rawValue)-\(Int(width))"
                 journey.wait("four first-screen readings in one row at " + stamp) {
-                    rowFits(frames(fields(first)), 4)
-                        && journey.field("trainer.metric.damageMultiplier") == nil
+                    host.layoutSubtreeIfNeeded()
+                    return rowFits(frames(fields(first)), 4)
+                        && journey.field("trainer.metric.damageMultiplier", in: host) == nil
                 }
-                let firstField = fields(first)[0]
-                guard let scroll = firstField.enclosingScrollView else { journey.fail("missing workbench viewport") }
-                let viewport = scroll.frame.width
-                journey.require(abs(journey.host.bounds.width - width) <= 1 && abs(viewport - (width - 261)) <= 1,
-                                "incorrect mounted window/viewport geometry at " + stamp)
-                firstField.scrollToVisible(firstField.bounds)
                 try capture(stamp + "-collapsed")
 
                 model.expandedSections.insert("values")
@@ -84,6 +77,7 @@ enum LiesOfPPackLayout {
                 let durabilityCurrent = journey.localization.string("liesOfP.metric.durability") + ".current"
                 let ergoTitle = journey.localization.string("liesOfP.metric.ergo")
                 journey.wait("three final cards align with the preceding four at " + stamp) {
+                    host.layoutSubtreeIfNeeded()
                     let all = frames(fields(lastIDs))
                     guard all.count == 7 else { return false }
                     let previous = Array(all.prefix(4)), last = Array(all.suffix(3))
@@ -104,7 +98,8 @@ enum LiesOfPPackLayout {
                     return journey.localization.string(key, arguments: [journey.localization.string(metric.title)])
                 })
                 journey.wait("genuine metric locks and linked controls at " + stamp) {
-                    let controls = nativeAccessibilityControls(journey.host)
+                    host.layoutSubtreeIfNeeded()
+                    let controls = nativeAccessibilityControls(host)
                     return locks.allSatisfy { id in
                         controls.filter { $0.identifier == "trainer.lock." + id && $0.role == "AXButton" }.count == 1
                     } && links.allSatisfy { id in
@@ -124,25 +119,12 @@ enum LiesOfPPackLayout {
                                         "metric field height grew or wrapped within a row at " + stamp)
                     }
                 }
-                guard let ergoField = journey.field(ergoTitle) else { journey.fail("missing balance field at " + stamp) }
-                let ergoFrame = ergoField.convert(ergoField.bounds, to: journey.host)
+                guard let ergoField = journey.field(ergoTitle, in: host) else { journey.fail("missing balance field at " + stamp) }
+                let ergoFrame = ergoField.convert(ergoField.bounds, to: host)
                 journey.require(ergoFrame.width >= 80 && ergoField.stringValue.isEmpty,
                                 "unbound balance field fabricated a value or clipped at " + stamp)
                 try capture(stamp + "-expanded")
-                if captureDirectory != nil && width == 1077 {
-                    for (id, name, before) in [
-                        ("trainer.percent.criticalRate.field", "combat", CGFloat(240)),
-                        ("trainer.input.selectedItemCount", "inventory", CGFloat(460)),
-                        ("trainer.input.humanityIncreaseAmount", "humanity", CGFloat(100))
-                    ] {
-                        journey.wait("mounted snapshot anchor " + id) { journey.field(id) != nil }
-                        scrollNear(journey.field(id)!, before: before)
-                        try capture(stamp + "-" + name)
-                    }
-                    // Restore the first viewport before switching language/size.
-                    scrollNear(firstField, before: 240)
-                }
-                print("lies_of_p_mounted_layout_ok \(stamp) viewport=\(Int(viewport)) content=\(Int(viewport) - 56)")
+                print("lies_of_p_mounted_layout_ok \(stamp) content=\(Int(width))")
             }
         }
     }
