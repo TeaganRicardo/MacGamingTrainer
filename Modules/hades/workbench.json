@@ -846,7 +846,27 @@
                 "subject": "currentTrait"
               }
             ],
-            "searchInput": "currentTrait"
+            "searchInput": "currentTrait",
+            "layout": {
+              "header": [
+                "currentTrait"
+              ],
+              "rows": [
+                [
+                  "currentLevel",
+                  "setTraitLevel",
+                  "currentRarity",
+                  "setTraitRarity",
+                  "removeTrait"
+                ],
+                [
+                  "currentUses",
+                  "setTraitUses",
+                  "refreshTrait",
+                  "expireTrait"
+                ]
+              ]
+            }
           }
         },
         {
@@ -905,7 +925,20 @@
                 "subject": "chaosBlessing",
                 "confirmAdjustment": "hades.acquisition.confirmAdjusted"
               }
-            ]
+            ],
+            "layout": {
+              "header": [
+                "chaosEncounters",
+                "chaosRarity"
+              ],
+              "rows": [
+                [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "acquireChaos"
+                ]
+              ]
+            }
           }
         },
         {
@@ -968,7 +1001,20 @@
                 "confirmAdjustment": "hades.acquisition.confirmAdjusted"
               }
             ],
-            "searchInput": "exactTrait"
+            "searchInput": "exactTrait",
+            "layout": {
+              "header": [
+                "exactLevel",
+                "exactRarity"
+              ],
+              "rows": [
+                [
+                  "exactSource",
+                  "exactTrait",
+                  "acquireExact"
+                ]
+              ]
+            }
           }
         },
         {

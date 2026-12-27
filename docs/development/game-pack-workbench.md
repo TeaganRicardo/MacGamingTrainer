@@ -215,6 +215,25 @@ A toggle may instead declare `options:[Row]`, with one or two ordinary toggle op
 A named `maximumEdit` or `multiplier` may declare localized `title`, optional `help`, and `searchTerms`. This gives that existing input its own search entry, using its actual admission and value availability. Selection navigates the parent section, without editing a value or sending a command. Omission adds no secondary result; help and search terms require a title.
 
 
+### Choice editors
+
+A group `{"kind":"editor","editor":{…}}` puts one to five `inputs` and one to six `actions` on one card. An action names the inputs it sends in `inputIDs`, the one it acts on in `subject`, and the ones it edits in `changes`. The optional `searchInput` is the choice that the card's search field filters.
+
+The required `layout` says which of them belong together, by their IDs:
+
+```json
+"layout": {
+  "header": ["effect"],
+  "rows": [["level", "setLevel", "rarity", "setRarity", "remove"], ["uses", "setUses"]]
+}
+```
+
+- `header` lists the inputs that stand beside the title. It takes no actions and may be left out.
+- Each entry of `rows` is one line. Place every input and every action exactly once.
+- An action whose `changes` name a single input stands right after that input, in the same row.
+
+A pack declares no widths. Core draws two choices followed only by actions as a pair of pickers that share the line, and every other row as compact captions, fields and buttons at the trailing edge. An input that the Worker omits and an action that it hides take no space. A line wraps only when the page is too narrow for it, and an input then stays with its own action.
+
 ### Resource editors
 
 A group `{"kind":"resourceEditor","editor":{…}}` declares an `id`, localized `title`, semantic `icon`, a numeric `count` contract, and an `action` with a value parameter. It may declare a separate Boolean `lock` action, `lockedText`, `initialItem`, and `preferReported`. Core renders the common native grouped selector, localized descriptions, count field and optional lock. Choosing an item or filtering the list writes nothing.
