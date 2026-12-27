@@ -258,7 +258,7 @@ struct TrainerPackChoiceEditor: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        let lines = editor.lineParts.map { shown($0) }
+        let lines = editor.lineParts.enumerated().map { $0.offset == 0 || hasSubject($0.element) ? shown($0.element) : [] }
         TrainerAcquisitionPanel(
             title: localization.string(editor.title), icon: .declared(editor.icon), search: search,
             searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
@@ -285,6 +285,16 @@ struct TrainerPackChoiceEditor: View {
                     : .input(input, reader: reader, actions: actions.filter { isShown($0) })
             case .action(let row):
                 return isShown(row) ? part : nil
+            }
+        }
+    }
+
+    /// The lines below the first say what else can be done with a picked subject.
+    private func hasSubject(_ parts: [Part]) -> Bool {
+        parts.contains { part in
+            switch part {
+            case .input(_, let reader, _): model.selectedSubject(reader) != nil
+            case .action(let row): model.selectedSubject(row) != nil
             }
         }
     }

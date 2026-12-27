@@ -232,7 +232,7 @@ The required `layout` says which of them belong together, by their IDs:
 - Each entry of `rows` is one line. Place every input and every action exactly once.
 - An action whose `changes` name a single input stands right after that input, in the same row.
 
-A pack declares no widths. Core draws two choices followed only by actions as a pair of pickers that share the line, and every other row as compact captions, fields and buttons at the trailing edge. An input that the Worker omits and an action that it hides take no space. A line wraps only when the page is too narrow for it, and an input then stays with its own action.
+A pack declares no widths. Core draws two choices followed only by actions as a pair of pickers that share the line, and every other row as compact captions, fields and buttons at the trailing edge. The first row is always there; the others appear once their action's subject is picked. An input that the Worker omits and an action that it hides take no space. A line wraps only when the page is too narrow for it, and an input then stays with its own action.
 
 ### Resource editors
 
