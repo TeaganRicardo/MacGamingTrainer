@@ -134,13 +134,15 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 #include "LiesOfPStructural.h"
 #include "LiesOfPItemHooks.h"
 #include "LiesOfPDurabilityHooks.h"
+#include "LiesOfPDamageHooks.h"
 static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
 // Historical resident installation flags are not proof of this authenticated
 // lease's successful re-verification. These booleans are game-thread owned,
 // cleared at lease retirement and populated only by this rendezvous result.
-static bool lop_current_ergo_verified,lop_current_items_verified,lop_current_durability_verified;
+static bool lop_current_ergo_verified,lop_current_items_verified,lop_current_durability_verified,lop_current_damage_verified;
+static float lop_damage_desired=1,lop_defense_desired=1; // game-thread lease intent only
 static inline void lop_clear_optional_admission(void) {
-    lop_current_ergo_verified=lop_current_items_verified=lop_current_durability_verified=false;
+    lop_current_ergo_verified=lop_current_items_verified=lop_current_durability_verified=lop_current_damage_verified=false;
 }
 static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
     *ready=result==0;
@@ -163,7 +165,8 @@ static inline uint32_t lop_intent_capabilities(void) {
     if(!lop_hooks_installed())return 0;
     return LOP_EVENT_MASK|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
         (lop_current_items_verified&&lop_item_debit_hook_ready()?(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS):0)|
-        (lop_current_durability_verified&&lop_durability_direct_hook_ready()?LOP_REPAIR:0);
+        (lop_current_durability_verified&&lop_durability_direct_hook_ready()?LOP_REPAIR:0)|
+        (lop_current_damage_verified&&lop_damage_hook_ready()?(LOP_CAP_DAMAGE|LOP_CAP_DEFENSE):0);
 }
 static inline uint32_t lop_event_capabilities(void) {
     if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
@@ -173,6 +176,9 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     uint32_t effects=ready?lop_policy_effects(mask&lop_event_capabilities()):0;
     float admitted=(ready && (lop_event_capabilities()&LOP_CAP_ERGO_GAIN))?factor:1.0f;
     (void)lop_item_ergo_factor_set(admitted);
+    if(ready && (lop_event_capabilities()&LOP_CAP_DAMAGE))
+        (void)lop_damage_set_factors(lop_damage_desired,lop_defense_desired);
+    else lop_damage_clear();
     if(admitted>1)effects|=LOP_EFFECT_ERGO_GAIN;
     atomic_store(&lop_stat_effects,effects);
 }
@@ -205,7 +211,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         uint32_t caps=packet.binding?lop_event_capabilities():lop_intent_capabilities();
         bool hooks=lop_hooks_installed();
         if(apply && (!lop_stat_lease_current(epoch) || (packet.mask&~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) ||
-        (packet.ergo_gain!=1 && !(caps&LOP_CAP_ERGO_GAIN)) || lop_combat_requested(&packet))) {
+        (packet.ergo_gain!=1 && !(caps&LOP_CAP_ERGO_GAIN)) ||
+        (packet.damage!=1 && !(caps&LOP_CAP_DAMAGE)) || (packet.defense!=1 && !(caps&LOP_CAP_DEFENSE)) || lop_combat_requested(&packet))) {
             status=LOP_EVENT_UNAVAILABLE;
         } else if(lop_waiting_ready_event && !apply && packet.operation!=LOP_READ) {
             status=LOP_NOT_READY;
@@ -225,7 +232,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_ready(actor,true,false);
                 }
 #endif
-                LOPPacket command=apply?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1}:packet;
+                LOPPacket command=apply?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1}:packet;
                 status=(hooks && !lop_event_binding.token && !apply && packet.operation!=LOP_READ)
                     ? LOP_NOT_READY:lop_command(&api,&session,&command,&scene);
                 if(lop_event_binding.token && session.token!=lop_event_binding.token) {
@@ -241,13 +248,14 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
             }
             if(!status && apply) {
-                if((packet.mask || packet.speed!=1 || packet.ergo_gain!=1) && (packet.binding!=session.token ||
+                if((packet.mask || packet.speed!=1 || packet.ergo_gain!=1 || packet.damage!=1 || packet.defense!=1) && (packet.binding!=session.token ||
                     (session.token && lop_event_binding.token!=session.token))) status=LOP_CHANGED;
                 else {
                     status=lop_world_speed_apply(packet.speed,packet.binding);
                     if(!status) {
                     atomic_store(&lop_stat_desired,packet.mask);
                     lop_ergo_desire(packet.ergo_gain);
+                    lop_damage_desired=packet.damage;lop_defense_desired=packet.defense;
                     bool ready=lop_event_binding.epoch==epoch && lop_event_binding.token &&
                         lop_event_binding.token==session.token && lop_stat_lease_current(epoch);
                     lop_event_admit_policy(packet.mask,packet.ergo_gain,ready);
@@ -268,6 +276,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
                 scene.ergo_gain=(scene.capabilities&LOP_CAP_ERGO_GAIN) && session.token &&
                     lop_event_binding.token==session.token?lop_item_ergo_factor():0;
+                if(scene.capabilities&LOP_CAP_DAMAGE) {
+                    uint32_t a=atomic_load(&lop_damage_attack_bits),d=atomic_load(&lop_damage_defense_bits);
+                    memcpy(&scene.damage,&a,4);memcpy(&scene.defense,&d,4);
+                }
                 uint32_t valid=scene.stats.valid;
                 if(session.token && lop_event_binding.token==session.token)
                     valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS);
@@ -294,7 +306,7 @@ static bool releaseSettings(void) {
     lop_clear_optional_admission();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();
     (void)lop_item_ergo_factor_set(1);
     atomic_store(&lop_structure_validated,false);
     // Logical pass-through is immediate; only the exact explicitly owned
@@ -356,11 +368,16 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             int optional=lop_install_durability_direct_entries(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_durability_verified);
         }
+        if(!hooks) {
+            bool previous=lop_damage_base_installed||lop_damage_slots_installed;
+            int optional=lop_install_damage_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_damage_verified);
+        }
         if(hooks) {
             lop_clear_optional_admission();
             atomic_store(&lop_stat_effects,0);
             atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();
     (void)lop_item_ergo_factor_set(1);
             lop_discard_events(watch,true);
             lop_retire_events();
@@ -371,7 +388,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     session = (LOPSession){0};
     atomic_store(&lop_structure_validated,false);
     atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();
     (void)lop_item_ergo_factor_set(1);
     lop_lifecycle_reset(false);
     atomic_store(&leased, true);
@@ -401,7 +418,7 @@ static void retireClosedLease(void) {
     lop_clear_optional_admission();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();
     (void)lop_item_ergo_factor_set(1);
     char diagnostic[128];
     if (!slot || process_tainted || canRetireLease(diagnostic, sizeof diagnostic) != 0) {

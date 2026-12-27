@@ -137,7 +137,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                     speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17) throws -> LiesOfPObservation {
             let json = """
             {"binding":"\(binding)","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"activeAttributes":0,"weapon":false}
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"activeAttributes":0,"weapon":false}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -321,8 +321,23 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-damage") {
+            try require(first.eventCapabilities.contains([.damage,.defense]) && first.damageFactor==1 && first.defenseFactor==1)
+            var desired=LiesOfPSettings();desired.damageFactor=2;desired.defenseFactor=0.5
+            let apply={try channel.exchange(.apply,settings:desired,requestID:"damage-1",current:current)}
+            if mode=="event-damage-malformed" {
+                try expect("outcome_unknown",earlier:false) {_=try apply()}
+                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="damage-1")
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let applied=try apply();try require(applied.damageFactor==2 && applied.defenseFactor==0.5 && clear())
+            let actual=try read();try require(actual.damageFactor==2 && actual.defenseFactor==0.5)
+            let off=try channel.exchange(.apply,requestID:"disable-1",current:current)
+            try require(off.damageFactor==1 && off.defenseFactor==1 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

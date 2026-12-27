@@ -1,0 +1,345 @@
+#ifndef MGT_LOP_DAMAGE_HOOKS_H
+#define MGT_LOP_DAMAGE_HOOKS_H
+
+#include <string.h>
+#include "LiesOfPDamagePolicy.h"
+
+// Pinned stock FLReceiveDamageResults is 20 bytes, align4: native caller
+// supplies hidden x8 result, copies 16 + 4 bytes. Return it unchanged.
+typedef struct { uint32_t words[5]; } LOPNativeDamageResult;
+_Static_assert(sizeof(LOPNativeDamageResult)==20,"native damage result ABI");
+_Static_assert(_Alignof(LOPNativeDamageResult)==4,"native damage result ABI alignment");
+typedef LOPNativeDamageResult (*LOPNativeReceive)(void *,const void *);
+enum { LOP_DAMAGE_BASE_RVA=0x13d1414, LOP_DAMAGE_PC_BASE_LR=0x157b2dc,
+       LOP_DAMAGE_NPC_BASE_LR=0x1529824, LOP_DAMAGE_FINAL_LR=0x13d1ae8,
+       LOP_DAMAGE_NPC_PRE_REGAIN_LR=0x15297dc };
+
+typedef struct {
+    void *received_actor,*attacker,*context_attacker,*context_victim;
+    uint64_t skill,context_skill,row_skill;
+    uint8_t flags,skill_type,grade,npc_kind,npc_faction,respawn;
+    uint16_t processed_guard;
+    uint64_t npc_phase,npc_immune;
+    bool protected_state;
+} LOPOrdinaryHitWitness;
+
+// Actual stock ELSkillHitType and FNPCInfo native metadata. Only known
+// nonfatal ordinary weapon/arm/character/projectile entries, and normal
+// respawning Puppet/Carcass opponents with no phase or immunity record.
+// Even this scope preserves native settlement and HP/death clamps; it
+// does not establish story-safe forced defeat, which remains unavailable.
+static inline bool lop_damage_native_ordinary(LOPOrdinaryHitWitness w) {
+    if(!w.received_actor || !w.attacker || w.attacker==w.received_actor ||
+       w.context_attacker!=w.attacker || w.context_victim!=w.received_actor || (w.processed_guard&0x78u) ||
+       !w.skill || w.skill!=w.context_skill || w.skill!=w.row_skill || w.flags ||
+       w.grade!=1 || !((w.npc_kind==1&&w.npc_faction==6)||(w.npc_kind==2&&w.npc_faction==7)) || w.respawn!=1 ||
+       w.npc_phase || w.npc_immune || w.protected_state)return false;
+    switch(w.skill_type) {
+        case 1:case 2:case 3:case 5:case 7:case 8:case 9:case 13:return true;
+        default:return false; // fatal/fatal end/dynamic volume/unknown
+    }
+}
+static inline bool lop_damage_native_base_call(uintptr_t image,uintptr_t lr,bool npc) {
+    return image && lr>=image && lr-image==(npc?LOP_DAMAGE_NPC_BASE_LR:LOP_DAMAGE_PC_BASE_LR);
+}
+static inline bool lop_damage_native_final_call(uintptr_t image,uintptr_t lr) {
+    return image && lr>=image && lr-image==LOP_DAMAGE_FINAL_LR;
+}
+
+#if !defined(MGT_LOP_DAMAGE_ADAPTER_FIXTURE) && (defined(__arm64__) || defined(__aarch64__))
+enum { LOP_DAMAGE_PC_VPTR=0x585e340, LOP_DAMAGE_NPC_VPTR=0x585b498,
+       LOP_DAMAGE_PC_ORIGINAL=0x157b1b8, LOP_DAMAGE_NPC_ORIGINAL=0x13d073c };
+typedef struct {
+    LOPStatHookScope local;
+    void *actor,*attacker,*instigator,*npc,*context;
+    const void *params,*row,*npc_info;
+    uint64_t actor_id,attacker_id,instigator_id,npc_id,context_id;
+    uint32_t attack_bits,defense_bits;
+    LOPOrdinaryHitWitness witness;
+} LOPNativeDamageScope;
+static LOPNativeDamageScope *lop_damage_context; // only during the exact native game-thread original
+static uintptr_t lop_damage_image;
+static bool lop_damage_base_installed,lop_damage_slots_installed;
+__attribute__((used)) static uintptr_t lop_damage_resume;
+static LOPDamageOriginal lop_damage_pc_original,lop_damage_npc_original;
+static atomic_uint_least32_t lop_damage_attack_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
+static atomic_uint_least32_t lop_damage_defense_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
+
+static inline uintptr_t lop_damage_bound_image(void) {
+    return resident_image&&(!lop_damage_image||lop_damage_image==resident_image)?resident_image:0;
+}
+static inline bool lop_damage_hook_ready(void) {
+    return lop_damage_base_installed&&lop_damage_slots_installed&&lop_damage_image&&
+        lop_damage_bound_image()&&!process_tainted;
+}
+static inline void lop_damage_clear(void) {
+    atomic_store(&lop_damage_attack_bits,UINT32_C(0x3f800000));
+    atomic_store(&lop_damage_defense_bits,UINT32_C(0x3f800000));
+}
+static inline bool lop_damage_set_factors(float attack,float defense) {
+    if(!lop_damage_factor_valid(attack)||!lop_damage_factor_valid(defense)||
+       ((attack!=1||defense!=1)&&!lop_damage_hook_ready()))return false;
+    uint32_t a,d;memcpy(&a,&attack,4);memcpy(&d,&defense,4);
+    atomic_store(&lop_damage_attack_bits,a);atomic_store(&lop_damage_defense_bits,d);return true;
+}
+static bool lop_damage_read(const void *base,size_t off,void *value,size_t size) {
+    return base&&(uintptr_t)base<=UINTPTR_MAX-off&&size<=UINTPTR_MAX-((uintptr_t)base+off)&&
+        readSelf((uintptr_t)base+off,value,size);
+}
+static bool lop_damage_class(void *obj,uintptr_t cls) {
+    uintptr_t image=lop_damage_bound_image(),header=0,raw_class=0,class_header=0;
+    if(!image || !lop_damage_read(obj,0,&header,sizeof header)||!header||
+       !lop_damage_read(obj,0x10,&raw_class,sizeof raw_class)||!raw_class||
+       !lop_damage_read((const void*)raw_class,0,&class_header,sizeof class_header)||!class_header||
+       !mgt_unreal_identity(&api.ue,obj))return false;
+    void *actual=api.ue.get_class(obj),*expected=((void *(*)(void))(image+cls))();
+    return (uintptr_t)actual==raw_class&&expected&&api.ue.is_child(actual,expected);
+}
+static bool lop_damage_character(void *actor) {return lop_damage_class(actor,0x1829da0);}
+static bool lop_damage_npc(void *actor) {return lop_damage_class(actor,0x192079c);}
+static bool lop_damage_projectile(void *actor) {return lop_damage_class(actor,0x196d60c);}
+static void *lop_damage_projectile_owner(void *actor) {
+    void *owner=NULL;
+    return lop_damage_projectile(actor)&&lop_damage_read(actor,0x208,&owner,sizeof owner)&&
+        lop_damage_character(owner)?owner:NULL;
+}
+static bool lop_damage_world(void *actor,void *world) {
+    uintptr_t image=lop_damage_bound_image();
+    return image&&actor&&world&&((void *(*)(void *))(image+0x35edecc))(actor)==world;
+}
+static bool lop_damage_actor_component(void *actor,void *component,uintptr_t cls) {
+    uint32_t flags=0;void *owner=NULL;
+    return lop_structural_class(&api,component,cls)&&
+        lop_damage_read(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)&&
+        lop_damage_read(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==actor&&
+        (flags&((1u<<24)|(1u<<25)))==(1u<<24);
+}
+static bool lop_damage_hp(void *actor,int32_t *hp,int32_t *maximum) {
+    void *component=NULL,*list=NULL;MGTUnrealWeakObject weak={-1,0};
+    if(!hp||!maximum||!lop_damage_character(actor)||api.stats.is_dead(actor)||
+       !lop_damage_read(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
+       !lop_damage_actor_component(actor,component,0x19acdd4)||
+       !lop_damage_read(component,0xb0,&weak,sizeof weak)||weak.index<0||!weak.serial||
+       api.ue.weak_get(&weak)!=actor||api.stats.stat_component(actor)!=component||
+       !lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||
+       !lop_structural_class(&api,list,0x19ac364))return false;
+    LOPStatValue current;LOPStatsOwner owner={component,list};
+    uint64_t actor_id=mgt_unreal_identity(&api.ue,actor),component_id=mgt_unreal_identity(&api.ue,component),
+        list_id=mgt_unreal_identity(&api.ue,list);
+    if(!actor_id||!component_id||!list_id||!lop_stats_sample_one(&api.stats,owner,0,&current))return false;
+    void *final_component=NULL,*final_list=NULL;
+    MGTUnrealWeakObject wa={(int32_t)(uint32_t)actor_id,(int32_t)(actor_id>>32)},
+        wc={(int32_t)(uint32_t)component_id,(int32_t)(component_id>>32)},
+        wl={(int32_t)(uint32_t)list_id,(int32_t)(list_id>>32)};
+    if(api.ue.weak_get(&wa)!=actor||api.ue.weak_get(&wc)!=component||api.ue.weak_get(&wl)!=list||
+       !lop_damage_read(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)||
+       final_component!=component||!lop_damage_actor_component(actor,component,0x19acdd4)||
+       !lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)||
+       final_list!=list||api.stats.is_dead(actor))return false;
+    *hp=current.current;*maximum=current.maximum;return true;
+}
+static bool lop_damage_living(void *actor) {
+    int32_t hp,maximum;return lop_damage_hp(actor,&hp,&maximum);
+}
+static bool lop_damage_enemy(void *a,void *b) {
+    uintptr_t image=lop_damage_bound_image();
+    return image&&((bool (*)(void *,void *))(image+0x1322948))(a,b);
+}
+static bool lop_damage_grade(void *actor,uint8_t *grade) {
+    void *info=NULL;
+    return grade&&lop_damage_npc(actor)&&lop_damage_read(actor,0xf38,&info,sizeof info)&&
+        lop_damage_read(info,0x128,grade,sizeof *grade);
+}
+static bool lop_damage_protected(void *actor) {
+    uintptr_t image=lop_damage_bound_image();
+    if(!image||!actor)return true;
+    void *act=((void *(*)(void *))(image+0x12eec20))(actor);
+    if(!lop_damage_actor_component(actor,act,0x17ea3c8))return true;
+    const uintptr_t states[]={0x66150a0,0x66151c8,0x66151d8,0x6614f10,0x66154d8,0x66154e0};
+    for(unsigned i=0;i<sizeof states/sizeof states[0];++i) {
+        uint64_t name=0;
+        if(!readSelf(image+states[i],&name,sizeof name)||!name||
+           ((bool (*)(void *,uint64_t))(image+0x124729c))(act,name))return true;
+    }
+    return false;
+}
+static bool lop_damage_read_witness(LOPNativeDamageScope *scope,LOPOrdinaryHitWitness *w) {
+    MGTUnrealWeakObject weak={-1,0};
+    const void *row=NULL,*npc_info=NULL;
+    *w=(LOPOrdinaryHitWitness){.received_actor=scope->actor};
+    if(!lop_damage_read(scope->params,0,&weak,sizeof weak)||weak.index<0||!weak.serial||
+       api.ue.weak_get(&weak)!=scope->context||
+       !lop_structural_class(&api,scope->context,0x18cdc44)||
+       !lop_damage_read(scope->params,0x10,&w->attacker,sizeof w->attacker)||
+       !lop_damage_read(scope->params,0x18,&w->skill,sizeof w->skill)||
+       !lop_damage_read(scope->params,0xc8,&w->flags,sizeof w->flags)||
+       !lop_damage_read(scope->context,0x28,&w->context_attacker,sizeof w->context_attacker)||
+       !lop_damage_read(scope->context,0x30,&w->context_victim,sizeof w->context_victim)||
+       !lop_damage_read(scope->context,0x2d8,&w->context_skill,sizeof w->context_skill)||
+       // The actual hit-context reflected SetBit writers at 18cdbc4,d4,e4,f4
+       // set GuardSucceed/PerfectGuardSucceed/GuardBreak/GuardReflect here.
+       // Params bIsGuarding alone is not a complete negative guard proof.
+       !lop_damage_read(scope->context,0x800,&w->processed_guard,sizeof w->processed_guard)||
+       !lop_damage_read(scope->context,0x2e0,&row,sizeof row)||row!=scope->row||
+       !lop_damage_read(row,0x28,&w->row_skill,sizeof w->row_skill)||
+       !lop_damage_read(row,0x30,&w->skill_type,sizeof w->skill_type)||
+       !lop_damage_read(scope->npc,0xf38,&npc_info,sizeof npc_info)||npc_info!=scope->npc_info||
+       !lop_damage_read(npc_info,0x128,&w->grade,sizeof w->grade)||
+       !lop_damage_read(npc_info,0x129,&w->npc_faction,sizeof w->npc_faction)||
+       !lop_damage_read(npc_info,0x12a,&w->respawn,sizeof w->respawn)||
+       !lop_damage_read(npc_info,0x12c,&w->npc_immune,sizeof w->npc_immune)||
+       !lop_damage_read(npc_info,0x20d,&w->npc_kind,sizeof w->npc_kind)||
+       !lop_damage_read(scope->npc,0x1334,&w->npc_phase,sizeof w->npc_phase))return false;
+    w->protected_state=lop_damage_protected(scope->npc)||lop_damage_protected(scope->local.scope.player);
+    return w->attacker==scope->attacker&&lop_damage_native_ordinary(*w);
+}
+// Captured UE weak identity decodes without weak-assigning a stale
+// pointer after a reentrant native delegate. Verify current lifetime first.
+static bool lop_damage_identity_current(void *object,uint64_t id) {
+    MGTUnrealWeakObject weak={(int32_t)(uint32_t)id,(int32_t)(id>>32)};
+    return object&&id&&weak.index>=0&&weak.serial&&api.ue.weak_get(&weak)==object;
+}
+static bool lop_damage_scope_current(void *raw) {
+    LOPNativeDamageScope *s=raw;
+    if(!lop_stat_hook_current(&s->local)||
+       atomic_load(&lop_damage_attack_bits)!=s->attack_bits||
+       atomic_load(&lop_damage_defense_bits)!=s->defense_bits||
+       !lop_damage_identity_current(s->actor,s->actor_id)||
+       !lop_damage_identity_current(s->attacker,s->attacker_id)||
+       !lop_damage_identity_current(s->instigator,s->instigator_id)||
+       !lop_damage_identity_current(s->npc,s->npc_id)||
+       !lop_damage_identity_current(s->context,s->context_id))return false;
+    void *world=s->local.scope.world;
+    if(!lop_damage_world(s->actor,world)||!lop_damage_world(s->attacker,world)||
+       !lop_damage_world(s->instigator,world))return false;
+    void *source=lop_damage_character(s->attacker)?s->attacker:lop_damage_projectile_owner(s->attacker);
+    if(source!=s->instigator)return false;
+    LOPOrdinaryHitWitness now;
+    return lop_damage_read_witness(s,&now)&&now.skill==s->witness.skill&&
+        now.skill_type==s->witness.skill_type&&lop_stat_hook_current(&s->local)&&
+        atomic_load(&lop_damage_attack_bits)==s->attack_bits&&atomic_load(&lop_damage_defense_bits)==s->defense_bits;
+}
+static bool lop_damage_capture(void *actor,const void *params,uintptr_t lr,LOPNativeDamageScope *scope) {
+    if(!actor||!params||!lop_damage_hook_ready())return false;
+    uintptr_t image=lop_damage_image,vptr=0;
+    if(!lop_damage_read(actor,0,&vptr,sizeof vptr))return false;
+    bool npc=vptr==image+LOP_DAMAGE_NPC_VPTR;
+    if(!npc&&vptr!=image+LOP_DAMAGE_PC_VPTR)return false;
+    if(!lop_damage_native_base_call(image,lr,npc))return false;
+    *scope=(LOPNativeDamageScope){.actor=actor,.params=params,
+        .attack_bits=atomic_load(&lop_damage_attack_bits),.defense_bits=atomic_load(&lop_damage_defense_bits)};
+    if(scope->attack_bits==UINT32_C(0x3f800000)&&scope->defense_bits==UINT32_C(0x3f800000))return false;
+    void *local=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
+    LOPEventOwner owner;
+    if(!local||!lop_stat_hook_scope(&scope->local,api.stats.stat_component(local),&owner))return false;
+    if(!lop_damage_read(params,0x10,&scope->attacker,sizeof scope->attacker)||!scope->attacker)return false;
+    scope->instigator=lop_damage_character(scope->attacker)?scope->attacker:
+        lop_damage_projectile_owner(scope->attacker);
+    if(!scope->instigator||!lop_damage_character(actor)||scope->instigator==actor)return false;
+    if(npc&&scope->instigator==local&&lop_damage_npc(actor))scope->npc=actor;
+    else if(!npc&&actor==local&&lop_damage_npc(scope->instigator))scope->npc=scope->instigator;
+    else return false;
+    MGTUnrealWeakObject weak={-1,0};
+    if(!lop_damage_read(params,0,&weak,sizeof weak)||weak.index<0||!weak.serial)return false;
+    scope->context=api.ue.weak_get(&weak);
+    if(!lop_structural_class(&api,scope->context,0x18cdc44)||
+       !lop_damage_read(scope->context,0x2e0,&scope->row,sizeof scope->row)||!scope->row||
+       !lop_damage_read(scope->npc,0xf38,&scope->npc_info,sizeof scope->npc_info)||!scope->npc_info)return false;
+    scope->actor_id=mgt_unreal_identity(&api.ue,actor);
+    scope->attacker_id=mgt_unreal_identity(&api.ue,scope->attacker);
+    scope->instigator_id=mgt_unreal_identity(&api.ue,scope->instigator);
+    scope->npc_id=mgt_unreal_identity(&api.ue,scope->npc);
+    scope->context_id=mgt_unreal_identity(&api.ue,scope->context);
+    if(!scope->actor_id||!scope->attacker_id||!scope->instigator_id||!scope->npc_id||!scope->context_id||
+       !lop_damage_read_witness(scope,&scope->witness))return false;
+    return lop_damage_scope_current(scope);
+}
+static bool lop_damage_ordinary_context(void *attacker,void *source,void *victim) {
+    LOPNativeDamageScope *s=lop_damage_context;
+    return s&&s->attacker==attacker&&s->instigator==source&&s->actor==victim&&lop_damage_scope_current(s);
+}
+static const LOPDamagePolicyAPI lop_native_damage_policy={
+    lop_damage_character,lop_damage_npc,lop_damage_projectile,lop_damage_projectile_owner,
+    lop_damage_living,lop_damage_enemy,lop_damage_grade,lop_damage_ordinary_context,
+    NULL,NULL // forced defeat/one-hit intentionally not admitted
+};
+__attribute__((used,naked,noinline)) static LOPNativeDamageResult lop_damage_receive_trampoline(void *actor,const void *params) {
+    __asm__ volatile(".long 0xd104c3ff\n" ".long 0xa90d6ffc\n" ".long 0xa90e67fa\n" ".long 0xa90f5ff8\n"
+                     "adrp x16, _lop_damage_resume@PAGE\n" "ldr x16, [x16, _lop_damage_resume@PAGEOFF]\n" "br x16\n");
+}
+__attribute__((used,noinline)) static LOPNativeDamageResult lop_damage_receive_entry(void *actor,const void *params) {
+    if(!MGT_MAILBOX_ON_GAME_THREAD())return lop_damage_receive_trampoline(actor,params);
+    LOPNativeDamageScope current,*prior=lop_damage_context;
+    // A nested unrelated ReceiveDamage must not inherit outer context.
+    lop_damage_context=NULL;
+    if(lop_damage_capture(actor,params,(uintptr_t)__builtin_return_address(0),&current))
+        lop_damage_context=&current;
+    LOPNativeDamageResult original=lop_damage_receive_trampoline(actor,params);
+    lop_damage_context=prior;
+    return original; // exact original sret, no post-hit write
+}
+static inline void lop_damage_total_entry(LOPDamageOriginal original,uintptr_t lr,void *self,void *a,void *v,int32_t *total) {
+    // Native PC/NPC side effects and ordinary final calculation run once,
+    // before any scoped transform; NPC pre-RegainHP remains untouched.
+    original(self,a,v,total);
+    if(!total||!MGT_MAILBOX_ON_GAME_THREAD()||!lop_damage_native_final_call(lop_damage_image,lr))return;
+    LOPNativeDamageScope *s=lop_damage_context;
+    if(!s||s->actor!=self||s->actor!=v||s->attacker!=a||!lop_damage_scope_current(s))return;
+    float attack,defense;memcpy(&attack,&s->attack_bits,4);memcpy(&defense,&s->defense_bits,4);
+    LOPDamageOwner owner={s->local.scope.player,a,s->instigator,v,{lop_damage_scope_current,s}};
+    int32_t native=*total;
+    int32_t changed=lop_damage_transform(&lop_native_damage_policy,owner,LOP_DAMAGE_ORDINARY_TOTAL,self,a,v,
+                                          native,attack,defense,false);
+    // Preserve the exact original value if any native callback altered
+    // ownership or this out parameter; the final short lease check is the
+    // same current-producer admission as the scoped resource debit hooks.
+    if(changed!=native&&*total==native&&lop_damage_scope_current(s)&&
+       lop_stat_lease_current(s->local.epoch))*total=changed;
+}
+__attribute__((used,noinline)) static void lop_damage_pc_entry(void *self,void *a,void *v,int32_t *total) {
+    lop_damage_total_entry(lop_damage_pc_original,(uintptr_t)__builtin_return_address(0),self,a,v,total);
+}
+__attribute__((used,noinline)) static void lop_damage_npc_entry(void *self,void *a,void *v,int32_t *total) {
+    lop_damage_total_entry(lop_damage_npc_original,(uintptr_t)__builtin_return_address(0),self,a,v,total);
+}
+__attribute__((used)) static int lop_install_damage_entries(uintptr_t image,uint64_t deadline) {
+    if(!MGT_MAILBOX_ON_GAME_THREAD()||!image||image!=resident_image||
+       (lop_damage_image&&lop_damage_image!=image))return INSTALL_FAILURE;
+    const uintptr_t calls[]={LOP_DAMAGE_PC_BASE_LR-4,LOP_DAMAGE_NPC_BASE_LR-4};
+    for(unsigned i=0;i<2;++i) {
+        uint32_t word,expected=UINT32_C(0x94000000)|
+            ((uint32_t)(((int64_t)LOP_DAMAGE_BASE_RVA-(int64_t)calls[i])/4)&UINT32_C(0x03ffffff));
+        if(!readSelf(image+calls[i],&word,sizeof word)||word!=expected)return INSTALL_RESTART_REQUIRED;
+    }
+    uint32_t final;
+    if(!readSelf(image+LOP_DAMAGE_FINAL_LR-4,&final,sizeof final)||final!=UINT32_C(0xd63f0100))
+        return INSTALL_RESTART_REQUIRED;
+    LOPPinnedSlot slots[]={
+        {image+LOP_DAMAGE_PC_VPTR+0x998,image+LOP_DAMAGE_PC_ORIGINAL,(uintptr_t)lop_damage_pc_entry},
+        {image+LOP_DAMAGE_NPC_VPTR+0x998,image+LOP_DAMAGE_NPC_ORIGINAL,(uintptr_t)lop_damage_npc_entry},
+    };
+    lop_damage_image=image;
+    lop_damage_pc_original=(LOPDamageOriginal)slots[0].original;
+    lop_damage_npc_original=(LOPDamageOriginal)slots[1].original;
+    uint8_t original[16],expected[16],observed[16];
+    if(!lop_damage_base_installed) {
+        const uint32_t words[]={UINT32_C(0xd104c3ff),UINT32_C(0xa90d6ffc),UINT32_C(0xa90e67fa),UINT32_C(0xa90f5ff8)};
+        memcpy(original,words,sizeof original);
+        int result=lop_install_pinned_entry(image+LOP_DAMAGE_BASE_RVA,original,(uintptr_t)lop_damage_receive_entry,&lop_damage_resume,deadline);
+        if(result)return result;
+        lop_damage_base_installed=true;
+    } else {
+        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_damage_receive_entry);
+        if(!readSelf(image+LOP_DAMAGE_BASE_RVA,observed,sizeof observed)||memcmp(expected,observed,sizeof observed))
+            return INSTALL_RESTART_REQUIRED;
+    }
+    if(lop_damage_slots_installed) {
+        for(unsigned i=0;i<2;++i){uintptr_t p;if(!readSelf(slots[i].slot,&p,sizeof p)||p!=slots[i].wrapper)return INSTALL_RESTART_REQUIRED;}
+        return 0;
+    }
+    int result=lop_install_pinned_slots(slots,2,deadline);
+    if(!result)lop_damage_slots_installed=true;
+    return result;
+}
+#endif
+#endif

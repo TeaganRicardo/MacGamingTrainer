@@ -144,6 +144,8 @@ def verify(module=MODULE):
     assert zh["liesOfP.feature.keepPulseCells"] == "脉冲电池不减"
     assert en["liesOfP.feature.keepPulseCells"] == "Pulse Cells Do Not Decrease"
     assert zh["liesOfP.feature.ergoGain"] == "自我素获取倍率" and en["liesOfP.feature.ergoGain"] == "Ergo Gain Multiplier"
+    assert zh["liesOfP.feature.damageMultiplier"] == "伤害倍率" and en["liesOfP.feature.damageMultiplier"] == "Damage Multiplier"
+    assert zh["liesOfP.feature.defenseMultiplier"] == "防御倍率" and en["liesOfP.feature.defenseMultiplier"] == "Defense Multiplier"
     assert not any(key.startswith("liesOfP.stat.boost.") for key in en), "Retired temporary-stat messaging"
     assert zh["liesOfP.section.attributes"] == "角色属性"
     assert zh["liesOfP.metric.durability"] == "武器耐久度"

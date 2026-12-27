@@ -38,7 +38,7 @@ static void reservation(const char *method, const char *request_id) {
 }
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    uint32_t words[14];
+    uint32_t words[16];
     if (request->length != sizeof(words)) _exit(75);
     memcpy(words, request->source, sizeof(words));
     const char *mode = getenv("MGT_LOP_QA_MODE");
@@ -46,8 +46,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // An actual owned transport peer confirms dormant policy intent,
         // then the next explicit read witnesses native readiness. No replay.
         static bool chosen=false;
-        static const char menu[]="{\"binding\":\"0\",\"vitals\":[[0,0],[0,0],[0,0],[0,0]],\"valid\":0,\"active\":0,\"capabilities\":0,\"intentCapabilities\":271,\"dilation\":0,\"speedOwned\":false,\"ergoGain\":0,\"activeAttributes\":0,\"weapon\":false}";
-        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false}";
+        static const char menu[]="{\"binding\":\"0\",\"vitals\":[[0,0],[0,0],[0,0],[0,0]],\"valid\":0,\"active\":0,\"capabilities\":0,\"intentCapabilities\":271,\"dilation\":0,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"activeAttributes\":0,\"weapon\":false}";
+        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"weapon\":false}";
         const char *reply=menu;
         if(words[0]==1) {
             if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
@@ -58,15 +58,18 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         } else _exit(78);
         finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,reply,strlen(reply),started);return;
     }
-    bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8);
+    bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8),damage_mode=!strncmp(mode,"event-damage",12);
     if ((words[0]!=2 && words[1]) ||
         (words[2]!=UINT32_C(1065353216) && !(speed_mode&&words[0]==2&&words[2]==UINT32_C(1069547520))) || words[5] ||
-        words[6] || words[7] || words[8] || words[9] || words[10] || words[11] || words[13] ||
+        words[6] || words[7] || words[8] || words[9] || words[10] || words[11] || words[15] ||
+        (words[13]!=UINT32_C(1065353216) && !(damage_mode&&words[0]==2&&words[13]==UINT32_C(1073741824))) ||
+        (words[14]!=UINT32_C(1065353216) && !(damage_mode&&words[0]==2&&words[14]==UINT32_C(1056964608))) ||
         (words[12]!=UINT32_C(1065353216) && !(p0_mode&&words[0]==2&&words[12]==UINT32_C(1075838976)))) _exit(76);
     static uint32_t ergo = 90,active=0,dilation=UINT32_C(1065353216),gain=UINT32_C(1065353216);
     static int32_t sharpness=25;static bool p0_applied=false;
     static bool speed_owned=false;
-    uint32_t capabilities=p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
+    static uint32_t damage=UINT32_C(1065353216),defense=UINT32_C(1065353216);
+    uint32_t capabilities=damage_mode?12367u:p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
     static int32_t health = 20, stamina = -2, fable = 0, legion = 35;
     uint32_t binding = 17, returned = ergo, valid = 15;
     if (words[0] == 1) {
@@ -74,14 +77,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         mark("read");
         if(p0_mode&&p0_applied){sharpness=0;active&=~UINT32_C(16);}
     } else if (words[0] == 2) {
-        bool nondefault=words[1]||words[2]!=UINT32_C(1065353216)||words[12]!=UINT32_C(1065353216);
+        bool nondefault=words[1]||words[2]!=UINT32_C(1065353216)||words[12]!=UINT32_C(1065353216)||words[13]!=UINT32_C(1065353216)||words[14]!=UINT32_C(1065353216);
         if(!capabilities || (words[1]&~capabilities) || words[3] ||
             (nondefault?words[4]!=binding:words[4]!=0)) _exit(76);
-        reservation("apply",nondefault?(p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
-        mark(p0_mode?"p0":speed_mode?"speed":"policy");
+        reservation("apply",nondefault?(damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
+        mark(damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
         active=words[1];
         dilation=words[2];speed_owned=dilation!=UINT32_C(1065353216);
-        gain=words[12];
+        gain=words[12];damage=words[13];defense=words[14];
+        if(!strcmp(mode,"event-damage-malformed")&&nondefault)defense=UINT32_C(1065353216);
         if(p0_mode&&nondefault)p0_applied=true;
         if(!strcmp(mode,"event-p0-malformed")&&nondefault)gain=UINT32_C(1065353216);
         if(!strcmp(mode,"event-policy-malformed") && active) active=0;
@@ -121,8 +125,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     char result[512];
     int n = snprintf(result, sizeof(result),
         "{\"binding\":\"%u\",\"vitals\":[[%d,100],[%d,80],[%d,300],[%d,100]],"
-        "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"ergo\":%u,"
-        "\"activeAttributes\":0,\"weapon\":%s,\"sharpness\":%d,\"maxSharpness\":100}", binding, health, stamina, fable, legion, valid, active, capabilities, capabilities&~UINT32_C(64), dilation, speed_owned?"true":"false", p0_mode?gain:0, returned,p0_mode?"true":"false",sharpness);
+        "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"damageFactor\":%u,\"defenseFactor\":%u,\"ergo\":%u,"
+        "\"activeAttributes\":0,\"weapon\":%s,\"sharpness\":%d,\"maxSharpness\":100}", binding, health, stamina, fable, legion, valid, active, capabilities, capabilities&~UINT32_C(64), dilation, speed_owned?"true":"false", p0_mode?gain:0, damage_mode?damage:0, damage_mode?defense:0, returned,p0_mode?"true":"false",sharpness);
     if (n < 0 || (size_t)n >= sizeof(result)) _exit(79);
     finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, result, (size_t)n, started);
 }

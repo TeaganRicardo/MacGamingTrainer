@@ -178,6 +178,20 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), rows)
                     self.assertEqual(journal.exists(), pending)
 
+    def test_ordinary_damage_defense_exact_receipt(self):
+        for mode, result, rows, pending in (
+            ("event-damage", {"confirmed": True}, ["read", "reserved", "damage", "read", "reserved", "damage"], False),
+            ("event-damage-malformed", {"unknown": True}, ["read", "reserved", "damage"], True),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), rows)
+                    self.assertEqual(journal.exists(), pending)
+
     def test_qualified_p0_item_ergo_durability_receipts(self):
         for mode, result, rows, pending in (
             ("event-p0", {"confirmed": True}, ["read", "reserved", "p0", "read", "reserved", "p0"], False),

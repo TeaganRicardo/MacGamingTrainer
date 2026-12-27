@@ -18,6 +18,10 @@ def main():
                 fixtures / (name + ".m"), "-framework", "Foundation", "-o", binary,
             ], check=True, timeout=60)
             subprocess.run([binary], check=True, timeout=10)
+        for name in ("damage_native_adapter", "damage_event_policy"):
+            binary = Path(directory) / name
+            subprocess.run(["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", fixtures / (name + ".c"), "-o", binary], check=True, timeout=60)
+            subprocess.run([binary], check=True, timeout=10)
 
 
 if __name__ == "__main__":

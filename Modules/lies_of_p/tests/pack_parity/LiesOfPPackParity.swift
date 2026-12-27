@@ -33,7 +33,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
         }
-        for id in ["gameSpeed", "ergoGainMultiplier"] {
+        for id in ["gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier"] {
             journey.require(value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
                             model.unavailableReason(row(id)) != nil,
                             "the detached desired setting became a confirmed native coefficient: " + id)
@@ -53,16 +53,16 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         guard let search = context.resolvedWorkbenchSearch(localization: journey.localization) else {
             journey.fail("no Lies of P Workbench catalog")
         }
-        for (language, health, invulnerable, refill, durability, consumables, pulseCells, ergoGain) in [
+        for (language, health, invulnerable, refill, durability, consumables, pulseCells, ergoGain, damage, defense) in [
             (TrainerPresentationLanguage.en, "Keep Health Full", "Invulnerability", "Restore All Now", "Weapon Durability Protection",
-             "Consumables Do Not Decrease", "Pulse Cells Do Not Decrease", "Ergo Gain Multiplier"),
-            (.zhCN, "保持满血", "无敌模式", "立即恢复全部", "武器耐久保护", "消耗品不减", "脉冲电池不减", "自我素获取倍率")
+             "Consumables Do Not Decrease", "Pulse Cells Do Not Decrease", "Ergo Gain Multiplier", "Damage Multiplier", "Defense Multiplier"),
+            (.zhCN, "保持满血", "无敌模式", "立即恢复全部", "武器耐久保护", "消耗品不减", "脉冲电池不减", "自我素获取倍率", "伤害倍率", "防御倍率")
         ] {
             journey.changeLanguage(language)
             let entries = search.search("", journey.localization)
             for (id, title) in [("keepHealth", health), ("preventDamage", invulnerable), ("refill", refill),
                                 ("keepDurability", durability), ("keepConsumables", consumables), ("keepPulseCells", pulseCells),
-                                ("ergoGainMultiplier", ergoGain)] {
+                                ("ergoGainMultiplier", ergoGain), ("damageMultiplier", damage), ("defenseMultiplier", defense)] {
                 let matches = entries.filter { $0.id == "control." + id }
                 journey.require(matches.count == 1 && matches[0].title == title && matches[0].canNavigate,
                                 "wrong localized mounted action: " + id)

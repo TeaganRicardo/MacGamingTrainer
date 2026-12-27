@@ -13,19 +13,19 @@ enum LiesOfPWire {
                        value: Int = 0, binding: String? = nil) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
         let bound = operation == .refill || operation == .ergo
-        let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1)
+        let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1)
         guard (bound ? player != 0 && binding == String(player) :
                admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
               (operation == .ergo ? (0...maximumErgo).contains(value) : value == 0),
               operation == .apply || settings == LiesOfPSettings(),
               settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
-              LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain) else {
+              LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain), LiesOfPSettings.validSpeed(settings.damageFactor), LiesOfPSettings.validSpeed(settings.defenseFactor) else {
             throw WorkerFailure.invalid("Invalid game operation or stale character.")
         }
         var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
                                UInt32(value), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
         words += settings.boosts.map { UInt32($0) }
-        words += [Float(settings.ergoGain).bitPattern,0]
+        words += [Float(settings.ergoGain).bitPattern,Float(settings.damageFactor).bitPattern,Float(settings.defenseFactor).bitPattern,0]
         return words.map(\.littleEndian).withUnsafeBytes { Data($0) }
     }
 
@@ -39,6 +39,8 @@ enum LiesOfPWire {
         let dilation: UInt32
         let speedOwned: Bool
         let ergoGain: UInt32
+        let damageFactor: UInt32
+        let defenseFactor: UInt32
         let ergo: Int32?
         let attributes: [Int32]?
         let activeAttributes: UInt32
@@ -53,7 +55,12 @@ enum LiesOfPWire {
         func observation(pid: Int32, version: String) throws -> LiesOfPObservation {
             let speed = Float(bitPattern: dilation)
             let gain = Float(bitPattern: ergoGain)
+            let damage = Float(bitPattern: damageFactor), defense = Float(bitPattern: defenseFactor)
             let token = UInt64(binding)
+            func validFactor(_ bits: UInt32, _ factor: Float, _ capability: LiesOfPEventCapabilities) -> Bool {
+                (bits != 0) == (token != 0 && capabilities & capability.rawValue != 0) &&
+                (bits == 0 || (factor.isFinite && factor >= 0.25 && factor <= 3 && (factor * 100).rounded() / 100 == factor))
+            }
             guard let token, String(token) == binding,
                   valid <= 15,
                   capabilities & ~LiesOfPEventCapabilities.nativeEvents.rawValue == 0,
@@ -71,7 +78,8 @@ enum LiesOfPWire {
                   !speedOwned || (token != 0 && dilation != 0 &&
                                   capabilities & LiesOfPEventCapabilities.gameSpeed.rawValue != 0),
                   (ergoGain != 0) == (token != 0 && capabilities & LiesOfPEventCapabilities.ergoGain.rawValue != 0),
-                  ergoGain == 0 || (gain.isFinite && gain >= 1 && gain <= 10) else {
+                  ergoGain == 0 || (gain.isFinite && gain >= 1 && gain <= 10),
+                  validFactor(damageFactor,damage,.damage),validFactor(defenseFactor,defense,.defense) else {
                 throw BackendStorageError.malformed
             }
             func gauge(_ index: Int) throws -> LiesOfPVital? {
@@ -98,6 +106,8 @@ enum LiesOfPWire {
             result.speed = dilation == 0 ? nil : Double(speed)
             result.speedOwned = speedOwned
             result.ergoGainFactor = ergoGain == 0 ? nil : Double(gain)
+            result.damageFactor = damageFactor == 0 ? nil : Double(damage)
+            result.defenseFactor = defenseFactor == 0 ? nil : Double(defense)
             result.ergo = ergo.map(Int.init)
             result.level = level.map(Int.init)
             result.nextLevelErgo = nextLevel.map(Int.init)

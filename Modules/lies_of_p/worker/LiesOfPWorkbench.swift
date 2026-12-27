@@ -134,13 +134,20 @@ extension LiesOfPObservation {
         let speedReadback: WorkbenchState.Readback = coefficient.map { .init(kind: .configured, value: $0) }
             ?? .init(kind: .setting)
         controls["gameSpeed"] = control(value: .init(number: settings.speed), issue: eventIssue(.gameSpeed), readback: speedReadback)
-        // A confirmed native factor describes the currently admitted reward
-        // policy; it is not evidence that any particular Ergo award occurred.
-        let observedGain = connected && eventCapabilities.contains(.ergoGain)
-            ? ergoGainFactor.flatMap { $0.isFinite ? BackendValue(number: $0) : nil } : nil
-        let gainReadback: WorkbenchState.Readback = observedGain.map { .init(kind: .configured, value: $0) }
-            ?? .init(kind: .setting)
-        controls["ergoGainMultiplier"] = control(value: .init(number: settings.ergoGain), issue: eventIssue(.ergoGain), readback: gainReadback)
+        // A confirmed native factor describes the currently admitted event
+        // policy, not proof that a particular award or hit occurred. Menu
+        // intent retains the setting without fabricating that live readback.
+        let factors: [(String, LiesOfPEventCapabilities, Double, Double?)] = [
+            ("ergoGainMultiplier", .ergoGain, settings.ergoGain, ergoGainFactor),
+            ("damageMultiplier", .damage, settings.damageFactor, damageFactor),
+            ("defenseMultiplier", .defense, settings.defenseFactor, defenseFactor)
+        ]
+        for (id, capability, desired, observed) in factors {
+            let reported = connected && eventCapabilities.contains(capability)
+                ? observed.flatMap { $0.isFinite ? BackendValue(number: $0) : nil } : nil
+            let readback: WorkbenchState.Readback = reported.map { .init(kind: .configured, value: $0) } ?? .init(kind: .setting)
+            controls[id] = control(value: .init(number: desired), issue: eventIssue(capability), readback: readback)
+        }
 
         // Optional Trainer preparation is an explicit stopped-game action,
         // not a prerequisite for attaching an externally debug-signed game.

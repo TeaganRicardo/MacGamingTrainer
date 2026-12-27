@@ -42,7 +42,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setAttribute, .refill, .setErgo, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -71,6 +71,8 @@ final class LiesOfPWorker: WorkerAdapter {
                 settings.nativeProjection(observation.policyCapabilities) == LiesOfPSettings()
                 && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
                 && (observation.speed == nil || observation.speed == 1)
+                && (observation.damageFactor == nil || observation.damageFactor == 1)
+                && (observation.defenseFactor == nil || observation.defenseFactor == 1)
             observation.freshDefaultLease = false
             if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
             target = observation.scope
@@ -129,6 +131,17 @@ final class LiesOfPWorker: WorkerAdapter {
             next.ergoGain=factor
             try apply(next,requestID:request.id)
             if observation.ergoGainFactor == nil { feedback = .deferred }
+        case .setDamageMultiplier, .setDefenseMultiplier:
+            guard params.count == 1, let factor=params["factor"]?.number,
+                  LiesOfPSettings.validSpeed(factor) else {
+                throw WorkerFailure("invalid_value","liesOfP.error.factor")
+            }
+            let outgoing=command == .setDamageMultiplier
+            try requireEvent(outgoing ? .damage : .defense)
+            var next=settings
+            if outgoing { next.damageFactor=factor } else { next.defenseFactor=factor }
+            try apply(next,requestID:request.id)
+            if (outgoing ? observation.damageFactor : observation.defenseFactor) == nil { feedback = .deferred }
         case .setAttribute:
             guard params.count == 2, case .string(let id)? = params["attribute"],
                   let index = LiesOfPSettings.attributeIDs.firstIndex(of: id),
@@ -149,7 +162,8 @@ final class LiesOfPWorker: WorkerAdapter {
             settings = .init() // explicit safety intent survives refusal/lease close
             try apply(.init(), requestID: request.id)
             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
-            feedback = !observation.connected ? .deferred : released ? .disabled : .unconfirmed
+            let neutral = (observation.damageFactor == nil || observation.damageFactor == 1) && (observation.defenseFactor == nil || observation.defenseFactor == 1)
+            feedback = !observation.connected ? .deferred : released && neutral ? .disabled : .unconfirmed
         case .refill:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }
             let player = try owner(params, available: observation.refillIssue == nil)

@@ -1,0 +1,59 @@
+#define MGT_LOP_DAMAGE_ADAPTER_FIXTURE 1
+#include <assert.h>
+#include <stdio.h>
+#include "../../native/LiesOfPDamageHooks.h"
+
+static int player,npc,foreign;
+static LOPOrdinaryHitWitness standard(void) {
+    return (LOPOrdinaryHitWitness){
+        .received_actor=&npc,.attacker=&player,.context_attacker=&player,.context_victim=&npc,
+        .skill=11,.context_skill=11,.row_skill=11,.skill_type=1,.grade=1,.npc_kind=1,.npc_faction=6,.respawn=1};
+}
+static unsigned original_calls;
+static LOPNativeDamageResult receive(void *actor,const void *params) {
+    assert(actor==&npc&&params==&player);++original_calls;
+    return (LOPNativeDamageResult){{0x123,0x456,0x789,0xabc,0xdef}};
+}
+int main(void) {
+    static const uint8_t allowed[]={1,2,3,5,7,8,9,13};
+    static const uint8_t refused[]={0,4,6,10,11,12,14,255};
+    for(unsigned i=0;i<sizeof allowed;++i) {
+        LOPOrdinaryHitWitness w=standard();w.skill_type=allowed[i];assert(lop_damage_native_ordinary(w));
+    }
+    for(unsigned i=0;i<sizeof refused;++i) {
+        LOPOrdinaryHitWitness w=standard();w.skill_type=refused[i];assert(!lop_damage_native_ordinary(w));
+    }
+    for(unsigned f=1;f<=8;f<<=1) {
+        LOPOrdinaryHitWitness w=standard();w.flags=(uint8_t)f;assert(!lop_damage_native_ordinary(w));
+    }
+    for(unsigned f=0x8;f<=0x40;f<<=1) {
+        LOPOrdinaryHitWitness guard=standard();guard.processed_guard=(uint16_t)f;
+        assert(!lop_damage_native_ordinary(guard)); // params flags remain zero
+    }
+    LOPOrdinaryHitWitness w=standard();w.npc_kind=2;w.npc_faction=7;assert(lop_damage_native_ordinary(w));
+    w=standard();w.grade=5;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.grade=2;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.respawn=0;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.npc_kind=3;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.npc_faction=11;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.npc_phase=1;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.npc_immune=1;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.protected_state=true;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.context_attacker=&foreign;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.context_victim=&foreign;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.row_skill=12;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.context_skill=12;assert(!lop_damage_native_ordinary(w));
+    w=standard();w.attacker=&npc;assert(!lop_damage_native_ordinary(w));
+    uintptr_t image=UINT64_C(0x100000000);
+    assert(lop_damage_native_base_call(image,image+LOP_DAMAGE_PC_BASE_LR,false));
+    assert(lop_damage_native_base_call(image,image+LOP_DAMAGE_NPC_BASE_LR,true));
+    assert(!lop_damage_native_base_call(image,image+LOP_DAMAGE_PC_BASE_LR,true));
+    assert(lop_damage_native_final_call(image,image+LOP_DAMAGE_FINAL_LR));
+    assert(!lop_damage_native_final_call(image,image+LOP_DAMAGE_NPC_PRE_REGAIN_LR));
+    assert(!lop_damage_native_final_call(image,image+LOP_DAMAGE_BASE_RVA));
+    LOPNativeReceive original=receive;
+    LOPNativeDamageResult result=original(&npc,&player);
+    assert(original_calls==1&&result.words[0]==0x123&&result.words[1]==0x456&&
+        result.words[2]==0x789&&result.words[3]==0xabc&&result.words[4]==0xdef);
+    puts("Lies of P ordinary nonfatal damage context, distinct final settlement and 20-byte original native result passed");
+}

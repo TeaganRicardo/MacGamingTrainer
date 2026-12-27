@@ -6,6 +6,7 @@ static bool lop_waiting_ready_event; // game-thread only
 static void lop_lifecycle_reset(bool hint) {
     atomic_store(&lop_stat_effects,0);
     (void)lop_item_ergo_factor_set(1);
+    lop_damage_clear();
     if(!lop_world_speed_restore())lop_speed_uncertain();
     bool had_owner=lop_event_binding.token!=0;
     lop_event_binding=(LOPEventBinding){0};

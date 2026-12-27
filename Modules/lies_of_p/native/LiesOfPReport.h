@@ -11,9 +11,10 @@
 static inline bool lop_report(const LOPSession *session, const LOPScene *scene, char *output, size_t capacity) {
     const LOPCombatReport *combat = &scene->combat;
     const LOPStatValue *v = scene->stats.values;
-    uint32_t speed = 0,gain=0;
+    uint32_t speed = 0,gain=0,damage=0,defense=0;
     memcpy(&speed, &scene->speed, sizeof speed);
     memcpy(&gain,&scene->ergo_gain,sizeof gain);
+    memcpy(&damage,&scene->damage,sizeof damage);memcpy(&defense,&scene->defense,sizeof defense);
     size_t offset = 0;
 #define LOP_PRINT(...) do { \
         int n = snprintf(output + offset, capacity - offset, __VA_ARGS__); \
@@ -21,10 +22,10 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
         offset += (size_t)n; \
     } while (0)
     LOP_PRINT("{\"binding\":\"%llu\",\"vitals\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d]],"
-              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"activeAttributes\":%u,\"weapon\":%s",
+              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"damageFactor\":%u,\"defenseFactor\":%u,\"activeAttributes\":%u,\"weapon\":%s",
               (unsigned long long)session->token, v[0].current, v[0].maximum, v[1].current, v[1].maximum,
               v[2].current, v[2].maximum, v[3].current, v[3].maximum, scene->stats.valid, scene->active, scene->capabilities, scene->intent_capabilities,
-              speed, scene->speed_owned?"true":"false", gain, combat->active_attributes, combat->can_repair ? "true" : "false");
+              speed, scene->speed_owned?"true":"false", gain, damage, defense, combat->active_attributes, combat->can_repair ? "true" : "false");
     if (combat->can_repair)
         LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d", combat->sharpness, combat->max_sharpness);
     if (lop_ergo_valid(scene->ergo)) LOP_PRINT(",\"ergo\":%d", scene->ergo);
