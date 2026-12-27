@@ -89,7 +89,7 @@ def check_relationships(saves, snapshots, request, run):
     assert actual["retained"]["result"] == actual["review"]["result"]
     edit_rows = {label: row for label, row in expected.items() if not label.startswith("catalog")}
     assert {item["id"] for item in batch} == edit_rows.keys()
-    check_results(opened["result"], actual, edit_rows)
+    check_results(opened["result"], actual, edit_rows, batch)
     assert all(not actual[item["id"]]["ok"] for item in blocked), [x["id"] for x in blocked if actual[x["id"]]["ok"]]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"
     applied = actual["apply"]["result"]
@@ -130,6 +130,6 @@ def check_relationships(saves, snapshots, request, run):
                 break
     assert {item["id"] for item in pages} == catalog_rows.keys()
     opened, *replies = run(request("open", "save_editor_open", source=source, target=target), *pages)
-    check_results(opened["result"], {reply["id"]: reply for reply in replies}, catalog_rows)
+    check_results(opened["result"], {reply["id"]: reply for reply in replies}, catalog_rows, pages)
     assert (saves / "Profile1.sav").read_bytes() == data
     print(f"Hades Swift Save: {page['total']} relationship rows per locale, physical edits, retry, reopen and rollback verified")

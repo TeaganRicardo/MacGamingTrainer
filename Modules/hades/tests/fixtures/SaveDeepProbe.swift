@@ -23,8 +23,8 @@ func saveDeep() throws {
         var detailRequest = identity
         detailRequest["entryId"] = entryID
         let detail = try worker.hades("save_editor_detail", params: detailRequest)
-        let typedValue = (detail["row"] as! SaveObject)["typedValue"]!
-        try JSONSerialization.data(withJSONObject: typedValue)
+        let value = (detail["row"] as! SaveObject)["value"]!
+        try JSONSerialization.data(withJSONObject: value)
             .write(to: base.appendingPathComponent("detail-\(depth).json"))
         let edit = try TrainerJSON.object(with: Data(contentsOf: base.appendingPathComponent("edit-\(depth).json")))
         var stage = identity

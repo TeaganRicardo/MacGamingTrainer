@@ -85,7 +85,7 @@ def check_runs(saves, snapshots, request, run):
     actual = {r["id"]: r for r in replies}
     expected = captured_results("hades_save_runs_receipts.json.gz")
     assert {item["id"] for item in batch} == expected.keys()
-    check_results(opened["result"], actual, expected)
+    check_results(opened["result"], actual, expected, batch)
     physical_time = time.replace("$open", opened["result"]["baselineGeneration"])
     for domain in ("stats", "history"):
         assert [r["id"] for r in actual[domain]["result"]["rows"]].count(physical_time) == 1

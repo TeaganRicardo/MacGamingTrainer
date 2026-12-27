@@ -51,9 +51,8 @@ OTOOL_LINK = re.compile(
 
 def expected_app_path(game_id, dist_dir, *, swift_worker=None):
     manifest = load_selection(game_id, swift_worker=swift_worker)
-    if manifest.python_ids:
-        consumers = ', '.join(manifest.python_ids)
-        raise ValueError(f'{game_id} still requires Python for: {consumers}')
+    if manifest.swift_ids != manifest.ids:
+        raise ValueError(f'{game_id}: every selected module requires a Swift worker')
     return Path(dist_dir).resolve() / f'{manifest.app.display_name}.app', manifest
 
 

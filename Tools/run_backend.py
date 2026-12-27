@@ -55,6 +55,7 @@ def parse_request(raw: str) -> dict:
 def exercise(args, base: Path, report: dict) -> None:
     home = base / "home"
     reference = args.module in ("reference", MODULE_ID)
+    refresh = {"command": "status"}
     if reference:
         module = create_swift_project(base / "project")
         manifest = module / "module.json"
@@ -68,10 +69,17 @@ def exercise(args, base: Path, report: dict) -> None:
         if not policy.is_file():
             raise ValueError(f"no offline fixture for {args.module}")
         # 'Untrusted' and 'offline intent' are not isolation guarantees. A
-        # module must explicitly opt in its detached commands, including status.
+        # module must explicitly opt in its detached commands, including the
+        # declared refresh used to observe the page before and after requests.
         allowed = set(json.loads(policy.read_text())["swift"])
-        if "status" not in allowed:
-            raise ValueError("offline status required")
+        workbench = json.loads(manifest.read_text(encoding="utf-8"))["hostCapabilities"].get("workbench")
+        if workbench:
+            action = json.loads((manifest.parent / workbench).read_text(encoding="utf-8"))["session"]["refresh"]
+            offline = action.get("offline", {})
+            refresh = {"command": offline.get("command", action["command"]),
+                       "params": offline.get("params", action.get("params", {}))}
+        if refresh["command"] not in allowed:
+            raise ValueError("offline refresh required")
     budgets = contract(manifest)
     game = manifest.parent.name
     requests = [parse_request(raw) for raw in args.request or []]
@@ -110,8 +118,8 @@ def exercise(args, base: Path, report: dict) -> None:
             raise RuntimeError(f"{request['id']}: unknown outcome; stopped without retry")
         return reply
 
-    def probe(command):
-        reply = send({"id": str(uuid4()), "command": command})
+    def probe(command, **params):
+        reply = send({"id": str(uuid4()), "command": command, **params})
         if not reply["ok"]:
             raise RuntimeError(f"{command} failed: {reply['error']['code']}")
         return reply["result"]
@@ -128,7 +136,7 @@ def exercise(args, base: Path, report: dict) -> None:
             raise RuntimeError("worker hello does not match selected module")
         warm = time.monotonic()
         report["startupThroughHelloMs"] = (warm - start) * 1000
-        before = probe("status")
+        before = probe(**refresh)
         seen = {}
         for request in requests:
             reply = send(request)
@@ -148,7 +156,7 @@ def exercise(args, base: Path, report: dict) -> None:
                         {"id": "close", "command": "save_editor_close", "params": scope},
                     ]
                 )
-        after = probe("status")
+        after = probe(**refresh)
         report["warmMs"] = (time.monotonic() - warm) * 1000
         report["stateDiff"] = difference(before, after)
     report["cleanShutdown"] = True

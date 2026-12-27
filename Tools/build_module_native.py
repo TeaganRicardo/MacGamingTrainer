@@ -1,7 +1,4 @@
-#!/usr/bin/env python3
-"""Build native libraries, with immediate signing unless the App will sign them together."""
-import argparse
-import json
+"""Build native libraries for isolated macOS fixtures; production uses BuildSupport."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -135,50 +132,3 @@ def build_process_time_warp(
         defer_signing=defer_signing,
     )
     return True
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest', type=Path)
-    parser.add_argument('module', type=Path)
-    parser.add_argument('staging', type=Path)
-    parser.add_argument('--process-time-warp', action='store_true')
-    parser.add_argument('--process-time-warp-helper', type=Path)
-    parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--defer-signing', action='store_true', help='print each library path for App signing')
-    parser.add_argument('--clang', required=True)
-    parser.add_argument('--sdk', required=True)
-    parser.add_argument('--minimum-macos', required=True)
-    parser.add_argument('--architectures', nargs='+', required=True)
-    args = parser.parse_args()
-    manifest_data = json.loads(args.manifest.read_text(encoding='utf-8'))
-    if args.process_time_warp:
-        if args.output_dir is None:
-            parser.error('--process-time-warp requires --output-dir')
-        build_process_time_warp(
-            manifest_data,
-            args.module,
-            args.staging,
-            output_dir=args.output_dir,
-            clang=args.clang,
-            sdk=args.sdk,
-            minimum_macos=args.minimum_macos,
-            defer_signing=args.defer_signing,
-        )
-        return
-    build_libraries(
-        manifest_data,
-        args.module,
-        args.staging,
-        clang=args.clang,
-        sdk=args.sdk,
-        architectures=args.architectures,
-        minimum_macos=args.minimum_macos,
-        output_dir=args.output_dir,
-        defer_signing=args.defer_signing,
-        process_time_warp_helper=args.process_time_warp_helper,
-    )
-
-
-if __name__ == '__main__':
-    main()

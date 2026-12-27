@@ -1,7 +1,6 @@
 # SwiftPM test entry points (#1744)
 
-Release, unified and diagnostic packaging use the same build.sh / BuildSupport
-path. The static root Swift package is the macOS development project; environment
+Release builds the Core App and independent game packs with the shared native BuildSupport path. The static root Swift package is the macOS development project; environment
 variables do not select different products or test graphs. An integration
 executable built with SwiftPM is still an integration test, not a unit test.
 

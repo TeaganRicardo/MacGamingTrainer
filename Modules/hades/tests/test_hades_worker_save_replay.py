@@ -117,13 +117,19 @@ def shipping_save_smoke(host, module, root):
         assert [reply["id"] for reply in replies] == [item["id"] for item in requests], replies
         return replies
 
-    inventory, opened, refused = run(
+    inventory, opened, page, refused = run(
         request("inventory", "save_editor_inventory"),
-        request("open", "save_editor_open", target=target),
+        request("open", "save_editor_open", target=target, contract=1),
+        request("resources", "save_editor_query", workspaceId="$open", baselineGeneration="$open", domain="resources"),
         request("missing", "save_editor_open", source=dict(target, relativePath="Profile99.sav")),
     )
     assert inventory["result"]["defaultSource"] == target, inventory
-    assert opened["result"]["source"] == dict(target, kind="currentFile"), opened
+    assert opened["ok"] and opened["result"]["source"] == dict(target, kind="currentFile"), opened
+    assert {"id": "resources", "title": "Permanent Resources"} in opened["result"]["domains"], opened
+    assert page["ok"], page
+    darkness = next(row for row in page["result"]["rows"] if row["id"] == "resource:MetaPoints")
+    assert darkness["value"] == 70 and type(darkness["value"]) is int and "typedValue" not in darkness, darkness
+    assert darkness["domain"] == "resources", darkness
     assert refused["ok"] is False, refused
     assert (refused["error"]["code"], refused["error"]["presentation"]) == (
         "save_editor_invalid", "hades.saveEditor.error.operationFailed"

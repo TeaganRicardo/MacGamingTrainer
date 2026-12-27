@@ -12,6 +12,7 @@ import traceback
 # -I -S leaves only this explicit fixture directory on the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hades_save_all import check_all
+from hades_save_evidence import stage_value
 from hades_save_aspects import check_aspects
 from hades_save_backups import check_backups
 from hades_save_balances import check_balances
@@ -36,6 +37,19 @@ def main(host, worker, module):
     def request(label, command="save_editor_inventory", **params):
         return {"id": label, "command": command, "params": params}
 
+    def pack_request(item):
+        command = item["command"]
+        params = dict(item["params"])
+        if command == "save_editor_open":
+            params.setdefault("contract", 1)
+        if command == "save_editor_stage" and "value" in params:
+            params["value"] = stage_value(params["value"])
+        if command == "save_editor_query" and params.get("domain") == "advanced" and "parentId" in params:
+            parent = params.pop("parentId")
+            if parent is not None:
+                params["navigation"] = parent
+        return {**item, "params": params}
+
     def run_case(case):
         started = time.monotonic()
         home = module.parents[1] / "homes" / case.__name__
@@ -45,7 +59,7 @@ def main(host, worker, module):
 
         def run(*batch, stopped=False):
             inputs, outputs = home / "requests.json", home / "replies.json"
-            inputs.write_text(json.dumps(batch))
+            inputs.write_text(json.dumps([pack_request(item) for item in batch]))
             if outputs.exists():
                 outputs.unlink()
             subprocess.run([host, worker, manifest, inputs, outputs], cwd=home, check=True, timeout=35,

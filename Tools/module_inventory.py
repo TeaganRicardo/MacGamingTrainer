@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Discover buildable game modules in Modules/<id>."""
+"""Independent Python discovery of source modules for tooling and tests."""
 
 from __future__ import annotations
 
@@ -25,7 +24,7 @@ def _module_id(manifest_path: Path, data: object) -> str:
         raise ModuleInventoryError(f"{manifest_path}: module manifest must be a JSON object")
     game_id = data.get("id")
     if not isinstance(game_id, str) or not _ID_RE.fullmatch(game_id):
-        raise ModuleInventoryError(f"{manifest_path}: module id must be a lowercase Python-package-safe identifier")
+        raise ModuleInventoryError(f"{manifest_path}: module id must be a lowercase safe identifier")
     if manifest_path.parent.name != game_id:
         raise ModuleInventoryError(
             f"{manifest_path}: module id {game_id!r} must match directory {manifest_path.parent.name!r}"
@@ -67,16 +66,3 @@ def find_module_manifest(game_id: str, root: Path = ROOT) -> Path:
 
 def discover_module_ids(root: Path = ROOT) -> tuple[str, ...]:
     return tuple(discover_module_manifests(root).keys())
-
-
-def main(argv: list[str] | None = None) -> int:
-    import argparse
-
-    argparse.ArgumentParser(description=__doc__).parse_args(argv)
-    for game_id in discover_module_ids():
-        print(game_id)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

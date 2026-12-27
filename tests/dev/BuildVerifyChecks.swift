@@ -66,6 +66,13 @@ enum BuildVerifyChecks {
         try expectFailure("core-only manifest declares Worker") {
             _ = try BuildVerify.run("verify-module-build", [":core", "--manifest", invalidPlan.path] + args)
         }
+        for retired in [[String](), ["unselected"]] {
+            invalid = selection; invalid["pythonModuleIDs"] = retired
+            try writeJSON(invalid, invalidPlan)
+            try expectFailure("core-only manifest uses the retired module inventory") {
+                _ = try BuildVerify.run("verify-module-build", ["core-only", "--manifest", invalidPlan.path] + args)
+            }
+        }
         invalid = selection
         var requirements = try BuildVerify.dictionary(selection["buildRequirements"])
         for malformed in [0, NSNull()] as [Any] {
@@ -227,7 +234,7 @@ enum BuildVerifyChecks {
                 normalized["app"] = ["bundleIdentifier": "test.game.\(id)"]
                 modules.append(normalized)
             }
-            let selection: [String:Any] = ["id":selectionID,"moduleIDs":ids,"swiftWorkerIDs":ids,"pythonModuleIDs":[],"modules":modules,"app":["displayName":"Fixture","bundleIdentifier":"test.fixture","executable":"Fixture"],"frontend":["architectures":arches,"minimumMacOS":"26.0"]]
+            let selection: [String:Any] = ["id":selectionID,"moduleIDs":ids,"swiftWorkerIDs":ids,"modules":modules,"app":["displayName":"Fixture","bundleIdentifier":"test.fixture","executable":"Fixture"],"frontend":["architectures":arches,"minimumMacOS":"26.0"]]
             let selectionPath = root.appendingPathComponent("\(selectionID).json"); try writeJSON(selection, selectionPath)
             // The unified and the single-game App must give one game's Worker the same identity.
             _ = try BuildSigning.run("sign-swift-workers", [selectionPath.path, c.path])

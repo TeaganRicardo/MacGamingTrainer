@@ -30,10 +30,10 @@ struct HadesSaveReceiptHost {
                     replies.first { $0["id"] as? String == label }?["result"] as? [String: Any]
                 }
                 wait { receipt() != nil }
-                let key = field == "parentId" || field == "entryId" ? "baselineGeneration" : field
+                let key = ["parentId", "navigation", "entryId"].contains(field) ? "baselineGeneration" : field
                 return raw.replacingOccurrences(of: marker, with: receipt()![key] as! String)
             }
-            for field in ["workspaceId", "baselineGeneration", "parentId", "entryId", "confirmationId"] {
+            for field in ["workspaceId", "baselineGeneration", "parentId", "navigation", "entryId", "confirmationId"] {
                 if let raw = params[field] as? String { params[field] = resolve(raw, field: field) }
             }
             if let drafts = params["draftEntryIds"] as? [String] {
