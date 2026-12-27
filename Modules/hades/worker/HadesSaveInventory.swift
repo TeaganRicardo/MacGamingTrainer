@@ -1,17 +1,17 @@
 import Foundation
 
 extension WorkerSave where Codec == HadesSaveResources {
-    func hades(_ command: String, params: SaveObject, declaredPack: Bool = false) throws -> SaveObject {
+    func hades(_ command: String, params: SaveObject) throws -> SaveObject {
         if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         let input: SaveObject
-        do { input = declaredPack ? try HadesSavePack.request(command, params) : params }
+        do { input = try HadesSavePack.request(command, params) }
         catch let error as SaveFailure { throw WorkerFailure(error.code, error.presentation, diagnostic: error.description) }
-        let reply = try editorReply(command, params: input, declaredPack: declaredPack)
-        return declaredPack ? HadesSavePack.reply(reply, domain: params["domain"] as? String,
-                                                   language: params["language"] as? String ?? "en") : reply
+        let reply = try editorReply(command, params: input)
+        return HadesSavePack.reply(reply, domain: params["domain"] as? String,
+                                   language: params["language"] as? String ?? "en")
     }
 
-    private func editorReply(_ command: String, params: SaveObject, declaredPack: Bool) throws -> SaveObject {
+    private func editorReply(_ command: String, params: SaveObject) throws -> SaveObject {
         if command == "save_editor_detail", let id = params["entryId"] as? String,
            id.hasPrefix("p:") || id.hasPrefix("h:") {
             return try dispatch(command, params: params) { codec, document, generation, _ in
@@ -61,8 +61,7 @@ extension WorkerSave where Codec == HadesSaveResources {
             input["draftEntryIds"] = drafts.filter { !$0.hasPrefix("p:") }
         }
         do {
-            let reply = try dispatch(command, params: input)
-            return declaredPack ? reply : HadesSaveResources.hostReply(reply)
+            return try dispatch(command, params: input)
         } catch let failure as WorkerFailure where failure.code == "invalid_request"
                   && failure.presentation == "host.backend.error.invalidRequest" {
             // A valid picker request can outlive a slot. Core still owns

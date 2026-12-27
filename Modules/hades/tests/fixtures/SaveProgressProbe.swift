@@ -19,7 +19,7 @@ func saveProgress() throws {
         try request("query", session, ["domain": domain, "query": text, "language": language])["rows"] as! [SaveObject]
     }
     func stage(_ session: SaveObject, _ id: String, _ value: HadesLuaValue) throws -> SaveObject {
-        try request("stage", session, ["entryId": id, "operation": "set", "value": value.typed])
+        try request("stage", session, ["entryId": id, "operation": "set", "value": HadesSavePack.toEditor(value.typed)])
     }
     func count(_ value: Double) -> HadesLuaValue { .number(bits: value.bitPattern) }
     func status(_ value: String) -> HadesLuaValue { .string(Data(value.utf8)) }
@@ -36,7 +36,7 @@ func saveProgress() throws {
     let absent = try query(session, "all", "神圣攻击")
     precondition(absent.first { $0["id"] as? String == athena }?["displayValue"] as? String == "false")
     let detail = try request("detail", session, ["entryId": athena])["row"] as! SaveObject
-    precondition(detail["id"] as? String == athena && detail["typedValue"] != nil)
+    precondition(detail["id"] as? String == athena && detail["value"] != nil)
     let quests = try query(session, "narrative", "Distant Relatives", "zh-CN")
     let missingQuest = quests.first { $0["id"] as? String == olympians }!
     precondition((missingQuest["choices"] as! [SaveObject]).map { $0["name"] as! String } == ["未记录", "已解锁", "已完成", "已领取"])

@@ -20,7 +20,10 @@ func saveReadonlyScope() throws {
         var params = request["params"] as! SaveObject
         params["workspaceId"] = workspaceID
         params["baselineGeneration"] = generation
-        for key in ["parentId", "entryId"] {
+        if params["domain"] as? String == "advanced", let parent = params.removeValue(forKey: "parentId"), !(parent is NSNull) {
+            params["navigation"] = parent
+        }
+        for key in ["navigation", "parentId", "entryId"] {
             if let id = params[key] as? String {
                 params[key] = id.replacingOccurrences(of: "$generation", with: generation)
             }

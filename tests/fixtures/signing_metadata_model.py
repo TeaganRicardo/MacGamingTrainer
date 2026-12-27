@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-import argparse
+"""Signing metadata cleanup model for the publication fixture."""
 import ctypes
 import errno
 import os
@@ -78,22 +77,3 @@ def clean_signing_metadata(path, staging_root):
         remaining = CLEANUP_XATTRS.intersection(_attributes(item))
         if remaining:
             raise OSError(f'Unable to remove signing metadata from {item}: {sorted(remaining)}')
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(
-        description='Remove FinderInfo and ResourceFork from a staged signing target.'
-    )
-    parser.add_argument('path', type=Path)
-    parser.add_argument('--staging-root', type=Path, required=True)
-    args = parser.parse_args(argv)
-    try:
-        clean_signing_metadata(args.path, args.staging_root)
-    except (OSError, ValueError) as error:
-        print(f'Cannot prepare clean signing target: {error}', file=sys.stderr)
-        return 2
-    return 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

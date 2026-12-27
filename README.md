@@ -41,8 +41,8 @@ Disable All releases switches and numeric locks. Completed catches and one-time 
 
 Requirements:
 
-- the macOS version declared by `minimumMacOS` in `app.json`;
-- Xcode or Command Line Tools for Swift/native builds;
+- a macOS build host compatible with the selected toolchain; the delivered Core App supports the `minimumMacOS` in `app.json`;
+- full Xcode for the Core App build and typecheck with current macOS SDKs (SwiftUI compiler macros, and `actool` for App packaging); a compatible Swift toolchain and Command Line Tools are sufficient for Worker-only builds;
 - Lua 5.2 for checking the module runtime scripts;
 - Rosetta for the Intel macOS editions of Hades and Dead Cells on Apple Silicon.
 
@@ -56,6 +56,8 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 "$tool" verify-pack /tmp/hades.mgtpack
 ```
 
+If Command Line Tools are selected but Xcode is installed, select it for the Core build only: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./build.sh` (use the actual Xcode path). This does not change the system's active developer directory.
+
 If Lua 5.2 is missing, run `bash Tools/ci_prerequisites/lua52.sh` and set `MGT_LUA52` to the resulting `src/lua` executable under `/tmp/ci-prerequisites`.
 
 Open the Core App from `dist/` and drop the verified pack directory onto it. Repeat for whichever games you want. `./build.sh --core-only` is an explicit alias for the default App build.
@@ -66,7 +68,7 @@ The packaged app is written under `dist/`; the exact path is printed by the buil
 
 ### Swift Package Manager
 
-Open the static `Package.swift` in Xcode, or use Swift 6.1 or newer on macOS for the Core App and the independent Worker targets. The signed Core is built by `build.sh` and packs by the shared native build tool. Use `--typecheck` for a Core check without linking or publishing. No shipping build mode needs Python.
+Open the static `Package.swift` with full Xcode for the Core App. For independent Worker targets, use a compatible Swift 6.1 or newer toolchain on macOS. The signed Core is built by `build.sh` and packs by the shared native build tool. Use `--typecheck` for a Core check without linking or publishing. No shipping build mode needs Python, and running the built Core and packs does not need Xcode.
 
 ```bash
 ./build.sh                       # signed Core App

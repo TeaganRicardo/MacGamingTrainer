@@ -1161,7 +1161,8 @@
                 },
                 "valueParam": "value"
               },
-              "shortcut": true
+              "shortcut": true,
+              "help": "hades2.feature.hexAlwaysReady.help"
             },
             {
               "kind": "toggle",

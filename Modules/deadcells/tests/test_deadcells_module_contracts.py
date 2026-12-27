@@ -85,17 +85,28 @@ for name in save_editor:
     assert not row["requiresTrustedTarget"] and not row["requiresTargetOwnership"] and not row["supportsOfflineIntent"]
     assert row["timeoutSeconds"] == {"save_editor_open": 35, "save_editor_close": 10}.get(name, 30), name
 
-# Only a trusted command may reach the game: a lost reply to any other raises no restart lock.
-# live_observe and live_launch never connect. Edits must never be offline intents.
-for name, row in commands.items():
-    if name.startswith("live_"):
-        assert not row["supportsOfflineIntent"]
-        assert row["requiresTrustedTarget"] == (name not in {"live_observe", "live_launch"}), name
-        assert row["requiresTargetOwnership"] == (name == "live_launch"), name
-        assert row["timeoutSeconds"] == {"live_launch": 35, "live_state": 120}.get(name, 15), name
-assert not commands["status"]["requiresTrustedTarget"]
-for name in ("set_desired", "restore_desired", "disable_all", "load_profile"):
-    assert commands[name]["requiresTrustedTarget"] and commands[name]["supportsOfflineIntent"], name
+# Only the declared pack commands can reach its controller. Native LiveCommands
+# fixture methods remain an internal transport, not public Worker admissions.
+assert not {"status", "set_desired", "restore_desired", "disable_all"} & commands.keys()
+assert not any(name.startswith("live_") for name in commands)
+assert {name for name in commands if name.startswith("pack_")} == {
+    "pack_status", "pack_connect", "pack_launch", "pack_disconnect", "pack_quit",
+    "pack_disable_all", "pack_reset_desired", "pack_restore", "pack_set_desired",
+    "pack_select_equipment", "pack_action",
+}
+for name in ("pack_status", "pack_launch", "pack_select_equipment"):
+    assert not commands[name]["requiresTrustedTarget"] and not commands[name]["supportsOfflineIntent"], name
+for name in ("pack_set_desired", "pack_restore", "pack_reset_desired", "load_profile"):
+    row = commands[name]
+    assert row["requiresTrustedTarget"] and row["supportsOfflineIntent"] and row["requiresTargetOwnership"], name
+for name in ("pack_connect", "pack_disconnect", "pack_quit", "pack_disable_all", "pack_action"):
+    row = commands[name]
+    assert row["requiresTrustedTarget"] and not row["supportsOfflineIntent"] and row["requiresTargetOwnership"], name
+for name in (name for name in commands if name.startswith("pack_")):
+    row = commands[name]
+    assert row["requiresTargetOwnership"] == (name != "pack_status"), name
+    assert row["timeoutSeconds"] == {"pack_connect": 120, "pack_launch": 35, "pack_set_desired": 6,
+                                     "pack_restore": 6, "pack_reset_desired": 6, "pack_select_equipment": 6}.get(name, 15), name
 
 # 3. Every key the module uses exists in English and Simplified Chinese.
 check_module_localization("deadcells", expected_namespace="deadcells", check_swift_cjk=True)

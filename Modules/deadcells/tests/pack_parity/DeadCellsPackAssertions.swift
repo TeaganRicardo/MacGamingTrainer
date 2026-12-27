@@ -79,9 +79,9 @@ enum DeadCellsPackAssertions {
         var bypass: BackendFailure?
         context.session.send(commandName: "set_desired", connected: false,
                              params: ["feature": "infiniteHealth", "value": false], operation: "legacy bypass",
-                             reply: { bypass = $0.failure })
+                             failed: { bypass = $0 })
         wait("the raw legacy command refusal") { bypass != nil && !context.session.currentStatus.busy }
-        guard bypass?.code == "invalid_command", value("infiniteHealth") == .bool(true) else { fail("The legacy built-in command bypassed pack admission") }
+        guard bypass?.code == "invalid_request", value("infiniteHealth") == .bool(true) else { fail("The legacy built-in command bypassed pack admission") }
         guard let speed = model.workbench.speed else { fail("No Game Speed") }
         model.set(speed, to: 1.5, generation: model.controlGeneration(speed.id))
         wait("the offline speed receipt") { value("gameSpeed")?.number == 1.5 && !context.session.currentStatus.busy }

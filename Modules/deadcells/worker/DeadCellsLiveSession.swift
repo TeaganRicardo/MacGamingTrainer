@@ -84,9 +84,9 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         guard session == nil, let target = try locate() else { return false }
         return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try DeadCellsLiveSession.endpoint(target, game: game, helper: helper).recoveryLease()
-        }, prove: { method, receipt in
-            DeadCellsLiveObservation.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
-                                                           sequence: receipt.key.sequence)
+        }, prove: { row, receipt in
+            DeadCellsLiveObservation.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
+                                                           sequence: receipt.key.sequence, proofContext: row.ownedMailbox?.proofContext)
         })
     }
 
@@ -300,7 +300,8 @@ final class DeadCellsLiveSession {
             throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         }
         do {
-            return try exchange(request.method, recoverableID: request.recoverableID, deadline: deadline, packet: { sequence in
+            return try exchange(request.method, recoverableID: request.recoverableID,
+                                recoveryContext: request.recoveryContext, deadline: deadline, packet: { sequence in
                 DeadCellsLivePacket.encode(sequence: sequence, operation: request.operation, value: request.value,
                                            run: request.run, target: request.target, payload: request.payload)
             }, verdict: verdict)
@@ -335,11 +336,13 @@ final class DeadCellsLiveSession {
     /// One journaled command. The record is written before the packet and
     /// stays unknown unless the consumer proves that nothing ran or a decoded
     /// receipt confirms it. Nothing is ever sent again for an unknown one.
-    private func exchange(_ method: String, recoverableID: String? = nil, deadline: ContinuousClock.Instant,
+    private func exchange(_ method: String, recoverableID: String? = nil, recoveryContext: Data? = nil,
+                          deadline: ContinuousClock.Instant,
                           packet: (UInt64) -> Data?,
                           verdict: (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let owner = session.binding, let lease, valid(owner, deadline) else { throw Self.disconnected }
-        let receiptKey = OwnedMailboxReceiptKey(lease.nextReceiptKey, requestID: recoverableID, lifetime: owner.lifetime)
+        let receiptKey = OwnedMailboxReceiptKey(lease.nextReceiptKey, requestID: recoverableID,
+                                                lifetime: owner.lifetime, proofContext: recoveryContext)
         let pending = try recovering(owner.lifetime) {
             try journal.begin(owner.lifetime, method: method, receiptKey: receiptKey)
         }

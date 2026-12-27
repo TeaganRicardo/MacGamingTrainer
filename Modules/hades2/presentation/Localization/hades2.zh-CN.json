@@ -298,6 +298,7 @@
     "hades2.feature.forceEnableRerolls": "强制重骰",
     "hades2.feature.forceLegendary": "强制传奇",
     "hades2.feature.hexAlwaysReady": "巫咒无限使用",
+    "hades2.feature.hexAlwaysReady.help": "阻止受支持巫咒消耗现有充能或药剂次数，不会补充空充能。月光射线、星落如雨与原生超时、场景重置保持不变。",
     "hades2.feature.infiniteAmmo": "无限弹药",
     "hades2.feature.infiniteHealth": "无限生命",
     "hades2.feature.infiniteMana": "无限魔力",

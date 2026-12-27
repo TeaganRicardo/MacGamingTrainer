@@ -1,7 +1,7 @@
 import Foundation
 
-/// The persisted identity is the Python worker's UTC ps token, not a wall-clock
-/// string in the machine's current locale. Old zone-less dates are incomparable.
+/// The persisted identity is a tagged UTC process-start token, not a wall-clock
+/// string in the machine's current locale. Zone-less dates are incomparable.
 struct ProcessLifetime: Equatable {
     let pid: Int32
     let identity: String?
@@ -51,32 +51,44 @@ struct OwnedMailboxReceiptKey: Equatable {
     let generationLow: UInt64
     let sequence: UInt64
     let requestID: String
+    /// The operation's expected readback, when a receipt alone cannot prove it. Never a replay payload.
+    let proofContext: Data?
 
-    init?(generationHigh: UInt64, generationLow: UInt64, sequence: UInt64, requestID: String) {
+    init?(generationHigh: UInt64, generationLow: UInt64, sequence: UInt64, requestID: String, proofContext: Data? = nil) {
         guard generationHigh != 0 || generationLow != 0, sequence != 0,
-              (1...512).contains(requestID.utf8.count) else { return nil }
+              (1...512).contains(requestID.utf8.count), proofContext?.isEmpty != true else { return nil }
         self.generationHigh = generationHigh
         self.generationLow = generationLow
         self.sequence = sequence
         self.requestID = requestID
+        self.proofContext = proofContext
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.generationHigh == rhs.generationHigh && lhs.generationLow == rhs.generationLow &&
-            lhs.sequence == rhs.sequence && lhs.requestID.utf8.elementsEqual(rhs.requestID.utf8)
+            lhs.sequence == rhs.sequence && lhs.requestID.utf8.elementsEqual(rhs.requestID.utf8) &&
+            lhs.proofContext == rhs.proofContext
     }
 
     var storedGeneration: [String: String] {
-        ["generationHigh": String(generationHigh), "generationLow": String(generationLow), "sequence": String(sequence)]
+        var fields = ["generationHigh": String(generationHigh), "generationLow": String(generationLow), "sequence": String(sequence)]
+        fields["proofContext"] = proofContext?.base64EncodedString()
+        return fields
     }
 
-    init?(storedGeneration: Any, requestID: String?) {
+    init?(storedGeneration: Any, requestID: String?, allowsProofContext: Bool = false) {
+        let fields: Set<String> = ["generationHigh", "generationLow", "sequence"]
         guard let values = storedGeneration as? [String: String],
-              Set(values.keys) == ["generationHigh", "generationLow", "sequence"],
+              Set(values.keys) == fields || (allowsProofContext && Set(values.keys) == fields.union(["proofContext"])),
               let high = Self.storedUInt64(values["generationHigh"]),
               let low = Self.storedUInt64(values["generationLow"]),
               let sequence = Self.storedUInt64(values["sequence"]), let requestID else { return nil }
-        self.init(generationHigh: high, generationLow: low, sequence: sequence, requestID: requestID)
+        var context: Data?
+        if let stored = values["proofContext"] {
+            guard let decoded = Data(base64Encoded: stored), decoded.base64EncodedString() == stored, !decoded.isEmpty else { return nil }
+            context = decoded
+        }
+        self.init(generationHigh: high, generationLow: low, sequence: sequence, requestID: requestID, proofContext: context)
     }
 
     private static func storedUInt64(_ string: String?) -> UInt64? {
@@ -118,10 +130,10 @@ extension OwnedMailboxReceiptKey {
     /// its receipt, without the lost worker's memory, shows how it ended. A
     /// command that saves a setting after its receipt, polls, or sends more than
     /// once stays unkeyed: a proven receipt would hide its missing part.
-    init?(_ next: MailboxRetainedKey?, requestID: String?, lifetime: ProcessLifetime) {
+    init?(_ next: MailboxRetainedKey?, requestID: String?, lifetime: ProcessLifetime, proofContext: Data? = nil) {
         guard let next, let requestID, lifetime.nativeReceiptStartToken != nil else { return nil }
         self.init(generationHigh: next.generationHigh, generationLow: next.generationLow,
-                  sequence: next.sequence, requestID: requestID)
+                  sequence: next.sequence, requestID: requestID, proofContext: proofContext)
     }
 
     var retained: MailboxRetainedKey {

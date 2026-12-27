@@ -127,20 +127,70 @@ class Session(OwnedDirectSession):
     def __init__(self, root, target):
         super().__init__(root, target, "deadcells", "direct-request.json", peer_description="Dead Cells Intel peer")
         self.requests = 0
+        self.pages = {}
+        self.observations = root / "direct-native-observations.jsonl"
+
+    def start(self, binary):
+        self.observations.write_text("")
+        return super().start(binary)
 
     def request(self, worker, command, **params):
         self.requests += 1
         name = f"{command}-{self.requests}"
+        self.observations.write_text("")
         send_direct_request(worker, dict(command=command, id=name, params=params))
-        return read_direct_reply(worker, name)
+        row = read_direct_reply(worker, name)
+        payload = row.get("result" if row["ok"] else "state") or {}
+        if "workbench" in payload:
+            self.pages[worker] = payload["workbench"]
+        return row
 
-    def read(self, worker, *, money=None, run=12, **values):
-        """A status read that reached the game; only observed values are shown."""
-        row = self.request(worker, "live_state")
-        assert row["ok"] and row["targetScope"] == {"kind": "process", "pid": self.peer.pid}, row
-        state = row["result"]
-        assert state["connected"] and not self.marker.exists(), state
-        return check_worker_live(state["live"], self.peer.pid, money=money, run=run, **values)
+    @staticmethod
+    def page(row):
+        return row["result" if row["ok"] else "state"]["workbench"]
+
+    def native(self):
+        return [json.loads(line) for line in self.observations.read_text().splitlines()]
+
+    def action_params(self, worker, control, *, owner=None, **inputs):
+        if owner is None:
+            owner = self.pages[worker]["controls"][control]["binding"]
+        assert not (owner.keys() & inputs.keys()), (owner, inputs)
+        return dict(control=control, **owner, **inputs)
+
+    def action(self, worker, control, *, owner=None, **inputs):
+        return self.request(worker, "pack_action", **self.action_params(worker, control, owner=owner, **inputs))
+
+    def action_failure(self, worker, control, code, *, owner=None, **inputs):
+        return self.failure(worker, "pack_action", code, **self.action_params(worker, control, owner=owner, **inputs))
+
+    def check_live(self, row, **expected):
+        page = self.page(row)
+        assert page["connected"], page
+        if row["ok"]:
+            assert row["targetScope"] == {"kind": "process", "pid": self.peer.pid}, row
+        observations = self.native()
+        assert observations, "Expected a real native receipt"
+        live = observations[-1]
+        money = check_worker_live(live, self.peer.pid, **expected)
+        values = {entry["id"]: entry["value"] for entry in live["rows"]}
+        controls = page["controls"]
+        owner = {"pid": self.peer.pid, "runId": live["runId"]}
+        for control, field in (("gold", "money"), ("cells", "cells"), ("health", "life"),
+                               ("flasks", "healings"), ("curse", "curseCounter"), ("malaise", "heroInfection"),
+                               ("levelTime", "gameTimeS"), ("freezeTimer", "stopGameTime"), ("gameSpeed", "gameSpeed")):
+            assert controls[control]["value"] == values[field] and controls[control]["binding"] == owner, (control, controls[control])
+        assert controls["health"]["maximum"] == values["maxLife"]
+        ammo = live["ammunition"]["weapon1"]
+        assert controls["ammo"]["value"] == ammo["current"] and controls["ammo"]["capacity"] == ammo["capacity"]
+        assert controls["ammo"]["binding"] == dict(owner, slot="weapon1", token=ammo["token"])
+        return money
+
+    def read(self, worker, *, money=None, run=12, passive=False, **values):
+        """Read actual owned game state through Connect or an admitted passive Refresh."""
+        row = self.request(worker, "pack_status" if passive else "pack_connect")
+        assert row["ok"] and not self.marker.exists(), row
+        return self.check_live(row, money=money, run=run, **values)
 
     def failure(self, worker, command, code, **params):
         row = self.request(worker, command, **params)
@@ -240,24 +290,26 @@ def refusals(session, worker):
     with session.start(worker) as first:
         # Losing a launch or observe reply raises no restart lock, so neither may touch the game.
         # The game runs, so a launch opens nothing.
-        running = session.failure(first, "live_launch", "game_running")
+        running = session.failure(first, "pack_launch", "game_running")
         assert running["error"]["presentation"] == "host.backend.error.gameRunning", running
-        for command, params in (("live_observe", {}), ("live_state", {"readOnly": True})):
-            apart = session.request(first, command, **params)
-            assert apart["ok"] and apart["result"]["live"] == {"phase": "stopped", "rows": []}, apart
-            assert not session.traced() and not session.marker.exists()
+        apart = session.request(first, "pack_status")
+        assert apart["ok"] and not session.page(apart)["connected"] and not session.native(), apart
+        assert session.page(apart)["controls"]["gold"].get("value") is None, apart
+        assert not session.traced() and not session.marker.exists()
+        session.failure(first, "pack_connect", "invalid_value", readOnly=True)
+        assert not session.native() and not session.traced() and not session.marker.exists()
         session.touch("refuse")
-        refused = session.failure(first, "live_state", "incompatible")
+        refused = session.failure(first, "pack_connect", "incompatible")
         assert refused["error"]["presentation"] == "deadcells.live.unsupportedBuild", refused
         assert not session.marker.exists()
         session.assert_running()
         session.remove("refuse")
         # The same game is not stopped again for the same answer.
-        session.failure(first, "live_state", "incompatible")
+        session.failure(first, "pack_connect", "incompatible")
         assert not session.traced()
     with session.start(worker) as second:
         session.touch("loading")
-        waiting = session.failure(second, "live_state", "runtime_not_ready")
+        waiting = session.failure(second, "pack_connect", "runtime_not_ready")
         assert waiting["error"]["presentation"] == "deadcells.live.waitingForRun", waiting
         assert not session.marker.exists()
         session.remove("loading")
@@ -315,99 +367,119 @@ def journey(session, worker, report):
         session.assert_running()
         quiet()  # byte 1 finishes a command; it is never a lifecycle event.
         stamp = time.monotonic()
-        session.read(first, money=606)
+        session.read(first, money=606, passive=True)
         report["read_ms"] = round((time.monotonic() - stamp) * 1000, 3)
         assert line() == "delivered 2"
-        written = session.request(first, "live_set", field="money", value=173)
+        written = session.action(first, "gold", value=173)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173)
+        session.check_live(written, money=173)
         assert line() == "delivered 3" and not session.marker.exists()
         # Game time and the timer freeze, each read back in its own receipt.
-        written = session.request(first, "live_set", field="gameTimeS", value=123.45)
+        written = session.action(first, "levelTime", value=123.45)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45)
+        session.check_live(written, money=173, gameTimeS=123.45)
         assert line() == "delivered 4" and not session.marker.exists()
-        written = session.request(first, "live_set", field="stopGameTime", value=True)
+        written = session.action(first, "freezeTimer", value=True)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173, gameTimeS=123.45, stopGameTime=True)
+        session.check_live(written, money=173, gameTimeS=123.45, stopGameTime=True)
         assert line() == "delivered 5" and not session.marker.exists()
         values = {"gameTimeS": 123.45, "stopGameTime": True}
         # Checked before anything is sent.
-        session.failure(first, "live_set", "invalid_value", field="money", value=100_000_000)
-        session.failure(first, "live_set", "invalid_value", field="gameTimeS", value=604800.01)
-        session.failure(first, "live_set", "invalid_value", field="gameTimeS", value=True)
-        session.failure(first, "live_set", "invalid_value", field="stopGameTime", value=1)
+        session.action_failure(first, "gold", "invalid_value", value=100_000_000)
+        session.action_failure(first, "levelTime", "invalid_value", value=604800.01)
+        session.action_failure(first, "levelTime", "invalid_value", value=True)
+        session.action_failure(first, "freezeTimer", "invalid_value", value=1)
         # Method-backed scalar fields round-trip through the overlay receipt.
-        written = session.request(first, "live_set", field="cells", value=5)
+        written = session.action(first, "cells", value=5)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, **values)
+        session.check_live(written, money=173, cells=5, **values)
         assert line() == "delivered 6"
-        written = session.request(first, "live_set", field="curseCounter", value=0)
+        written = session.action(first, "curse", value=0)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, curse=0, **values)
+        session.check_live(written, money=173, cells=5, curse=0, **values)
         assert line() == "delivered 7"
-        written = session.request(first, "live_set", field="heroInfection", value=0)
+        written = session.action(first, "malaise", value=0)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, curse=0,
+        session.check_live(written, money=173, cells=5, curse=0,
                           heroInfection=0.0, **values)
         assert line() == "delivered 8"
         # Ammunition is bound to the displayed magazine token.
-        written = session.request(first, "live_set", field="ammo", value=5, runId=12, slot="weapon1", token=2)
-        assert written["ok"] and written["result"]["live"]["ammunition"]["weapon1"]["current"] == 5, written
+        written = session.action(first, "ammo", value=5)
+        assert written["ok"] and session.native()[-1]["ammunition"]["weapon1"]["current"] == 5, written
+        assert session.page(written)["controls"]["ammo"]["value"] == 5
         assert line() == "delivered 9"
-        session.failure(first, "live_set", "stale_item", field="ammo", value=5, runId=12, slot="weapon1", token=9)
+        stale_owner = dict(session.page(written)["controls"]["ammo"]["binding"], token=9)
+        session.action_failure(first, "ammo", "stale_run", owner=stale_owner, value=5)
+        assert not session.native() and not session.marker.exists()
         values["ammo"] = 5
         # One-shot run actions and mutation edits.
-        written = session.request(first, "live_refill_flasks", runId=12)
+        written = session.action(first, "refillFlasks")
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=173, cells=5, curse=0,
+        session.check_live(written, money=173, cells=5, curse=0,
                           heroInfection=0.0, healings=3, **values)
         assert line() == "delivered 10"
-        written = session.request(first, "live_add_scroll", runId=12)
+        written = session.action(first, "addScroll")
         assert written["ok"], written
         assert line() == "delivered 11"
-        written = session.request(first, "live_mutation", action="add", runId=12, id="Frenzy")
-        assert written["ok"] and written["result"]["live"]["mutations"] == ["Frenzy"], written
+        choices = session.pages[first]["controls"]["mutationChoice"]["choices"]
+        group = next(choice["group"] for choice in choices if choice["id"] == "Frenzy")
+        written = session.action(first, "acquireMutation", id="Frenzy", group=group)
+        assert written["ok"] and session.native()[-1]["mutations"] == ["Frenzy"], written
+        assert [choice["id"] for choice in session.page(written)["controls"]["removeMutationChoice"]["choices"]] == ["Frenzy"]
         assert line() == "delivered 12"
-        written = session.request(first, "live_mutation", action="remove", runId=12, id="Frenzy")
-        assert written["ok"] and written["result"]["live"]["mutations"] == [], written
+        written = session.action(first, "removeMutation", id="Frenzy")
+        assert written["ok"] and session.native()[-1]["mutations"] == [], written
+        assert session.page(written)["controls"]["removeMutationChoice"]["choices"] == []
         assert line() == "delivered 13"
-        # Desired settings wait for an explicit apply and read back observed values.
-        session.request(first, "set_desired", feature="gameSpeed", value=1.5)
-        pending = session.request(first, "live_state")
-        assert pending["ok"] and pending["result"]["live"].get("preferencesPending") is True, pending
-        assert line() == "delivered 14"
-        applied = session.request(first, "live_apply_preferences", pid=session.peer.pid, runId=12)
-        assert applied["ok"], applied
-        check_worker_live(applied["result"]["live"], session.peer.pid, money=173, cells=5, curse=0,
-                          heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
-        assert "preferencesPending" not in applied["result"]["live"]
-        assert line() == "delivered 15"
+        # A loaded profile records a new desired plan independently of its
+        # live readings. The pack's explicit Connect verifies the run and
+        # automatically spends exactly one preference-apply packet.
+        saved = session.request(first, "save_profile", name="Direct plan")
+        assert saved["ok"] and not session.native(), saved
+        profile = session.marker.parent / "profiles" / (hashlib.sha256(b"Direct plan").hexdigest() + ".json")
+        document = json.loads(profile.read_text())
+        document["features"]["gameSpeed"] = 1.5
+        profile.write_text(json.dumps(document))
+        pending = session.request(first, "load_profile", name="Direct plan")
+        pending_page = session.page(pending)
+        assert pending["ok"] and pending["targetScope"] == {"kind": "process", "pid": session.peer.pid}, pending
+        assert pending_page["waiting"] and pending_page["settings"]["gameSpeed"] == 1.5, pending
+        assert pending_page["controls"]["gameSpeed"]["value"] == 1 and not session.native(), pending
+        applied = session.request(first, "pack_connect")
+        assert applied["ok"] and not session.page(applied).get("waiting"), applied
+        observations = session.native()
+        assert len(observations) == 2 and observations[0].get("preferencesPending") is True, observations
+        assert "preferencesPending" not in observations[1], observations
+        session.check_live(applied, money=173, cells=5, curse=0,
+                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
+        assert [line(), line()] == ["delivered 14", "delivered 15"]
         # The run ended: the consumer reads the new run instead of writing.
         session.touch("newrun")
-        stale = session.failure(first, "live_set", "stale_run", field="money", value=50)
-        check_worker_live(stale["state"]["live"], session.peer.pid, money=173, run=13, cells=5, curse=0,
+        stale = session.action_failure(first, "gold", "stale_run", value=50)
+        session.check_live(stale, money=173, run=13, cells=5, curse=0,
                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
         assert line() == "delivered 16" and not session.marker.exists()
-        written = session.request(first, "live_set", field="money", value=50)
+        written = session.action(first, "gold", value=50)
         assert written["ok"], written
-        check_worker_live(written["result"]["live"], session.peer.pid, money=50, run=13, cells=5, curse=0,
+        session.check_live(written, money=50, run=13, cells=5, curse=0,
                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
         assert line() == "delivered 17"
         # A write that a loading screen held up is refused, and the lease stays usable.
         session.touch("stalled")
-        session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
+        session.action_failure(first, "gold", "runtime_not_ready", value=60)
         assert line() == "declined -1106" and not session.marker.exists()
         session.remove("stalled")
         # Outside a run or while it loads: waiting, and nothing may be written to the last run.
         for delivered, (marker, declined) in enumerate((("menu", -1100), ("stalled", -1106)), 18):
             session.touch(marker)
-            waiting = session.request(first, "live_state")
-            assert waiting["ok"] and not waiting["result"]["connected"], waiting
-            assert waiting["result"]["live"] == {"phase": "waiting", "pid": session.peer.pid, "rows": []}, waiting
+            waiting = session.request(first, "pack_connect")
+            assert waiting["ok"] and not session.page(waiting)["connected"] and session.page(waiting)["waiting"], waiting
+            assert session.native() == [{"phase": "waiting", "pid": session.peer.pid, "rows": []}], waiting
             assert line() == f"declined {declined}" and not session.marker.exists()
-            session.failure(first, "live_set", "runtime_not_ready", field="money", value=60)
-            session.failure(first, "live_set", "runtime_not_ready", field="stopGameTime", value=False)
+            retired = {"pid": session.peer.pid, "runId": 13}
+            session.action_failure(first, "gold", "not_connected", owner=retired, value=60)
+            session.action_failure(first, "freezeTimer", "not_connected", owner=retired, value=False)
+            assert not session.native() and not session.marker.exists()
             session.remove(marker)
             if marker == "menu":
                 # Simulate the one-shot native wake before the lifecycle
@@ -435,7 +507,7 @@ def journey(session, worker, report):
             assert line() == f"delivered {delivered}"
         # A layout the consumer does not recognize refuses, and keeps the lease.
         session.touch("layout")
-        session.failure(first, "live_state", "incompatible")
+        session.failure(first, "pack_connect", "incompatible")
         assert line() == "declined -1104" and not session.marker.exists()
         session.remove("layout")
         session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
@@ -454,25 +526,29 @@ def journey(session, worker, report):
         assert line() == "delivered 21"
         session.assert_running()
         session.touch("garble")
-        lost = session.failure(warm, "live_state", "outcome_unknown")
+        lost = session.failure(warm, "pack_connect", "outcome_unknown")
         assert lost["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown", lost
         assert line() == "delivered 22"
         pending = session.pending("status")
         session.remove("garble")
         # Never replayed, and nothing else is sent to this process.
-        session.earlier_unknown(warm, "live_state")
+        session.earlier_unknown(warm, "pack_connect")
     with session.start(worker) as later:
-        for command, params in (("live_state", {}), ("live_state", {"readOnly": True}), ("live_observe", {})):
-            session.earlier_unknown(later, command, **params)
-        session.failure(later, "live_launch", "game_running")
+        session.earlier_unknown(later, "pack_connect")
+        # A fresh pack has no observed run so passive Refresh cannot attach,
+        # probe the mailbox, replay a receipt or reclaim the target.
+        passive = session.request(later, "pack_status")
+        assert passive["ok"] and not session.page(passive)["connected"] and not session.native(), passive
+        assert session.marker.read_bytes() == pending
+        session.failure(later, "pack_launch", "game_running")
         # A fresh worker has observed no run yet; the write refuses before any packet.
-        session.failure(later, "live_set", "runtime_not_ready", field="money", value=1)
+        session.action_failure(later, "gold", "not_connected", owner={}, value=1)
         assert session.marker.read_bytes() == pending
         # A record whose result is known still refuses this process, but is not reported as unknown.
         known = dict(json.loads(pending), schemaVersion=2, outcome="confirmed",
                      receipt=dict(method="status", ackSequence=22, runId=13))
         session.marker.write_text(json.dumps(known))
-        session.failure(later, "live_state", "restart_required")
+        session.failure(later, "pack_connect", "restart_required")
     session.touch("done")
     assert line() == "done 22 50" and session.peer.wait(5) == 0
     session.remove("refuse", "newrun", "done")
@@ -582,17 +658,18 @@ def unknown(session, worker):
                 assert session.line().split()[0] == "connected" and session.line() == "delivered 1"
             session.touch(mode)
             if method == "connect":
-                session.failure(worker_process, "live_state", "outcome_unknown")
+                session.failure(worker_process, "pack_connect", "outcome_unknown")
                 if mode == "nochannel":
                     assert session.line() == "bootstrapped"
             else:
                 field, value = write
-                session.failure(worker_process, "live_set", "outcome_unknown", field=field, value=value)
+                control = {"money": "gold", "gameTimeS": "levelTime", "stopGameTime": "freezeTimer"}[field]
+                session.action_failure(worker_process, control, "outcome_unknown", value=value)
                 assert session.line() == "delivered 2"
             session.assert_running()
             session.pending(method)
             session.remove(mode)
-            session.earlier_unknown(worker_process, "live_state")
+            session.earlier_unknown(worker_process, "pack_connect")
     with session, session.start(worker) as restarted:
         session.read(restarted, money=606)
         assert session.line() == "bootstrapped"
@@ -606,8 +683,8 @@ def lost_worker(session, worker):
             session.read(lost, money=606)
             assert line() == "bootstrapped" and line().split()[0] == "connected" and line() == "delivered 1"
             session.touch("hold")
-            lost.stdin.write(json.dumps(dict(command="live_refill_flasks", id="refill", params=dict(runId=12))).encode()
-                             + b"\n")
+            params = session.action_params(lost, "refillFlasks")
+            send_direct_request(lost, dict(command="pack_action", id="refill", params=params))
             assert line() == "delivered 2" and line() == "holding"
             lost.kill()
         session.remove("hold")

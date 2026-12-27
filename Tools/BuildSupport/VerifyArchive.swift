@@ -434,12 +434,16 @@ enum BuildVerify {
             expectedID = selectionID
         }
         let selection = try manifest.map { try json(URL(fileURLWithPath: $0)) } ?? MGTBuildManifest.normalizedSelection(root: root, selection: selectionInput, swiftWorker: worker)
-        try check(selection["id"] as? String == expectedID && (selection["pythonModuleIDs"] as? [String] ?? []).isEmpty, "Selection mismatch or Python module remains")
+        try check(selection["id"] as? String == expectedID, "Selection mismatch")
+        try check(selection["pythonModuleIDs"] == nil, "Retired Python module inventory is not supported")
+        let ids = try BuildIO.strings(selection["moduleIDs"])
+        let workerIDs = try BuildIO.strings(selection["swiftWorkerIDs"])
+        try check(ids == workerIDs, "Every selected module requires a Swift worker")
         if expectedID == "core-only" {
             // An explicit normalized manifest must actually declare the empty
             // product; absent or nonempty inventories cannot stand in for it.
             try check(worker == nil, "A core-only product has no Swift worker")
-            for key in ["moduleIDs", "swiftWorkerIDs", "pythonModuleIDs", "modules", "appResources"] {
+            for key in ["moduleIDs", "swiftWorkerIDs", "modules", "appResources"] {
                 try check((selection[key] as? [Any])?.isEmpty == true, "Invalid core-only inventory: \(key)")
             }
             let requirements = try dictionary(selection["buildRequirements"])

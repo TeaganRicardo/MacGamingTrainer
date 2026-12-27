@@ -45,6 +45,10 @@ AddInputBlock = function() end
 RemoveInputBlock = function() end
 PreRerollPanelPresentation = function() end
 PostRerollPanelPresentation = function() end
+RerollSpendPresentation = function() end
+RandomInt = function(minimum) return minimum end
+PreRerollPresentation = function() end
+PostRerollPresentation = function() end
 CannotRerollPanelPresentation = function() error('unaffordable native attempt') end
 CallFunctionName = function(name, ...) return assert(_G[name], 'missing reroll callback')(... ) end
 thread = function(fn, ...) return fn(...) end
@@ -400,8 +404,8 @@ assert(not exhaustedScreen.Components.RerollButton.Visible
 assert(CurrentRun.NumRerolls == 10, 'exhausted pool changed reroll currency')
 PresetEventArgs.ArachneCostumeChoices.UpgradeOptions = fullArachnePool
 
--- A pool can disappear after the native spend. Infinite Rerolls has already
--- retained that currency at UpdateRerollUI, so rollback must not mint another
+-- A pool can disappear after the native spend. Infinite Rerolls omitted
+-- that debit at the native owner, so rollback must not mint another
 -- coin even if the user turns the mode off during native presentation.
 CurrentRun.NumRerolls = 10
 CurrentRun.CurrentRoom.SpentRerolls = {}

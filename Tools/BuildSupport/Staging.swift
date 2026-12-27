@@ -155,7 +155,9 @@ enum BuildStaging {
             throw Failure("Runtime staging requires an empty Backend directory: \(backend.path)")
         }
         guard !exists(modulesResources) else { throw Failure("Runtime staging requires a fresh Modules directory: \(modulesResources.path)") }
-        guard let pythonIDs = selection["pythonModuleIDs"] as? [String], pythonIDs.isEmpty else {
+        guard selection["pythonModuleIDs"] == nil,
+              let ids = selection["moduleIDs"] as? [String],
+              let workerIDs = selection["swiftWorkerIDs"] as? [String], workerIDs == ids else {
             throw Failure("Runtime staging requires a Swift worker for every selected module.")
         }
         let localization = try source(root, "Resources/Localization")

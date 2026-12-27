@@ -585,16 +585,51 @@ DEFAULTS = {**dict.fromkeys(FLAGS, False), "gameSpeed": 1.0, "movementSpeed": 1.
             "extraGemDropChance": -1, "blueprintDropChance": -1}
 
 
+def pack_control(feature):
+    return {"invincible": "invincibility", "stopGameTime": "freezeTimer", "unlimitedFlasks": "infiniteFlasks"}.get(feature, feature)
+
+
+def pack_settings(reply):
+    """Assert the actual declarative page: detached desired settings are not live readings."""
+    payload = result(reply)
+    page = payload["workbench"]
+    settings = page["settings"]
+    assert page["connected"] is False and not page.get("waiting", False), page
+    assert settings.keys() == DEFAULTS.keys(), settings
+    controls = page["controls"]
+    assert controls["health"].get("value") is None and controls["health"].get("binding") is None, controls["health"]
+    for feature, desired in settings.items():
+        control = controls[pack_control(feature)]
+        assert control["value"] == desired and control.get("binding") is None, (feature, control)
+        if feature in FLAGS:
+            assert type(desired) is bool and type(control["value"]) is bool and control["active"] is False, (feature, control)
+        else:
+            assert type(desired) in (int, float) and type(control["value"]) in (int, float), (feature, control)
+    assert controls["gameSpeed"]["readback"] == {"kind": "setting"}, controls["gameSpeed"]
+    # A loaded profile still carries its management metadata, with a matching page.
+    if "desired" in payload:
+        assert payload["desired"] == settings, reply
+    return settings
+
+
+def assert_loaded_profile(reply, settings, profiles, shortcuts):
+    assert pack_settings(reply) == settings, reply
+    assert {key: value for key, value in result(reply).items() if key != "workbench"} == {
+        "desired": settings, "profiles": profiles, "shortcuts": shortcuts,
+    }, reply
+
+
 def check_recovered_settings(exchange):
     # Both lifecycle fixtures seed this complete preference map before connecting.
     for health_enabled in (False, True):
         snapshot = {**DEFAULTS, "movementSpeed": 1.25, "damageMultiplier": 1.25,
                     "cellsMultiplier": 2, "infiniteHealth": health_enabled}
-        recovered, current = exchange(request("recover", "restore_desired", **snapshot), request("current", "status"))
-        assert result(recovered) == result(current) == {"connected": False, "desired": snapshot}
-        assert recovered["targetScope"] == current["targetScope"] == {"kind": "observation"}
+        recovered, current = exchange(request("recover", "pack_restore", **snapshot), request("current", "pack_status"))
+        assert pack_settings(recovered) == pack_settings(current) == snapshot
+        assert recovered["targetScope"] == {"kind": "independent"}
+        assert current["targetScope"] == {"kind": "observation"}
         for reply in (recovered, current):
-            check_workbench_feature_types(result(reply)["desired"])
+            check_workbench_feature_types(pack_settings(reply))
 
 
 def check_workbench_feature_types(features):
@@ -607,27 +642,32 @@ def check_detached_settings(exchange, home):
     # Each exchange starts a fresh worker. Nothing is observed, so status
     # reports no connection and only the desired settings.
     def setting(name, feature, value):
-        return request(name, "set_desired", feature=feature, value=value)
+        return request(name, "pack_set_desired", control=pack_control(feature), value=value)
 
     status, health, speed, after = exchange(
-        request("status", "status"), setting("health", "infiniteHealth", True),
-        setting("speed", "gameSpeed", 2.5), request("after", "status"),
+        request("status", "pack_status"), setting("health", "infiniteHealth", True),
+        setting("speed", "gameSpeed", 2.5), request("after", "pack_status"),
     )
     edited = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 2.5}
     assert status["targetScope"] == after["targetScope"] == {"kind": "observation"}, status
-    assert result(status) == {"connected": False, "desired": DEFAULTS}, status
-    assert result(health)["desired"] == {**DEFAULTS, "infiniteHealth": True}, health
-    assert result(speed)["desired"] == edited and result(after) == {"connected": False, "desired": edited}
+    assert pack_settings(status) == DEFAULTS, status
+    assert pack_settings(health) == {**DEFAULTS, "infiniteHealth": True}, health
+    assert pack_settings(speed) == pack_settings(after) == edited
+    assert speed["targetScope"] == {"kind": "independent"}
+    speed_page = result(speed)["workbench"]
+    assert speed_page["shortcutFeedback"] == "deferred"
+    assert speed_page["controls"]["gameSpeed"]["value"] == 2.5
+    assert speed_page["controls"]["gameSpeed"]["readback"] == {"kind": "setting"}
 
     # Only a complete snapshot seeds a new worker; a refused one leaves it intact.
     seeded, partial, extra, invalid, again = exchange(
-        request("seed", "restore_desired", **edited),
-        request("partial", "restore_desired", infiniteHealth=False),
-        request("one-shot", "restore_desired", **DEFAULTS, money=250),
-        request("not-a-count", "restore_desired", **{**DEFAULTS, "cellsMultiplier": True}),
-        request("seeded", "status"),
+        request("seed", "pack_restore", **edited),
+        request("partial", "pack_restore", infiniteHealth=False),
+        request("one-shot", "pack_restore", **DEFAULTS, money=250),
+        request("not-a-count", "pack_restore", **{**DEFAULTS, "cellsMultiplier": True}),
+        request("seeded", "pack_status"),
     )
-    assert result(seeded) == result(again) == result(after), (seeded, again)
+    assert pack_settings(seeded) == pack_settings(again) == pack_settings(after), (seeded, again)
     refusal(partial, "invalid_value", "deadcells.error.invalidValue")
     refusal(extra, "invalid_value", "deadcells.error.invalidValue")
     refusal(invalid, "invalid_value", "deadcells.error.cellsMultiplierRange")
@@ -635,16 +675,24 @@ def check_detached_settings(exchange, home):
     *refused, unchanged, slowest, fastest, connect = exchange(
         setting("fast", "gameSpeed", 10.5), setting("negative", "gameSpeed", -0.1),
         setting("bool-speed", "gameSpeed", True), setting("text-speed", "gameSpeed", "2"),
-        setting("int-flag", "infiniteHealth", 1), setting("control-id", "invincibility", True),
-        request("unchanged", "status"), setting("slowest", "gameSpeed", 0.25),
+        setting("int-flag", "infiniteHealth", 1), request("control-id", "pack_set_desired", control="invincible", value=True),
+        request("unchanged", "pack_status"), setting("slowest", "gameSpeed", 0.25),
         setting("fastest", "gameSpeed", 3), request("connect", "connect"),
     )
     for reply, presentation in zip(refused, ["gameSpeedRange"] * 2 + ["invalidValue"] * 4, strict=True):
         refusal(reply, "invalid_value", "deadcells.error." + presentation)
-    assert result(unchanged)["desired"] == DEFAULTS, unchanged
-    assert [result(reply)["desired"]["gameSpeed"] for reply in (slowest, fastest)] == [0.25, 3.0]
-    # The module offers no connection, so connect is not a command.
+    assert pack_settings(unchanged) == DEFAULTS, unchanged
+    assert [pack_settings(reply)["gameSpeed"] for reply in (slowest, fastest)] == [0.25, 3.0]
+    # No bundled manifest or unknown name can reopen the retired Worker path.
     refusal(connect, "invalid_command", "deadcells.error.invalidCommand")
+    *legacy, untouched = exchange(
+        *(request(f"retired-{command}", command) for command in
+          ("status", "set_desired", "restore_desired", "disable_all", "live_state", "live_set")),
+        request("after-retired", "pack_status"),
+    )
+    for reply in legacy:
+        refusal(reply, "invalid_command", "deadcells.error.invalidCommand")
+    assert pack_settings(untouched) == DEFAULTS, untouched
 
     # A profile stores the desired settings; Disable All resets them.
     *_, saved, cleared, loaded, missing = exchange(
@@ -652,17 +700,19 @@ def check_detached_settings(exchange, home):
         setting("p-gold", "infiniteGold", True), setting("p-move", "movementSpeed", 1.25),
         setting("p-damage", "damageMultiplier", 1.25), setting("p-cell-factor", "cellsMultiplier", 2),
         request("save", "save_profile", name="Speedrun"),
-        request("clear", "disable_all"), request("load", "load_profile", name="Speedrun"),
+        request("clear", "pack_reset_desired"), request("load", "load_profile", name="Speedrun"),
         request("missing", "load_profile", name="Nope"),
     )
     profile = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True,
                "movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2}
     assert [row["name"] for row in result(saved)["profiles"]] == ["Speedrun"], saved
-    # A committed edit contains no connection or live observation.
+    # A committed detached edit has no native observation authority.
     for receipt in (health, speed, cleared, loaded):
         assert receipt["targetScope"] == {"kind": "independent"}, receipt
-        assert set(result(receipt)) <= {"desired", "shortcuts", "profiles"}, receipt
-    assert result(cleared)["desired"] == DEFAULTS and result(loaded)["desired"] == profile, (cleared, loaded)
+        pack_settings(receipt)
+    assert set(result(cleared)) == {"workbench"}, cleared
+    assert set(result(loaded)) == {"workbench", "desired", "shortcuts", "profiles"}, loaded
+    assert pack_settings(cleared) == DEFAULTS and pack_settings(loaded) == profile, (cleared, loaded)
     refusal(missing, "profile_not_found", "deadcells.error.profileNotFound")
 
     # An unreadable profile is refused. The current settings stay desired and
@@ -673,19 +723,19 @@ def check_detached_settings(exchange, home):
     saved_features = json.loads(original)["features"]
     assert saved_features == profile, saved_features
     check_workbench_feature_types(saved_features)
-    check_workbench_feature_types(result(loaded)["desired"])
+    check_workbench_feature_types(pack_settings(loaded))
     stored.write_bytes(b"{")
     current, corrupt, kept = exchange(setting("current", "rapidFire", True),
-                                      request("corrupt", "load_profile", name="Speedrun"), request("kept", "status"))
+                                      request("corrupt", "load_profile", name="Speedrun"), request("kept", "pack_status"))
     refusal(corrupt, "profile_read_failed", "deadcells.error.profileReadFailed")
-    assert result(current)["desired"] == result(kept)["desired"] == {**DEFAULTS, "rapidFire": True}, kept
+    assert pack_settings(current) == pack_settings(kept) == {**DEFAULTS, "rapidFire": True}, kept
     assert stored.read_bytes() == b"{"
     stored.write_bytes(original)
     repaired, deleted, listed, diagnostics = exchange(
         request("repaired", "load_profile", name="Speedrun"), request("delete", "delete_profile", name="Speedrun"),
         request("list", "list_profiles"), request("diagnostics", "diagnostics"),
     )
-    assert result(repaired)["desired"] == profile, repaired
+    assert pack_settings(repaired) == profile, repaired
     assert result(deleted)["profiles"] == [] and result(listed)["profiles"] == [], (deleted, listed)
     # Diagnostics pass the session and profile store and warn that the game is unreachable.
     from diagnostics_report_contract import assert_diagnostic_report
@@ -732,17 +782,17 @@ def check_profile_files(exchange, home):
         request("read-legacy", "load_profile", name="Legacy"),
         request("read-slow", "load_profile", name="Slow"),
         request("read-invalid", "load_profile", name="Invalid"),
-        request("still-slow", "status"),
+        request("still-slow", "pack_status"),
     )
     fast = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "movementSpeed": 1.12,
             "damageMultiplier": 2.67, "cellsMultiplier": 2}
     slow = {**DEFAULTS, "gameSpeed": 0.25}
     assert result(listed)["profiles"] == ordered, listed
-    assert result(older) == {"desired": fast, "profiles": ordered, "shortcuts": shortcuts}, older
-    check_workbench_feature_types(result(older)["desired"])
-    assert result(slower) == {"desired": slow, "profiles": ordered, "shortcuts": {}}, slower
+    assert_loaded_profile(older, fast, ordered, shortcuts)
+    check_workbench_feature_types(pack_settings(older))
+    assert_loaded_profile(slower, slow, ordered, {})
     refusal(invalid, "profile_read_failed", "deadcells.error.profileReadFailed")
-    assert result(unchanged)["desired"] == slow, unchanged
+    assert pack_settings(unchanged) == slow, unchanged
 
     probes = [
         request(f"{name}-{command}", command, name=name)
@@ -750,21 +800,21 @@ def check_profile_files(exchange, home):
         for command in ("load_profile", "save_profile", "delete_profile")
     ]
     seeded, *refused, kept, after_refusals = exchange(
-        request("seed-intent", "restore_desired", **fast),
+        request("seed-intent", "pack_restore", **fast),
         *probes,
-        request("still-fast", "status"),
+        request("still-fast", "pack_status"),
         request("profiles-after-refusals", "list_profiles"),
     )
     for reply in refused:
         refusal(reply, "profile_unsupported_schema", "deadcells.error.profileNewerFormat")
-    assert result(kept) == result(seeded) == {"connected": False, "desired": fast}, (kept, seeded)
+    assert pack_settings(kept) == pack_settings(seeded) == fast, (kept, seeded)
     assert result(after_refusals)["profiles"] == ordered, after_refusals
     assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == original
 
     # A Unicode name and shortcut survive crossing a real worker restart.
     # Refusing adjacent malformed saves must not publish another profile.
     _, saved, unsafe_name, invalid_shortcuts = exchange(
-        request("handoff", "restore_desired", **fast),
+        request("handoff", "pack_restore", **fast),
         request("save-chord", "save_profile", name="  试验  ", shortcuts=shortcuts),
         request("invalid-name", "save_profile", name="../other"),
         request("invalid-shortcuts", "save_profile", name="Bad shortcuts", shortcuts=[]),
@@ -782,12 +832,12 @@ def check_profile_files(exchange, home):
                                    "updatedAt": updated_current, "shortcuts": shortcuts}]
     assert result(saved)["profiles"] == expected_profiles, saved
     fresh, reopened, diagnostics = exchange(
-        request("fresh", "status"),
+        request("fresh", "pack_status"),
         request("reopen-chord", "load_profile", name="试验"),
         request("file-diagnostics", "diagnostics"),
     )
-    assert result(fresh) == {"connected": False, "desired": DEFAULTS}, fresh
-    assert result(reopened) == {"desired": fast, "profiles": expected_profiles, "shortcuts": shortcuts}, reopened
+    assert pack_settings(fresh) == DEFAULTS, fresh
+    assert_loaded_profile(reopened, fast, expected_profiles, shortcuts)
     assert diagnostics["targetScope"] == {"kind": "observation"}, diagnostics
     observed = result(diagnostics)
     from diagnostics_report_contract import assert_diagnostic_report
@@ -842,9 +892,9 @@ def check_profile_files(exchange, home):
     replies = exchange(
         request("before-v2", "load_profile", name="试验"),
         *(request(f"load-{name}", "load_profile", name=name) for name in strict_cases),
-        request("after-v2", "status"),
+        request("after-v2", "pack_status"),
     )
-    assert replies[0]["ok"] and result(replies[-1])["desired"] == fast, replies[-1]
+    assert pack_settings(replies[0]) == pack_settings(replies[-1]) == fast, replies[-1]
     for name, reply in zip(strict_cases, replies[1:-1]):
         refusal(reply, "profile_read_failed", "deadcells.error.profileReadFailed")
         assert profile_path(name).read_bytes() == strict_bytes[name]
@@ -911,7 +961,7 @@ def check_corrupt_profile_replacement(exchange, home):
     assert not list(profiles.glob("*.corrupt-*"))
 
     _, saved, loaded = exchange(
-        request("set-recovery-speed", "set_desired", feature="gameSpeed", value=1.75),
+        request("set-recovery-speed", "pack_set_desired", control="gameSpeed", value=1.75),
         request("explicit-replacement", "save_profile", name="Repair", shortcuts={"_layoutVersion": 2}),
         request("read-replacement", "load_profile", name="Repair"),
     )
@@ -920,7 +970,7 @@ def check_corrupt_profile_replacement(exchange, home):
     backup = Path(receipt["profileRecoveryPath"])
     assert backup.parent == profiles and backup.name.startswith(broken.name + ".corrupt-"), receipt
     assert backup.read_bytes() == original and stat.S_IMODE(backup.stat().st_mode) == 0o600
-    assert result(loaded)["desired"] == {**DEFAULTS, "gameSpeed": 1.75}
+    assert pack_settings(loaded) == {**DEFAULTS, "gameSpeed": 1.75}
     assert json.loads(broken.read_bytes())["features"]["gameSpeed"] == 1.75
 
     saved_again, = exchange(request("ordinary-replacement", "save_profile", name="Repair"))

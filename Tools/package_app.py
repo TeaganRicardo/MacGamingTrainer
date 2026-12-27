@@ -123,7 +123,7 @@ def stage_runtime(selection: dict, root: Path, resources_dir: Path) -> None:
     if modules_resources.exists() or modules_resources.is_symlink():
         raise ValueError(f"Runtime staging requires a fresh Modules directory: {modules_resources}")
 
-    if selection["pythonModuleIDs"]:
+    if "pythonModuleIDs" in selection or selection["swiftWorkerIDs"] != selection["moduleIDs"]:
         raise ValueError("Runtime staging requires a Swift worker for every selected module.")
 
     host_localization = _runtime_source(root, "Resources/Localization")

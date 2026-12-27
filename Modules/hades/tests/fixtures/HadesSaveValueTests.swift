@@ -8,7 +8,7 @@ final class FixtureContracts: XCTestCase {
     }
 
     /// The real Pack path: Core's authored JSON parser, then Hades'
-    /// Worker-owned typed Lua validation and canonical wire representation.
+    /// Worker-owned typed Lua validation and exact authored scalar representation.
     private func typedWire(_ text: String) -> [String: Any]? {
         guard let value = TrainerSaveEditorJSONValue.parseJSON(text) else { return nil }
         return try? HadesSavePack.toLua(value.anyObject)
@@ -23,6 +23,19 @@ final class FixtureContracts: XCTestCase {
             #"{"luaType":"number","encoding":"ieee754","value":"0000000000004540"}"#))
         XCTAssertNil(finiteRaw.scalarText, "pending IEEE input must reopen as typed JSON, not an inline decimal")
         XCTAssertEqual((finiteRaw.anyObject as? [String: Any])?["encoding"] as? String, "ieee754")
+        let authoredFinite = try HadesSavePack.toLua(finiteRaw.anyObject)
+        XCTAssertEqual(authoredFinite["encoding"] as? String, "ieee754")
+        XCTAssertEqual(authoredFinite["value"] as? String, "0000000000004540")
+        let authoredZero = try XCTUnwrap(typedWire(#"{"luaType":"number","encoding":"ieee754","value":"0000000000000000"}"#))
+        XCTAssertEqual(authoredZero["encoding"] as? String, "ieee754")
+        XCTAssertEqual(authoredZero["value"] as? String, "0000000000000000")
+        let ordinaryZero = try HadesSavePack.toLua(0)
+        XCTAssertNil(ordinaryZero["encoding"], "ordinary zero must remain an ordinary reselection")
+        XCTAssertEqual(ordinaryZero["luaType"] as? String, "number")
+        XCTAssertEqual((ordinaryZero["value"] as? NSNumber)?.doubleValue, 0)
+        let encodedUTF8 = try XCTUnwrap(typedWire(#"{"luaType":"string","encoding":"base64","value":"YWJj"}"#))
+        XCTAssertEqual(encodedUTF8["encoding"] as? String, "base64")
+        XCTAssertEqual(encodedUTF8["value"] as? String, "YWJj")
         XCTAssertTrue(editorValue(.number(bits: Double(42).bitPattern)).scalarText == "42",
                       "ordinary numeric input lost the scalar editor")
 

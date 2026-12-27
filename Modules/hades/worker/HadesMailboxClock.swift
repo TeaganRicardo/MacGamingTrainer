@@ -130,7 +130,7 @@ final class HadesMailboxClock {
         case .reset:
             return reply.number == 1 ? .accepted : .failed(.unknown("Hades App clock did not verify the 1× reset"))
         case .set:
-            guard abs(reply.number - Double(value)) <= 1e-6 else {
+            guard Float(reply.number) == value else {
                 return .failed(.unknown("Hades App clock readback mismatch"))
             }
             if reply.number == 1 { return .accepted }
@@ -189,7 +189,7 @@ final class HadesMailboxClock {
         }
         try finish(pending)
         if operation != .current { changed = reply.number != 1 }
-        return reply.number
+        return HadesPreferences.speedCoefficient(reply.number)
     }
 
     private func finish(_ request: RecoveryRequest, confirming receipt: [String: Any]? = nil) throws {

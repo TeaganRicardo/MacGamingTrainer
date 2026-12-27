@@ -52,6 +52,7 @@ from equipment_quality import GET_UPGRADE_LEVEL, MAX_ORDINARY_QUALITY, QUALITY_U
 from free_movement import install_free_movement
 from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, install_free_shop_purchases
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
+from life_lock import install_life_lock_guard
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
 from player_damage import install_player_damage
@@ -326,15 +327,6 @@ class LiveUpdate:
         self.emit("Bool", dst=boolean, value=False)
         self.jump_to(enabled, len(self.instructions))
         return boolean
-
-    def keep_hero_healed(self, hero):
-        off = self.emit("JFalse", cond=self.read_global(self.health_lock, 7), offset=0)
-        life, maximum = self.get(hero, "life"), self.get(hero, "maxLife")
-        dead = self.emit("JSGte", a=self.constant(0), b=life, offset=0)
-        full = self.emit("JSGte", a=life, b=maximum, offset=0)
-        self.call(1991, hero, maximum, self.constant(0))
-        for jump in (off, dead, full):
-            self.jump_to(jump, len(self.instructions))
 
     def decimal(self, value):
         numerator, denominator, result = self.register(6), self.register(6), self.register(6)
@@ -1348,7 +1340,6 @@ class LiveUpdate:
         no_pumps.append(self.emit("JNull", reg=hero, offset=0))
         self.emit("Mov", dst=data, src=self.get(game, "data"))
         no_pumps.append(self.emit("JNull", reg=data, offset=0))
-        self.keep_hero_healed(hero)
         self.maintain_invisibility(game, hero)
         for jump in no_pumps:
             self.jump_to(jump, len(self.instructions))
@@ -1593,6 +1584,7 @@ def _install_all_splices(code: Bytecode) -> tuple[LiveUpdate, list[int]]:
         code, update.encode, update.multiplier_slots["damageMultiplier"], code.add_i32(DECIMAL_SCALE).value,
         update.one_hit_kills, update.new_global(321, "secondaryAttackScope"),
     ))
+    function_indices.extend(install_life_lock_guard(code, update.encode, update.health_lock))
     function_indices.extend(install_free_movement(
         code, update.encode, update.free_movement, update.multiplier_slots["movementSpeed"],
     ))

@@ -126,12 +126,32 @@ struct WorkbenchPreviewHost {
                 return
             }
             let deadline = Date().addingTimeInterval(12)
+            var verifiedLegacyShortcut = false
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
                 if window.isKeyWindow, NSApp.isActive, !target.busy(), target.observe() == target.start,
                    let field = findField(in: host, matches: { $0.identifier?.rawValue == fieldID }),
                    field.isEnabled, field.stringValue == arguments[4],
                    let slider = frame(in: host, identifier: sliderID, window: window), !slider.isEmpty {
+                    if scenario == "deadcells" && !verifiedLegacyShortcut {
+                        // This fixture emits a real, untagged connected
+                        // coefficient receipt. Rehearse both shortcuts before
+                        // recording the zero-write drag's separate baseline.
+                        for (action, expected) in [("increaseGameSpeed", 0.35), ("decreaseGameSpeed", seed.start)] {
+                            var sound: TrainerHotkeyFeedback?
+                            let continued = await withCheckedContinuation { (step: CheckedContinuation<Bool, Never>) in
+                                model.performShortcut(action, play: { sound = $0 }, receipt: { step.resume(returning: $0) })
+                            }
+                            guard continued, sound == .completed, model.number(row.id) == expected,
+                                  model.services.feedback.notice?.text.key == "host.hotkeys.speedTarget" else {
+                                try? "ERROR: untagged coefficient did not confirm a real held step".write(to: output, atomically: true, encoding: .utf8)
+                                return
+                            }
+                            while target.busy() && Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+                        }
+                        verifiedLegacyShortcut = true
+                        continue
+                    }
                     _ = window.makeFirstResponder(nil)
                     HostedSpeedPreview(window: window,
                         field: { findField(in: host, matches: { $0.identifier?.rawValue == fieldID }) },

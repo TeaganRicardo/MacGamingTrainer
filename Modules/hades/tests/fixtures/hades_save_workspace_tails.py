@@ -5,7 +5,7 @@ import struct
 import sys
 
 from hades_save import Entries, build_save, check_edited_save, container, root_state, roots, sized
-from hades_save_evidence import typed_counter, verified_checkpoint
+from hades_save_evidence import editor_value, typed_counter, verified_checkpoint
 from hades_save_scope_native import SOURCE, TARGET, occurrence
 from headless_worker import WorkerSession
 
@@ -70,7 +70,7 @@ def check_workspace_tails(saves, snapshots, request, run, *, worker, manifest):
     assert not outside_error["ok"] and outside_error["error"]["code"] == "save_editor_invalid", outside_error
     one, two = (result(replies[label]) for label in ("first", "second"))
     action = next(a for a in result(replies["append"])["actions"] if a["operation"] == "append")
-    assert action["typedKey"] == append_key and action["typedValue"] == append_value
+    assert action["value"] == {"key": editor_value(append_key), "value": editor_value(append_value)}
     assert result(replies["append"])["count"] == 2
     assert one["source"] == two["source"] == dict(SOURCE, kind="currentFile")
     assert one["target"] == two["target"] == TARGET
@@ -238,7 +238,7 @@ def check_external_mixed_apply(home, request, worker, manifest):
         drafted = call("next-append", "stage", **ref, entryId=physical("GameState", "UnknownFutureField"),
                        operation="append", value={"key": typed_counter(True), "value": binary})
         action = next(item for item in drafted["actions"] if item["operation"] == "append")
-        assert action["typedKey"] == typed_counter(True) and action["typedValue"] == binary
+        assert action["value"] == {"key": True, "value": binary}
 
         target.write_bytes(target_second)
         assert call("review-after-external-write", "review", **ref) == drafted

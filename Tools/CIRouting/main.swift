@@ -110,6 +110,11 @@ struct Router {
         return parts.count > 3 && parts[2] == "evidence" && !packaged(module, path: parts.dropFirst(2).joined(separator: "/"))
     }
 
+    func documentationOnly(base: String) -> Bool {
+        guard let paths = try? changedPaths(base), !paths.isEmpty else { return false }
+        return paths.allSatisfy(nonBuildDocumentation)
+    }
+
     func buildInput(_ path: String) -> Bool {
         let parts = path.components(separatedBy: "/")
         if parts[0] == "tests" { return false }
@@ -143,28 +148,22 @@ struct Router {
             .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
     }
 
-    func artifactPlan(base: String, paths: [String]?) throws -> (app: Bool, diagnostics: [String], packs: [String], reason: String) {
+    func artifactPlan(base: String, paths: [String]?) throws -> (app: Bool, packs: [String], reason: String) {
         let raw = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
-        guard let selected = raw["modules"] as? [String],
-              Set(selected).count == selected.count, Set(selected).isSubset(of: modules) else {
-            throw RoutingFailure("app.json must declare unique, discoverable product modules")
+        guard let selected = raw["modules"] as? [String], selected.isEmpty else {
+            throw RoutingFailure("Core-only product requires app.json modules to be empty")
         }
-        // A still-bundled or standalone SwiftUI module keeps its existing App
-        // verification. Only a declared pack with no legacy frontend and no
-        // place in the bundled App is independently built and downloaded.
-        let independent = try Set(modules.subtracting(selected).filter { id in
+        let independent = try Set(modules.filter { id in
             let module = try MGTBuildManifest.json(root.appendingPathComponent("Modules/\(id)/module.json"))
             guard module["frontend"] == nil else { return false }
             return try MGTModuleManifestContract.hostCapabilities(raw: module)?["workbench"] != nil
         })
-        if selected.isEmpty {
-            let missing = modules.subtracting(independent).sorted()
-            guard missing.isEmpty else {
-                throw RoutingFailure("Core-only product requires independently declared packs for: \(missing.joined(separator: ", "))")
-            }
+        let missing = modules.subtracting(independent).sorted()
+        guard missing.isEmpty else {
+            throw RoutingFailure("Core-only product requires independently declared packs for: \(missing.joined(separator: ", "))")
         }
         let allPacks = independent.sorted()
-        if env["MGT_CI_FULL"] == "1" { return (true, selected, allPacks, "full run") }
+        if env["MGT_CI_FULL"] == "1" { return (true, allPacks, "full run") }
         do {
             let changed = try paths ?? changedPaths(base)
             // The mounted journey consumes the signed candidate from this
@@ -181,26 +180,20 @@ struct Router {
             })
             let inputs = changed.filter(buildInput)
             if !changed.isEmpty && inputs.isEmpty {
-                return (false, [], parityPacks.sorted(), parityPacks.isEmpty
+                return (false, parityPacks.sorted(), parityPacks.isEmpty
                     ? "only tests or non-build documentation changed" : "mounted pack parity inputs changed")
             }
             var owners = Set<String>()
             for path in inputs {
-                guard let module = owner(path) else { return (true, selected, allPacks, "shared or unknown ownership in \(path)") }
+                guard let module = owner(path) else { return (true, allPacks, "shared or unknown ownership in \(path)") }
                 owners.insert(module)
             }
-            let packs = owners.intersection(independent).union(parityPacks).sorted()
-            let legacy = owners.subtracting(independent)
-            if legacy.isEmpty && !packs.isEmpty {
-                return (false, [], packs, "build inputs only in independent packs (\(packs.joined(separator: ", ")))")
+            let packs = owners.union(parityPacks).sorted()
+            if !packs.isEmpty {
+                return (false, packs, "build inputs only in independent packs (\(packs.joined(separator: ", ")))")
             }
-            guard legacy.count == 1, let module = legacy.first else {
-                return (true, selected, owners.isEmpty ? allPacks : packs, "mixed modules or an empty diff")
-            }
-            guard selected.contains(module) else { return (true, selected, packs, "\(module) is not a product module") }
-            return (false, [module], packs, "build inputs only in \(module)" +
-                    (packs.isEmpty ? "" : " and independent packs (\(packs.joined(separator: ", ")))"))
-        } catch { return (true, selected, allPacks, "build inputs could not be determined (\(error))") }
+            return (true, allPacks, "empty diff")
+        } catch { return (true, allPacks, "build inputs could not be determined (\(error))") }
     }
 
     func plan(base: String, macos: Bool) throws -> [String: Any] {
@@ -213,6 +206,11 @@ struct Router {
             }
         }
         let full = env["MGT_CI_FULL"] == "1"
+        // Linux main keeps full coverage except a proven docs-only range.
+        // Reuse this planner instead of compiling it for a separate query.
+        if !macos && full && env["GITHUB_EVENT_NAME"] == "push" && documentationOnly(base: base) {
+            return skipped(macos: false)
+        }
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
         let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
                              "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
@@ -222,7 +220,6 @@ struct Router {
         } catch {
             let artifacts = try artifactPlan(base: base, paths: nil)
             return try result(scopes: scopes, app: artifacts.app,
-                          diagnostics: macos && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.app ? [] : artifacts.diagnostics,
                           packs: artifacts.packs, reason: "full suite because scope could not be determined (\(error)); \(artifacts.reason)")
         }
         paths = changed.filter {
@@ -254,9 +251,7 @@ struct Router {
             }
         }
         let artifacts = try artifactPlan(base: base, paths: artifactPaths)
-        let diagnostics = macos && !full && env["GITHUB_EVENT_NAME"] == "pull_request" && artifacts.app && !paths.contains("build.sh")
-            ? [] : artifacts.diagnostics
-        return try result(scopes: scopes, app: artifacts.app, diagnostics: diagnostics, packs: artifacts.packs,
+        return try result(scopes: scopes, app: artifacts.app, packs: artifacts.packs,
                           reason: "\(reason); \(artifacts.reason)")
     }
 
@@ -277,16 +272,16 @@ struct Router {
     }
 
     private func skipped(macos: Bool) -> [String: Any] {
-        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "diagnostics": [], "packs": [],
+        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "packs": [],
          "reason": macos ? "no macOS inputs" : "documentation-only change"]
     }
 
-    private func result(scopes: [String], app: Bool, diagnostics: [String], packs: [String], reason: String) throws -> [String: Any] {
+    private func result(scopes: [String], app: Bool, packs: [String], reason: String) throws -> [String: Any] {
         let data = try command(["bash", discovery, "--macos-weights"] + scopes)
         let weights = try JSONDecoder().decode([String: Int].self, from: data)
         let jobs = lanes(scopes, weights)
         return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
-                "diagnostics": diagnostics, "packs": packs, "reason": reason]
+                "packs": packs, "reason": reason]
     }
 
 }
@@ -302,8 +297,7 @@ do {
         // Failure to classify an input must not permit a documentation skip.
         do {
             let router = try Router(root: root, discovery: args[4])
-            let paths = try router.changedPaths(args[1])
-            exit(!paths.isEmpty && paths.allSatisfy(router.nonBuildDocumentation) ? 0 : 1)
+            exit(router.documentationOnly(base: args[1]) ? 0 : 1)
         } catch {
             exit(1)
         }
@@ -312,7 +306,7 @@ do {
     let value: [String: Any]
     if args[2] == "--artifacts" {
         let plan = try router.artifactPlan(base: args[1], paths: nil)
-        value = ["app": plan.app, "diagnostics": plan.diagnostics, "packs": plan.packs, "reason": plan.reason]
+        value = ["app": plan.app, "packs": plan.packs, "reason": plan.reason]
     } else if args[2] == "--native-preview-plan" {
         value = try router.nativePreviewPlan(base: args[1])
     } else {

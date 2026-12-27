@@ -790,6 +790,17 @@ private struct DavePackHost {
         enter("", in: "trainer.speed.gameSpeed.field")
         waitForPack("empty speed restores game time") { probe.values[.gameSpeed] == 1 && probe.ready }
 
+        // Current, explicitly completed Float32 speed receipts continue a
+        // held step; the configured coefficient is the actual game clock.
+        var speedSound: TrainerHotkeyFeedback?
+        var speedStep: Bool?
+        model.performShortcut("increaseGameSpeed", play: { speedSound = $0 }, receipt: { speedStep = $0 })
+        waitForPack("confirmed native speed shortcut") {
+            speedStep != nil && speedSound != nil && probe.ready
+        }
+        precondition(speedStep == true && speedSound == .completed && probe.values[.gameSpeed] == 1.1 &&
+                     model.services.feedback.notice?.text.key == "host.hotkeys.speedTarget")
+
         // Explicit receipts, not old cached availability, own shortcut feedback.
         probe.disableAll()
         waitForPack("disable all native features") { probe.active.isEmpty && probe.ready }
@@ -813,11 +824,12 @@ private struct DavePackHost {
         waitForPack("actual restaurant percentage") { probe.values[.stamina] == 0.5 && probe.ready }
         precondition(step(17) == 5050 && step(41) == beforeService + 1)
         press("trainer.lock.infiniteStamina")
-        waitForPack("active stamina control floor") {
-            probe.active.contains("infiniteStamina") && probe.control("stamina")?.minimum?.number == 0.01 && probe.ready
+        waitForPack("active stamina debit guard has no refill floor") {
+            probe.active.contains("infiniteStamina") && probe.control("stamina")?.minimum?.number == 0 && probe.ready
         }
         enter("0%", in: fieldID(.stamina))
-        precondition(step(17) == 5050 && step(41) == beforeService + 1)
+        waitForPack("explicit empty stamina remains active") { probe.values[.stamina] == 0 && probe.active.contains("infiniteStamina") && probe.ready }
+        precondition(step(17) == 5000 && step(41) == beforeService + 2)
         sounds.removeAll()
         model.performShortcut("oxygen", play: { sounds.append($0) })
         waitForPack("scene-ineligible shortcut is a confirmed deferred setting") {

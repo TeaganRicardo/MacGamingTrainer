@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 
 from hades_save import Entries, RawNumber, build_save, check_edited_save, root_state, roots, sized
-from hades_save_evidence import captured_results, check_results, verified_checkpoint
+from hades_save_evidence import captured_results, check_receipt, check_results, verified_checkpoint
 
 
 def check_resource_editor(saves, snapshots, request, run):
@@ -71,7 +71,7 @@ def check_resource_editor(saves, snapshots, request, run):
     results = {k: r["result"] for k, r in by_id.items() if r["ok"]}
     opened = results["open"]
     assert opened["source"] == dict(source, snapshotId=sid, kind="managedBackup")
-    assert opened["domains"] == ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"]
+    assert [item["id"] for item in opened["domains"]] == ["all", "resources", "progression", "equipment", "relationships", "narrative", "statistics", "history", "advanced"]
     assert opened["target"] == target
     assert results["live"]["workspaceId"] != opened["workspaceId"]
     assert results["live"]["source"] == dict(source, kind="currentFile")
@@ -87,9 +87,9 @@ def check_resource_editor(saves, snapshots, request, run):
         return json.loads(json.dumps(result).replace(workspace["baselineGeneration"], "$generation")
                           .replace(workspace["workspaceId"], "$workspace"))
 
-    assert normalized(results["query"]["rows"], opened) == snapshot["rows"]
-    assert normalized(results["detail"]["row"], opened) == snapshot["giftRow"]
-    check_results(opened, by_id, snapshot["stages"])
+    check_receipt(normalized(results["query"]["rows"], opened), snapshot["rows"], domain="resources", language="zh-CN")
+    check_receipt(normalized(results["detail"]["row"], opened), snapshot["giftRow"])
+    check_results(opened, by_id, snapshot["stages"], batch)
     applied = results["apply"]
     assert applied["target"] == target  # Failed retarget left the previously selected slot intact.
     assert applied["continuousDraftEntryIds"] == ["resource:GiftPoints"]
@@ -125,7 +125,7 @@ def check_resource_editor(saves, snapshots, request, run):
             stage("preview", "MetaPoints", 17),
         )
         assert opened["result"]["target"] is None
-        assert normalized(page["result"]["rows"], opened["result"]) == expected[case]
+        check_receipt(normalized(page["result"]["rows"], opened["result"]), expected[case], domain="resources", label=case)
         assert preview["ok"] == (case == "missing-owner")
         assert (saves / "Profile1.sav").read_bytes() == raw
     print("Hades Swift Save: verified archived resource drafts, exact saved bytes and hot Apply")

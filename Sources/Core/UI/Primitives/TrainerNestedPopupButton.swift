@@ -131,6 +131,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
 
     package func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.descriptionHover.pageVisibility = context.environment.trainerGamePageVisibility
         button.isEnabled = enabled
         let identifier = accessibilityIdentifier ?? menuTitle
         button.identifier = NSUserInterfaceItemIdentifier(identifier)

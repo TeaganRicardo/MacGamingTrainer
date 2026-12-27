@@ -16,7 +16,7 @@ func saveReward() throws {
         return try worker.hades("save_editor_" + operation, params: input)
     }
     func stage(_ session: SaveObject, _ id: String, _ value: HadesLuaValue) throws -> SaveObject {
-        try request("stage", session, ["entryId": id, "operation": "set", "value": value.typed])
+        try request("stage", session, ["entryId": id, "operation": "set", "value": HadesSavePack.toEditor(value.typed)])
     }
     func refuse(line: UInt = #line, _ work: () throws -> SaveObject) throws {
         do { _ = try work(); fatalError("Unexpected staged operation at line \(line)") } catch is WorkerFailure {}

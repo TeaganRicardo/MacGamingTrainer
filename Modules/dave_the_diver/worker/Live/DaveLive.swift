@@ -504,8 +504,8 @@ final class DaveLive {
         guard session.binding == nil, let target = try direct.running() else { return false }
         return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try direct.recoveryLease(target)
-        }, prove: { method, receipt in
-            Snapshot.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+        }, prove: { row, receipt in
+            Snapshot.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
                                            sequence: receipt.key.sequence)
         })
         #else

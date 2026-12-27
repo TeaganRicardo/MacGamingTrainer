@@ -65,7 +65,7 @@ def check_narrative(saves, snapshots, request, run):
     # Fixed full replies from the historical comparison; only IDs are normalized.
     expected = captured_results("hades_save_narrative_receipts.json.gz")
     assert {item["id"] for item in batch} == expected.keys()
-    check_results(opened["result"], actual, expected)
+    check_results(opened["result"], actual, expected, batch)
     assert not [item["id"] for item in blocked if actual[item["id"]]["ok"]]
     assert actual["retained"]["result"] == actual["review"]["result"]
     assert actual["shadow"]["result"]["effectCount"] == 0 and actual["effective"]["result"]["effectCount"] == 1
@@ -110,7 +110,7 @@ def check_narrative(saves, snapshots, request, run):
         query("explicit", parentId=second_scene), stage("missing", state + "/1", True),
         stage("exact", second_scene + "/1", True), edit("apply", "apply"))
     assert empty["result"]["total"] == 0 and not missing["ok"]
-    assert explicit["result"]["rows"][0]["typedValue"] == typed_counter(False)
+    assert explicit["result"]["rows"][0]["value"] is False
     assert changed["result"]["count"] == 1 and saved["result"]["verified"]
     duplicates.entries[1][1]["InspectHouse01"] = True
     check_edited_save(saves / "Profile2.sav", roots(duplicates))
