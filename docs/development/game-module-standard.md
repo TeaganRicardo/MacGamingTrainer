@@ -370,7 +370,89 @@ When another game needs a mechanism, share it at its owner: Host behavior in Cor
 
 ## 13. New Module End-to-End Checklist
 
-1. **Design the first player journey.** Record the supported game build and one complete route a player can verify before adding more features. Choose controls from the [declared workbench contract](game-pack-workbench.md#declare-a-workbench) and [Host shell and Core component map](hard-ui-specification.md#0-host-shell-blueprint-ownership-boundaries--core-component-map). Use shipped games as behavioral examples, not templates to clone.
-2. **Scaffold the standalone module.** Use the [Reference pack](../../ContractFixtures/reference_pack) under `Modules/<id>/`. Declare stable module/control/action IDs, unique localization prefix, `packVersion`, Worker build requirements, commands, resources and capabilities. Real games declare the verified supported image and applicable native libraries (§4). Declare resident resources and lost-outcome/quit-reset capabilities only with matching evidence (§6). Supply bilingual tables and a module sidebar icon. Stage the source files; production manifests do not declare a SwiftUI frontend or join `app.json`.
-3. **Run the first actual pack journey.** Build the Core App (`./build.sh`), independently build and verify the module as described in the [pack command](game-pack-workbench.md#try-a-pack), install it and exercise actual Worker receipts. Preserve exact no-write/numeric boundaries, English/Simplified Chinese, the scoped portable/native contracts (§5.5, §11), and the shared [Save contract](swift-save-worker.md#save-editor-contract).
-4. **Integrate and verify the product.** Use the existing [pack manifest](../../tests/test_pack_manifest_contract.py), [pack runtime/lifecycle](../../tests/test_pack_root_resolution_macos.py), and mounted parity owner journey as acceptance. Verify holds, compatible replacement, rejected content rollback and independent other-pack ownership; distinguish actual game/manual evidence from fixtures. Follow [AGENTS.md](../../AGENTS.md#before-a-release) for release validation. Directory verification is not publisher trust or clean-Mac download/install support.
+Applies to new standalone game packs and to adding a new capability type to an existing pack. **Prove one complete vertical player journey first, then expand by semantic difference; verify every distinct behavioral semantic with a near-neighbor counterexample that would falsify a broken implementation.** A green build, an enabled toggle, or a successful command receipt is not proof of actual in-game effect.
+
+### 13.1 Existing Owners & Sources of Truth
+
+| Question | Single Owner & Reference |
+| --- | --- |
+| What players need and whether it conflicts with existing semantics | Product owner; [AGENTS.md](../../AGENTS.md), decisions in open/closed issues, [§1](#1-product--safety-philosophy-owner-decisions) |
+| Target build, effect semantics, state ownership, native settlement, save format | Pack; [§4](#4-manifest-modulejson-infoplist-build--packaging-invariants)–[§10](#10-persistence-schema-evolution--core-save-transactions), [Supported-build runbook](supported-game-build-update.md), module `evidence/` |
+| Shared components, declared workbench, drafts, search, shortcuts, feedback, admission | Core; [Hard UI](hard-ui-specification.md), [Pack Workbench](game-pack-workbench.md), [§6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes), [§8](#8-wire-protocol-command-contracts-sidecars--recovery-journal)–[§10](#10-persistence-schema-evolution--core-save-transactions) |
+| Shared Worker/Save/Pack transactions, build tooling, and release | Shared mechanism owner; [Save contract](swift-save-worker.md), [§11](#11-test-harness--ci-tribal-knowledge)–[§12](#12-reference-scope-for-new-modules), [README](../../README.md#build), [Release checklist](release-checklist.md) |
+
+Keep game-domain behavior in the owning pack; Core never imports or names game-specific mechanics. Use shipped games as behavioral references rather than templates to clone. Use existing shared mechanisms directly, and extract a new shared mechanism to Core or `Sources/Backend/` as soon as a second game needs it. When a spec conflicts with a newer product decision or verified game fact, mark the conflict and update the single source of truth once; unmerged designs are candidates, not active standards.
+
+### 13.2 Four-Step Delivery Flow
+
+| Stage | Owner / Inputs | Minimum Work & Output | Exit Criteria |
+| --- | --- | --- | --- |
+| 1. Define outcomes & gather evidence | Pack lead / user goal, installed game, current `main` | Track delivery in one issue. Audit merged and unmerged PRs, local branches, and handoff patches; record base SHA, game build/channel, inherited facts, and open hypotheses. Fill initial semantic feature cards (§13.3). | Player-visible outcomes and explicit non-goals are clear; escalate to the owner only on ambiguities that change product behavior. |
+| 2. Prove one vertical journey | Pack author (Core owner fixes only real shared gaps) / feature cards | Scaffold an independent pack from `ContractFixtures/reference_pack/` and run the most discriminating first action plus its counterexample through real Core -> real Worker. Observe actual game effect when authorized; otherwise label fixture stand-ins. Offline editors verify real file transactions directly. | End-to-end production path distinguishes intent, receipt, and observed effect. Fix any shared Core gap exposed by the first journey before adding more controls. |
+| 3. Expand by semantic difference & review | Capability owners, reviewer / working first journey | Reuse verified mechanisms; add a new case only when target object, settlement, numeric type, lifetime, or entry point differs. Verify per §13.4 through real consumers; review against the counterexamples most likely to produce false greens. | Planned capabilities are implemented with explicit evidence boundaries and in-scope defects resolved. |
+| 4. Integrate, verify & stop | Single integration owner / reviewed candidate | Build, verify, and mount the real pack, run applicable scoped checks, and pass required checks on the exact head per [AGENTS.md](../../AGENTS.md#verify-and-merge). Record exact artifacts, verified actions, and remaining live-game items. Release follows the release checklist separately. | Software delivery stops cleanly with an explicit handoff of any unverified live-game or release steps. Never cite another build or candidate as evidence. |
+
+**Parallel & Branch Discipline:** Multiple experiments may run independently, but each pack delivery has **one integration owner** and **one target integration branch**. Branch from an identifiable `origin/main` base, keep active worktrees per repository to `<= 5`, and pause feature expansion to rebase/squash whenever a branch exceeds `15` unmerged commits ahead or falls `> 10` commits behind `origin/main`. When a cross-pack gap surfaces (Core UI primitives, shared Worker/Save contracts, or `verify-pack` rules), land the Core fix first and rebase active packs onto it rather than adding per-pack workarounds. Within 24 hours of squash-merge or superseding a PR, delete temporary branches and worktrees and note `superseded-by` or abandonment rationale when closing unmerged PRs.
+
+### 13.3 Semantic Feature Cards & Falsification Counterexamples
+
+Record one compact row per distinct behavioral semantic in the tracking issue or `Modules/<id>/evidence/` (linking existing facts rather than adding parallel config schemas or meta-governance frameworks):
+
+| Feature / Stable ID | Player Action -> Observed Result; Not Equivalent To | Actual Owner, Invalidation Boundary & Offline Semantics | Evidence / Counterexample & Unverified Scope |
+| --- | --- | --- | --- |
+| Example: non-consuming currency | Spending below max completes without deducting balance while natural gains still add; not freezing balance or refilling to max | Active game resource owner; drop stale observation on save switch; restore intent only per feature contract | Spend + same-action game outcome, natural gain, and spend after disabling. Record build, candidate SHA, verified and unverified scope. |
+
+Select the applicable semantic class and verify its near-neighbor counterexample:
+
+| Semantic Class | Decide First & Near-Neighbor Counterexample |
+| --- | --- |
+| Read-only / instant numeric edit | Separate live observation, saved setting, and suggested value; missing reading is unavailable (`—`), never `0`. Declare unit, encoding, bounds, precision, and unchanged-no-write. Bind edits to the observed target/save instance. |
+| Durable preference / sustained toggle | Offline saved intent is not active in-game effect. Define ready, disconnect, quit, and owner-replacement rules explicitly; never fake completion. |
+| Fixed-value lock | Define locked owner/value, lifetime, and whether saved intent restores across reconnect or save switch. Follow Core's unified metric-card lock accessory and unobserved pre-entry contract; editable does not imply lockable. |
+| Non-consuming / penalty prevention | **Default hard rule: use native function hooks / debit interception; ban idle polling loops and replenishment/refund loops** (any timer/polling exception requires explicit owner approval). Verify original action still succeeds without deducting, normal gains still apply, lethal hits are prevented rather than healed after death, and unrelated capacities remain untouched. |
+| Multiplier / continuous rate | Distinguish additive delta vs. multiplicative factor; prevent self-compounding on repeated ticks; restore baseline on disable. Verify continuous steps against observed values at two steps plus stop. |
+| One-shot / multi-target action | Target object, settlement, and receipt are distinct facts; selection/preview/confirm is not execution. Action for target A must never land on B; verify cancellation or partial writes where applicable. |
+
+All entries for the same capability (Values cards, Quick Controls, shortcuts, workbench search) share one control/action semantic and one admission gate without double-executing a single user action. Enforce [AGENTS Guarantee 1](../../AGENTS.md#keep-these-guarantees) and [§6.1 / §6.9](#6-target-identity-connection-modes-stale-replies--unknown-outcomes): never replay an unknown write; freeze further writes to that game process until the game restarts (Worker restart is insufficient) while keeping read-only status, diagnostics (with required `workerIdentity`), and read-only Save inspection available; allow automatic recovery only under the exact retained-receipt contract. Explicit Disconnect turns off active effects, preserves durable intent, and suppresses auto-reconnect; Quit cleans up per that game's contract rather than blindly inheriting Disconnect behavior.
+
+### 13.4 Build & Verification: Run Checks That Separate Bugs
+
+Create `Modules/<id>/` from [`ContractFixtures/reference_pack/`](../../ContractFixtures/reference_pack). Declare stable module/control/action IDs, unique localization prefix, `packVersion`, Worker build requirements, commands, resources, and capabilities in `module.json`, `commands.json`, and `workbench.json`, with complete bilingual tables and a sidebar icon. Real games declare verified `supportedBuild` identity and native libraries (§4); declare `residentResources`, `recoversLostOutcomes`, and `quitResetSettingsPaths` only with matching evidence (§6, §8). Do not add module-owned SwiftUI frontends, Core `app.json` entries, hardcoded Worker CJK/EN strings, or game-specific shortcut aliases in Core. Legacy `reference_module` stays an internal narrow fixture only.
+
+Stage new tracked source/fixture files before building so Git-indexed discovery includes them, and reuse matching Core artifacts when Core inputs are unchanged:
+
+```sh
+./build.sh  # only when Core inputs changed (requires full Xcode)
+tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
+"$tool" build-pack --module-dir "Modules/<id>" --output "/tmp/<id>.mgtpack"
+"$tool" verify-pack "/tmp/<id>.mgtpack"
+```
+
+**Choose counterexamples by change type rather than full Cartesian matrices.** Exercise the real consumer path against an independent oracle (game script/log, on-disk file, prior artifact, or live product behavior) rather than regenerating a second copy of the same declared table:
+
+| Change Area | Required Verification & Counterexamples |
+| --- | --- |
+| Connection, readiness & lifecycle events | Normal launch -> attach -> first real action, plus menu-to-run and mid-run attach. Verify **loading transitions keep the session connected, never count as run-end proof, and recover when log end-markers are missed**. Zero idle Host polling; native code uses hooks/events rather than polling loops. |
+| Readback, numeric values & toggles | Start from non-full / non-default values; verify readback, natural change, and post-disable behavior while confirming the underlying game action still succeeds. Test `0`, precision boundaries, and unchanged no-write where applicable. |
+| Sustained features, owner switch & unknown outcomes | Verify same-owner restore vs. owner-replacement from distinct initial values; stale replies never overwrite a new owner; read-only never writes; unknown-outcome freeze, read-only diagnostics (`workerIdentity` present), retained-receipt recovery, and Disconnect/Quit match §6.1/§6.9. |
+| Input, pickers, shortcuts & UI parity | Real Core handles default -> edit -> action and repeated triggers on the same target. Offline pre-entry/pre-arming stores intent without faking active effect or continuing held repeats, while preserving legal offline clicks. Check metric-card lock accessories and bilingual/narrow layouts for new control shapes. |
+| Persisted formats, Save ownership & upgrades | Verify actual on-disk transaction results and independent readback. Enforce **negative contract cases**: newer schema/save versions are refused rather than marked corrupt; save-switch rejects stale item edits and stale lock restoration; unconfirmed save writes withhold item counts, preserve game version, and stop reading on quit; Restore stays usable beside unfinished or moved backups. |
+| Shared Core / protocol / install / update | Mount one or more real packaged representatives to verify coexistence and isolation; shared protocol changes use the existing all-pack path. |
+
+For a **new pack's first integration**, run the existing [pack manifest](../../tests/test_pack_manifest_contract.py), [pack runtime/lifecycle](../../tests/test_pack_root_resolution_macos.py), and mounted parity owner fixtures to verify hold/pin, compatible replacement, rejection/rollback, cross-pack isolation, §11 numeric checks, and the shared Save contract where applicable. Run the cheapest scoped checks first (`bash Tools/run_linux_checks.sh --scope <scope>`, `bash Tools/run_macos_checks.sh --scope <scope>`, and mounted Worker acceptance), then run required CI once on the reviewed, stable head. Do not use repeated CI retries for exploration, skip required checks, or introduce a second build/CI path.
+
+### 13.5 Handoff, Evidence Layers & Rule Feedback
+
+Every handoff uses one complete identity line: `base/head (plus replayable patch or tree digest if dirty) | game build/channel & environment | Core version | Pack SHA-256 | verified actions/evidence & remaining unverified items with owner`. A matching ZIP filename, version number, or `HEAD` alone never identifies a dirty-tree artifact.
+
+| Evidence Layer | Proves Only |
+| --- | --- |
+| Source / target binary evidence | Mechanism, symbol/hook offsets, and ownership boundaries have static basis. |
+| Portable / native fixture | Behavior under stated stand-in and counterexample conditions; not live commercial game behavior. |
+| Real Core / Worker / signed Pack build, verify & mount | Production packaging and Core<->Worker interaction path; scripted targets are not the live game. |
+| Live game | Specific player actions and observed outcomes on that exact artifact + game build (connecting, receiving a toggle receipt, or observing already-full HP does not prove all features work); verify save reload when persistence matters. |
+| Release | Actual published download/install artifact per the release checklist; CI ZIPs are not releases. |
+
+Merging does not require full commercial live-game acceptance when hardware or owner testing is deferred; finish independent software work cleanly without shrinking scope, and record exact pending live-game actions and artifacts for follow-up. Stop exploration that no longer advances player outcomes or has been falsified by evidence.
+
+Feed lessons back only where they prevent recurrence: unfollowed existing rules -> harden the real consumer, Core type, `verify-pack` check, or `reference_pack` example; repeated cross-game misjudgments -> add one behavior contract and discriminating fixture at the shared owner; new game facts -> module `evidence/`; new product decisions -> the single owning spec. Delete checks that no longer catch real failures.
