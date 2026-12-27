@@ -695,6 +695,21 @@ private func changes(_ app: Journey, game: String) throws {
         fail("a new edit replayed or hid the earlier uncertain effect")
     }
 
+    // An unrelated one-shot unknown must not discard the known durable
+    // settings just because its first fresh observation loses the Worker.
+    let beforeOneShot = available.session.lifecycleID
+    app.setGold(19)
+    app.wait("replacement after uncertain one-shot") {
+        available.session.lifecycleID != beforeOneShot && available.backendStatus.backendAvailable
+            && !available.backendStatus.busy && app.value("enabled") == .bool(true)
+    }
+    guard count("set_gold") == writes + 3, !available.backendStatus.requiresTargetRestart,
+          available.backendStatus.unresolvedOutcome != nil else {
+        fail("uncertain one-shot lost unrelated desired settings, invented read uncertainty, or replayed itself")
+    }
+
+    if !available.model.connected { available.model.connectFromHost(reason: .manual) }
+    app.wait("fresh attachment after replacement") { available.model.connected && !available.backendStatus.busy }
     app.setGold(17)
     app.wait("truly blocked route") { available.backendStatus.requiresTargetRestart && !available.backendStatus.busy }
     let nativeReset = count("disable_all"), nativeDisconnect = count("fixture_disconnect")
@@ -710,6 +725,24 @@ private func changes(_ app: Journey, game: String) throws {
           available.backendStatus.unresolvedOutcome != nil else {
         fail("local intent reset claimed a game-side reset or lost the uncertainty")
     }
+    // An independent intent can still be edited with no live route. Then
+    // lose the Worker while clearing that intent locally. Only the idempotent
+    // local clear may run once more, never the original native reset.
+    app.toggleEnabled()
+    app.wait("new detached intent") { app.value("enabled") == .bool(true) && !available.backendStatus.busy }
+    let localCrash = app.settings.deletingLastPathComponent().appendingPathComponent("fixture-local-reset-crash")
+    try Data().write(to: localCrash)
+    let retryWorker = available.session.lifecycleID
+    let beforeLocalRetry = count("fixture_local_disable_all")
+    available.model.disableAll()
+    app.wait("bounded local clear retry") {
+        available.session.lifecycleID != retryWorker && available.backendStatus.backendAvailable
+            && !available.backendStatus.busy && app.value("enabled") == .bool(false)
+            && count("fixture_local_disable_all") == beforeLocalRetry + 2
+    }
+    guard count("disable_all") == nativeReset, count("stale_restore") == 0 else {
+        fail("local recovery restored an older intent or repeated the native reset")
+    }
     available.model.disconnectFromHost()
     app.wait("local disconnect") { !available.model.connected && !available.backendStatus.busy }
     guard count("fixture_local_disconnect") == localDisconnect + 1,
@@ -719,7 +752,7 @@ private func changes(_ app: Journey, game: String) throws {
     let attaches = count("fixture_connect")
     app.becomeActive()
     app.settle(0.3)
-    guard count("fixture_connect") == attaches, count("set_gold") == writes + 3,
+    guard count("fixture_connect") == attaches, count("set_gold") == writes + 4,
           available.model.isHeld, app.value("gold") == nil else {
         fail("passive observation replayed work, reconnected an explicitly disconnected target, or invented missing readback")
     }
@@ -729,7 +762,7 @@ private func changes(_ app: Journey, game: String) throws {
     guard app.restart() == "6.0.0." else { fail("relaunch lost the active pack") }
     app.wait("fresh app, same lifetime") { app.context() != nil && !app.context()!.backendStatus.busy }
     guard count("fixture_local_quit") == quits + 1, count("fixture_disconnect") == nativeDisconnect,
-          count("set_gold") == writes + 3 else { fail("App replacement reran a live mutation or skipped local quit") }
+          count("set_gold") == writes + 4 else { fail("App replacement reran a live mutation or skipped local quit") }
     let reopenedContext = app.context()!
     if !reopenedContext.backendStatus.requiresTargetRestart {
         reopenedContext.model.connectFromHost(reason: .manual)
@@ -740,11 +773,12 @@ private func changes(_ app: Journey, game: String) throws {
     // trainer data. Retire it only after that game's verified process exit.
     exit(process)
     try FileManager.default.removeItem(at: app.settings.deletingLastPathComponent().appendingPathComponent("fixture-blocked"))
+    try FileManager.default.removeItem(at: app.settings.deletingLastPathComponent().appendingPathComponent("fixture-intent-cleared"))
     process = try start()
     app.wait("the verified replacement released admission") { !reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy }
     if !reopenedContext.model.connected { reopenedContext.model.connectFromHost(reason: .manual) }
     app.wait("the replacement game attached") { reopenedContext.model.connected && !reopenedContext.backendStatus.busy }
-    guard count("set_gold") == writes + 3 else { fail("target replacement replayed an old edit") }
+    guard count("set_gold") == writes + 4 else { fail("target replacement replayed an old edit") }
 
     // Disable All commits durable intent but loses the Worker before the
     // receipt. The discarded previous setting must not be sent to its

@@ -55,6 +55,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 # the production reference_pack stays small and unchanged.
                 declaration = module / "commands.json"
                 commands = json.loads(declaration.read_bytes())
+                next(row for row in commands if row["name"] == "status")["pureObservation"] = True
                 for command, trusted, ownership in (
                     ("fixture_connect", True, True), ("fixture_disconnect", True, True),
                     ("fixture_local_disconnect", False, False),
@@ -94,7 +95,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 # A new Worker gets the setting back, but not the connection.
                 "private var gifts": "private var live = false\n    private var gifts",
                 "connected: false": "connected: live",
-                set_enabled: set_enabled + "            live = value\n",
+                set_enabled: set_enabled + "            live = value && !FileManager.default.fileExists(atPath: blocked.path)\n",
                 live_set: 'case .liveSet:\n            enabled = params["value"] == .bool(true)\n            live = enabled',
                 set_gold: set_gold + "\n            if gold == 13 { exit(3) }\n            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }",
             }
@@ -134,6 +135,11 @@ class PackRootResolutionTests(unittest.TestCase):
             observed["case .status: break"] = """
         case .status:
             if FileManager.default.fileExists(atPath: blocked.path) { live = false }
+            let pendingRead = fixtureDirectory.appendingPathComponent("fixture-terminal-read-crash")
+            if FileManager.default.fileExists(atPath: pendingRead.path) {
+                try FileManager.default.removeItem(at: pendingRead)
+                exit(7)
+            }
         case .fixtureConnect:
             try trace(request.command)
             try requireLiveRoute()
@@ -148,7 +154,14 @@ class PackRootResolutionTests(unittest.TestCase):
         case .fixtureLocalDisableAll:
             try trace(request.command)
             enabled = false
+            live = false
             values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            try Data("disabled".utf8).write(to: fixtureDirectory.appendingPathComponent("fixture-intent-cleared"), options: .atomic)
+            let localCrash = fixtureDirectory.appendingPathComponent("fixture-local-reset-crash")
+            if FileManager.default.fileExists(atPath: localCrash.path) {
+                try FileManager.default.removeItem(at: localCrash)
+                exit(7)
+            }
             var receipt = workbench
             receipt.notice = .init(text: .init("host.backend.error.intentClearedEffectsUnconfirmed"), tone: .warning)
             return TypedWorkerReply(body: WorkbenchReport(workbench: receipt), target: .independent)
@@ -158,6 +171,10 @@ class PackRootResolutionTests(unittest.TestCase):
             if gold == 13 { exit(3) }
             if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }
             if gold == 16 {
+                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").asCompletedUnconfirmed
+            }
+            if gold == 19 {
+                try Data().write(to: fixtureDirectory.appendingPathComponent("fixture-terminal-read-crash"))
                 throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").asCompletedUnconfirmed
             }
             if gold == 17 {

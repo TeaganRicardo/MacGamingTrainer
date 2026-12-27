@@ -623,16 +623,20 @@ final class BackendClient {
         case .success: success = true; failure = nil
         case .failure(let error):
             success = false
-            if request.pureObservation, error.outcomeUnknown, !error.earlierAction {
+            if request.pureObservation, error.outcomeUnknown, !error.earlierAction,
+               error.code != "restart_required" {
                 // This command cannot have started a gameplay mutation. A
                 // broken route or unreadable result is not a new write.
                 failure = BackendFailure(
-                    code: error.completedUnconfirmed ? "observation_unavailable" : "restart_required",
-                    presentation: error.completedUnconfirmed ? "host.backend.error.observationUnavailable"
-                        : "host.backend.error.targetRestartRequired",
+                    code: "observation_unavailable",
+                    presentation: "host.backend.error.observationUnavailable",
                     diagnostic: error.diagnostic, recoveryPath: error.recoveryPath,
                     presentationArguments: [], terminal: error.terminal
                 )
+            } else if request.pureObservation, error.code == "restart_required", !error.earlierAction {
+                failure = BackendFailure(code: error.code, presentation: error.presentation,
+                    diagnostic: error.diagnostic, recoveryPath: error.recoveryPath,
+                    presentationArguments: error.presentationArguments, terminal: error.terminal)
             } else { failure = error }
         }
         let terminal = failure?.terminal ?? false

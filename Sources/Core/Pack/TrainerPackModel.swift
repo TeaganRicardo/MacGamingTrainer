@@ -137,6 +137,14 @@ final class TrainerPackModel: TrainerHostModel {
                     self.send(self.refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
                 }
             }
+            if previous.targetOwnershipIssue == nil, current.targetOwnershipIssue != nil,
+               self.pendingLocalDisableAll {
+                // A local write may have escaped with this owner. Never let
+                // its delayed retry overwrite another owner's desired plan.
+                self.reportPendingLocalDisableAll()
+                self.pendingLocalDisableAll = false
+                self.settings = nil
+            }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
             if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
             if self.workbench.session.refreshAfterSaveRestore,
@@ -355,6 +363,7 @@ final class TrainerPackModel: TrainerHostModel {
         // Do not let a passive cached status authorize a change before the
         // Worker has reloaded the durable settings under the new owner.
         services.session.invalidateTargetObservation()
+        pendingLocalDisableAll = false
         settings = nil
         retire()
         launchReadiness.observeRuntimeReset()
@@ -1545,10 +1554,21 @@ final class TrainerPackModel: TrainerHostModel {
         started: (() -> Void)? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let replyCallback = reply
+        // New explicit durable intent supersedes an older unacknowledged
+        // clear. Never run that clear after the newer setting has reached
+        // the Worker. Observation-derived retirement is not a user edit.
+        let newDesiredIntent = interaction != .observation && commands.rule(for: command)?.supportsOfflineIntent == true
+            && command != workbench.session.disableAll?.request(connected: connected).command
+            && command != workbench.session.localDisableAll?.request(connected: connected).command
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
             interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
-            canDispatch: canDispatch, started: started, reply: { [weak self] reply in
+            canDispatch: canDispatch, started: { [weak self] in
+                if let self, self.pendingLocalDisableAll, newDesiredIntent {
+                    self.pendingLocalDisableAll = false
+                }
+                started?()
+            }, reply: { [weak self] reply in
                 // This callback runs even when a successful reply has no result.
                 // Other session replies (hello, management, failures) are not
                 // workbench commands and need not include the report.

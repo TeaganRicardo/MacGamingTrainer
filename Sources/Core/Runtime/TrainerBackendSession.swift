@@ -249,6 +249,8 @@ package final class TrainerBackendSession {
     private var activeRequestOperation: TrainerTextToken?
     private var uncertainFailure: (failure: BackendFailure, operation: TrainerTextToken?)?
     private var completedUncertainty: (failure: BackendFailure, operation: TrainerTextToken?)?
+    private var completedUncertaintyIDs = Set<Data>()
+    private var completedUncertaintyWithoutID = false
     private var outcomeRevision: UInt64 = 0
     private var lastRecoveryAttempt: (worker: UUID, lifetime: UUID, request: String)?
     private var interruptedRecoveryID: String?
@@ -841,6 +843,8 @@ package final class TrainerBackendSession {
         interruptedRecoveryID = nil
         let hadCompleted = completedUncertainty != nil
         completedUncertainty = nil
+        completedUncertaintyIDs.removeAll()
+        completedUncertaintyWithoutID = false
         if uncertainFailure != nil || hadCompleted {
             uncertainFailure = nil
             updateStatus {
@@ -874,7 +878,14 @@ package final class TrainerBackendSession {
         if failure.completedUnconfirmed {
             // A completed business result is uncertain, but not an execution
             // barrier. Keep its warning independent of unrelated receipts.
-            let newlyObserved = !failure.earlierAction || completedUncertainty == nil
+            let original = failure.earlierAction ? failure.earlierRequestID : activeRequestID
+            let newlyObserved: Bool
+            if let original {
+                newlyObserved = completedUncertaintyIDs.insert(Data(original.utf8)).inserted
+            } else {
+                newlyObserved = !completedUncertaintyWithoutID
+                completedUncertaintyWithoutID = true
+            }
             if completedUncertainty == nil { completedUncertainty = (failure, operation) }
             if newlyObserved {
                 outcomeRevision &+= 1
@@ -949,6 +960,7 @@ package final class TrainerBackendSession {
                      self.unknownOutcomeRequestID = nil
                      self.uncertainFailure = nil
                      if releasedUnconfirmed {
+                         self.completedUncertaintyIDs.insert(Data(requestID.utf8))
                          self.outcomeRevision &+= 1
                          self.invalidateTargetObservation()
                      }

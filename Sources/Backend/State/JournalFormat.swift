@@ -94,6 +94,9 @@ enum JournalFormat: RecoveryCodec {
                 throw BackendStorageError.malformed
             }
             var ids = Set<String>()
+            let allowsProofContext: Bool
+            if case .availableReceipts = self { allowsProofContext = true }
+            else { allowsProofContext = false }
             rows = try requests.map { row in
                 let fields: Set<String> = ["id", "method", "requestId", "outcome", "receipt"]
                 let withMailbox = supportsOwnedMailbox && version == current && row["ownedMailbox"] != nil
@@ -110,7 +113,8 @@ enum JournalFormat: RecoveryCodec {
                 if withMailbox {
                     guard let stored = row["ownedMailbox"],
                           let key = OwnedMailboxReceiptKey(storedGeneration: stored,
-                                                         requestID: requestID) else {
+                                                         requestID: requestID,
+                                                         allowsProofContext: allowsProofContext) else {
                         throw BackendStorageError.malformed
                     }
                     ownedMailbox = key

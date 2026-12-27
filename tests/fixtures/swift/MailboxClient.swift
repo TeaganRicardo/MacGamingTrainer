@@ -273,12 +273,15 @@ private func checkRecoveryRules(in directory: URL) throws {
     var count = 0
     /// Returns the answer, the lease's calls and the row's outcome afterwards.
     func run(proves: Bool = true, noLease: Bool = false, acquireFails: MailboxFailure? = nil, expired: Bool = false,
-             _ script: (ScriptedLease) -> Void = { _ in }) throws -> (Answer, String, RecoveryOutcome?) {
+             recorded: RecoveryOutcome? = nil, _ script: (ScriptedLease) -> Void = { _ in }) throws -> (Answer, String, RecoveryOutcome?) {
         count += 1
         let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("rules-\(count).json"),
                                              codec: JournalFormat.ownedMailboxReceipts(version: 1))
-        _ = try journal.begin(owner, method: "write",
+        let reservation = try journal.begin(owner, method: "write",
                               receiptKey: OwnedMailboxReceiptKey(key, requestID: "lost", lifetime: owner))
+        if let recorded {
+            try require(try journal.finish(reservation, outcome: recorded, receipt: ["requestId": "lost"]))
+        }
         let lease = ScriptedLease(receipt(key))
         script(lease)
         // Once recovery has computed its deadline, no further exchange fits before it.
@@ -305,6 +308,10 @@ private func checkRecoveryRules(in directory: URL) throws {
     let lost = MailboxFailure.rejected(Int32(MGT_RDV_FAILURE), "gone")
     let cases: [(line: Int, actual: (Answer, String, RecoveryOutcome?), expected: (Answer, String, RecoveryOutcome?))] = [
         (#line, try run(), (.settled, "read accept close", nil)),
+        // A retained ERROR contradicts an already-confirmed business record.
+        // It cannot be presented as another success merely because the key matches.
+        (#line, try run(recorded: .confirmed) { $0.receipt = receipt(key, MGT_MAILBOX_ERROR.rawValue, status: 42) },
+            (.unproven, "read reject close", .confirmed)),
         // Nothing is settled while the game is too busy, so the Host may ask again.
         (#line, try run(acquireFails: busy), (.waiting, "", .unknown)),
         (#line, try run { $0.reads = [busy] }, (.waiting, "read close", .unknown)),

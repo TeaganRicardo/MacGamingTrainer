@@ -377,8 +377,13 @@ final class DaveLive {
             if failure.code == "outcome_unknown" && failure.earlierAction {
                 let detail = [failure.diagnostic, "The desired settings could not be restored after the refused request."]
                     .compactMap { $0 }.joined(separator: "\n")
-                throw WorkerFailure(failure.code, failure.presentation, diagnostic: detail,
-                                    arguments: failure.presentationArguments, recoveryPath: failure.recoveryPath).aboutEarlierAction
+                var prior = WorkerFailure(failure.code, failure.presentation, diagnostic: detail,
+                    arguments: failure.presentationArguments, recoveryPath: failure.recoveryPath)
+                    .aboutEarlierAction(requestID: failure.earlierRequestID)
+                prior.completedUnconfirmed = failure.completedUnconfirmed
+                prior.outcomeUnknown = failure.outcomeUnknown
+                prior.terminal = failure.terminal
+                throw prior
             }
             throw error
         }
