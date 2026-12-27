@@ -1,19 +1,16 @@
-# Swift Reference module
+# Portable Reference Worker fixture
 
-This is a test-only legacy fixture, not the template for a shipping game. New
-modules use the [declared pack](../reference_pack/) and the
+This worker-only fixture is not a game pack or a starter UI. For a new game use
+the [declared Reference pack](../reference_pack/) and its
 [workbench contract](../../docs/development/game-pack-workbench.md).
-`module.json` and `commands.json` declare the Swift Worker contract; the remaining
-`frontend/` code exists for legacy native numeric, session and multi-context
-journeys. Management sheets now run in the declared-pack journey instead.
-`worker/` owns the synthetic target and Save fixtures, and `native/CommandMailbox.c`
-is a separate synthetic mailbox fixture. No Python adapter or game injection is
-involved.
+The old SwiftUI Reference frontend and its duplicate native journeys are retired.
+The small real Swift Worker, JSON Save codec, locale tables and synthetic native
+mailbox remain for shared protocol, numeric, recovery, Save transaction and
+source-independent runtime tests.
 
-Use a Swift 6 toolchain on PATH. Repository Python is needed for the sample project setup and offline scenario drivers, not for either Worker build. On Linux, also
+Use Swift 6 on PATH and Python only for disposable test setup/drivers. On Linux
 install OpenSSL development headers (Ubuntu/Debian: `libssl-dev`) and use a
-filesystem that supports atomic exchange and no-replace. No game or profile
-setup is needed for the portable cases.
+filesystem supporting atomic exchange and no-replace. No game is required.
 
 ```sh
 work=$(mktemp -d)
@@ -23,88 +20,38 @@ python3 Tools/run_backend.py --implementation swift --worker "$work/Worker" --sc
 python3 Tools/run_backend.py --implementation swift --worker "$work/Worker" --scenario reference-save
 ```
 
-Both scenarios run a real Swift worker in a private temporary home. For CI, use
-`bash Tools/run_linux_checks.sh --scope core` or
-`bash Tools/run_macos_checks.sh --scope core`. The Reference Host and Save
-fixtures launch independent Swift workers to check restart and recovery.
-
-## Rebuild one development worker
-
-After creating `$work` above, edit its copy of the adapter and repeat:
+The scenarios run the real Worker in a disposable home. To exercise the
+incremental Worker builder, edit only that exported worker, then run:
 
 ```sh
 bash "$work/Tools/build_swift_worker.sh" reference_fixture --development --output "$work/DevWorker"
 ```
 
-Pass that stable output path to an offline runner. For an installed source module, use the checkout's builder and its module ID instead. In Git, stage new and removed sources so both builds see the same inputs. Omit `--development` for the optimized build. A full checkout and a module-only export use the same selected Worker compiler. Neither mode builds the Host or switches a running session.
+The native development builder reports compilation, linking and publication
+separately. A compile failure leaves the last working executable unchanged.
+Worker-only fixtures cannot be selected as a bundled App. The test helper can
+make a temporary inert App-build source probe for retained archive/build-input
+negative cases; it is not a frontend template.
 
-The development path keeps Swift's dependency graph and per-file objects under `.build/swift-worker/<id>/` in this checkout. The JSON report names the executed compile jobs, whether the builder linked, and the published path. An unchanged build skips both compilation and linking. A module body edit can rebuild one file; shared interfaces invalidate their callers. Manifest and command changes feed the same generated binding as the optimized build. Source-list, toolchain, SDK, native-header or build-configuration changes start cold. Use `--development --clean` to force this. A failed compile or link leaves the previous executable in place.
+## Verification
 
-Run `python3 tests/swift_worker_development_fixture.py --benchmark` for 20 warm edits with real Reference readbacks. Native timing fields start at builder entry, include input generation, and end at compile completion or atomic executable publication; the separately reported CLI wall time includes the cached tool bootstrap. Neither includes worker execution. The clean optimized CLI run is timed separately. Compare on the same machine, not against a CI timeout.
+- `python3 tests/test_core_backend_swiftpm.py` — static portable Core/Backend tests.
+- `python3 tests/test_reference_swift_worker.py` — real relocated Worker, typed
+  requests/readback, framing, profile, diagnostics and unknown-outcome handling.
+- `python3 tests/test_reference_recovery_replay.py` — durable recovery without
+  replaying an unresolved write.
+- `python3 tests/test_reference_module_save_editor.py` and
+  `python3 tests/test_reference_save_percent.py` — isolated Save round-trip,
+  rollback, resource authority and exact numeric semantics.
+- `python3 tests/test_pack_root_resolution_macos.py` — declared pack
+  presentation, install/update/rollback and multi-game lifecycle in Core.
 
-### Replace the selected worker in a development Host
-
-On macOS, build the disposable checkout with `bash build.sh --development-worker reference_fixture`.
-Only this opt-in build gets a **Development** menu; the App goes under `.build/development-host`,
-not `dist`. Follow [the App smoke guidance](../../AGENTS.md) when verifying this development build. Start its
-executable from a shell with Swift on `PATH` and `MGT_DEVELOPMENT_CHECKOUT` set to the absolute path of the trusted
-checkout. The initial backend is unchanged. Edit that checkout's worker, then choose
-**Rebuild Selected Worker**. This is a development tool, not a product backend switch.
-
-Building and the private compatibility check leave the selected session usable. If a
-request or tool window is active, finish it and try again. After handoff the module
-refreshes normally; **Return to Last Working Worker** restores the previous executable
-even when the candidate cannot start. Each build keeps its own manifest and
-declared runtime resources, so editing the checkout cannot change a retained
-worker's launch inputs. Neither action retries an unknown write or
-clears the target restart requirement.
-
-## Standard controls
-
-Edit the existing control rows in `commands.json`.
-
-| Owner | What to change |
-| --- | --- |
-| `commands.json` | Own the command, timeout, and admission declarations. The Reference manifest names this passive input. Both Swift builders read it. |
-| `frontend/ReferenceFixtureCheats.swift` and Views | Choose icons, grouping and the shared metric or toggle renderer. Use the generated label, ID, payload and bounds for the row, search, shortcut and send path. Preset choices remain explicit module policy. |
-| Model and adapters | Keep admission, pending intent, observed state and persistence explicit. Gold is not a profile setting and has no visible value before connection. The toggle keeps profile key `enabled` and shortcut `toggleFeature`; Disable All always turns it off, regardless of its initial value. |
-
-Record authored multiplier cards and rows under `commandContract.sharedNumericEditorInventory` in `module.json`, even when they reuse a generated field. The [module standard](../../docs/development/game-module-standard.md#11-test-harness--ci-tribal-knowledge) explains the independent portable and native fixtures. Run `bash Tools/generate_module_commands.sh --check --scope core --require-portable-numeric --portable-plan <(bash Tools/test_platform.sh linux --scope core)` to check Reference from the full repository.
-
-After editing a control in `commands.json`, regenerate the Host file and rebuild the worker:
+The scoped numeric gate validates the Worker contract, without a checked-in
+frontend binding:
 
 ```sh
-bash "$work/Tools/generate_module_commands.sh" reference_fixture "$work/Modules/reference_fixture/frontend/Generated/ReferenceFixtureCommand.generated.swift"
-bash "$work/Tools/build_swift_worker.sh" reference_fixture --development --output "$work/DevWorker"
+bash Tools/generate_module_commands.sh --check --scope core
 ```
 
-Copy the generated Host file back with the template change. The worker compiles its own binding and never runs Python to get it. Custom pickers, special validation and one-shot commands stay outside this projection. Run `python3 tests/test_reference_fixture_session_integration.py` on macOS for pending and observed controls.
-
-
-### Editable numeric values
-
-`commands.json` declares Gold (`Int` count), Sample Scale (`Double` factor)
-and Sample Chance (`Double` absolute percent). Gold has no percent conversion.
-The generated Host `percentField` formats and parses the two ratio editors.
-Typing 150% in Sample Scale produces 1.5 at the typed boundary and reads back
-150%. Sample Chance accepts 0% as an explicit chance and rejects 150%. The
-offline Save speed example uses structured row metadata, so an untouched raw
-value remains a factor even when the editable row displays a percent.
-
-The generated setter uses the same unit for the typed command and the Profile.
-Declare both in `unit` and `storageUnit`. A module with a different storage unit
-owns that conversion. Use `integer` or `roundTrip` precision, reject off-step
-values before conversion and keep lock commands separate from these setters.
-The `clear` policy either resets a blank edit to its declared neutral value or
-rejects it. A missing Profile value loads the module default. An explicit 0%
-probability survives a Profile round trip. For paired controls, the value's
-`toggleId` and the toggle's `valueId` must refer to one another.
-
-Run `python3 tests/test_core_percent_fields.py` for conversion examples,
-`python3 tests/test_reference_swift_worker.py` for Profile persistence and
-`python3 tests/test_reference_save_percent.py` for a disposable Save round trip.
-
-The legacy numeric declarations remain under the scoped Core contract check:
-`bash Tools/generate_module_commands.sh --check --scope core`. For production
-pack authoring, follow the [module standard](../../docs/development/game-module-standard.md)
-and [declared workbench contract](../../docs/development/game-pack-workbench.md).
+See the [module standard](../../docs/development/game-module-standard.md) for
+production pack authoring and evidence boundaries.

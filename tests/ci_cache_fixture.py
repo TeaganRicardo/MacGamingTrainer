@@ -34,6 +34,7 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
         f"{base}/frontend/a/Generated.swift": b"nested",
         f"{base}/worker/main.swift": b"worker binary \0 contents",
         f"{base}/commands.json": b"[]",
+        f"{base}/resources/Localization/reference_fixture.en.json": b"locale",
         f"{base}/tests/test_core.py": b"reference-only test recipe",
     }
     for name, contents in files.items():
@@ -53,8 +54,15 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     core, module = key("core"), key("example")
     assert core == digest([
         "core", f"{base}/module.json", f"{base}/frontend/a/Generated.swift", f"{base}/frontend/a-1.swift",
-        f"{base}/worker/main.swift", f"{base}/commands.json", f"{base}/tests/test_core.py",
+        f"{base}/worker/main.swift", f"{base}/commands.json",
+        f"{base}/resources/Localization/reference_fixture.en.json", f"{base}/tests/test_core.py",
     ]), core
+    locale = root / f"{base}/resources/Localization/reference_fixture.en.json"
+    prior = locale.read_bytes()
+    locale.write_bytes(prior + b" changed")
+    assert key("core") != core and key("example") == module
+    locale.write_bytes(prior)
+    assert key("core") == core
     # An edit to a module's test input, or to a shared source it only links to,
     # must invalidate that module's key and no other.
     for name in ("Modules/example/tests/fixtures/ModuleJourney.swift",

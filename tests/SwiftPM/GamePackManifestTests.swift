@@ -126,12 +126,12 @@ final class GamePackManifestTests: XCTestCase {
         } else {
             let fixtureRoot = repoRoot().appendingPathComponent("ContractFixtures/reference_module")
             effectiveResources = [
-                (fixtureRoot.appendingPathComponent("frontend/Presentation/Localization/reference_fixture.en.json"),
+                (fixtureRoot.appendingPathComponent("resources/Localization/reference_fixture.en.json"),
                  "reference_fixture.en.json"),
-                (fixtureRoot.appendingPathComponent("frontend/Presentation/Localization/reference_fixture.zh-CN.json"),
+                (fixtureRoot.appendingPathComponent("resources/Localization/reference_fixture.zh-CN.json"),
                  "reference_fixture.zh-CN.json"),
                 (fixtureRoot.appendingPathComponent("commands.json"), "commands.json"),
-                (fixtureRoot.appendingPathComponent("frontend/Presentation/SidebarIcon.icns"), "SidebarIcon.icns"),
+                (fixtureRoot.appendingPathComponent("resources/SidebarIcon.icns"), "SidebarIcon.icns"),
             ]
         }
 

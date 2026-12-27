@@ -171,7 +171,7 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
     ), patch.object(verify_module_build, "_verify_native_library_architectures"):
         root = Path(temporary)
         project = root / "project"
-        create_swift_project(project)
+        create_swift_project(project, legacy_app=True)
         orig_roots = (module_support.ROOT, product_support.ROOT, verify_module_build.ROOT)
         module_support.ROOT = project
         product_support.ROOT = project

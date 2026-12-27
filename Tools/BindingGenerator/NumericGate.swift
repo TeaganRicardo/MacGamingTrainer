@@ -126,7 +126,8 @@ enum NumericGate {
                 try Data(rendered.utf8).write(to: output, options: .atomic)
             }
             if let portable {
-                try checkCoverage(root: root, scope: id, contract: contract, metadata: metadata,
+                let isCore = relative(declaration, to: root) == "ContractFixtures/reference_module/module.json"
+                try checkCoverage(root: root, scope: isCore ? "core" : id, contract: contract, metadata: metadata,
                                   generated: nil, declaresWorkbench: capabilities["workbench"] != nil, portable: portable)
             }
             return
