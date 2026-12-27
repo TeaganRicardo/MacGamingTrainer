@@ -38,12 +38,12 @@ typedef struct { uint64_t epoch, world, pawn, save, component, list, token; } LO
 static LOPEventBinding lop_event_binding;
 static uintptr_t lop_stat_image;
 static inline uint32_t lop_policy_effects(uint32_t mask) {
-    return ((mask&1)?LOP_EFFECT_KEEP_HEALTH:0)|((mask&2)?LOP_EFFECT_STAMINA:0)|
+    return ((mask&1)?LOP_EFFECT_KEEP_HEALTH:0)|((mask&LOP_INVULNERABILITY)?LOP_EFFECT_INVULNERABLE:0)|((mask&2)?LOP_EFFECT_STAMINA:0)|
         ((mask&4)?LOP_EFFECT_FABLE:0)|((mask&8)?LOP_EFFECT_LEGION:0)|
         ((mask&LOP_REPAIR)?LOP_EFFECT_DURABILITY:0)|((mask&LOP_ORDINARY_CONSUMABLES)?LOP_EFFECT_CONSUMABLE:0)|((mask&LOP_PULSE_CELLS)?LOP_EFFECT_PULSE:0);
 }
 static inline uint32_t lop_policy_mask(uint32_t effects) {
-    return ((effects&LOP_EFFECT_KEEP_HEALTH)?1u:0)|((effects&LOP_EFFECT_STAMINA)?2u:0)|
+    return ((effects&LOP_EFFECT_KEEP_HEALTH)?1u:0)|((effects&LOP_EFFECT_INVULNERABLE)?LOP_INVULNERABILITY:0)|((effects&LOP_EFFECT_STAMINA)?2u:0)|
         ((effects&LOP_EFFECT_FABLE)?4u:0)|((effects&LOP_EFFECT_LEGION)?8u:0)|
         ((effects&LOP_EFFECT_DURABILITY)?LOP_REPAIR:0)|((effects&LOP_EFFECT_CONSUMABLE)?LOP_ORDINARY_CONSUMABLES:0)|((effects&LOP_EFFECT_PULSE)?LOP_PULSE_CELLS:0);
 }

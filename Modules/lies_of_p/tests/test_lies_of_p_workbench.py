@@ -133,8 +133,9 @@ class Workbench(unittest.TestCase):
         return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
 
     def test_detached(self):
-        initial, health, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, enemy, damage, defense, movement, guard, attack, weight, refill, retained = self.exchange(
+        initial, health, prevention, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, enemy, damage, defense, movement, guard, attack, weight, refill, retained = self.exchange(
             call("status"), call("set_feature", "no-health", feature="health", enabled=True),
+            call("set_feature", "no-invulnerability", feature="invulnerability", enabled=True),
             call("set_game_speed", "no-speed", speed=1.5), call("set_ergo_gain", "no-gain", factor=2),
             call("set_feature", "no-pulse", feature="pulseCells", enabled=True),
             call("set_feature", "no-visual", feature="visualConcealment", enabled=True),
@@ -150,7 +151,7 @@ class Workbench(unittest.TestCase):
             call("set_attack_speed_multiplier", "no-attack-speed", factor=2), call("set_weight_penalty", "no-weight", player="1", enabled=True),
             call("refill", player="1"), call("status"))
         self.assertEqual(page(initial)["connectionMode"], "launchOwned")
-        for receipt in (health, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, enemy, damage, defense, movement, guard, attack):
+        for receipt in (health, prevention, speed, gain, pulse, visual, death, onehit, dash, environment, buffs, stagger, enemy, damage, defense, movement, guard, attack):
             refused(receipt, "not_ready")
             self.assertEqual(receipt["error"]["presentation"], "liesOfP.error.eventUnavailable")
         refused(refill, "not_ready")
@@ -161,7 +162,7 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("active", weight_control)
         self.assertNotIn("binding", weight_control)
         self.assertIn("issue", weight_control)
-        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "enemyAnimationMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")))
+        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "preventDamage", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "enemyAnimationMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")))
         self.assertEqual(self.trace(), ["status", "status"])
 
     def test_direct_receipt_fields_keep_exact_omission_and_request_metadata(self):
@@ -466,35 +467,70 @@ class Workbench(unittest.TestCase):
         self.assertEqual(trace.count("refill:explicit-refill:1"), 1)
         self.assertEqual(trace.count("ergo:explicit-ergo:1:4322"), 1)
 
-    def test_invulnerability_stays_unavailable_and_keep_health_is_independent(self):
-        # Do not fabricate an admitted invulnerability/legacy-attribute mode.
-        # A saved old preference round-trips without masquerading as an effect.
+    def test_invulnerability_is_independent_pure_pre_reaction_policy(self):
+        # An old explicit preference can be admitted by a newly verified
+        # lease, but remains pure dormant intent until a genuine owner.
+        # Keep Health Full is a different debit policy; the mock has no hits.
         retained = {"health": False, "stamina": False, "fable": False, "legion": False,
                     "durability": False, "invulnerability": True, "speed": 1,
                     "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 7)}
-        (*_, ready, prevention, health, denied, off, cleared) = self.exchange(
-            call("restore_settings", **retained), *self.connect(),
-            call("set_feature", "prevent-on", feature="invulnerability", enabled=True),
+        (restored, initial, launching, available, menu, menu_off, menu_on, passive, ready,
+         both, health_only, neither, prevent_only, both_again, cleared) = self.exchange(
+            call("restore_settings", **retained), *self.connect()[:-1],
+            call("set_feature", "menu-prevent-off", feature="invulnerability", enabled=False),
+            call("set_feature", "menu-prevent-on", feature="invulnerability", enabled=True),
+            call("passive_status"), call("status"),
             call("set_feature", "health-on", feature="health", enabled=True),
             call("set_feature", "prevent-off", feature="invulnerability", enabled=False),
             call("set_feature", "health-off", feature="health", enabled=False),
+            call("set_feature", "prevent-on", feature="invulnerability", enabled=True),
+            call("set_feature", "health-on-again", feature="health", enabled=True),
             call("disable_all", "disable-all"),
         )
-        refused(prevention, "not_ready")
-        refused(denied, "not_ready")
-        for receipt, chosen in [(ready, False), (health, True), (off, False), (cleared, False)]:
+        for receipt in (restored, initial, available):
             report = page(receipt)
-            self.assertEqual(report["settings"]["invulnerability"], receipt is not cleared)
-            self.assertEqual(report["settings"]["health"], chosen)
+            self.assertTrue(report["settings"]["invulnerability"])
+            self.assertFalse(report["controls"]["preventDamage"]["active"])
+            self.assertFalse(report["controls"]["preventDamage"]["dormant"])
+            self.assertIn("issue", report["controls"]["preventDamage"])
+        for receipt in (menu, menu_on, passive):
+            report = page(receipt)
+            self.assertTrue(report["settings"]["invulnerability"])
+            self.assertTrue(report["controls"]["preventDamage"]["dormant"])
+            self.assertFalse(report["controls"]["preventDamage"]["active"])
+            self.assertFalse(report["settings"]["health"])
+            self.assertFalse(report["controls"]["keepHealth"]["active"])
+            self.assertNotIn("issue", report["controls"]["preventDamage"])
+            self.assertNotIn("value", report["controls"]["health"])
+        self.assertFalse(page(menu_off)["settings"]["invulnerability"])
+        self.assertFalse(page(menu_off)["controls"]["preventDamage"]["dormant"])
+        self.assertEqual(page(menu_off)["shortcutFeedback"], "disabled")
+        self.assertEqual(page(menu_on)["shortcutFeedback"], "deferred")
+        self.assertNotIn("shortcutFeedback", page(passive))
+        for receipt, invul, health in ((ready, True, False), (both, True, True),
+                                      (health_only, False, True), (neither, False, False),
+                                      (prevent_only, True, False), (both_again, True, True),
+                                      (cleared, False, False)):
+            report = page(receipt)
+            self.assertEqual(report["settings"]["invulnerability"], invul)
+            self.assertEqual(report["settings"]["health"], health)
             controls = report["controls"]
             self.assertNotIn("invulnerability", controls, "Prevention must not add a second health metric")
-            self.assertFalse(controls["preventDamage"]["active"])
-            self.assertIn("issue", controls["preventDamage"])
-            self.assertEqual(controls["keepHealth"]["active"], chosen)
-            self.assertEqual(controls["health"], {"value": 20, "maximum": 100})
+            self.assertEqual(controls["preventDamage"]["active"], invul)
+            self.assertFalse(controls["preventDamage"]["dormant"])
+            self.assertNotIn("issue", controls["preventDamage"])
+            self.assertNotIn("readback", controls["preventDamage"])
+            self.assertNotIn("maximum", controls["preventDamage"])
+            self.assertEqual(controls["keepHealth"]["active"], health)
+            self.assertEqual(controls["health"], {"value": 20, "maximum": 100},
+                             "A pure setting must not heal, refill, or fabricate a hit")
+        self.assertEqual(page(prevent_only)["shortcutFeedback"], "enabled")
+        self.assertEqual(page(health_only)["shortcutFeedback"], "disabled")
         self.assertEqual(page(cleared)["shortcutFeedback"], "disabled")
-        self.assertNotIn("apply:prevent-on", self.trace())
-        self.assertNotIn("apply:prevent-off", self.trace())
+        self.assertEqual(self.trace(), ["status", "launch", "status", "connect", "apply:connect",
+                                       "apply:menu-prevent-off", "apply:menu-prevent-on", "passive", "status",
+                                       "apply:health-on", "apply:prevent-off", "apply:health-off",
+                                       "apply:prevent-on", "apply:health-on-again", "disable-all:disable-all"])
         # Existing slots, including dedicated speed and disable, stay stable.
         self.assertEqual(read(MODULE / "workbench.json")["shortcuts"]["slots"], [
             "keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "refill", "preventDamage",

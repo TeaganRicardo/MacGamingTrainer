@@ -132,7 +132,7 @@
     "liesOfP.saveEditor.upgradeWarning": "仅修改已验证的原版武器组合的刃部升级等级，手柄保持不变。游戏重新读取行为尚未验证。",
     "liesOfP.saveEditor.invalidUpgrade": "请输入此武器支持范围内的整数刃部升级等级。",
     "liesOfP.feature.preventDamage": "无敌模式",
-    "liesOfP.feature.preventDamage.help": "用于在伤害结算前阻止符合条件的伤害；需确认独立的免伤路径后方可使用，不会恢复已损失的生命。",
+    "liesOfP.feature.preventDamage.help": "在伤害和受击反应结算前阻止已验证的普通敌人攻击，并阻止符合条件的非增益异常效果造成的生命损失。游戏原生的无敌豁免规则仍然生效；剧情脚本伤害、受保护的事件、坠落及未验证的环境伤害不在适用范围内。不会恢复已损失的生命。",
     "liesOfP.feature.keepConsumables": "消耗品不减",
     "liesOfP.feature.keepConsumables.help": "防止已支持的普通快捷栏消耗品在使用时扣减，包括符合条件的投掷物和战斗强化道具。不包括任务物品、货币、强化材料、磨石或未确认的物品；脉冲电池有独立开关。不会影响出售、丢弃和转移物品。",
     "liesOfP.feature.keepPulseCells": "脉冲电池不减",

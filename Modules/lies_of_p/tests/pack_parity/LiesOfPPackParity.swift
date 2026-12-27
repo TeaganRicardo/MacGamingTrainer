@@ -53,7 +53,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                         "declared shortcut identity or slot order changed")
 
         // Exercise actual mounted bilingual catalog. Health debit and the
-        // separately unavailable invulnerability have distinct controls; the
+        // distinct pre-reaction invulnerability both remain unavailable here; the
         // detached one-shot is refused, as are unqualified event settings.
         guard let search = context.resolvedWorkbenchSearch(localization: journey.localization) else {
             journey.fail("no Lies of P Workbench catalog")

@@ -33,14 +33,14 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let holdConsumableBuffs = Self(rawValue: 1 << 22)
     static let ordinaryStagger = Self(rawValue: 1 << 23)
     static let enemyAnimation = Self(rawValue: 1 << 24)
-    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger]
+    static let nativeToggles: Self = [.nativeStatEvents,.durability,.invulnerability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.enemyAnimation]
     static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty]
 }
 
 struct LiesOfPSettings: Equatable {
     var health = false // scoped HP debit interception, never auto-recover
-    var invulnerability = false // never inferred from an old health setting
+    var invulnerability = false // distinct pre-reaction policy; never inferred from an old health setting
     var stamina = false
     var fable = false
     var legion = false

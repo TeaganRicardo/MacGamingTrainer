@@ -1411,19 +1411,55 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             atomic_store(&lop_item_approval_installed,false);atomic_store(&lop_item_consume_installed,false);lop_current_items_verified=false;
             lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=lop_current_groggy_verified=lop_current_enemy_anim_verified=false;
             puts("lies_of_p_scoped_abnormal_stagger_enemy_animation_receipts_ok");
+            // Distinct pre-reaction immunity requires both qualified entries
+            // and this lease's verified single native action query.
+            resident_image=lop_invul_image=lop_abnormal_invul_image=lop_death_ergo_image=UINT64_C(0x100000000);
+            lop_invul_installed=lop_abnormal_invul_installed=true;
+            atomic_store(&lop_death_make_installed,true);atomic_store(&lop_death_query_installed,true);
+            assert(!(lop_event_capabilities()&LOP_INVULNERABILITY));
+            assert(!lop_optional_install_result(0,true,&lop_current_invul_verified));
+            assert(!lop_optional_install_result(0,true,&lop_current_abnormal_invul_verified));
+            assert(!(lop_event_capabilities()&LOP_INVULNERABILITY));
+            assert(!lop_optional_install_result(0,true,&lop_current_death_verified));
+            old=session.token;lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            desired=lop_defaults();desired.mask=LOP_INVULNERABILITY;
+            assert(mgt_mailbox_submit(slot,hi,lo,20,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,20,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"binding\":\"0\"")&&strstr(report,"\"active\":0")&&!atomic_load(&lop_stat_effects)&&mgt_mailbox_ack(slot,hi,lo,20)==MGT_MAILBOX_OK);
+            lop_pc_ready_entry(player);
+            assert(session.token!=old&&(atomic_load(&lop_stat_effects)&LOP_EFFECT_INVULNERABLE)&&!(atomic_load(&lop_stat_effects)&LOP_EFFECT_KEEP_HEALTH));
+            assert(!lop_consume_dispatch(fixture_consume_original,UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,1,10,false));
+            desired.binding=session.token;desired.mask=LOP_INVULNERABILITY|1u;
+            assert(mgt_mailbox_submit(slot,hi,lo,21,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,21,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"active\":33")&&atomic_load(&lop_stat_effects)==(LOP_EFFECT_INVULNERABLE|LOP_EFFECT_KEEP_HEALTH)&&mgt_mailbox_ack(slot,hi,lo,21)==MGT_MAILBOX_OK);
+            assert(lop_consume_dispatch(fixture_consume_original,UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,1,10,false));
+            desired.mask=1u;
+            assert(mgt_mailbox_submit(slot,hi,lo,22,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,22,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"active\":1")&&atomic_load(&lop_stat_effects)==LOP_EFFECT_KEEP_HEALTH&&mgt_mailbox_ack(slot,hi,lo,22)==MGT_MAILBOX_OK);
+            desired=lop_defaults();desired.operation=LOP_DISABLE_ALL;
+            assert(mgt_mailbox_submit(slot,hi,lo,23,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,23,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"active\":0")&&!atomic_load(&lop_stat_effects)&&mgt_mailbox_ack(slot,hi,lo,23)==MGT_MAILBOX_OK);
+            resident_image=lop_invul_image=lop_abnormal_invul_image=lop_death_ergo_image=0;
+            lop_invul_installed=lop_abnormal_invul_installed=false;
+            atomic_store(&lop_death_make_installed,false);atomic_store(&lop_death_query_installed,false);
+            lop_current_death_verified=lop_current_invul_verified=lop_current_abnormal_invul_verified=false;
+            puts("lies_of_p_distinct_invulnerability_health_native_receipts_ok");
             // A retained stateful obligation whose owner is hidden after
             // transition is known pending, never fabricated restoration.
             // No synthetic native image or unverified actor may be written.
             lop_weight_owner=(LOPWeightOwnership){.may_own=true,.pending=true,.awaiting_ready=true};
             int weight_before=writes;
             desired=lop_defaults();desired.operation=LOP_WEIGHT;desired.value=0;desired.binding=session.token;
-            assert(mgt_mailbox_submit(slot,hi,lo,20,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
-            assert(mgt_mailbox_read(slot,hi,lo,20,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
-            assert(strstr(report,"\"weightArmed\":false")&&strstr(report,"\"weightPending\":true")&&!strstr(report,"\"weightActive\"")&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,20)==MGT_MAILBOX_OK);
+            assert(mgt_mailbox_submit(slot,hi,lo,24,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,24,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"weightArmed\":false")&&strstr(report,"\"weightPending\":true")&&!strstr(report,"\"weightActive\"")&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,24)==MGT_MAILBOX_OK);
             desired=lop_defaults();desired.operation=LOP_DISABLE_ALL;
-            assert(mgt_mailbox_submit(slot,hi,lo,21,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
-            assert(mgt_mailbox_read(slot,hi,lo,21,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
-            assert(strstr(report,"\"weightPending\":true")&&!atomic_load(&lop_stat_effects)&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,21)==MGT_MAILBOX_OK);
+            assert(mgt_mailbox_submit(slot,hi,lo,25,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,25,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"weightPending\":true")&&!atomic_load(&lop_stat_effects)&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,25)==MGT_MAILBOX_OK);
         }
         if(pass<2) {
             // Even if the old native marker remains true, closing one lease

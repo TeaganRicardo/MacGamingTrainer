@@ -283,8 +283,17 @@ __attribute__((used,noinline)) static void lop_death_make_entry(void *player) {
         lop_death_ergo_image,(uintptr_t)__builtin_return_address(0),player);
 }
 __attribute__((used,noinline)) static bool lop_death_query_entry(void *manager,uint64_t key) {
-    return lop_death_ergo_query_dispatch(lop_death_query_trampoline,&lop_death_ergo_bindings,
-        lop_death_ergo_image,(uintptr_t)__builtin_return_address(0),manager,key);
+    const uintptr_t lr=(uintptr_t)__builtin_return_address(0);
+    bool native=lop_death_ergo_query_dispatch(lop_death_query_trampoline,&lop_death_ergo_bindings,
+        lop_death_ergo_image,lr,manager,key);
+#if defined(MGT_LOP_ABNORMAL_INVUL_BRIDGE)
+    // This is the already installed native query; native original executes once.
+    // The separate positively captured abnormal HP caller may consume its own
+    // exact ticket only, never the death-Ergo query or another native caller.
+    return lop_abnormal_invul_query_after_native(lr,manager,key,native);
+#else
+    return native;
+#endif
 }
 static inline bool lop_death_ergo_hooks_ready(void) {
     return lop_death_ergo_image && atomic_load(&lop_death_make_installed) &&

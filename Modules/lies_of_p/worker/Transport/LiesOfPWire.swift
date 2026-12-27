@@ -87,6 +87,7 @@ enum LiesOfPWire {
                   (lightDashObserved != nil) == (token != 0 && capabilities & LiesOfPEventCapabilities.lightDash.rawValue != 0),
                   lightDashObserved != true || active & LiesOfPEventCapabilities.lightDash.rawValue != 0,
                   active & ~LiesOfPEventCapabilities.nativeToggles.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
+                  active & LiesOfPEventCapabilities.invulnerability.rawValue == 0 || valid & 1 != 0,
                   active & 16 == 0 || (weapon && (sharpness ?? 0)>0), activeAttributes == 0,
                   (token == 0) == (valid == 0), token == 0 || valid & 1 != 0,
                   token != 0 || (active == 0 && ergo == nil && attributes == nil && level == nil && !weapon),

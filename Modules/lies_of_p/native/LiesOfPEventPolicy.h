@@ -6,10 +6,10 @@
 // Native event policy, separate from patch installation and the current
 // wire. No setting becomes available until its exact hook/call-site and
 // owner/lifetime binding are independently verified. In particular the old
-// KeepHealth is debit interception only; true pre-damage invulnerability remains separate/unqualified.
+// KeepHealth is debit interception only; qualified pre-reaction invulnerability uses independent native query hooks.
 enum {
     LOP_EFFECT_KEEP_HEALTH = 1u << 0,
-    LOP_EFFECT_INVULNERABLE = 1u << 1, // reserved distinct unqualified pre-damage immunity
+    LOP_EFFECT_INVULNERABLE = 1u << 1, // distinct scoped pre-reaction immunity
     LOP_EFFECT_STAMINA = 1u << 2,
     LOP_EFFECT_FABLE = 1u << 3,
     LOP_EFFECT_LEGION = 1u << 4,

@@ -175,7 +175,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(!boundary.freshDefaultLease && !omitted.freshDefaultLease)
         let policy = try report(12, capabilities: 15, active: 3)
         try require(policy.eventCapabilities == .nativeStatEvents && policy.activeMask == 3)
-        try malformed { try report(12, capabilities: 32) } // independent invulnerability remains unsupported
+        let preReaction = try report(12,capabilities:32,active:32)
+        try require(preReaction.eventCapabilities == .invulnerability && preReaction.activeMask == 32)
+        try malformed { try report(12,capabilities:0,active:32) }
+        try malformed { try report(0,valid:0,intent:32,active:32,binding:0) }
         try malformed { try report(12, capabilities: 0, active: 1) }
         try malformed { try report(12, capabilities: 15, active: 32) }
         let menu = try report(0,valid:0,intent:15,binding:0)
@@ -331,6 +334,21 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode == "event-invul" {
+            try require(first.eventCapabilities.rawValue & 33 == 33 && first.activeMask == 0 && first.health?.current == 20)
+            var desired=LiesOfPSettings();desired.invulnerability=true
+            let armed=try channel.exchange(.apply,settings:desired,requestID:"invul-only",current:current)
+            try require(armed.activeMask==32 && armed.health?.current==20 && clear())
+            desired.health=true
+            let both=try channel.exchange(.apply,settings:desired,requestID:"invul-both",current:current)
+            try require(both.activeMask==33 && both.health?.current==20 && clear())
+            desired.invulnerability=false
+            let debit=try channel.exchange(.apply,settings:desired,requestID:"health-only",current:current)
+            try require(debit.activeMask==1 && debit.health?.current==20 && clear())
+            let off=try channel.exchange(.disableAll,requestID:"disable-1",current:current)
+            try require(off.activeMask==0 && off.health?.current==20 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-p2") {
             try require(first.eventCapabilities.contains([.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.activeMask==0 && first.enemyAnimationFactor==1)
             var desired=LiesOfPSettings();desired.preventEnvironmentalBuildup=true;desired.holdConsumableBuffs=true;desired.ordinaryStagger=true;desired.enemyAnimationFactor=0.5
@@ -428,7 +446,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

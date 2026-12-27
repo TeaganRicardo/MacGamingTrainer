@@ -93,7 +93,9 @@ extension LiesOfPObservation {
         }
         // A non-gauge event toggle reports the currently admitted policy;
         // it says nothing about whether an actual sight, death, hit, dodge,
-        // environmental buildup or consumable event occurred.
+        // environmental buildup or consumable event occurred. Invulnerability
+        // shares the health reading only as an owner eligibility witness; it
+        // is an independent pre-reaction toggle, never a second HP metric.
         for resource in LiesOfPResource.all {
             let reading = player == nil ? nil : resource.currentReading(in: self)
             let chosen = settings[keyPath: resource.setting]
