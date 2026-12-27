@@ -157,11 +157,17 @@ static inline float lop_ergo_desired(void) {
 static inline void lop_ergo_desire(float factor) {
     uint32_t bits;memcpy(&bits,&factor,sizeof bits);atomic_store(&lop_ergo_desired_bits,bits);
 }
-static inline uint32_t lop_event_capabilities(void) {
-    if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
-    return LOP_EVENT_MASK|LOP_CAP_SPEED|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
+// Installed, freshly verified pure policy support may accept explicit
+// lease intent while no character is ready. It is not active capability.
+static inline uint32_t lop_intent_capabilities(void) {
+    if(!lop_hooks_installed())return 0;
+    return LOP_EVENT_MASK|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
         (lop_current_items_verified&&lop_item_debit_hook_ready()?(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS):0)|
         (lop_current_durability_verified&&lop_durability_direct_hook_ready()?LOP_REPAIR:0);
+}
+static inline uint32_t lop_event_capabilities(void) {
+    if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
+    return lop_intent_capabilities()|LOP_CAP_SPEED;
 }
 static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready) {
     uint32_t effects=ready?lop_policy_effects(mask&lop_event_capabilities()):0;
@@ -195,9 +201,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // The old maintained settings never reach lop_command. Actual
         // policy apply is a lease-owned atomic choice, not a game-stat write.
         const bool apply=packet.operation==LOP_APPLY;
-        uint32_t caps=lop_event_capabilities();
+        uint64_t epoch=atomic_load(&active_epoch);
+        uint32_t caps=packet.binding?lop_event_capabilities():lop_intent_capabilities();
         bool hooks=lop_hooks_installed();
-        if(apply && ((packet.mask&~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) ||
+        if(apply && (!lop_stat_lease_current(epoch) || (packet.mask&~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) ||
         (packet.ergo_gain!=1 && !(caps&LOP_CAP_ERGO_GAIN)) || lop_combat_requested(&packet))) {
             status=LOP_EVENT_UNAVAILABLE;
         } else if(lop_waiting_ready_event && !apply && packet.operation!=LOP_READ) {
@@ -241,7 +248,6 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     if(!status) {
                     atomic_store(&lop_stat_desired,packet.mask);
                     lop_ergo_desire(packet.ergo_gain);
-                    uint64_t epoch=atomic_load(&active_epoch);
                     bool ready=lop_event_binding.epoch==epoch && lop_event_binding.token &&
                         lop_event_binding.token==session.token && lop_stat_lease_current(epoch);
                     lop_event_admit_policy(packet.mask,packet.ergo_gain,ready);
@@ -250,7 +256,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             }
             if(!status && !lop_world_speed_observe(&scene)) status=LOP_UNCONFIRMED;
             if(!status) {
-                scene.capabilities=lop_event_capabilities();
+                scene.intent_capabilities=lop_stat_lease_flags_current(epoch)?lop_intent_capabilities():0;
+                scene.capabilities=session.token && lop_event_binding.token==session.token
+                    ? lop_event_capabilities():0;
                 if(session.token && lop_event_binding.token==session.token) {
 #ifdef MGT_LOP_RUNTIME_FIXTURE
                     (void)fixtureLopDurabilityObserve(&scene);

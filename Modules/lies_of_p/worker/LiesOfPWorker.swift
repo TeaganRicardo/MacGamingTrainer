@@ -68,11 +68,11 @@ final class LiesOfPWorker: WorkerAdapter {
             // eliminate a redundant mutation; active bits alone miss dormant
             // settings. Reapply nondefault intent or any unproven lease.
             let alreadyDefault = observation.freshDefaultLease &&
-                settings.nativeProjection(observation.eventCapabilities) == LiesOfPSettings()
+                settings.nativeProjection(observation.policyCapabilities) == LiesOfPSettings()
                 && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
                 && (observation.speed == nil || observation.speed == 1)
             observation.freshDefaultLease = false
-            if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id) }
+            if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
             target = observation.scope
         case .prepare, .restore:
             guard !observation.connected else {
@@ -117,7 +117,7 @@ final class LiesOfPWorker: WorkerAdapter {
             try requireEvent(.gameSpeed)
             var next = settings
             next.speed = speed
-            try apply(next, requestID: request.id)
+            try apply(next, requestID: request.id, authorizeSpeed: true)
             if observation.speed == nil { feedback = .deferred }
         case .setErgoGain:
             guard params.count == 1, let factor=params["factor"]?.number,
@@ -180,17 +180,21 @@ final class LiesOfPWorker: WorkerAdapter {
         if observation.state == .restartRequired {
             throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
         }
-        guard observation.eventCapabilities.contains(capability) else {
+        guard observation.policyCapabilities.contains(capability) else {
             throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
         }
     }
 
-    private func apply(_ next: LiesOfPSettings, requestID: String) throws {
+    private func apply(_ next: LiesOfPSettings, requestID: String, authorizeSpeed: Bool = false) throws {
         if observation.state == .restartRequired {
             throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
         }
         if observation.connected {
-            let admitted = next.nativeProjection(observation.eventCapabilities)
+            var admitted = next.nativeProjection(observation.policyCapabilities)
+            // Pure policy updates must never silently install an old speed
+            // preference on a new world. Only an explicit speed/Connect or
+            // profile choice, or preservation of current owned speed, permits it.
+            if !authorizeSpeed && !observation.speedOwned { admitted.speed = 1 }
             observation = try native(recoverDefiniteRefusal: true) { try transport.apply(admitted, requestID: requestID) }
         }
         settings = next
@@ -262,7 +266,7 @@ final class LiesOfPWorker: WorkerAdapter {
         let target: BackendTargetScope = observation.connected ? observation.scope : .independent
         let rows = try result["profiles"].map(BackendValue.init)
         let shortcuts = try result["shortcuts"].map(BackendValue.init)
-        try apply(loaded, requestID: request.id)
+        try apply(loaded, requestID: request.id, authorizeSpeed: true)
         return LiesOfPReceipt(state: observation.workbench(settings: settings), target: target,
                               profiles: rows, shortcuts: shortcuts)
     }

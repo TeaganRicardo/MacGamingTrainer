@@ -134,10 +134,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     private func verifyWireBounds() throws {
         func report(_ stamina: Int32, maximum: Int32 = 80, health: Int32 = 20,
                     fable: Int32 = 0, valid: UInt32 = 15,
-                    speed: Float = 1, capabilities: UInt32 = 0, active: UInt32 = 0, owned: Bool = false) throws -> LiesOfPObservation {
+                    speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17) throws -> LiesOfPObservation {
             let json = """
-            {"binding":"17","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"activeAttributes":0,"weapon":false}
+            {"binding":"\(binding)","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"activeAttributes":0,"weapon":false}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -168,6 +168,12 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try malformed { try report(12, capabilities: 32) } // independent invulnerability remains unsupported
         try malformed { try report(12, capabilities: 0, active: 1) }
         try malformed { try report(12, capabilities: 15, active: 32) }
+        let menu = try report(0,valid:0,intent:15,binding:0)
+        try require(menu.eventCapabilities.isEmpty && menu.intentCapabilities == .nativeStatEvents && menu.policyCapabilities == .nativeStatEvents && menu.activeMask == 0 && menu.binding == nil)
+        try malformed { try report(0,valid:0,capabilities:15,binding:0) }
+        try malformed { try report(0,valid:0,intent:64,binding:0) }
+        try malformed { try report(12,capabilities:15,intent:0) }
+        try malformed { try report(0,valid:0,intent:15,active:1,binding:0) }
         let speedOwner=try report(12,speed:1.5,capabilities:79,owned:true)
         try require(speedOwner.speedOwned && speedOwner.speed==1.5 && speedOwner.eventCapabilities.contains(.gameSpeed))
         try malformed { try report(12,speed:1.5,capabilities:15,owned:true) }
@@ -303,6 +309,15 @@ final class SelectedWorkerAdapter: WorkerAdapter {
 
         func read() throws -> LiesOfPObservation { try channel.exchange(.read, current: current) }
         let first = try read()
+        if mode == "event-menu" {
+            try require(first.binding == nil && first.activeMask == 0 && first.eventCapabilities.isEmpty && first.intentCapabilities == [.nativeStatEvents,.ergoGain] && first.ergoGainFactor == nil)
+            var desired=LiesOfPSettings();desired.health=true;desired.stamina=true;desired.ergoGain=2.5
+            let accepted=try channel.exchange(.apply,settings:desired,requestID:"menu-1",current:current)
+            try require(accepted.binding == nil && accepted.activeMask==0 && accepted.ergoGainFactor == nil && clear())
+            let ready=try read()
+            try require(ready.binding=="17" && ready.activeMask==3 && ready.ergoGainFactor==2.5 && !ready.speedOwned && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)

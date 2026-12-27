@@ -20,10 +20,8 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let consumables = Self(rawValue: 1 << 9)
     static let pulseCells = Self(rawValue: 1 << 10)
     static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells]
-    static let nativeEvents: Self = [.nativeToggles,.gameSpeed,.ergoGain]
-    // Only the synthetic business/receipt fixture may simulate all these.
-    // This does not declare that the legacy timed implementation is supported.
-    static let allLegacy: Self = [.health, .stamina, .fable, .legion, .durability, .invulnerability, .gameSpeed, .legacyAttributes,.ergoGain,.consumables,.pulseCells]
+    static let nativeIntent: Self = [.nativeToggles,.ergoGain]
+    static let nativeEvents: Self = [.nativeIntent,.gameSpeed]
 }
 
 struct LiesOfPSettings: Equatable {
@@ -176,6 +174,10 @@ struct LiesOfPObservation {
     var canRestore = false
     var buildWarnings: [String] = []
     var eventCapabilities: LiesOfPEventCapabilities = []
+    var intentCapabilities: LiesOfPEventCapabilities = []
+    var policyCapabilities: LiesOfPEventCapabilities {
+        state == .connected ? (binding == nil ? intentCapabilities : eventCapabilities) : []
+    }
     var binding: String? = nil
     var health: LiesOfPVital? = nil
     var stamina: LiesOfPVital? = nil

@@ -34,7 +34,7 @@ typedef struct {
     void *world, *player, *data;
     LOPStats stats;
     LOPCombatReport combat;
-    uint32_t active, capabilities;
+    uint32_t active, capabilities, intent_capabilities;
     float speed,ergo_gain;
     bool speed_owned;
     int32_t ergo;

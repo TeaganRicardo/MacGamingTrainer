@@ -1232,8 +1232,24 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
         assert(!atomic_load(&lop_stat_desired) && !atomic_load(&lop_stat_effects));
         assert(mgt_mailbox_ack(slot,hi,lo,1)==MGT_MAILBOX_OK);
         if(pass==1) {
+            assert(strstr(report,"\"capabilities\":0") && strstr(report,"\"intentCapabilities\":15"));
+            // Explicit pure intent without a player token is a confirmed
+            // dormant lease choice. No game stat or world-speed write.
+            unsigned calls[4];memcpy(calls,lop_fixture.calls,sizeof calls);int prior_writes=writes;
+            LOPPacket desired={.operation=LOP_APPLY,.speed=1,.ergo_gain=1,.mask=3};
+            assert(mgt_mailbox_submit(slot,hi,lo,2,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,2,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"binding\":\"0\"") && strstr(report,"\"active\":0") &&
+                   strstr(report,"\"intentCapabilities\":15") && !atomic_load(&lop_stat_effects) && atomic_load(&lop_stat_desired)==3);
+            assert(mgt_mailbox_ack(slot,hi,lo,2)==MGT_MAILBOX_OK);
+            desired.speed=1.5f;
+            assert(mgt_mailbox_submit(slot,hi,lo,3,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,3,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_ERROR && receipt.status==LOP_EVENT_UNAVAILABLE);
+            assert(mgt_mailbox_ack(slot,hi,lo,3)==MGT_MAILBOX_OK);
             lop_pc_ready_entry(player);
-            assert(!lop_waiting_ready_event && lop_event_binding.token && !atomic_load(&lop_stat_effects));
+            assert(!lop_waiting_ready_event && lop_event_binding.token && atomic_load(&lop_stat_effects)==(LOP_EFFECT_KEEP_HEALTH|LOP_EFFECT_STAMINA));
+            assert(!memcmp(calls,lop_fixture.calls,sizeof calls) && prior_writes==writes && !lop_world_speed.owned);
+            puts("lies_of_p_menu_pure_intent_explicit_rebind_ok");
         }
         if(pass<2) {
             // Even if the old native marker remains true, closing one lease

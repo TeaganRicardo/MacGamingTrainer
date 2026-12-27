@@ -89,14 +89,15 @@ extension LiesOfPObservation {
         let blocked = state == .restartRequired ? detail : nil
         let unavailable = WorkbenchState.Text("liesOfP.error.eventUnavailable")
         func eventIssue(_ capability: LiesOfPEventCapabilities) -> WorkbenchState.Text? {
-            blocked ?? (eventCapabilities.contains(capability) ? nil : unavailable)
+            blocked ?? (policyCapabilities.contains(capability) ? nil : unavailable)
         }
         for resource in LiesOfPResource.all {
             let reading = player == nil ? nil : resource.currentReading(in: self)
             let chosen = settings[keyPath: resource.setting]
-            let admitted = eventCapabilities.contains(resource.eventCapability)
+            let admitted = policyCapabilities.contains(resource.eventCapability)
+            let observed = eventCapabilities.contains(resource.eventCapability)
             let eligible = resource.canBeActive(in: self)
-            controls[resource.toggle] = control(value: .bool(chosen), active: admitted && eligible && activeMask & resource.bit != 0,
+            controls[resource.toggle] = control(value: .bool(chosen), active: observed && eligible && activeMask & resource.bit != 0,
                                                dormant: admitted && chosen && !eligible, issue: eventIssue(resource.eventCapability))
             guard resource.hasMetric else { continue }
             if let reading {

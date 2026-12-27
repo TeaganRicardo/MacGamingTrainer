@@ -35,6 +35,7 @@ enum LiesOfPWire {
         let valid: UInt32
         let active: UInt32
         let capabilities: UInt32
+        let intentCapabilities: UInt32
         let dilation: UInt32
         let speedOwned: Bool
         let ergoGain: UInt32
@@ -56,6 +57,9 @@ enum LiesOfPWire {
             guard let token, String(token) == binding,
                   valid <= 15,
                   capabilities & ~LiesOfPEventCapabilities.nativeEvents.rawValue == 0,
+                  intentCapabilities & ~LiesOfPEventCapabilities.nativeIntent.rawValue == 0,
+                  capabilities & LiesOfPEventCapabilities.nativeIntent.rawValue & ~intentCapabilities == 0,
+                  token != 0 || capabilities == 0,
                   active & ~LiesOfPEventCapabilities.nativeToggles.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
                   active & 16 == 0 || (weapon && (sharpness ?? 0)>0), activeAttributes == 0,
                   (token == 0) == (valid == 0), token == 0 || valid & 1 != 0,
@@ -88,6 +92,7 @@ enum LiesOfPWire {
             result.fable = try gauge(2)
             result.legion = try gauge(3)
             result.eventCapabilities = .init(rawValue: capabilities)
+            result.intentCapabilities = .init(rawValue: intentCapabilities)
             result.activeMask = active
             result.activeAttributes = activeAttributes
             result.speed = dilation == 0 ? nil : Double(speed)

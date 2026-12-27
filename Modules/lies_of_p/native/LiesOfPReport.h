@@ -21,9 +21,9 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
         offset += (size_t)n; \
     } while (0)
     LOP_PRINT("{\"binding\":\"%llu\",\"vitals\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d]],"
-              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"activeAttributes\":%u,\"weapon\":%s",
+              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"activeAttributes\":%u,\"weapon\":%s",
               (unsigned long long)session->token, v[0].current, v[0].maximum, v[1].current, v[1].maximum,
-              v[2].current, v[2].maximum, v[3].current, v[3].maximum, scene->stats.valid, scene->active, scene->capabilities,
+              v[2].current, v[2].maximum, v[3].current, v[3].maximum, scene->stats.valid, scene->active, scene->capabilities, scene->intent_capabilities,
               speed, scene->speed_owned?"true":"false", gain, combat->active_attributes, combat->can_repair ? "true" : "false");
     if (combat->can_repair)
         LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d", combat->sharpness, combat->max_sharpness);

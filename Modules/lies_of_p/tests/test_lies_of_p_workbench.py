@@ -64,6 +64,11 @@ def call(command, token=None, **params):
     return request
 
 
+def legacy_settings(**changes):
+    return dict({"health": False, "stamina": False, "fable": False, "legion": False, "durability": False,
+                 "speed": 1, "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 0)}, **changes)
+
+
 def refused(receipt, code, *, earlier=False):
     assert receipt["ok"] is False, receipt
     assert receipt["error"]["code"] == code, receipt
@@ -128,17 +133,23 @@ class Workbench(unittest.TestCase):
         return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
 
     def test_detached(self):
-        initial, selected, disallowed = self.exchange(call("status"), call("set_feature", feature="health", enabled=True),
-                                                      call("refill", player="1"))
+        initial, health, speed, gain, pulse, refill, retained = self.exchange(
+            call("status"), call("set_feature", "no-health", feature="health", enabled=True),
+            call("set_game_speed", "no-speed", speed=1.5), call("set_ergo_gain", "no-gain", factor=2),
+            call("set_feature", "no-pulse", feature="pulseCells", enabled=True), call("refill", player="1"), call("status"))
         self.assertEqual(page(initial)["connectionMode"], "launchOwned")
-        self.assertEqual(page(selected)["shortcutFeedback"], "deferred")
-        self.assertFalse(disallowed["ok"])
-
+        for receipt in (health, speed, gain, pulse):
+            refused(receipt, "not_ready")
+            self.assertEqual(receipt["error"]["presentation"], "liesOfP.error.eventUnavailable")
+        refused(refill, "not_ready")
+        self.assertEqual(page(retained)["settings"], page(initial)["settings"])
+        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "gameSpeed", "ergoGainMultiplier", "keepPulseCells")))
+        self.assertEqual(self.trace(), ["status", "status"])
 
     def test_direct_receipt_fields_keep_exact_omission_and_request_metadata(self):
-        detached, selected, unchanged, launching, available, menu, ready, active, checked, rejected, after = self.exchange(
-            call("status"), call("set_feature", "select-health", feature="health", enabled=True), call("status"),
-            call("launch"), call("status"), call("connect"), call("status"),
+        detached, launching, available, menu, selected, unchanged, ready, active, checked, rejected, after = self.exchange(
+            call("status"), call("launch"), call("status"), call("connect"),
+            call("set_feature", "select-health", feature="health", enabled=True), call("passive_status"), call("status"),
             call("set_feature", "select-stamina", feature="stamina", enabled=True), call("status"),
             call("set_ergo_gain", "definite-value", factor=1.5), call("status"),
         )
@@ -218,9 +229,11 @@ class Workbench(unittest.TestCase):
                                          ("external-incompatible", "incompatible", "incompatible")):
             with self.subTest(scenario=scenario):
                 home = self.base / self._testMethodName / scenario
-                status, selected, retry, refused_prepare, after = self.exchange(
-                    call("status"), call("set_feature", feature="health", enabled=True), call("connect"),
+                selected, status, denied_choice, retry, refused_prepare, after = self.exchange(
+                    call("restore_settings", **legacy_settings(health=True)), call("status"),
+                    call("set_feature", feature="health", enabled=False), call("connect"),
                     call("prepare"), call("status"), home=home, scenario=scenario)
+                refused(denied_choice, "not_ready")
                 refused(retry, error)
                 self.assertEqual(retry["error"].get("code"), error)
                 refused(refused_prepare, "game_running")
@@ -236,9 +249,10 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(self.trace(home), ["status", "connect", "passive", "prepare-attempt", "status"])
 
     def test_one_time_explicit_preparation_and_ordinary_launch(self):
-        status, chosen, prepared, repeated, refresh, launched, duplicate, available, connected, ready = self.exchange(
-            call("status"), call("set_game_speed", speed=1.5), call("prepare"), call("prepare"), call("status"),
-            call("launch"), call("launch"), call("status"), call("connect", "prepared-connect"), call("status"),
+        chosen, status, prepared, repeated, refresh, launched, duplicate, available, connected, ready, explicit = self.exchange(
+            call("restore_settings", **legacy_settings(health=True, speed=1.5)), call("status"),
+            call("prepare"), call("prepare"), call("status"), call("launch"), call("launch"), call("status"),
+            call("connect", "prepared-connect"), call("status"), call("set_game_speed", "explicit-speed", speed=1.5),
             scenario="stopped-stock")
         self.assertNotIn("issue", page(status)["controls"]["prepareSignature"])
         self.assertIn("issue", page(status)["controls"]["restoreSignature"])
@@ -251,7 +265,10 @@ class Workbench(unittest.TestCase):
         refused(duplicate, "game_running")
         self.assertEqual(page(available)["connectionMode"], "attachable")
         self.assertTrue(page(connected)["connected"])
-        self.assertEqual(page(ready)["controls"]["gameSpeed"]["readback"]["value"], 1.5)
+        self.assertTrue(page(ready)["controls"]["keepHealth"]["active"])
+        self.assertEqual(page(ready)["controls"]["gameSpeed"]["value"], 1.5)
+        self.assertEqual(page(ready)["controls"]["gameSpeed"]["readback"]["value"], 1)
+        self.assertEqual(page(explicit)["controls"]["gameSpeed"]["readback"]["value"], 1.5)
         trace = self.trace()
         self.assertEqual(trace.count("prepare-signature"), 1)
         self.assertEqual(trace.count("prepare-attempt"), 2)
@@ -489,15 +506,16 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("apply:unavailable-consumables", trace)
 
     def test_menu_blocks_one_shots_and_reconnect_restores_only_intent(self):
-        (initial, selected, offline, launching, available, menu, refill, ergo, passive, ready,
+        (initial, launching, available, menu, selected, refill, ergo, passive, ready,
          disconnected, reconnected, next_ready) = self.exchange(
-            call("status"), call("set_feature", "offline-choice", feature="fable", enabled=True),
-            *self.connect()[:-1], call("refill", "menu-refill", player="1"),
-            call("set_ergo", "menu-ergo", player="1", value=5), call("passive_status"),
-            call("status"), call("disconnect", "menu-detach"), call("connect", "menu-reconnect"), call("status"),
+            *self.connect()[:-1], call("set_feature", "menu-choice", feature="fable", enabled=True),
+            call("refill", "menu-refill", player="1"), call("set_ergo", "menu-ergo", player="1", value=5),
+            call("passive_status"), call("status"), call("disconnect", "menu-detach"),
+            call("connect", "menu-reconnect"), call("status"),
         )
         self.assertEqual(page(selected)["shortcutFeedback"], "deferred")
-        self.assertTrue(page(menu)["settings"]["fable"])
+        self.assertTrue(page(selected)["settings"]["fable"])
+        self.assertTrue(page(selected)["controls"]["keepFable"]["dormant"])
         self.assertFalse(page(menu)["controls"]["keepFable"]["active"])
         refused(refill, "not_ready")
         refused(ergo, "not_ready")
@@ -505,10 +523,11 @@ class Workbench(unittest.TestCase):
         self.assertTrue(page(ready)["controls"]["keepFable"]["active"])
         self.assertFalse(page(disconnected)["connected"])
         self.assertTrue(page(reconnected)["settings"]["fable"])
+        self.assertTrue(page(reconnected)["controls"]["keepFable"]["dormant"])
         self.assertEqual(page(next_ready)["controls"]["refill"]["binding"], {"player": "2"})
         self.assertEqual(page(next_ready)["controls"]["ergo"]["value"], 4321)
         trace = self.trace()
-        self.assertNotIn("apply:offline-choice", trace)
+        self.assertIn("apply:menu-choice", trace)
         self.assertTrue(all(not line.startswith(("refill:", "ergo:")) for line in trace))
         self.assertIn("disconnect:menu-detach", trace)
         self.assertIn("apply:menu-reconnect", trace)
@@ -696,42 +715,62 @@ class Workbench(unittest.TestCase):
         self.assertFalse(any("bad-" in line or "apply:attr-" in line for line in self.trace()))
 
     def test_consumption_and_pulse_choices_have_only_policy_readiness_not_gauges(self):
-        # An isolated admitted policy fixture: this does not simulate actual
-        # inventory quantity changes or Pulse recharge. Pending choices are
-        # dormant until a current owner exists, then independently admitted.
-        initial, choose, launch, available, menu, ready, pulse, off, gain, replay, disabled = self.exchange(
-            call("status"), call("set_feature", "ordinary-offline", feature="consumables", enabled=True),
-            call("launch"), call("status"), call("connect", "connect"), call("status"),
-            call("set_feature", "pulse-on", feature="pulseCells", enabled=True),
-            call("set_feature", "ordinary-off", feature="consumables", enabled=False),
+        # Menu intent can configure verified pure resident policies, not a
+        # speed coefficient. On the first owner, the stored pure choices bind
+        # without an extra apply or silently reapplying historical speed.
+        (prior, initial, launch, available, menu, choose, pulse, gain, replay, denied_speed, passive, ready,
+         off, speed, other, disabled) = self.exchange(
+            call("restore_settings", **legacy_settings(speed=1.75)), *self.connect()[:-1],
+            call("set_feature", "ordinary-menu", feature="consumables", enabled=True),
+            call("set_feature", "pulse-menu", feature="pulseCells", enabled=True),
             call("set_ergo_gain", "gain-once", factor=2.25), call("set_ergo_gain", "gain-once", factor=2.25),
-            call("disable_all", "disable"),
+            call("set_game_speed", "menu-speed", speed=1.25), call("passive_status"), call("status"),
+            call("set_feature", "ordinary-off", feature="consumables", enabled=False),
+            call("set_game_speed", "explicit-ready-speed", speed=1.75),
+            call("set_feature", "pulse-off", feature="pulseCells", enabled=False), call("disable_all", "disable"),
         )
         self.assertEqual(page(initial)["controls"]["ergoGainMultiplier"]["readback"], {"kind": "setting"})
+        self.assertIn("issue", page(initial)["controls"]["keepConsumables"])
+        self.assertIn("issue", page(initial)["controls"]["gameSpeed"])
+        for key in ("keepHealth", "keepConsumables", "keepPulseCells", "ergoGainMultiplier"):
+            self.assertNotIn("issue", page(menu)["controls"][key])
+        self.assertIn("issue", page(menu)["controls"]["gameSpeed"])
         self.assertEqual(page(choose)["shortcutFeedback"], "deferred")
-        self.assertTrue(page(menu)["controls"]["keepConsumables"]["dormant"])
-        self.assertFalse(page(menu)["controls"]["keepConsumables"]["active"])
+        self.assertTrue(page(choose)["controls"]["keepConsumables"]["dormant"])
+        self.assertTrue(page(pulse)["controls"]["keepPulseCells"]["dormant"])
+        self.assertFalse(page(pulse)["controls"]["keepConsumables"]["active"])
+        self.assertFalse(page(pulse)["controls"]["keepPulseCells"]["active"])
+        self.assertEqual(page(gain)["shortcutFeedback"], "deferred")
+        self.assertEqual(page(gain)["controls"]["ergoGainMultiplier"]["value"], 2.25)
+        self.assertEqual(page(gain)["controls"]["ergoGainMultiplier"]["readback"], {"kind": "setting"})
+        self.assertEqual(gain, replay)
+        refused(denied_speed, "not_ready")
+        self.assertEqual(page(passive)["settings"]["speed"], 1.75)
+        self.assertEqual(page(passive)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
         self.assertTrue(page(ready)["controls"]["keepConsumables"]["active"])
-        self.assertFalse(page(ready)["controls"]["keepPulseCells"]["active"])
-        self.assertTrue(page(pulse)["controls"]["keepPulseCells"]["active"])
-        self.assertTrue(page(pulse)["controls"]["keepConsumables"]["active"])
+        self.assertTrue(page(ready)["controls"]["keepPulseCells"]["active"])
+        self.assertEqual(page(ready)["controls"]["ergoGainMultiplier"]["readback"], {"kind": "configured", "value": 2.25})
+        self.assertEqual(page(ready)["controls"]["ergo"]["value"], 4321)
+        self.assertEqual(page(ready)["controls"]["gameSpeed"]["readback"]["value"], 1)
+        self.assertEqual(page(off)["controls"]["gameSpeed"]["value"], 1.75)
+        self.assertEqual(page(off)["controls"]["gameSpeed"]["readback"]["value"], 1, "Pure choice must not reapply historical speed")
         self.assertFalse(page(off)["controls"]["keepConsumables"]["active"])
         self.assertTrue(page(off)["controls"]["keepPulseCells"]["active"])
-        self.assertEqual(page(gain)["controls"]["ergoGainMultiplier"]["readback"]["value"], 2.25)
-        self.assertEqual(page(gain)["controls"]["ergo"]["value"], 4321)
-        self.assertEqual(gain, replay)
+        self.assertEqual(page(speed)["controls"]["gameSpeed"]["readback"]["value"], 1.75)
+        self.assertEqual(page(other)["controls"]["gameSpeed"]["readback"]["value"], 1.75, "Existing owned speed must remain unchanged")
+        self.assertFalse(page(other)["controls"]["keepPulseCells"]["active"])
         self.assertEqual(page(disabled)["shortcutFeedback"], "disabled")
         self.assertEqual(page(disabled)["settings"]["ergoGain"], 1)
         self.assertEqual(page(disabled)["controls"]["ergoGainMultiplier"]["readback"]["value"], 1)
-        for receipt in (initial, choose, menu, ready, pulse, off, gain, disabled):
+        self.assertEqual(page(disabled)["controls"]["gameSpeed"]["readback"]["value"], 1)
+        for receipt in (initial, menu, choose, pulse, gain, passive, ready, off, speed, disabled):
             report = page(receipt)
             self.assertNotIn("consumables", report["controls"])
             self.assertNotIn("pulseCells", report["controls"])
             for control in ("keepConsumables", "keepPulseCells"):
                 self.assertNotIn("maximum", report["controls"][control])
-        self.assertFalse(page(disabled)["controls"]["keepPulseCells"]["active"])
-        self.assertEqual(self.trace().count("apply:gain-once"), 1)
-        self.assertNotIn("apply:ordinary-offline", self.trace())
+        self.assertEqual(self.trace(), ["status", "launch", "status", "connect", "apply:ordinary-menu", "apply:pulse-menu",
+                                       "apply:gain-once", "passive", "status", "apply:ordinary-off", "apply:explicit-ready-speed", "apply:pulse-off", "apply:disable"])
 
     def test_partial_durability_requires_current_positive_point_balance(self):
         for scenario, point, active in (("eligible-durability", 30, True), ("zero-durability", 0, False)):
@@ -783,7 +822,7 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("apply:connect", self.trace(home))
         self.assertIn("apply:existing", self.trace(home))
         home = self.base / (self._testMethodName + "-intent")
-        (*_, desired) = self.exchange(call("status"), call("set_feature", "offline", feature="health", enabled=True),
+        (*_, desired) = self.exchange(call("restore_settings", **legacy_settings(health=True)),
                                      *self.connect(), home=home, scenario="ready-on-connect")
         self.assertTrue(page(desired)["controls"]["keepHealth"]["active"])
         self.assertIn("apply:connect", self.trace(home))
@@ -809,10 +848,11 @@ class Workbench(unittest.TestCase):
         legacy_choices = {"health": False, "stamina": False, "fable": False, "legion": False,
                           "durability": False, "invulnerability": True, "speed": 1,
                           "attributes": dict(vitality=0, vigor=0, capacity=8, motivity=0, technique=0, advance=0)}
-        prior, initial, selected, speed, gain, consumables, chosen, saved, reset, loaded = self.exchange(
-            call("restore_settings", **legacy_choices), call("status"), call("set_feature", feature="health", enabled=True),
-            call("set_game_speed", speed=1.75), call("set_ergo_gain", factor=2.5),
-            call("set_feature", feature="consumables", enabled=True), call("set_feature", feature="pulseCells", enabled=True),
+        # Profile persistence is independent from connection. Restore saved
+        # choices, not fictitious detached native capability.
+        prior, initial, chosen, saved, reset, loaded = self.exchange(
+            call("restore_settings", **legacy_choices), call("status"),
+            call("restore_settings", **dict(legacy_choices, health=True, speed=1.75, ergoGain=2.5, consumables=True, pulseCells=True)),
             call("save_profile", name="Fixture", shortcuts={"keepHealth": shortcut}),
             call("disable_all"), call("load_profile", name="Fixture"), home=home,
         )

@@ -43,16 +43,26 @@ final class LiesOfPTransport: LiesOfPTransporting {
         nil
     }
 
-    /// The deterministic fixture can simulate the currently admitted native
-    /// event families only, never an unverified legacy buff or invulnerability.
-    private var capabilities: LiesOfPEventCapabilities {
-        if scenario == "unsupported-events" || session.state == .restartRequired || session.state == .unchecked { return [] }
+    /// Model installed pure policy independently of a current live owner.
+    /// Detached discovery proves neither; an unbound menu has pure intent
+    /// only, and may never acquire speed or fabricated gauges from the fixture.
+    private var installed: LiesOfPEventCapabilities {
+        guard session.state == .connected, scenario != "unsupported-events" else { return [] }
+        if scenario == "health-only" { return .health }
+        return .nativeIntent
+    }
+
+    private var bound: LiesOfPEventCapabilities {
+        guard session.binding != nil, session.state == .connected, scenario != "unsupported-events" else { return [] }
         if scenario == "health-only" { return .health }
         return .nativeEvents
     }
 
+    private var policy: LiesOfPEventCapabilities { session.binding == nil ? installed : bound }
+
     private func reported() -> LiesOfPObservation {
-        session.eventCapabilities = capabilities
+        session.intentCapabilities = installed
+        session.eventCapabilities = bound
         return session
     }
 
@@ -80,11 +90,11 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // Legion deliberately reports no active effect to exercise feedback.
         // The native speed contract requires exact setter readback, not a
         // silently accepted clamp. Attribute observations are read-only.
-        session.activeMask = desired.mask & capabilities.rawValue & ~UInt32(8)
+        session.activeMask = desired.mask & bound.rawValue & ~UInt32(8)
         if (session.durability?.current ?? 0) <= 0 { session.activeMask &= ~UInt32(16) }
         session.speed = desired.speed
         session.speedOwned = desired.speed != 1
-        session.ergoGainFactor = capabilities.contains(.ergoGain) ? desired.ergoGain : nil
+        session.ergoGainFactor = bound.contains(.ergoGain) ? desired.ergoGain : nil
         session.activeAttributes = 0
         session.attributes = Array(11...16)
     }
@@ -165,7 +175,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         precondition(session.state == .connected)
         // Any effect not advertised by this fake lease is a fixture failure,
         // independent of whether the Workbench claimed it was unavailable.
-        precondition(settings == settings.nativeProjection(capabilities))
+        precondition(settings == settings.nativeProjection(policy))
         record("apply:\(requestID)")
         if requestID == "unknown" {
             restartChecks = 0

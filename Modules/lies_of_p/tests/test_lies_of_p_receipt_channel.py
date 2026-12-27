@@ -155,6 +155,15 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), trace_rows)
                     self.assertEqual(journal.exists(), pending)
 
+    def test_authenticated_menu_intent_receipt_and_ready(self):
+        work = self.base / "event-menu"
+        work.mkdir(mode=0o700)
+        journal, trace = work / "journal.json", work / "trace"
+        with owned_peer(self.host, self.lib, work, journal, trace, "event-menu") as pid:
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", "event-menu"), {"confirmed": True})
+            self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "dormant", "read"])
+            self.assertFalse(journal.exists())
+
     def test_event_policy_capabilities_and_exact_active_receipt(self):
         for mode, result, rows, pending in (
             ("event-policy", {"confirmed": True}, ["read", "reserved", "policy", "read", "reserved", "policy"], False),

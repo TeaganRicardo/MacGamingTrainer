@@ -116,11 +116,11 @@ final class LiesOfPReceiptChannel {
                 let expectedGain: Double? = result.binding != nil && result.eventCapabilities.contains(.ergoGain)
                     ? Double(Float(settings.ergoGain)) : nil
                 guard result.activeMask == expected,
-                      settings.mask & ~result.eventCapabilities.rawValue == 0,
+                      settings.mask & ~result.policyCapabilities.rawValue == 0,
                       settings.speed == 1 || result.eventCapabilities.contains(.gameSpeed),
                       result.speedOwned == expectsOwnedSpeed,
                       !expectsOwnedSpeed || result.speed == Double(Float(settings.speed)),
-                      settings.ergoGain == 1 || result.eventCapabilities.contains(.ergoGain),
+                      settings.ergoGain == 1 || result.policyCapabilities.contains(.ergoGain),
                       result.ergoGainFactor == expectedGain else {
                     throw BackendStorageError.malformed
                 }
