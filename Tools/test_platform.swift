@@ -5,7 +5,7 @@ private struct DiscoveryError: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-private let root = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+private let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).resolvingSymlinksInPath()
 private let files = FileManager.default
 private let usage = "usage: test_platform.sh <linux|macos> [--scope SCOPE] [--native-numeric-coverage]"
 
@@ -173,7 +173,7 @@ private func run(_ options: Options) throws -> [String] {
     return try tracked(options.scope).filter { [options.platform, "both"].contains($0.platform) }.map(\.path)
 }
 
-let arguments = Array(CommandLine.arguments.dropFirst())
+let arguments = Array(CommandLine.arguments.dropFirst(2))
 if arguments.contains("--help") || arguments.contains("-h") {
     print(usage)
     exit(0)

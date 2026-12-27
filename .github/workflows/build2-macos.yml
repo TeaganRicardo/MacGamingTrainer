@@ -305,6 +305,12 @@ jobs:
         if: toJSON(matrix.job.scopes) != '["core"]'
         run: bash Tools/ci_prerequisites/lua52.sh
 
+      - name: Compile test discovery
+        run: |
+          tool="$RUNNER_TEMP/mgt-test-platform"
+          bash Tools/test_platform.sh --compile "$tool"
+          echo "MGT_TEST_PLATFORM_TOOL=$tool" >> "$GITHUB_ENV"
+
       - name: Run macOS tests (${{ matrix.job.name }})
         run: |
           result=0
