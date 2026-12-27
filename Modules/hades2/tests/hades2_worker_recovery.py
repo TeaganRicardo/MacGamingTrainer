@@ -56,7 +56,7 @@ def check_record(journal, key, outcome, result):
     token = row.pop("id")
     assert isinstance(token, str) and token
     # Hades II's journal format (Hades2RecoveryJournal.format); an unkeyed row has no ownedMailbox.
-    expected = dict(schemaVersion=2, pid=4242, identity="birth-A", requests=[
+    expected = dict(schemaVersion=3, pid=4242, identity="birth-A", requests=[
         dict(method="set_resource", requestId=key, outcome=outcome, receipt=result)])
     assert json.dumps(doc, sort_keys=True) == json.dumps(expected, sort_keys=True), (doc, expected)
     return raw
@@ -189,15 +189,39 @@ def check_recovery(root, run, directory):
         assert all(done["result"][field] == value for field, value in receipt(fresh).items())
         assert not journal.exists()
 
+    # A valid terminal ERROR permits the next fresh read and a new edit,
+    # but never replays the earlier command or rewrites its evidence.
+    _, (terminal, replay, blocked, fresh, next_edit) = worker([
+        change("terminal"), change("terminal"), change("blocked-before-read"), status, change("new"),
+    ], [*start, ["set:A:1:terminal:MetaCurrency:123", "terminal-error"], ack,
+        ["status:0", json.dumps(snapshot(2))], ack,
+        ["set:A:2:new:MetaCurrency:123", json.dumps(snapshot(3, **receipt("new")))], ack])
+    assert terminal == replay
+    assert terminal["error"]["code"] == "outcome_unknown" and terminal["error"]["completedUnconfirmed"]
+    assert terminal["state"]["status"] == "waiting" and terminal["state"]["connected"]
+    assert blocked["error"]["code"] == "disconnected"
+    assert fresh["ok"] and fresh["result"]["health"] == 42
+    assert next_edit["ok"] and next_edit["result"]["requestId"] == "new"
+    before = journal.read_bytes()
+    terminal_row, = json.loads(before)["requests"]
+    assert terminal_row["method"] == "set_resource" and terminal_row["requestId"] == "terminal"
+    assert terminal_row["outcome"] == "unconfirmed" and terminal_row["receipt"]["ackSequence"] > 0
+    # An independent Worker for the same lifetime may start from new state.
+    worker([], start)
+    assert journal.read_bytes() == before
+    worker([], start, identity="birth-B")
+    assert not journal.exists()
+
     _, (unknown, duplicate, blocked, read, reset_state, stale, cached) = worker([
         change("once"), change("once"), change("blocked"), status, reset, change("stale"), observe,
     ], [*start, ["set:A:1:once:MetaCurrency:123", "lost"], owner, owner])
     lost = dict(code="outcome_unknown", presentation="host.backend.error.targetOutcomeUnknown")
     pending = dict(pid=4242, method="set_resource", requestId="once", outcome="unknown")
-    check_action(unknown, lost, dict(baseline, status="restart_required", recovery=dict(pending, receipt=None)))
+    check_action(unknown, lost, dict(baseline, status="restart_required", connected=False, scene="unknown", catalogGeneration=None,
+                                          recovery=dict(pending, receipt=None)))
     actions["once"] = unknown
     assert duplicate == unknown
-    earlier = dict(lost, earlierAction=True)  # Refused because of "once", so the warning must not name them.
+    earlier = dict(lost, earlierAction=True, earlierRequestID="once")  # Refused because of "once", so the warning must not name them.
     for reply in (blocked, read, stale):
         assert reply["error"] == earlier
     for reply in (reset_state, cached):

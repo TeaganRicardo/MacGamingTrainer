@@ -12,8 +12,9 @@ enum Mode: String, CaseIterable {
         case .unreleased: return ("outcome_unknown", 1)
         case .beforeSend, .noPeer, .replaced, .pingTimeout: return ("not_connected", 2)
         case .pingTainted: return ("restart_required", 2)
-        case .lost, .stale, .wrongMethod, .wrongSequence, .invalid, .numeric, .rebound, .unverifiedStatus:
+        case .lost, .stale, .wrongMethod, .wrongSequence, .rebound:
             return ("outcome_unknown", 3)
+        case .invalid, .numeric, .unverifiedStatus: return ("outcome_unknown", 4)
         case .lostAck, .staleAck: return ("restart_required", 4)
         case .courtyard, .run, .loading, .death: return nil
         }
@@ -41,11 +42,12 @@ enum ColdConnect {
             let mode = Mode(rawValue: name)
             if standalone && mode?.expected == nil { continue }
             let file = directory.appendingPathComponent(name)
-            let journal = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
+            let journal = RuntimeRecoveryJournal(path: file, codec: HadesRecoveryJournal.format)
             let attempt = HadesColdConnect(journal: journal)
             var trace = [String]()
             var current = lifetime
             var code: String?
+            var completedUnconfirmed = false
             var ackID: String?
             func run(_ connection: HadesColdConnect) throws {
                 try connection.connect(target, socketPath: "/fixture", deadline: .now.advanced(by: .seconds(5)),
@@ -95,7 +97,7 @@ enum ColdConnect {
                                      sequence: mode == .wrongSequence ? 0 : 17) {
                             trace.append("ack")
                             let row = try journal.read()!.requests[0]
-                            precondition(!connection.ready && connection.observed == nil && row.outcome == .confirmed)
+                            precondition(!connection.ready && connection.observed == nil && (row.outcome == .confirmed || row.outcome == .unconfirmed))
                             precondition(row.receipt?["ackId"] as? String == id && row.receipt?["ackSequence"] as? Int == 17)
                             ackID = id
                             if mode == .lostAck { throw POSIXError(.ETIMEDOUT) }
@@ -103,16 +105,36 @@ enum ColdConnect {
                         }
                     })
             }
-            do { try run(attempt) } catch let error as WorkerFailure { code = error.code }
+            do { try run(attempt) } catch let error as WorkerFailure {
+                code = error.code
+                completedUnconfirmed = error.completedUnconfirmed
+            }
             let previous = try BackendFiles.read(file)
             if let previous {
                 let calls = trace
-                let restarted = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
-                do { try run(HadesColdConnect(journal: restarted)); fatalError("replayed") }
-                catch let error as WorkerFailure {
-                    // A new worker reports the unknown row as unknown, not as this Connect's own result.
-                    let unknown = try restarted.read()!.requests[0].outcome == .unknown
-                    precondition(error.code == (unknown ? "outcome_unknown" : "restart_required") && error.earlierAction == unknown)
+                let restarted = RuntimeRecoveryJournal(path: file, codec: HadesRecoveryJournal.format)
+                if completedUnconfirmed {
+                    let warm = HadesColdConnect(journal: restarted)
+                    var read = false
+                    try warm.connect(target, socketPath: "/fixture", deadline: .now.advanced(by: .seconds(5)),
+                        current: { lifetime }, bootstrap: { _ in fatalError("replayed bootstrap") },
+                        verifiedPing: { _, owner in owner == lifetime },
+                        configure: { _ in fatalError("replayed configure") }, resume: { id in
+                            precondition(!read)
+                            read = true
+                            let bytes = try JSONSerialization.data(withJSONObject: [
+                                "__mgtReceipt": ["id": id, "method": "status"],
+                                "result": ["scene": "house", "heroId": "next", "heroReady": true, "status": "ready"] as [String: Any],
+                            ])
+                            return .init(bytes: bytes, sequence: 18, acknowledge: {})
+                        })
+                    precondition(read && warm.ready && warm.observed?.heroID == "next")
+                } else {
+                    do { try run(HadesColdConnect(journal: restarted)); fatalError("replayed") }
+                    catch let error as WorkerFailure {
+                        let unknown = try restarted.read()!.requests[0].outcome == .unknown
+                        precondition(error.code == (unknown ? "outcome_unknown" : "restart_required") && error.earlierAction == unknown)
+                    }
                 }
                 let after = try Data(contentsOf: file)
                 precondition(previous == after && calls == trace)
@@ -122,7 +144,7 @@ enum ColdConnect {
             }
             let result: [String: Any] = ["mode": name, "trace": trace, "ready": attempt.ready,
                                          "scene": attempt.observed?.scene as Any, "hero": attempt.observed?.heroID as Any,
-                                         "code": code as Any, "ackID": ackID as Any]
+                                         "code": code as Any, "ackID": ackID as Any, "completedUnconfirmed": completedUnconfirmed]
             print(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
             attempt.detach()
             precondition(!attempt.ready && attempt.observed == nil)
@@ -143,7 +165,7 @@ enum ColdConnect {
             + [("wrong-nonce", .chamberObjectExists), ("unknown", nil), ("unknown-with-inner-refusal", nil)]
         for (name, reason) in cases {
             let file = directory.appendingPathComponent("action-" + name)
-            let journal = RuntimeRecoveryJournal(path: file, codec: JournalFormat.singleRequest(version: 2))
+            let journal = RuntimeRecoveryJournal(path: file, codec: HadesRecoveryJournal.format)
             let connection = HadesColdConnect(journal: journal)
             let until = ContinuousClock.now.advanced(by: .seconds(5))
             try connection.connect(target, socketPath: "/fixture", deadline: until, current: { owner },
@@ -181,10 +203,8 @@ enum ColdConnect {
             if clean {
                 precondition(marker == nil, name)
             } else {
-                let bytes = try JSONSerialization.data(withJSONObject: [
-                    "pid": 42, "identity": "fixture-owner", "method": command,
-                ], options: [.sortedKeys])
-                precondition(marker == bytes, name)
+                let row = try wireRow(marker!, method: command)
+                precondition(row["outcome"] as? String == "unknown" && row["receipt"] is NSNull, name)
             }
         }
     }
@@ -203,17 +223,40 @@ enum ColdConnect {
         } else {
             precondition(!attempt.ready && attempt.observed == nil)
         }
-        var wire: [String: Any] = ["pid": 42, "identity": "fixture-owner", "method": "connect"]
-        if mode == .lostAck || mode == .staleAck {
-            wire["schemaVersion"] = 2
-            wire["outcome"] = "confirmed"
-            wire["receipt"] = ["method": "connect", "ackId": ackID!, "ackSequence": 17,
-                               "connected": true, "heroId": "first"] as [String: Any]
-        } else if expected.code != "outcome_unknown" {
+        let confirmed = mode == .lostAck || mode == .staleAck
+        let unconfirmed = mode == .invalid || mode == .numeric || mode == .unverifiedStatus
+        if !confirmed && expected.code != "outcome_unknown" {
             precondition(marker == nil)
             return
         }
-        let encoded = try JSONSerialization.data(withJSONObject: wire, options: [.sortedKeys])
-        precondition(marker == encoded, mode.rawValue)
+        let row = try wireRow(marker!, method: "connect")
+        precondition(row["outcome"] as? String == (confirmed ? "confirmed" : unconfirmed ? "unconfirmed" : "unknown"))
+        if confirmed || unconfirmed {
+            let receipt = row["receipt"] as! [String: Any]
+            var wanted: [String: Any] = ["method": "connect", "ackId": ackID!, "ackSequence": 17]
+            if confirmed {
+                wanted["connected"] = true
+                wanted["heroId"] = "first"
+            }
+            // Compare canonical JSON, not Foundation's NSDictionary bridging across
+            // independently decoded Swift/NSNumber values on Linux.
+            let actual = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
+            let expected = try JSONSerialization.data(withJSONObject: wanted, options: [.sortedKeys])
+            precondition(actual == expected, "\(mode.rawValue): \(String(decoding: actual, as: UTF8.self)) != \(String(decoding: expected, as: UTF8.self))")
+        } else {
+            precondition(row["receipt"] is NSNull, mode.rawValue)
+        }
+    }
+
+    private static func wireRow(_ marker: Data, method: String) throws -> [String: Any] {
+        let document = try BackendFiles.json(marker)
+        precondition(document["pid"] as? Int == 42 && document["identity"] as? String == "fixture-owner")
+        precondition(document["schemaVersion"] as? Int == 4)
+        let requests = document["requests"] as! [[String: Any]]
+        precondition(requests.count == 1)
+        let row = requests[0]
+        precondition(row["method"] as? String == method && row["requestId"] is NSNull)
+        precondition(!(row["id"] as! String).isEmpty)
+        return row
     }
 }

@@ -58,12 +58,13 @@ def fixture(root):
     def request(command, **params):
         requests.append({"id": str(len(requests)), "command": command, "params": params})
 
-    def reply(key, data, *, stale=False, ack=True):
+    def reply(key, data, *, stale=False, ack=True, terminal=False):
         raw = json.dumps(data, ensure_ascii=False)
         total = len(raw.encode())
         if total <= limit:
-            frames.append([key, raw])
+            frames.append([key, "terminal:" + raw if terminal else raw])
         else:
+            assert not terminal, "Use explicit terminal frame for a single native packet."
             offset = 0
             generation = key.split(":")[1] if key.startswith("catalog:") else ""
             for start in range(0, len(raw), limit // 6):
@@ -116,10 +117,10 @@ def fixture(root):
     request("catalog", generation=b)
     frames.extend([["catalog:B", '{"catalogGeneration":"B",}'], ["ack", ""]])
     request("status")
-    reply("status:1", observation(b, 1, **rows), ack=False)  # Stale revision: do not ACK or retry.
+    reply("status:1", observation(b, 1, **rows), terminal=True)  # Terminal stale revision: ACK once, invalidate owner.
     request("catalog", generation=b)
-    request("status")  # Explicit read after a tainted receipt; no silent reissue.
-    reply("status:1", observation(b, 2, **rows, lastAction={"outcome": "outcome_unknown"}), ack=False)
+    request("status")  # Explicit new baseline; do not replay the invalid body.
+    reply("status:0", observation(b, 2, **rows, lastAction={"outcome": "outcome_unknown"}))
     request("status")
     reply("status:2", observation(b, 3, **rows), ack=False)
     frames.append(["ack", "fixture release failed"])
@@ -243,7 +244,7 @@ def check_observations(root):
         if fault == "stale":
             row["__trainerObservation"]["revision"] = 1
         frames.append([f"status:{revision - 1}", json.dumps(row)])
-        if fault not in ("unknown", "stale"):
+        if fault != "stale":
             frames.append(["ack", "fixture release failed" if fault == "release" else ""])
 
     observe(owner)  # No earlier resident state, even with the same recovery lifetime.
@@ -307,12 +308,17 @@ def check_observations(root):
         requests.append(requests[0])  # Replaying a successful reply must not revive the earlier owner state.
         observe(owner)
         for raw in (None, json.dumps(pending)):
-            actual = check_case(raw, allow_reset=False)
-            assert actual[1]["error"]["code"] == ("restart_required" if fault == "release" else "outcome_unknown")
+            actual = check_case(raw, allow_reset=fault == "unknown")
             seen = actual[2]["result"]
-            assert seen["status"] == "restart_required" and seen["health"] == (37 if fault == "stale" else 42)
-            assert seen["connected"] == seen["capabilities"]["setFeature"] == (fault != "release")
-            assert seen["activeFeatures"]["invincibility"] == (fault != "release")
+            if fault == "unknown":
+                # A current read of an earlier uncertain result remains a read.
+                assert actual[1]["ok"] and seen["connected"] and seen["health"] == 42
+                assert seen["status"] == ("restart_required" if raw else "ready")
+            else:
+                assert actual[1]["error"]["code"] == ("restart_required" if fault == "release" else "outcome_unknown")
+                assert seen["status"] == "restart_required" and seen["health"] == (37 if fault == "stale" else 42)
+                assert not seen["connected"] and not seen["capabilities"]["setFeature"]
+                assert not seen["hasCurrentRuntimeObservations"] and not seen["activeFeatures"]["invincibility"]
             assert actual[2]["result"] == actual[7]["result"] and actual[0] == actual[6]
             assert actual[3]["result"]["status"] == "disconnected"
             assert all("health" not in row["result"] for row in actual[3:6])
@@ -336,7 +342,8 @@ if __name__ == "__main__":
         assert actual[6]["result"]["resources"] == actual[2]["result"]["resources"]
         assert all(actual[i]["result"] == {} for i in (1, 7, 8, 9, 12, 14, 16))
         assert actual[13]["result"]["catalogGeneration"] == "B"
-        assert all(actual[i]["error"]["code"] == "outcome_unknown" for i in (15, 17))
+        assert actual[15]["error"]["code"] == "outcome_unknown" and actual[15]["error"]["completedUnconfirmed"]
+        assert actual[17]["ok"] and actual[17]["result"]["lastAction"]["outcome"] == "outcome_unknown"
         assert actual[18]["error"]["code"] == "restart_required"
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)

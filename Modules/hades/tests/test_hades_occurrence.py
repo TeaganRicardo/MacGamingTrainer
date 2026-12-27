@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-occurrence-") as tmp:
         "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
-        binding, MODULE / "worker/HadesPreferences.swift", MODULE / "worker/HadesColdConnect.swift",
+        binding, MODULE / "worker/HadesPreferences.swift", MODULE / "worker/HadesColdConnect.swift", MODULE / "worker/HadesRecoveryJournal.swift",
         MODULE / "worker/HadesResidentScene.swift", MODULE / "worker/HadesRoomChoice.swift",
         MODULE / "worker/HadesExitChoice.swift", MODULE / "worker/HadesCatalog.swift",
         MODULE / "tests/fixtures/Occurrence.swift", "-o", binary,

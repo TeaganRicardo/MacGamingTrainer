@@ -8,6 +8,9 @@ struct DavePackEvidence {
     let snapshot: DaveLive.Snapshot?
     let desired: DavePreferences
     let settingsAvailable: Bool
+    let recovery: [String: Any]?
+    let writable: Bool
+    let retainedReceiptPending: Bool
     let liveRestartRequired: Bool
     let observedPID: Int32?
     let directState: String
@@ -160,7 +163,7 @@ struct DavePackProjection {
         inventory.observe(evidence, command: command, payload: payload)
         if payload["liveAvailable"] != nil || evidence.snapshot == nil { runtimeLog.record(evidence, payload: payload) }
         let snapshot = evidence.snapshot
-        let connected = snapshot != nil
+        let connected = evidence.owner != nil
         let ready = snapshot.map { $0.region != 0 } == true
         let available = Set(DaveLive.features.compactMap { name, bit in
             snapshot.map { $0.available & bit != 0 } == true && (ready || Self.everywhere.contains(name)) ? name : nil
@@ -182,7 +185,7 @@ struct DavePackProjection {
         let canLaunch = !running && discovery["canLaunch"] as? Bool == true
         let detail: BackendValue = {
             if restart { return Self.text("host.status.restartRequired") }
-            if connected { return Self.text("host.connected") }
+            if connected { return snapshot == nil ? Self.text("host.backend.error.observationUnavailable") : Self.text("host.connected") }
             if live { return Self.text("daveTheDiver.status.ready") }
             if let targetIssue { return targetIssue }
             if !running {
@@ -203,8 +206,12 @@ struct DavePackProjection {
             return Self.text(running ? "daveTheDiver.status.missing" : "daveTheDiver.status.offline")
         }()
         let settingsIssue = evidence.settingsAvailable ? nil : Self.text("daveTheDiver.status.settings")
-        let liveIssue = restart ? Self.text("host.status.restartRequired") : nil
-        let preferenceIssue = settingsIssue ?? (connected ? liveIssue : nil)
+        let liveIssue = restart ? Self.text("host.status.restartRequired") :
+            connected && snapshot == nil ? Self.text("host.backend.error.observationUnavailable") :
+            connected && !evidence.writable ? Self.text(
+                evidence.recovery?["outcome"] as? String == "unknown"
+                    ? "host.backend.error.targetOutcomeUnknown" : "host.backend.error.observationUnavailable") : nil
+        let preferenceIssue = settingsIssue
         func issue(_ field: String) -> BackendValue? {
             if readonly.contains(field) { return Self.text("daveTheDiver.status.currencyReadOnly") }
             if let liveIssue { return liveIssue }
@@ -296,15 +303,18 @@ struct DavePackProjection {
             controls[id] = .object(control)
         }
         var sessionIssues = BackendFields()
-        if !live || !running || restart { sessionIssues["connect"] = detail }
-        if !connected || restart { sessionIssues["disconnect"] = detail }
+        if !live || !running || (restart && !evidence.retainedReceiptPending) { sessionIssues["connect"] = detail }
+        if !connected && !running { sessionIssues["disconnect"] = detail }
         if !canLaunch { sessionIssues["launch"] = running ? Self.text("daveTheDiver.status.quitFirst") : detail }
-        sessionIssues["disableAll"] = connected ? liveIssue : nil
         var issues = [BackendValue]()
         func current(_ id: String, _ key: String) {
             issues.append(.object(["id": .string("daveTheDiver." + id), "text": Self.text(key)]))
         }
         if restart { current("restartRequired", "host.status.restartRequired") }
+        if connected && snapshot == nil { current("observationUnavailable", "host.backend.error.observationUnavailable") }
+        if let outcome = evidence.recovery?["outcome"] as? String, ["unknown", "unconfirmed"].contains(outcome) {
+            current("recovery", "host.backend.error.targetOutcomeUnknown")
+        }
         if !evidence.settingsAvailable { current("settingsUnavailable", "daveTheDiver.status.settings") }
         if prep == "conflict" || prep == "repair" { current("preparation", "daveTheDiver.status.conflict") }
         if prep == "newer" { current("preparation", "daveTheDiver.status.newerBackupRecord") }
@@ -321,7 +331,11 @@ struct DavePackProjection {
                 : values["gameSpeed"] == evidence.desired.speed ? "completed" : "unconfirmed"
             report["shortcutFeedback"] = .string(tag)
         } else if command == .disableAll {
-            report["shortcutFeedback"] = .string("completed")
+            report["shortcutFeedback"] = .string(receipt.target["kind"] as? String == "independent" ? "deferred" : "completed")
+        }
+        if let cleanup = payload["localCleanup"] as? String {
+            report["shortcutFeedback"] = .string("unconfirmed")
+            report["notice"] = .object(["text": Self.text(cleanup), "tone": .string("warning")])
         }
         if let changed = payload["changed"] as? NSNumber {
             let names: [SelectedWorkerCommand: String] = [.waterCrops: "waterCrops", .ripenCrops: "ripenCrops", .breedFish: "breedFish"]

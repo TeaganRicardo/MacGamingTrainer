@@ -15,7 +15,10 @@
     "launch": {"command": "pack_launch"},
     "restore": {"command": "pack_restore"},
     "disableAll": {"command": "pack_disable_all", "offline": {"command": "pack_reset_desired"}},
-    "quit": {"command": "pack_quit", "offline": {"command": "pack_status"}}
+    "quit": {"command": "pack_quit", "offline": {"command": "pack_status"}},
+    "localDisconnect": {"command": "pack_local_disconnect"},
+    "localDisableAll": {"command": "pack_local_disable_all"},
+    "localQuit": {"command": "pack_local_disconnect"}
   },
   "management": {
     "fileTransform": {

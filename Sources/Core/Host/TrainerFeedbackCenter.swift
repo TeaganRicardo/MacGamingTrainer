@@ -73,6 +73,9 @@ package final class TrainerFeedbackCenter: ObservableObject {
         if backendStatus.requiresTargetRestart {
             appendCore("target-restart", .init(key: "host.backend.admission.targetRestartRequired"))
         }
+        if let uncertainty = backendStatus.unresolvedOutcome {
+            appendCore("unknown-outcome", uncertainty)
+        }
         let backendToken = backendStatus.errorText
         if !backendToken.key.isEmpty, backendToken != transientBackendError,
            !issues.contains(where: { $0.text == backendToken }) {

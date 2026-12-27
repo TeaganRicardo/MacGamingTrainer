@@ -114,6 +114,13 @@ check_feature_bindings_codegen()
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
 check_command_contract_codegen("hades2")
 declared = {row["name"]: row for row in load_command_rows(ROOT / "Modules/hades2/module.json")}
+for name in ("observe_status", "catalog"):
+    assert declared[name]["pureObservation"] is True and not declared[name]["requiresTrustedTarget"]
+for name in ("status", "resource_status", "connect", "disable_all", "finish_session"):
+    assert not declared[name].get("pureObservation", False)
+for name in ("local_disconnect", "local_disable_all", "local_quit"):
+    assert not declared[name]["requiresTrustedTarget"] and not declared[name]["supportsOfflineIntent"]
+assert not declared["local_disconnect"]["requiresTargetOwnership"]
 for operation in ("inventory", "open", "target", "query", "detail", "stage", "unstage",
                   "review", "cancel", "apply", "close", "preview_recovery", "confirm_recovery"):
     row = declared[f"save_editor_{operation}"]

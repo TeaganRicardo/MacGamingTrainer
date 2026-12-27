@@ -251,7 +251,7 @@
     "deadcells.live.generate": "生成",
     "deadcells.live.spawned": "{0}（{1} 级）已出现在角色附近。",
     "deadcells.live.spawnUnavailable": "游戏未在当前区域生成掉落物。",
-    "deadcells.live.unknownOutcome": "游戏未确认改动是否生效。请重启 Dead Cells 后再修改。",
+    "deadcells.live.unknownOutcome": "游戏尚未确认此次改动的结果。确认结果之前，请勿重复此操作。",
     "deadcells.field.deathMoney": "死亡后保留的金币",
     "deadcells.field.deathCells": "死亡后保留的细胞",
     "deadcells.field.bossRuneActivated": "已激活的起源细胞",

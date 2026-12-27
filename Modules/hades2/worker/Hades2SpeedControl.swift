@@ -12,12 +12,15 @@ enum Hades2SpeedControl: UInt32 {
 
     func classify(_ reply: MailboxReply, expected: Double) -> MailboxControlVerdict {
         if reply.status == MGT_RDV_OK && reply.value == 0 {
-            guard (0...10).contains(reply.number), self == .current || abs(reply.number - expected) <= 1e-6 else {
+            guard (0...10).contains(reply.number) else {
                 let detail = "Time Warp readback: requested \(expected), received \(reply.number)"
                 if self != .current { return .failed(.unknown(detail)) }
                 return .failed(.refusal(WorkerFailure("time_warp_verify_failed", "host.timeWarp.error.verifyFailed",
                     diagnostic: detail, arguments: ["0–10", String(reply.number)])))
             }
+            // The native call finished and reports an authoritative finite
+            // coefficient. A different number is a known adjusted effect,
+            // not lost transport. The projection compares actual to desired.
             return .accepted
         }
         func failure(_ code: String, _ key: String, _ arguments: [String] = []) -> MailboxControlVerdict {

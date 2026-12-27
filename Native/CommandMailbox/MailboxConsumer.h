@@ -16,7 +16,7 @@
  * exercise the same nonblocking datagram send on a fixture-owned socket.
  *
  * A module with MGT_MAILBOX_HAS_CONTROL may also define
- * MGT_MAILBOX_RETAINS_RECEIPT and the hook mgtMailboxReceiptIsDefinite. Then a dead or closed producer's definite,
+ * MGT_MAILBOX_RETAINS_RECEIPT. Then a dead or closed producer's terminal,
  * unacknowledged receipt no longer forces a restart: the game keeps a copy,
  * lets the next lease install, and runs nothing until that lease's producer
  * names the receipt's exact key and accepts or rejects it. */
@@ -70,19 +70,6 @@ static _Atomic int process_tainted = 0;
 #error "MGT_MAILBOX_RETAINS_RECEIPT requires MGT_MAILBOX_HAS_CONTROL"
 #endif
 #include "MailboxRendezvousProtocol.h"
-/* Whether a completed receipt is a definite outcome a new producer can prove
- * from its own journal. Return 1 only when it states what happened. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length);
-
-/* For receipts that are text, which may name an unknown outcome anywhere. */
-__attribute__((unused)) static int mgtMailboxContainsMarker(const unsigned char *bytes, size_t length,
-                                                            const char *marker) {
-    size_t size = strlen(marker);
-    for (size_t offset = 0; length >= size && offset <= length - size; ++offset)
-        if (memcmp(bytes + offset, marker, size) == 0) return 1;
-    return 0;
-}
 
 /* Strict UTF-8 (RFC 3629), as the worker decodes a live receipt: no overlong
  * forms, surrogates, code points past U+10FFFF or truncated sequences. */
@@ -134,12 +121,23 @@ static struct {
     uint32_t length;
 } completed_receipt;
 
-/* Keep a definite receipt from a closed or dead producer's COMPLETE slot. An
+/* Transport completion means this sequence cannot run again. It does not
+ * prove a requested business effect. The replacement Worker verifies that
+ * effect, or records a module-authorized terminal unconfirmed outcome, before
+ * accepting the exact retained key. Unknown/poisoned native routes remain
+ * ineligible. */
+static int mgtMailboxReceiptIsTerminal(uint32_t outcome, int32_t status,
+                                      const unsigned char *result, size_t length) {
+    return ((outcome == MGT_MAILBOX_SUCCESS && status == 0)
+         || (outcome == MGT_MAILBOX_ERROR && status != 0))
+        && result != NULL && length > 0 && length <= MGT_MAILBOX_RESULT_CAPACITY
+        && mgtMailboxIsStrictUtf8(result, length);
+}
+
+/* Keep a terminal receipt from a closed or dead producer's COMPLETE slot. An
  * installation that fails after retiring keeps that lease active, so a later
  * attempt finds the same receipt already kept. */
-static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot) {
-    /* The slot's sequence is producer-writable: load it once. */
-    uint64_t sequence = *(const volatile uint64_t *)&slot->sequence;
+static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot, uint64_t sequence) {
     if (atomic_load_explicit(&receipt_pending, memory_order_acquire))
         return retained_receipt.generation_hi == active_lease.hi
             && retained_receipt.generation_lo == active_lease.lo
@@ -157,7 +155,7 @@ static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot) {
     retained_receipt.length = completed_receipt.length;
     memcpy(retained_receipt.bytes, slot->result, retained_receipt.length);
     /* Judge the game's copy, never bytes the producer can still change. */
-    if (mgtMailboxReceiptIsDefinite(retained_receipt.outcome, retained_receipt.status,
+    if (mgtMailboxReceiptIsTerminal(retained_receipt.outcome, retained_receipt.status,
                                     retained_receipt.bytes, retained_receipt.length) != 1) {
         memset(&retained_receipt, 0, sizeof(retained_receipt));
         return 0;
@@ -306,22 +304,37 @@ static int canRetireLease(char *output, size_t capacity) {
     if (!(control & MGT_MAILBOX_CLOSED_FLAG) && producerAlive(slot->producer_pid))
         return failure(output, capacity, INSTALL_FAILURE, "Another live producer owns this mailbox");
     uint32_t state = control & MGT_MAILBOX_STATE_MASK;
-    if (state == MGT_MAILBOX_COMPLETE
-        && (slot->outcome == MGT_MAILBOX_CANCELLED
-            || (slot->outcome == MGT_MAILBOX_ERROR && mgtMailboxStatusProvesUnevaluated(slot->status)))) {
-        /* These receipts prove the source was never evaluated. Closed/dead
-         * ownership makes their non-atomic fields stable, even without ACK. */
-        mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
-        return 0;
-    }
+    if (state == MGT_MAILBOX_COMPLETE) {
+        /* Cancellation is the one terminal receipt written by the producer.
+         * It must have its canonical never-claimed shape. If the game itself
+         * completed this sequence, its metadata overrides the shared slot. */
+        uint64_t sequence = *(const volatile uint64_t *)&slot->sequence;
+        int cancelled = sequence != 0 && slot->outcome == MGT_MAILBOX_CANCELLED
+            && slot->status == 0 && slot->result_length == 0
+            && slot->queue_ns == 0 && slot->execution_ns == 0;
 #if defined(MGT_MAILBOX_RETAINS_RECEIPT)
-    /* The receipt stays unresolved: the next lease installs, but the pump
-     * claims nothing until its producer proves or rejects this exact key. */
-    if (state == MGT_MAILBOX_COMPLETE && mgtMailboxRetainReceipt(slot)) {
-        mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
-        return 0;
-    }
+        int game_completed = completed_receipt.sequence == sequence && sequence != 0
+            && completed_receipt.generation_hi == active_lease.hi
+            && completed_receipt.generation_lo == active_lease.lo;
+        if (game_completed) {
+            int never_evaluated = completed_receipt.outcome == MGT_MAILBOX_ERROR
+                && mgtMailboxStatusProvesUnevaluated(completed_receipt.status);
+            if (never_evaluated || mgtMailboxRetainReceipt(slot, sequence)) {
+                mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+                return 0;
+            }
+        } else if (cancelled) {
+            mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+            return 0;
+        }
+#else
+        if (cancelled || (slot->outcome == MGT_MAILBOX_ERROR
+                          && mgtMailboxStatusProvesUnevaluated(slot->status))) {
+            mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+            return 0;
+        }
 #endif
+    }
     if (state != MGT_MAILBOX_IDLE) {
         process_tainted = 1;
         mgt_mailbox_poison(slot, active_lease.hi, active_lease.lo);

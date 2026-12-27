@@ -1,5 +1,10 @@
 import Foundation
 
+/// Exact terminal receipt released, but the business result was not proved.
+/// WorkerRouter reports this separately from a settled operation.
+struct RecoveredUnconfirmedOutcome: Error {}
+
+
 /// One optional game-owned observer per Worker process. Its only output is a
 /// finite lifecycle signal; log contents and paths never enter the JSONL wire.
 protocol WorkerLifecycleObserver: AnyObject {
@@ -297,9 +302,19 @@ extension BackendFailure: Error {
 
     /// The same failure when an earlier action's result is the unknown one,
     /// and this request was refused because of it or only read it.
-    var aboutEarlierAction: Self {
+    var aboutEarlierAction: Self { aboutEarlierAction(requestID: nil) }
+
+    func aboutEarlierAction(requestID: String?) -> Self {
         var failure = self
         failure.earlierAction = true
+        failure.earlierRequestID = requestID
+        return failure
+    }
+
+    var asCompletedUnconfirmed: Self {
+        var failure = self
+        failure.outcomeUnknown = true
+        failure.completedUnconfirmed = true
         return failure
     }
 

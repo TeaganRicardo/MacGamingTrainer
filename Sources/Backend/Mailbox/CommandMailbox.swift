@@ -24,6 +24,15 @@ struct MailboxCommandReply {
     let executionNS: UInt64
 }
 
+/// An authenticated COMPLETE envelope whose business outcome the adapter
+/// cannot prove. Persist the uncertainty, then acknowledge its exact ticket.
+/// This does not imply that a corrupt or unfinished native route is reusable.
+struct MailboxUnconfirmed: Error {
+    let ticket: MailboxTicket
+    let detail: String
+    let sequence: UInt64
+}
+
 enum MailboxErrorVerdict {
     case refusal(any Error)
     case unknown(String)
@@ -257,7 +266,7 @@ final class CommandMailbox {
             case .refusal(let error):
                 try acknowledge(ticket)
                 throw error
-            case .unknown(let detail): throw unknown(detail)
+            case .unknown(let detail): throw MailboxUnconfirmed(ticket: ticket, detail: detail, sequence: sequence)
             }
         case MGT_MAILBOX_UNKNOWN.rawValue: throw unknown(text)
         default: throw unknown("Contradictory completion evidence")

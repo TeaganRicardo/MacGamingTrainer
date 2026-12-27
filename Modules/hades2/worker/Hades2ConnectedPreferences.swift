@@ -79,7 +79,7 @@ extension Hades2Profiles {
         if let presence {
             if let pending = presence.recovery(observing: owner) {
                 state["recovery"] = pending
-                state["status"] = "restart_required"
+                if pending["outcome"] as? String != "unconfirmed" { state["status"] = "restart_required" }
             } else {
                 state["recovery"] = NSNull()
             }

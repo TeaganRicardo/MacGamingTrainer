@@ -29,7 +29,8 @@ observations = {
 raw = {name: receipt("configure", state) for name, state in observations.items()}
 
 # Perturb the same observed House envelope that the shipping worker parses.
-# Each rejection must remain unknown, not a successful ACK with a ready Hero.
+# An exact terminal envelope may fail semantic readback and be acknowledged,
+# but never produces a ready Hero.
 malformed = {
     "badRoom": {"roomName": 1}, "badHealth": {"healthLocked": 1}, "badMoney": {"moneyLocked": None},
     "badRerolls": {"rerollsLocked": "false"}, "badRarity": {"boonRarityTarget": "Unknown"},
@@ -54,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, ROOT / "Modules/hades/worker/HadesPreferences.swift",
-        ROOT / "Modules/hades/worker/HadesColdConnect.swift", FIXTURES / "ColdConnect.swift",
+        ROOT / "Modules/hades/worker/HadesColdConnect.swift", ROOT / "Modules/hades/worker/HadesRecoveryJournal.swift", FIXTURES / "ColdConnect.swift",
         "-o", binary,
     ], check=True, timeout=90)
     launch_worker_fixture([str(binary), "--contract", str(root / "independent")], journey="hades.connect_contract",
@@ -68,8 +69,9 @@ with tempfile.TemporaryDirectory() as tmp:
         "beforeSend": ("not_connected", 2),
         "pingTimeout": ("not_connected", 2), "pingTainted": ("restart_required", 2),
         "lostAck": ("restart_required", 4), "staleAck": ("restart_required", 4),
-        **{case: ("outcome_unknown", 3) for case in (*malformed,
-            "lost", "stale", "wrongMethod", "wrongSequence", "invalid", "numeric", "rebound", "unverifiedStatus")},
+        **{case: ("outcome_unknown", 3) for case in (
+            "lost", "stale", "wrongMethod", "wrongSequence", "rebound")},
+        **{case: ("outcome_unknown", 4) for case in (*malformed, "invalid", "numeric", "unverifiedStatus")},
     }
     assert {row["mode"] for row in results} == set(observations) | set(failures)
     for row in results:
@@ -80,12 +82,22 @@ with tempfile.TemporaryDirectory() as tmp:
         assert row["ready"] == (expected.get("status") == "ready"), row
         assert row["hero"] == expected.get("heroId") and row["scene"] == expected.get("scene"), row
         journal = root / mode
-        marker = {"pid": 42, "identity": "fixture-owner", "method": "connect"}
-        if mode in ("lostAck", "staleAck"):
-            marker.update(schemaVersion=2, outcome="confirmed", receipt=dict(
-                ackId=row["ackID"], ackSequence=17, connected=True, method="connect", heroId=house["heroId"]))
-        elif code != "outcome_unknown":
+        confirmed = mode in ("lostAck", "staleAck")
+        unconfirmed = mode in (*malformed, "invalid", "numeric", "unverifiedStatus")
+        assert row["completedUnconfirmed"] is unconfirmed, row
+        if not confirmed and code != "outcome_unknown":
             assert not journal.exists(), mode
             continue
-        assert journal.read_bytes() == json.dumps(marker, sort_keys=True, separators=(",", ":")).encode(), mode
+        marker = json.loads(journal.read_bytes())
+        records = marker.pop("requests")
+        assert marker == {"pid": 42, "identity": "fixture-owner", "schemaVersion": 4}
+        assert len(records) == 1 and records[0].pop("id")
+        evidence = None
+        if confirmed or unconfirmed:
+            evidence = dict(ackId=row["ackID"], ackSequence=17, method="connect")
+            if confirmed:
+                evidence.update(connected=True, heroId=house["heroId"])
+        assert records[0] == dict(method="connect", requestId=None,
+                                  outcome="confirmed" if confirmed else "unconfirmed" if unconfirmed else "unknown",
+                                  receipt=evidence), mode
     print(f"hades_cold_connect_ok: {len(results)} cases")

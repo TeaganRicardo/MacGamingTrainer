@@ -322,6 +322,9 @@ package protocol TrainerHostModel: ObservableObject {
     /// backend is available. Its `enabled` state narrows the Host request gate;
     /// the Host also rechecks `hostActionsEnabled` when the action is invoked.
     var primaryConnectionAction: TrainerHostPrimaryActionState? { get }
+    /// Local detachment remains a valid action even without trustworthy
+    /// native readings or permission to mutate the live target.
+    var localDisconnectAvailable: Bool { get }
     /// Module-owned unresolved current issues projected into the Host's
     /// persistent feedback center; Core appends active backend failures.
     var hostCurrentIssues: [TrainerCurrentIssue] { get }
@@ -355,6 +358,7 @@ extension TrainerHostModel {
     package var hostActionPause: TrainerActionPause? { nil }
     package var connectionMode: TrainerHostConnectionMode { .attachable }
     package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
+    package var localDisconnectAvailable: Bool { false }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
     package func backendDidStart() {}
     package func targetOwnershipAcquiredFromHost() { refreshFromHost() }

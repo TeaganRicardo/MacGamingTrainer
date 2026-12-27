@@ -6,7 +6,13 @@ public protocol TrainerCommandContract: RawRepresentable where RawValue == Strin
     var timeout: TimeInterval { get }
     /// Only the Host that owns the target may send it.
     var requiresTargetOwnership: Bool { get }
+    /// Never submits a game mutation or user-requested durable edit.
+    var pureObservation: Bool { get }
     func requiresTrustedTarget(connected: Bool) -> Bool
+}
+
+public extension TrainerCommandContract {
+    var pureObservation: Bool { false }
 }
 
 /// Admission rule for a single command carried by a pack manifest instead of
@@ -17,6 +23,7 @@ public struct TrainerCommandRule: TrainerCommandContract, Codable, Hashable, Sen
     public let requiresTrustedTarget: Bool
     public let requiresTargetOwnership: Bool
     public let supportsOfflineIntent: Bool
+    public let pureObservation: Bool
 
     public var rawValue: String { name }
     public init?(rawValue: String) { nil }
@@ -34,6 +41,7 @@ public struct TrainerCommandRule: TrainerCommandContract, Codable, Hashable, Sen
         Self.isValidCommandName(name)
             && MGTModuleManifestContract.isValidCommandTimeout(timeoutSeconds)
             && (!supportsOfflineIntent || (requiresTrustedTarget && requiresTargetOwnership))
+            && !(pureObservation && supportsOfflineIntent)
     }
 
     public static func isValidCommandName(_ name: String) -> Bool {
@@ -45,17 +53,19 @@ public struct TrainerCommandRule: TrainerCommandContract, Codable, Hashable, Sen
         timeoutSeconds: TimeInterval,
         requiresTrustedTarget: Bool,
         requiresTargetOwnership: Bool,
-        supportsOfflineIntent: Bool
+        supportsOfflineIntent: Bool,
+        pureObservation: Bool = false
     ) {
         self.name = name
         self.timeoutSeconds = timeoutSeconds
         self.requiresTrustedTarget = requiresTrustedTarget
         self.requiresTargetOwnership = requiresTargetOwnership
         self.supportsOfflineIntent = supportsOfflineIntent
+        self.pureObservation = pureObservation
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case name, timeoutSeconds, requiresTrustedTarget, requiresTargetOwnership, supportsOfflineIntent
+        case name, timeoutSeconds, requiresTrustedTarget, requiresTargetOwnership, supportsOfflineIntent, pureObservation
     }
 
     private struct AnyCodingKey: CodingKey {
@@ -80,6 +90,7 @@ public struct TrainerCommandRule: TrainerCommandContract, Codable, Hashable, Sen
         requiresTrustedTarget = try fields.decode(Bool.self, forKey: .requiresTrustedTarget)
         requiresTargetOwnership = try fields.decode(Bool.self, forKey: .requiresTargetOwnership)
         supportsOfflineIntent = try fields.decode(Bool.self, forKey: .supportsOfflineIntent)
+        pureObservation = fields.contains(.pureObservation) ? try fields.decode(Bool.self, forKey: .pureObservation) : false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -89,6 +100,7 @@ public struct TrainerCommandRule: TrainerCommandContract, Codable, Hashable, Sen
         try fields.encode(requiresTrustedTarget, forKey: .requiresTrustedTarget)
         try fields.encode(requiresTargetOwnership, forKey: .requiresTargetOwnership)
         try fields.encode(supportsOfflineIntent, forKey: .supportsOfflineIntent)
+        if pureObservation { try fields.encode(true, forKey: .pureObservation) }
     }
 }
 
@@ -99,6 +111,7 @@ public enum TrainerCommandAdmissionError: Error, Equatable, CustomStringConverti
     case invalidTimeout(String)
     case offlineIntentRequiresTrustedTarget(String)
     case offlineIntentRequiresTargetOwnership(String)
+    case observationCannotEditIntent(String)
 
     public var description: String {
         switch self {
@@ -114,6 +127,8 @@ public enum TrainerCommandAdmissionError: Error, Equatable, CustomStringConverti
             return "Command supporting offline intent must require a trusted target: \(name)"
         case .offlineIntentRequiresTargetOwnership(let name):
             return "Command supporting offline intent must require target ownership: \(name)"
+        case .observationCannotEditIntent(let name):
+            return "Pure observation cannot support offline edits: \(name)"
         }
     }
 }
@@ -135,7 +150,8 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
                 timeoutSeconds: 20.0,
                 requiresTrustedTarget: false,
                 requiresTargetOwnership: true,
-                supportsOfflineIntent: false
+                supportsOfflineIntent: false,
+                pureObservation: true
             ),
         ]
         for command in [
@@ -245,6 +261,9 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
             }
             guard !rule.supportsOfflineIntent || rule.requiresTargetOwnership else {
                 throw TrainerCommandAdmissionError.offlineIntentRequiresTargetOwnership(rule.name)
+            }
+            guard !rule.pureObservation || !rule.supportsOfflineIntent else {
+                throw TrainerCommandAdmissionError.observationCannotEditIntent(rule.name)
             }
             merged[rule.name] = rule
             validatedPack.append(rule)

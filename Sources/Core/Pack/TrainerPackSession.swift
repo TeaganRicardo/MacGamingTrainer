@@ -159,7 +159,7 @@ extension TrainerPackModel {
     /// Only the actual readiness signal may spend the new-launch attach intent.
     @discardableResult
     func consumeDeferredLaunchConnect() -> Bool {
-        guard launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
+        guard mayRestoreLiveIntent, launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable,
               launchReadiness.consumeIfEligible(backendAvailable: status.backendAvailable,
@@ -176,7 +176,7 @@ extension TrainerPackModel {
         // An attached page can still be waiting for an uncommitted or
         // refused setting. Refreshing that report must not replay its write:
         // only the report that is the first to say so applies it, once.
-        guard following.runtimeReadiness == nil, settings || !connected,
+        guard mayRestoreLiveIntent, following.runtimeReadiness == nil, settings || !connected,
               waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return false }

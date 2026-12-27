@@ -6,8 +6,8 @@ import Foundation
 /// owner's first real attach (evidence/direct-live-test.md). The product Worker
 /// uses its normal live route; this diagnostic runs only with the explicit
 /// test argument. Each step writes one JSON object to standard output. Nothing
-/// is retried: an unknown outcome stays recorded in the worker's own journal
-/// and fences the game process until it restarts.
+/// is retried: an unconfirmed write stays recorded in the worker's journal.
+/// A broken or unfinished transport may still require a game restart.
 enum DeadCellsLiveTest {
     static let prefix = "--direct-live-test="
     static let mainQueue = "com.apple.main-thread"
@@ -20,7 +20,7 @@ enum DeadCellsLiveTest {
     }
 
     /// 0 passed; 1 a definite failure, in which nothing unknown happened;
-    /// 2 an unknown outcome, after which the game must restart. 64 is usage.
+    /// 2 an unknown write outcome or unusable transport. 64 is usage.
     static let passed: Int32 = 0, failed: Int32 = 1, unknown: Int32 = 2
 
     /// `status`, `gold:<value>`, `toggle:<invincible|infiniteGold>:<0|1>`, or `revert`.
@@ -58,7 +58,7 @@ enum DeadCellsLiveTest {
             return failed
         }
         let route: DeadCellsDirectRoute
-        // The worker's own data directory, so its recovery journal fences this game too.
+        // The production worker's data directory retains the same recovery evidence.
         do { route = try DeadCellsDirectRoute(dataDirectory: WorkerMain.dataDirectory(home: home)) } catch {
             emit(["step": "open", "ok": false, "error": describe(error)])
             return failed

@@ -24,8 +24,9 @@ final class Hades2Presence {
             guard var state else { return nil }
             for field in Hades2Worker.actionFields { state[field] = nil }
             state["lastAction"] = nil
-            if disconnected || connectionLost {
+            if disconnected || connectionLost || tainted {
                 state["connected"] = false
+                state["hasCurrentRuntimeObservations"] = false
                 state["scene"] = "unknown"
                 state["capabilities"] = Hades2Preferences.disconnectedCapabilities
                 state["activeFeatures"] = Hades2Preferences.inactiveFeatures
@@ -110,7 +111,7 @@ final class Hades2Presence {
         if var pending = recovery(observing: owner), pending["pid"] == nil || pending["pid"] as? Int32 == pid {
             pending.removeValue(forKey: "receipt")
             state["recovery"] = pending
-            state["status"] = "restart_required"
+            if pending["outcome"] as? String != "unconfirmed" { state["status"] = "restart_required" }
         } else {
             state["recovery"] = NSNull()
         }

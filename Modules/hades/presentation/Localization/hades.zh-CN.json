@@ -232,7 +232,7 @@
     "hades.error.unsupportedRuntime": "当前角色状态不兼容，未执行修改。",
     "hades.error.unsupportedBuild": "此 Hades 镜像尚未适配，未执行修改。",
     "hades.error.attachDenied": "系统拒绝连接 Hades，请确认连接权限后重新连接。",
-    "hades.error.outcomeUnknown": "操作结果不明，未自动重试；请检查游戏并重启游戏后再连接。",
+    "hades.error.outcomeUnknown": "操作结果尚未确认，未自动重试。确认结果之前，请勿重复此操作。",
     "hades.error.restartRequired": "当前运行时需要重启游戏后重新连接。",
     "hades.error.commandResultConnectionLost": "操作已在游戏中完成，但确认连接已丢失；请重启游戏后重新连接。",
     "hades.error.runtimeNotReady": "游戏脚本尚未就绪，请稍后刷新。",

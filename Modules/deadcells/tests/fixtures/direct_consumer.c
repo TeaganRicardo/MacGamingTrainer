@@ -556,6 +556,7 @@ static void runSimulatedBootUpdate(void) {
     }
 
     if (sim_bad_receipt_next) {
+        if (sim_bad_receipt_next == 2) *bridge.started_seq = req_seq - 1;
         sim_bad_receipt_next = 0;
         *bridge.resp_text = NULL;
         *bridge.resp_status = DC_RESP_READY;
@@ -1007,7 +1008,7 @@ EXPORTED int fixtureReconnect(MGTMailboxSlot *slot, uint64_t hi, uint64_t lo, ch
 
 EXPORTED int fixtureRefusal(int which) {
     const int statuses[] = { DC_NOT_IN_RUN, DC_MALFORMED, DC_LAYOUT_MISMATCH, DC_EXECUTION_ABORTED,
-                             DC_NOT_STARTED };
+                             DC_NOT_STARTED, DC_COMPLETED_UNREADABLE };
     return statuses[which];
 }
 
@@ -1015,9 +1016,9 @@ EXPORTED int fixtureReceiptPending(void) {
     return atomic_load_explicit(&receipt_pending, memory_order_acquire) != 0;
 }
 
-EXPORTED int fixtureReceiptIsDefinite(uint32_t outcome, int32_t status,
+EXPORTED int fixtureReceiptIsTerminal(uint32_t outcome, int32_t status,
                                       const unsigned char *bytes, size_t length) {
-    return mgtMailboxReceiptIsDefinite(outcome, status, bytes, length);
+    return mgtMailboxReceiptIsTerminal(outcome, status, bytes, length);
 }
 
 /* Readiness probes use the production HashLink field resolver and cooldown.
