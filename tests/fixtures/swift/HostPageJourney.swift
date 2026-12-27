@@ -134,9 +134,9 @@ func verifyRetainedHostPages() {
     pump(0.05)
     application.selectedGameID = a
     pump(0.4)
-    host.layoutSubtreeIfNeeded()
-    check(reachableHelp(in: host) == [a + ".help"] && firstPopup.descriptionHover?.visibleFrame != nil,
-          "rapid switching lost or mixed page help")
+    waitWindow(host, message: "rapid switching kept only the selected page's help") {
+        reachableHelp(in: host) == [a + ".help"] && firstPopup.descriptionHover?.visibleFrame != nil
+    }
     application.selectedGameID = b
     waitWindow(host, message: "second page shown again") { reachableHelp(in: host) == [b + ".help"] }
     check(second.enclosingScrollView === secondScroll && secondScroll.contentView.bounds.origin == scrolled,

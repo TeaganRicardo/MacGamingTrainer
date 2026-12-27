@@ -50,8 +50,8 @@ final class TrainerSectionScroll: ObservableObject {
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
     private weak var monitoredScroll: NSScrollView?
-    private var pageVisible = true
     private var viewportHidden = false
+    private var pendingHide: DispatchWorkItem?
 
     deinit {
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
@@ -68,21 +68,27 @@ final class TrainerSectionScroll: ObservableObject {
         updateInputMonitoring()
     }
 
-    /// Opacity and hit testing do not stop AppKit from tracking the tooltips of
-    /// a retained page. Hiding its native viewport does, and keeps its views,
-    /// drafts and scroll offset. Wait for the page fade to finish first.
+    /// SwiftUI opacity and hit testing do not reach AppKit, which still tracks
+    /// the tooltips and focus of a retained page's native controls. Hiding the
+    /// page's native viewport does, and keeps its views, drafts and offset.
     func setPageVisible(_ visible: Bool) {
-        pageVisible = visible
+        pendingHide?.cancel()
+        pendingHide = nil
         guard !visible else {
             viewportHidden = false
             applyViewportVisibility()
             return
         }
         cancel()
-        DispatchQueue.main.asyncAfter(deadline: .now() + TrainerMotion.duration(.selection)) { [weak self] in
-            guard let self, !self.pageVisible else { return }
-            self.viewportHidden = true
-            self.applyViewportVisibility()
+        let hide = DispatchWorkItem { [weak self] in
+            self?.viewportHidden = true
+            self?.applyViewportVisibility()
+        }
+        pendingHide = hide
+        // Let the page fade finish. It starts after the current update, which
+        // can also build the newly selected page.
+        DispatchQueue.main.async {
+            DispatchQueue.main.asyncAfter(deadline: .now() + TrainerMotion.duration(.selection), execute: hide)
         }
     }
 
