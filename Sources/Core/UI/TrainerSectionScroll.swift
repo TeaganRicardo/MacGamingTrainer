@@ -50,6 +50,8 @@ final class TrainerSectionScroll: ObservableObject {
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
     private weak var monitoredScroll: NSScrollView?
+    private var viewportHidden = false
+    private var pendingHide: DispatchWorkItem?
 
     deinit {
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
@@ -62,7 +64,37 @@ final class TrainerSectionScroll: ObservableObject {
 
     func attachViewport(_ probe: NSView) {
         viewportProbe = probe
+        applyViewportVisibility()
         updateInputMonitoring()
+    }
+
+    /// Opacity and hit testing do not stop AppKit from tracking tooltips.
+    /// Retain the views, but hide the outgoing native viewport on the next
+    /// main-queue turn rather than keeping it interactive during a fade.
+    func setPageVisible(_ visible: Bool) {
+        pendingHide?.cancel()
+        pendingHide = nil
+        guard !visible else {
+            viewportHidden = false
+            applyViewportVisibility()
+            return
+        }
+        cancel()
+        // Run outside the SwiftUI presentation update, alongside the Host's
+        // existing native-edit completion. A later selection supersedes this
+        // hide even if the page becomes unselected again in the meantime.
+        let hide = DispatchWorkItem { [weak self] in
+            self?.pendingHide = nil
+            self?.viewportHidden = true
+            self?.applyViewportVisibility()
+        }
+        pendingHide = hide
+        DispatchQueue.main.async(execute: hide)
+    }
+
+    private func applyViewportVisibility() {
+        guard let scroll = viewportProbe?.enclosingScrollView, scroll.isHidden != viewportHidden else { return }
+        scroll.isHidden = viewportHidden
     }
 
     func detachViewport(_ probe: NSView) {

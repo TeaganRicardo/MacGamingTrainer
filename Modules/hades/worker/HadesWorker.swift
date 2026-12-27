@@ -465,8 +465,8 @@ final class HadesWorker: WorkerAdapter {
               let game = (current.build?.uuid).flatMap(UUID.init(uuidString:)) else { return false }
         return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
-        }, prove: { method, receipt in
-            HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID,
+        }, prove: { row, receipt in
+            HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
                                                    pid: target.lifetime.pid)
         })
     }

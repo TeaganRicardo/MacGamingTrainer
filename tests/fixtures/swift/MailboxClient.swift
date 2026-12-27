@@ -143,11 +143,11 @@ private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journa
     }
     func recover(_ requestID: String, _ record: [String: Any]?) throws -> Bool {
         try journal.recoverOutcome(owner, requestID: requestID, acquire: { _ in try peer.recoveryLease() }) {
-            method, receipt in
+            row, receipt in
             let expected = mode == "recover_wrong_id"
                 ? Data("echo:retain:requestId=\(requestID)".utf8)
                 : Data("echo:retain:proof".utf8)
-            return method == "retain" && receipt.bytes == expected ? record : nil
+            return row.method == "retain" && receipt.bytes == expected ? record : nil
         }
     }
     try require(try !recover("another", ["requestId": "another"]))
@@ -229,7 +229,7 @@ private func checkRecoveryRules(in directory: URL) throws {
                 try require(deadline == start.advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline)))
                 if let acquireFails { throw acquireFails }
                 return noLease ? nil : lease
-            }, prove: { method, _ in proves && method == "write" ? ["requestId": "lost"] : nil }) ? .settled : .unproven
+            }, prove: { row, _ in proves && row.method == "write" ? ["requestId": "lost"] : nil }) ? .settled : .unproven
         } catch let failure as WorkerFailure {
             try require(failure.fields["code"] as? String == "waiting")
             answer = .waiting
