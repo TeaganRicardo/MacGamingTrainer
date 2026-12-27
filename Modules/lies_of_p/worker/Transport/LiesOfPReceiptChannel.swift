@@ -44,7 +44,7 @@ final class LiesOfPReceiptChannel {
     func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
                   value: Int = 0, binding: String? = nil, requestID: String? = nil,
                   timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
-        let admittedBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1) ? lastConfirmed?.binding : binding
+        let admittedBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1 || settings.movementFactor != 1 || settings.guardFactor != 1 || settings.attackSpeedFactor != 1) ? lastConfirmed?.binding : binding
         let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding)
         let reservation: RecoveryRequest?
         do {
@@ -117,6 +117,9 @@ final class LiesOfPReceiptChannel {
                     ? Double(Float(settings.ergoGain)) : nil
                 let expectedDamage: Double? = result.binding != nil && result.eventCapabilities.contains(.damage) ? Double(Float(settings.damageFactor)) : nil
                 let expectedDefense: Double? = result.binding != nil && result.eventCapabilities.contains(.defense) ? Double(Float(settings.defenseFactor)) : nil
+                let expectedMovement: Double? = result.binding != nil && result.eventCapabilities.contains(.movement) ? Double(Float(settings.movementFactor)) : nil
+                let expectedGuard: Double? = result.binding != nil && result.eventCapabilities.contains(.perfectGuard) ? Double(Float(settings.guardFactor)) : nil
+                let expectedAttackSpeed: Double? = result.binding != nil && result.eventCapabilities.contains(.attackSpeed) ? Double(Float(settings.attackSpeedFactor)) : nil
                 guard result.activeMask == expected,
                       settings.mask & ~result.policyCapabilities.rawValue == 0,
                       settings.speed == 1 || result.eventCapabilities.contains(.gameSpeed),
@@ -126,7 +129,11 @@ final class LiesOfPReceiptChannel {
                       result.ergoGainFactor == expectedGain,
                       settings.damageFactor == 1 || result.policyCapabilities.contains(.damage),
                       settings.defenseFactor == 1 || result.policyCapabilities.contains(.defense),
-                      result.damageFactor == expectedDamage, result.defenseFactor == expectedDefense else {
+                      result.damageFactor == expectedDamage, result.defenseFactor == expectedDefense,
+                      settings.movementFactor == 1 || result.policyCapabilities.contains(.movement),
+                      settings.guardFactor == 1 || result.policyCapabilities.contains(.perfectGuard),
+                      settings.attackSpeedFactor == 1 || result.policyCapabilities.contains(.attackSpeed),
+                      result.movementFactor == expectedMovement, result.guardFactor == expectedGuard, result.attackSpeedFactor == expectedAttackSpeed else {
                     throw BackendStorageError.malformed
                 }
             }

@@ -137,7 +137,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                     speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17) throws -> LiesOfPObservation {
             let json = """
             {"binding":"\(binding)","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"activeAttributes":0,"weapon":false}
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"activeAttributes":0,"weapon":false}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -321,6 +321,21 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-p1") {
+            try require(first.eventCapabilities.contains([.movement,.perfectGuard,.attackSpeed]) && first.movementFactor==1 && first.guardFactor==1 && first.attackSpeedFactor==1)
+            var desired=LiesOfPSettings();desired.movementFactor=1.5;desired.guardFactor=2;desired.attackSpeedFactor=0.5
+            let apply={try channel.exchange(.apply,settings:desired,requestID:"p1-1",current:current)}
+            if mode=="event-p1-malformed" {
+                try expect("outcome_unknown",earlier:false) {_=try apply()}
+                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p1-1")
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let applied=try apply();try require(applied.movementFactor==1.5 && applied.guardFactor==2 && applied.attackSpeedFactor==0.5 && clear())
+            let actual=try read();try require(actual.movementFactor==1.5 && actual.guardFactor==2 && actual.attackSpeedFactor==0.5)
+            let off=try channel.exchange(.apply,requestID:"disable-1",current:current)
+            try require(off.movementFactor==1 && off.guardFactor==1 && off.attackSpeedFactor==1 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-damage") {
             try require(first.eventCapabilities.contains([.damage,.defense]) && first.damageFactor==1 && first.defenseFactor==1)
             var desired=LiesOfPSettings();desired.damageFactor=2;desired.defenseFactor=0.5
@@ -337,7 +352,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense,.movement,.perfectGuard,.attackSpeed]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

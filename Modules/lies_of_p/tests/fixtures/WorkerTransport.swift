@@ -97,6 +97,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.ergoGainFactor = bound.contains(.ergoGain) ? desired.ergoGain : nil
         session.damageFactor = bound.contains(.damage) ? desired.damageFactor : nil
         session.defenseFactor = bound.contains(.defense) ? desired.defenseFactor : nil
+        session.movementFactor = bound.contains(.movement) ? desired.movementFactor : nil
+        session.guardFactor = bound.contains(.perfectGuard) ? desired.guardFactor : nil
+        session.attackSpeedFactor = bound.contains(.attackSpeed) ? desired.attackSpeedFactor : nil
         session.activeAttributes = 0
         session.attributes = Array(11...16)
     }
@@ -160,13 +163,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
         let pid = session.pid
         desired = .init()
         session = .init(state: .connected, pid: pid, preparation: .prepared)
-        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "conflicting-damage", "conflicting-defense", "unproven-ready"].contains(scenario) { enterScene() }
+        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "conflicting-damage", "conflicting-defense", "conflicting-movement", "conflicting-guard", "conflicting-attack-speed", "unproven-ready"].contains(scenario) { enterScene() }
         if scenario == "conflicting-active" { session.activeMask = 1 }
         if scenario == "conflicting-attributes" { session.activeAttributes = 1 }
         if scenario == "conflicting-speed" { session.speed = 2; session.speedOwned = true }
         if scenario == "conflicting-gain" { session.ergoGainFactor = 2 }
         if scenario == "conflicting-damage" { session.damageFactor = 2 }
         if scenario == "conflicting-defense" { session.defenseFactor = 2 }
+        if scenario == "conflicting-movement" { session.movementFactor = 2 }
+        if scenario == "conflicting-guard" { session.guardFactor = 2 }
+        if scenario == "conflicting-attack-speed" { session.attackSpeedFactor = 2 }
         var first = reported()
         // A verified new fake lease resets its own resident state. Never cache
         // this one-shot proof in `session` or repeat it on existing connects.

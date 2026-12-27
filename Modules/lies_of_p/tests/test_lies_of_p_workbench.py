@@ -133,19 +133,20 @@ class Workbench(unittest.TestCase):
         return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
 
     def test_detached(self):
-        initial, health, speed, gain, pulse, damage, defense, refill, retained = self.exchange(
+        initial, health, speed, gain, pulse, damage, defense, movement, guard, attack, refill, retained = self.exchange(
             call("status"), call("set_feature", "no-health", feature="health", enabled=True),
             call("set_game_speed", "no-speed", speed=1.5), call("set_ergo_gain", "no-gain", factor=2),
             call("set_feature", "no-pulse", feature="pulseCells", enabled=True),
             call("set_damage_multiplier", "no-damage", factor=2), call("set_defense_multiplier", "no-defense", factor=.5),
-            call("refill", player="1"), call("status"))
+            call("set_movement_multiplier", "no-movement", factor=2), call("set_perfect_guard_multiplier", "no-guard", factor=2),
+            call("set_attack_speed_multiplier", "no-attack-speed", factor=2), call("refill", player="1"), call("status"))
         self.assertEqual(page(initial)["connectionMode"], "launchOwned")
-        for receipt in (health, speed, gain, pulse, damage, defense):
+        for receipt in (health, speed, gain, pulse, damage, defense, movement, guard, attack):
             refused(receipt, "not_ready")
             self.assertEqual(receipt["error"]["presentation"], "liesOfP.error.eventUnavailable")
         refused(refill, "not_ready")
         self.assertEqual(page(retained)["settings"], page(initial)["settings"])
-        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "damageMultiplier", "defenseMultiplier")))
+        self.assertTrue(all("issue" in page(initial)["controls"][id] for id in ("keepHealth", "gameSpeed", "ergoGainMultiplier", "keepPulseCells", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")))
         self.assertEqual(self.trace(), ["status", "status"])
 
     def test_direct_receipt_fields_keep_exact_omission_and_request_metadata(self):
@@ -385,13 +386,16 @@ class Workbench(unittest.TestCase):
         resources = ("health", "stamina", "fable", "legion", "durability", "invulnerability", "consumables", "pulseCells")
         attributes = ("vitality", "vigor", "capacity", "motivity", "technique", "advance")
         retained = dict.fromkeys(resources, True)
-        retained.update(speed=1.5, ergoGain=2.5, damageFactor=2, defenseFactor=.5, attributes=dict.fromkeys(attributes, 7))
+        retained.update(speed=1.5, ergoGain=2.5, damageFactor=2, defenseFactor=.5, movementFactor=1.5,
+                        guardFactor=2, attackSpeedFactor=.75, attributes=dict.fromkeys(attributes, 7))
         controls = ("keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
-                    "keepConsumables", "keepPulseCells", "gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier")
+                    "keepConsumables", "keepPulseCells", "gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
+                    "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier")
         denials = [call("set_feature", feature=field, enabled=False) for field in resources]
         denials += [call("set_attribute", attribute=field, value=0) for field in attributes]
         denials += [call("set_game_speed", speed=1), call("set_ergo_gain", factor=1),
-                    call("set_damage_multiplier", factor=1), call("set_defense_multiplier", factor=1)]
+                    call("set_damage_multiplier", factor=1), call("set_defense_multiplier", factor=1),
+                    call("set_movement_multiplier", factor=1), call("set_perfect_guard_multiplier", factor=1), call("set_attack_speed_multiplier", factor=1)]
         issue_key = "liesOfP.error.eventUnavailable"
 
         def unavailable(receipt):
@@ -425,7 +429,8 @@ class Workbench(unittest.TestCase):
         self.assertEqual(ready["controls"]["gameSpeed"]["readback"], {"kind": "configured", "value": 1})
         self.assertEqual(ready["controls"]["ergoGainMultiplier"]["value"], 2.5)
         self.assertEqual(ready["controls"]["ergoGainMultiplier"]["readback"], {"kind": "setting"})
-        for control, value in (("damageMultiplier", 2), ("defenseMultiplier", .5)):
+        for control, value in (("damageMultiplier", 2), ("defenseMultiplier", .5), ("movementSpeedMultiplier", 1.5),
+                               ("perfectGuardMultiplier", 2), ("attackSpeedMultiplier", .75)):
             self.assertEqual(ready["controls"][control]["value"], value)
             self.assertEqual(ready["controls"][control]["readback"], {"kind": "setting"})
         self.assertEqual(ready["controls"]["vitality"], {"value": 11})  # retained legacy target is not a reading
@@ -478,15 +483,19 @@ class Workbench(unittest.TestCase):
     def test_only_admitted_native_preferences_are_projected(self):
         retained = {"health": True, "stamina": False, "fable": False, "legion": False,
                     "durability": False, "invulnerability": True, "speed": 1.5, "ergoGain": 3,
-                    "damageFactor": 2, "defenseFactor": .5, "consumables": True, "pulseCells": True,
+                    "damageFactor": 2, "defenseFactor": .5, "movementFactor": 1.5, "guardFactor": 2, "attackSpeedFactor": .75,
+                    "consumables": True, "pulseCells": True,
                     "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 7)}
-        (*_, ready, denied_invulnerability, denied_speed, denied_gain, denied_consumables, denied_damage, denied_defense, off) = self.exchange(
+        (*_, ready, denied_invulnerability, denied_speed, denied_gain, denied_consumables, denied_damage, denied_defense,
+         denied_movement, denied_guard, denied_attack, off) = self.exchange(
             call("restore_settings", **retained), *self.connect(),
             call("set_feature", "unavailable-invulnerability", feature="invulnerability", enabled=False),
             call("set_game_speed", "unavailable-speed", speed=1),
             call("set_ergo_gain", "unavailable-gain", factor=1),
             call("set_feature", "unavailable-consumables", feature="consumables", enabled=False),
             call("set_damage_multiplier", "unavailable-damage", factor=1), call("set_defense_multiplier", "unavailable-defense", factor=1),
+            call("set_movement_multiplier", "unavailable-movement", factor=1), call("set_perfect_guard_multiplier", "unavailable-guard", factor=1),
+            call("set_attack_speed_multiplier", "unavailable-attack-speed", factor=1),
             call("set_feature", "disable-health", feature="health", enabled=False),
             scenario="health-only")
         report = page(ready)
@@ -501,7 +510,8 @@ class Workbench(unittest.TestCase):
         refused(denied_consumables, "not_ready")
         refused(denied_damage, "not_ready")
         refused(denied_defense, "not_ready")
-        for control in ("ergoGainMultiplier", "damageMultiplier", "defenseMultiplier"):
+        for result in denied_movement, denied_guard, denied_attack: refused(result, "not_ready")
+        for control in ("ergoGainMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier"):
             self.assertEqual(report["controls"][control]["readback"], {"kind": "setting"})
         self.assertFalse(report["controls"]["keepConsumables"]["active"])
         self.assertFalse(report["controls"]["keepPulseCells"]["active"])
@@ -516,6 +526,8 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("apply:unavailable-consumables", trace)
         self.assertNotIn("apply:unavailable-damage", trace)
         self.assertNotIn("apply:unavailable-defense", trace)
+        for token in ("unavailable-movement", "unavailable-guard", "unavailable-attack-speed"):
+            self.assertNotIn("apply:"+token, trace)
 
     def test_menu_blocks_one_shots_and_reconnect_restores_only_intent(self):
         (initial, launching, available, menu, selected, refill, ergo, passive, ready,
@@ -829,6 +841,61 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("apply:connect", trace)
         self.assertFalse(any(line.startswith("apply:bad-") for line in trace))
 
+    def test_movement_attack_and_guard_policies_are_independent(self):
+        # Admitted policy factors are not measured motion, attack animation or
+        # auto-perfect-guard effects. Previously accepted native action/window
+        # duration may complete normally after the policy is neutralized.
+        specs = [("movementSpeedMultiplier", "movementFactor", "set_movement_multiplier", 1.5),
+                 ("attackSpeedMultiplier", "attackSpeedFactor", "set_attack_speed_multiplier", .5),
+                 ("perfectGuardMultiplier", "guardFactor", "set_perfect_guard_multiplier", 2)]
+        menu_choices = [call(command, f"menu-{setting}", factor=factor) for _, setting, command, factor in specs]
+        cases = [(control, setting, command, factor) for control, setting, command, _ in specs for factor in (.25, 3, 1.01)]
+        valid = [call(command, f"valid-{setting}-{i}", factor=factor) for i, (_, setting, command, factor) in enumerate(cases)]
+        bad = [call(command, f"bad-{setting}-{i}", factor=value) for _, setting, command, _ in specs
+               for i, value in enumerate([0, .24, 3.01, 1.005, 150, True, "1.5"])]
+        replies = self.exchange(call("restore_settings", **legacy_settings(speed=1.75)), *self.connect()[:-1], *menu_choices,
+                                menu_choices[-1], call("passive_status"), call("status"), *valid, *bad, call("status"),
+                                call("disable_all", "neutral"))
+        prior, initial, launch, available, menu, movement, attack, guard, replay, passive, ready = replies[:11]
+        for control, _, _, _ in specs:
+            self.assertIn("issue", page(initial)["controls"][control])
+            self.assertNotIn("issue", page(menu)["controls"][control])
+            self.assertEqual(page(menu)["controls"][control]["readback"], {"kind": "setting"})
+        for receipt in (movement, attack, guard): self.assertEqual(page(receipt)["shortcutFeedback"], "deferred")
+        self.assertEqual(guard, replay)
+        wanted = {setting: 1 for _, setting, _, _ in specs}
+        for receipt, (_, setting, _, selected) in zip((movement, attack, guard), specs):
+            wanted[setting] = selected
+            for control, key, _, _ in specs:
+                self.assertEqual(page(receipt)["settings"][key], wanted[key])
+                self.assertEqual(page(receipt)["controls"][control]["readback"], {"kind": "setting"})
+        self.assertEqual(page(passive)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
+        def check(receipt, factors, *, neutral=False):
+            report = page(receipt)
+            for control, setting, _, _ in specs:
+                value = factors[setting]
+                self.assertEqual(report["settings"][setting], value)
+                self.assertEqual(report["controls"][control]["value"], value)
+                self.assertEqual(report["controls"][control]["readback"], {"kind": "configured", "value": value})
+            self.assertEqual(report["settings"]["speed"], 1 if neutral else 1.75)
+            self.assertEqual(report["controls"]["gameSpeed"]["readback"]["value"], 1, "No implicit world speed change")
+            for control in ("ergoGainMultiplier", "damageMultiplier", "defenseMultiplier"):
+                self.assertEqual(report["controls"][control]["value"], 1)
+            self.assertEqual(report["controls"]["health"], {"value": 20, "maximum": 100})
+        check(ready, wanted)
+        for receipt, (_, setting, _, factor) in zip(replies[11:11+len(valid)], cases):
+            wanted[setting] = factor
+            check(receipt, wanted)
+        for result in replies[11+len(valid):-2]:
+            refused(result, "invalid_value")
+            self.assertEqual(result["error"]["presentation"], "liesOfP.error.factor")
+        check(replies[-2], wanted)
+        check(replies[-1], dict.fromkeys(wanted, 1), neutral=True)
+        self.assertEqual(page(replies[-1])["shortcutFeedback"], "disabled")
+        self.assertNotIn("apply:connect", self.trace())
+        self.assertEqual(self.trace().count("apply:menu-guardFactor"), 1)
+        self.assertFalse(any(line.startswith("apply:bad-") for line in self.trace()))
+
     def test_partial_durability_requires_current_positive_point_balance(self):
         for scenario, point, active in (("eligible-durability", 30, True), ("zero-durability", 0, False)):
             with self.subTest(scenario=scenario):
@@ -854,7 +921,9 @@ class Workbench(unittest.TestCase):
         self.assertEqual(gain["action"], {"command": "set_ergo_gain", "valueParam": "factor"})
         self.assertEqual(gain["percent"], {"meaning": "relativeScale", "minimum": 100, "maximum": 1000,
                                           "step": 1, "factor": True, "reset": 1})
-        for control, command in (("damageMultiplier", "set_damage_multiplier"), ("defenseMultiplier", "set_defense_multiplier")):
+        for control, command in (("damageMultiplier", "set_damage_multiplier"), ("defenseMultiplier", "set_defense_multiplier"),
+                                 ("movementSpeedMultiplier", "set_movement_multiplier"), ("perfectGuardMultiplier", "set_perfect_guard_multiplier"),
+                                 ("attackSpeedMultiplier", "set_attack_speed_multiplier")):
             factor = rows[control]
             self.assertEqual(factor["kind"], "percent")
             self.assertEqual(factor["action"], {"command": command, "valueParam": "factor"})
@@ -873,7 +942,8 @@ class Workbench(unittest.TestCase):
                 self.assertTrue(page(ready)["connected"])
                 self.assertEqual(page(ready)["settings"]["speed"], 1)
                 self.assertEqual(self.trace(home), ["status", "launch", "status", "connect", "status"])
-        for scenario in ("unproven-ready", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "conflicting-damage", "conflicting-defense"):
+        for scenario in ("unproven-ready", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "conflicting-damage", "conflicting-defense",
+                         "conflicting-movement", "conflicting-guard", "conflicting-attack-speed"):
             with self.subTest(scenario=scenario):
                 home = self.base / (self._testMethodName + "-" + scenario)
                 (*_, ready) = self.exchange(*self.connect(), home=home, scenario=scenario)
@@ -915,11 +985,12 @@ class Workbench(unittest.TestCase):
         # choices, not fictitious detached native capability.
         prior, initial, chosen, saved, reset, loaded = self.exchange(
             call("restore_settings", **legacy_choices), call("status"),
-            call("restore_settings", **dict(legacy_choices, health=True, speed=1.75, ergoGain=2.5, damageFactor=2.5, defenseFactor=.5, consumables=True, pulseCells=True)),
+            call("restore_settings", **dict(legacy_choices, health=True, speed=1.75, ergoGain=2.5, damageFactor=2.5, defenseFactor=.5,
+                                            movementFactor=1.5, guardFactor=2, attackSpeedFactor=.75, consumables=True, pulseCells=True)),
             call("save_profile", name="Fixture", shortcuts={"keepHealth": shortcut}),
             call("disable_all"), call("load_profile", name="Fixture"), home=home,
         )
-        self.assertEqual(page(prior)["settings"], dict(legacy_choices, ergoGain=1, damageFactor=1, defenseFactor=1, consumables=False, pulseCells=False))
+        self.assertEqual(page(prior)["settings"], dict(legacy_choices, ergoGain=1, damageFactor=1, defenseFactor=1, movementFactor=1, guardFactor=1, attackSpeedFactor=1, consumables=False, pulseCells=False))
         self.assertNotIn("value", page(initial)["controls"]["capacity"], "Old temporary setting is not a live stat")
         self.assertTrue(saved["ok"], saved)
         for key in ("health", "invulnerability", "consumables", "pulseCells"):
@@ -927,6 +998,8 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(reset)["settings"]["ergoGain"], 1)
         self.assertEqual(page(reset)["settings"]["damageFactor"], 1)
         self.assertEqual(page(reset)["settings"]["defenseFactor"], 1)
+        for field in ("movementFactor", "guardFactor", "attackSpeedFactor"):
+            self.assertEqual(page(reset)["settings"][field], 1)
         self.assertEqual(page(reset)["shortcutFeedback"], "deferred")
         self.assertEqual(page(loaded)["settings"], page(chosen)["settings"])
         self.assertEqual(loaded["result"]["shortcuts"]["keepHealth"], shortcut)
@@ -937,12 +1010,16 @@ class Workbench(unittest.TestCase):
         stored = read(files[0])
         self.assertEqual(stored["settings"], page(chosen)["settings"])
         self.assertEqual(set(stored["settings"]), {"health", "stamina", "fable", "legion", "durability", "invulnerability",
-                                                   "speed", "ergoGain", "damageFactor", "defenseFactor", "consumables", "pulseCells", "attributes"})
+                                                   "speed", "ergoGain", "damageFactor", "defenseFactor", "movementFactor", "guardFactor", "attackSpeedFactor", "consumables", "pulseCells", "attributes"})
         self.assertTrue(stored["settings"]["invulnerability"])
         self.assertEqual(stored["settings"]["attributes"]["capacity"], 8)
-        legacy = dict(stored["settings"])
+        previous = dict(stored["settings"])
+        for key in ("movementFactor", "guardFactor", "attackSpeedFactor"): previous.pop(key)
+        previous_migrated = dict(previous, movementFactor=1, guardFactor=1, attackSpeedFactor=1)
+        legacy = dict(previous)
         for key in ("invulnerability", "ergoGain", "damageFactor", "defenseFactor", "consumables", "pulseCells"): legacy.pop(key)
-        migrated = dict(legacy, invulnerability=False, ergoGain=1, damageFactor=1, defenseFactor=1, consumables=False, pulseCells=False)
+        migrated = dict(legacy, invulnerability=False, ergoGain=1, damageFactor=1, defenseFactor=1,
+                        movementFactor=1, guardFactor=1, attackSpeedFactor=1, consumables=False, pulseCells=False)
         # Simulate a pre-event profile on the test-owned storage only.
         files[0].write_text(json.dumps(dict(stored, settings=legacy)))
         # A replacement Worker preserves old fields but cannot adopt observed
@@ -952,19 +1029,28 @@ class Workbench(unittest.TestCase):
         bad_factor = dict(stored["settings"], ergoGain=10.5)
         bad_damage = dict(stored["settings"], damageFactor=1.005)
         bad_defense = dict(stored["settings"], defenseFactor=.24)
-        valid, old, bad_owner, noninteger, invalid_factor, invalid_damage, invalid_defense, listed, loaded_again, deleted, missing = self.exchange(
-            call("restore_settings", **stored["settings"]), call("restore_settings", **legacy), call("restore_settings", **bad),
+        bad_movement = dict(stored["settings"], movementFactor=.24)
+        bad_guard = dict(stored["settings"], guardFactor=3.01)
+        bad_attack = dict(stored["settings"], attackSpeedFactor=1.005)
+        (valid, recent, old, bad_owner, noninteger, invalid_factor, invalid_damage, invalid_defense, invalid_movement, invalid_guard,
+         invalid_attack, listed, loaded_again, deleted, missing) = self.exchange(
+            call("restore_settings", **stored["settings"]), call("restore_settings", **previous), call("restore_settings", **legacy), call("restore_settings", **bad),
             call("restore_settings", **bad_count), call("restore_settings", **bad_factor), call("restore_settings", **bad_damage),
-            call("restore_settings", **bad_defense), call("list_profiles"),
+            call("restore_settings", **bad_defense), call("restore_settings", **bad_movement), call("restore_settings", **bad_guard),
+            call("restore_settings", **bad_attack), call("list_profiles"),
             call("load_profile", name="Fixture"), call("delete_profile", name="Fixture"), call("load_profile", name="Fixture"), home=home,
         )
         self.assertEqual(page(valid)["settings"], stored["settings"])
+        self.assertEqual(page(recent)["settings"], previous_migrated)
         self.assertEqual(page(old)["settings"], migrated)
         self.assertFalse(bad_owner["ok"], bad_owner)
         self.assertFalse(noninteger["ok"], noninteger)
         self.assertFalse(invalid_factor["ok"], invalid_factor)
         self.assertFalse(invalid_damage["ok"], invalid_damage)
         self.assertFalse(invalid_defense["ok"], invalid_defense)
+        self.assertFalse(invalid_movement["ok"], invalid_movement)
+        self.assertFalse(invalid_guard["ok"], invalid_guard)
+        self.assertFalse(invalid_attack["ok"], invalid_attack)
         self.assertEqual([row["name"] for row in listed["result"]["profiles"]], ["Fixture"])
         self.assertEqual(page(loaded_again)["settings"], migrated)
         self.assertEqual(loaded_again["result"]["shortcuts"]["keepHealth"], shortcut)

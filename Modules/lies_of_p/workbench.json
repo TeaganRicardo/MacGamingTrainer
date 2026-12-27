@@ -142,6 +142,21 @@
               "kind": "percent", "id": "defenseMultiplier", "title": "liesOfP.feature.defenseMultiplier", "help": "liesOfP.feature.defenseMultiplier.help", "icon": "shield",
               "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
               "action": {"command": "set_defense_multiplier", "valueParam": "factor"}
+            },
+            {
+              "kind": "percent", "id": "movementSpeedMultiplier", "title": "liesOfP.feature.movementSpeedMultiplier", "help": "liesOfP.feature.movementSpeedMultiplier.help", "icon": "shoe",
+              "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+              "action": {"command": "set_movement_multiplier", "valueParam": "factor"}
+            },
+            {
+              "kind": "percent", "id": "attackSpeedMultiplier", "title": "liesOfP.feature.attackSpeedMultiplier", "help": "liesOfP.feature.attackSpeedMultiplier.help", "icon": "slashes",
+              "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+              "action": {"command": "set_attack_speed_multiplier", "valueParam": "factor"}
+            },
+            {
+              "kind": "percent", "id": "perfectGuardMultiplier", "title": "liesOfP.feature.perfectGuardMultiplier", "help": "liesOfP.feature.perfectGuardMultiplier.help", "icon": "shield",
+              "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
+              "action": {"command": "set_perfect_guard_multiplier", "valueParam": "factor"}
             }
           ]
         }

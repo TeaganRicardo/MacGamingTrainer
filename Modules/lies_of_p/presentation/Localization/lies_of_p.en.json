@@ -46,7 +46,7 @@
     "liesOfP.stat.motivity.search": "Strength",
     "liesOfP.stat.technique.search": "Dexterity skill",
     "liesOfP.stat.advance.search": "Elemental attack",
-    "liesOfP.profile.help": "Save your switches, game speed, Ergo gain, damage and defense multipliers, and shortcuts. Loading a profile leaves your Ergo balance and one-time actions alone.",
+    "liesOfP.profile.help": "Save your switches, game speed, multipliers and shortcuts. Loading a profile leaves your Ergo balance and one-time actions alone.",
     "liesOfP.diagnostics.help": "Checks the Steam installation, connection, profiles and local saves without changing the game.",
     "liesOfP.diagnostics.game": "Steam Game",
     "liesOfP.diagnostics.profiles": "Profiles",
@@ -145,6 +145,12 @@
     "liesOfP.feature.damageMultiplier.help": "Scales the total of supported ordinary hits you deal to qualifying respawning enemies; 100% is normal. Bosses, guarded hits, scripted or phased targets, fatal-attack paths, falls and unverified hits are unaffected. Does not guarantee a defeat.",
     "liesOfP.feature.defenseMultiplier": "Defense Multiplier",
     "liesOfP.feature.defenseMultiplier.help": "Divides supported ordinary incoming hit damage from qualifying respawning enemies by your defense multiplier; 200% means half the eligible damage before normal rounding. 100% is normal. Bosses, guarded hits, scripted or phased targets, fatal-attack paths, falls and other unverified hits are unaffected. Does not confer invulnerability.",
-    "liesOfP.error.factor": "Enter a whole percentage from 25% to 300%."
+    "liesOfP.error.factor": "Enter a whole percentage from 25% to 300%.",
+    "liesOfP.feature.movementSpeedMultiplier": "Movement Speed Multiplier",
+    "liesOfP.feature.movementSpeedMultiplier.help": "Scales the supported ordinary walking and sprinting speed calculations of your current character, within the game’s native limits. Scripted speed overrides remain unchanged. Does not change attacks, general action speed, world time, flight or instant acceleration.",
+    "liesOfP.feature.attackSpeedMultiplier": "Attack Speed Multiplier",
+    "liesOfP.feature.attackSpeedMultiplier.help": "Scales the native speed of supported newly started attacks, within the game’s limits. An already-started eligible attack may finish naturally at its earlier rate after disabling. Does not change general action or animation speed, movement or world time.",
+    "liesOfP.feature.perfectGuardMultiplier": "Perfect Guard Window Multiplier",
+    "liesOfP.feature.perfectGuardMultiplier.help": "Scales the duration of newly started supported perfect-guard windows. It does not make guards automatically perfect or change windows already in progress; an earlier accepted window may finish naturally after disabling."
   }
 }

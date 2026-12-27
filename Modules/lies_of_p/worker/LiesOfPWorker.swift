@@ -42,7 +42,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setAttribute, .refill, .setErgo, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -73,6 +73,9 @@ final class LiesOfPWorker: WorkerAdapter {
                 && (observation.speed == nil || observation.speed == 1)
                 && (observation.damageFactor == nil || observation.damageFactor == 1)
                 && (observation.defenseFactor == nil || observation.defenseFactor == 1)
+                && (observation.movementFactor == nil || observation.movementFactor == 1)
+                && (observation.guardFactor == nil || observation.guardFactor == 1)
+                && (observation.attackSpeedFactor == nil || observation.attackSpeedFactor == 1)
             observation.freshDefaultLease = false
             if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
             target = observation.scope
@@ -142,6 +145,23 @@ final class LiesOfPWorker: WorkerAdapter {
             if outgoing { next.damageFactor=factor } else { next.defenseFactor=factor }
             try apply(next,requestID:request.id)
             if (outgoing ? observation.damageFactor : observation.defenseFactor) == nil { feedback = .deferred }
+        case .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier:
+            guard params.count == 1, let factor=params["factor"]?.number,
+                  LiesOfPSettings.validSpeed(factor) else { throw WorkerFailure("invalid_value","liesOfP.error.factor") }
+            var next=settings
+            switch command {
+            case .setMovementMultiplier: try requireEvent(.movement);next.movementFactor=factor
+            case .setPerfectGuardMultiplier: try requireEvent(.perfectGuard);next.guardFactor=factor
+            case .setAttackSpeedMultiplier: try requireEvent(.attackSpeed);next.attackSpeedFactor=factor
+            default: throw WorkerFailure.invalid("unknown command")
+            }
+            try apply(next,requestID:request.id)
+            let actual: Double? = switch command {
+            case .setMovementMultiplier: observation.movementFactor
+            case .setPerfectGuardMultiplier: observation.guardFactor
+            default: observation.attackSpeedFactor
+            }
+            if actual == nil { feedback = .deferred }
         case .setAttribute:
             guard params.count == 2, case .string(let id)? = params["attribute"],
                   let index = LiesOfPSettings.attributeIDs.firstIndex(of: id),
@@ -162,7 +182,7 @@ final class LiesOfPWorker: WorkerAdapter {
             settings = .init() // explicit safety intent survives refusal/lease close
             try apply(.init(), requestID: request.id)
             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
-            let neutral = (observation.damageFactor == nil || observation.damageFactor == 1) && (observation.defenseFactor == nil || observation.defenseFactor == 1)
+            let neutral = [observation.damageFactor,observation.defenseFactor,observation.movementFactor,observation.guardFactor,observation.attackSpeedFactor].allSatisfy { $0 == nil || $0 == 1 }
             feedback = !observation.connected ? .deferred : released && neutral ? .disabled : .unconfirmed
         case .refill:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }

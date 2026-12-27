@@ -13,7 +13,7 @@
 #include "../../native/Unreal/Arm64EventEntry.h"
 
 static bool fixture_read_turn(const LOPFunctions *api,LOPSession *session,LOPScene *scene) {
-    LOPPacket read={.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1};
+    LOPPacket read={.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
     return lop_command(api,session,&read,scene)==0;
 }
 
@@ -290,7 +290,7 @@ static void interrupted_native_mutations(MGTUnrealAPI *ue) {
     LOPSession session = {0};
     LOPScene scene;
     assert(fixture_read_turn(&api, &session, &scene) && session.token);
-    LOPPacket refill = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .binding = session.token};
+    LOPPacket refill = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .binding = session.token};
     api.stats.recover_stat = recover_then_replace_save;
     assert(lop_command(&api, &session, &refill, &scene) == LOP_UNCONFIRMED);
     assert(lop_fixture.calls[0] == 1 && !lop_fixture.calls[1] && !lop_fixture.calls[2] && !lop_fixture.calls[3]);
@@ -301,7 +301,7 @@ static void interrupted_native_mutations(MGTUnrealAPI *ue) {
     assert(fixture_read_turn(&api, &session, &scene) && session.token);
     api.economy.balance = balance_then_replace_save;
     unsigned before = economy_writes;
-    LOPPacket ergo = {.operation = LOP_ERGO, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .value = current_ergo + 100, .binding = session.token};
+    LOPPacket ergo = {.operation = LOP_ERGO, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .value = current_ergo + 100, .binding = session.token};
     assert(lop_command(&api, &session, &ergo, &scene) == LOP_UNCONFIRMED && economy_writes == before);
     player = &objects[1];
 }
@@ -351,7 +351,7 @@ static void all_four_refill_journey(MGTUnrealAPI *ue) {
     LOPSession session = {0};
     LOPScene scene;
     assert(fixture_read_turn(&api, &session, &scene));
-    LOPPacket refill = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .binding = session.token};
+    LOPPacket refill = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .binding = session.token};
     objects[7].dying = true;
     assert(lop_command(&api, &session, &refill, &scene) == LOP_CHANGED && !session.token && !scene.stats.valid);
     for (int i = 0; i < 4; ++i) assert(!lop_fixture.calls[i]);
@@ -437,13 +437,13 @@ static void runtime_journey(MGTUnrealAPI *ue) {
     assert(fixture_read_turn(&api,&session,&scene) && !session.token);
     lop_fixture.dead=false;
     assert(fixture_read_turn(&api,&session,&scene) && session.token && session.token!=first);
-    LOPPacket refill={.operation=LOP_REFILL,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.binding=first};
+    LOPPacket refill={.operation=LOP_REFILL,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=first};
     assert(lop_command(&api,&session,&refill,&scene)==LOP_CHANGED);
     for(unsigned i=0;i<4;++i) assert(!lop_fixture.calls[i]);
     uint64_t old=session.token;
     lop_combat_fixture_link(player,0x1008,&lop_fighter.alternate_save);
     lop_combat_fixture_link(lop_fighter.data,0xa0,&lop_fighter.alternate_save);
-    LOPPacket ergo={.operation=LOP_ERGO,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.value=11,.binding=old};
+    LOPPacket ergo={.operation=LOP_ERGO,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.value=11,.binding=old};
     assert(lop_command(&api,&session,&ergo,&scene)==LOP_CHANGED && economy_writes==before);
     assert(session.token && session.token!=old);
     ergo.binding=session.token;
@@ -913,7 +913,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     unsigned before_reads = lop_fixture.reads[0];
     gameFrame();
     assert(!session.token && lop_fixture.reads[0] == before_reads);
-    LOPPacket packet = {.operation = LOP_READ, .speed = 1, .ergo_gain=1,.damage=1,.defense=1};
+    LOPPacket packet = {.operation = LOP_READ, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
     assert(mgt_mailbox_submit(slot, hi, lo, 1, &packet, sizeof packet) == MGT_MAILBOX_OK);
     pthread_t other;
     assert(pthread_create(&other, NULL, wrong_mailbox_thread, NULL) == 0);
@@ -941,7 +941,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
         // Same-address replacement with different serial is not the old
         // effect owner; old already-queued actions never reach recovery.
         assert(!lop_consume_dispatch(fixture_consume_original,UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,1,10,false));
-        LOPPacket stale={.operation=LOP_REFILL,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.binding=prior};
+        LOPPacket stale={.operation=LOP_REFILL,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=prior};
         LOPScene changed;
         assert(lop_command(&api,&session,&stale,&changed)==LOP_CHANGED && session.token!=prior);
         for(unsigned i=0;i<4;++i) assert(!lop_fixture.calls[i]);
@@ -961,7 +961,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     uint64_t old = session.token;
     lop_combat_fixture_link(player, 0x1008, &lop_fighter.alternate_save);
     lop_combat_fixture_link(lop_fighter.data, 0xa0, &lop_fighter.alternate_save);
-    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .binding = old};
+    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .binding = old};
     assert(mgt_mailbox_submit(slot, hi, lo, 2, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 2, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
@@ -973,7 +973,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     lop_waiting_ready_event=false;
     assert(lop_lifecycle_ready(player,true,false) && session.token!=old);
     lop_fixture.values[3].maximum = 0;
-    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .binding = session.token};
+    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .binding = session.token};
     assert(mgt_mailbox_submit(slot, hi, lo, 3, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot, hi, lo, 3, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
@@ -994,7 +994,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     gameFrame();
     assert(lop_fixture.reads[0]==prior_reads);
     // A delayed service after cancellation cannot evaluate its packet.
-    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .binding = session.token};
+    packet = (LOPPacket){.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .binding = session.token};
     assert(mgt_mailbox_submit(slot, hi, lo, 5, &packet, sizeof packet) == MGT_MAILBOX_OK);
     assert(mgt_mailbox_cancel(slot, hi, lo, 5) == MGT_MAILBOX_OK);
     gameFrame();
@@ -1024,7 +1024,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     lop_pc_ready_entry(player);
     assert(lop_event_capabilities()==79 && lop_event_binding.token);
     uint64_t policy_token=session.token;
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.mask=1,.binding=policy_token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.mask=1,.binding=policy_token};
     assert(mgt_mailbox_submit(slot,hi,lo,6,&packet,sizeof packet)==MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,6,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
@@ -1043,7 +1043,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     // Current raw fields can still look valid while the list weak identity
     // cannot resolve. The read must retire its token and active projection.
     objects[7].dying=true;
-    packet=(LOPPacket){.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1};
+    packet=(LOPPacket){.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
     assert(mgt_mailbox_submit(slot,hi,lo,8,&packet,sizeof packet)==MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,8,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
@@ -1054,7 +1054,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     lop_pc_ready_entry(player);
     assert(session.token && session.token!=policy_token && atomic_load(&lop_stat_effects)==(LOP_EFFECT_KEEP_HEALTH|LOP_EFFECT_STAMINA));
     for(unsigned i=0;i<4;++i) assert(!lop_fixture.calls[i]); // pure rebind, no game write
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.mask=1,.binding=policy_token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.mask=1,.binding=policy_token};
     assert(mgt_mailbox_submit(slot,hi,lo,9,&packet,sizeof packet)==MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,9,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_ERROR && receipt.status==LOP_CHANGED);
@@ -1067,7 +1067,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(mgt_mailbox_ack(slot,hi,lo,10)==MGT_MAILBOX_OK);
     lop_waiting_ready_event=true;lop_lifecycle_reset(false);lop_pc_ready_entry(player);
     assert(!atomic_load(&lop_stat_effects) && !atomic_load(&lop_stat_desired));
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.mask=LOP_INVULNERABILITY,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.mask=LOP_INVULNERABILITY,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,11,&packet,sizeof packet)==MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,11,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_ERROR && receipt.status==LOP_EVENT_UNAVAILABLE);
@@ -1076,7 +1076,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     // idle reapply; default, genuine transition and close restore an exact
     // owned current world, external native values are never overwritten.
     int before_speed=writes;
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f, .ergo_gain=1,.damage=1,.defense=1,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,12,&packet,sizeof packet)==MGT_MAILBOX_OK);
     gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,12,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
@@ -1091,7 +1091,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(mgt_mailbox_read(slot,hi,lo,14,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
     assert(dilation==1 && writes==before_speed+2 && strstr(report,"\"speedOwned\":false") && strstr(report,"\"dilation\":1065353216"));
     assert(mgt_mailbox_ack(slot,hi,lo,14)==MGT_MAILBOX_OK);
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=2, .ergo_gain=1,.damage=1,.defense=1,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=2, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,15,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,15,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
     assert(writes==before_speed+3 && dilation==2 && mgt_mailbox_ack(slot,hi,lo,15)==MGT_MAILBOX_OK);
@@ -1102,7 +1102,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(dilation==0.8f && writes==before_speed+3 && strstr(report,"\"speedOwned\":false"));
     assert(mgt_mailbox_ack(slot,hi,lo,16)==MGT_MAILBOX_OK);
     dilation=1; // synthetic native normal state
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f, .ergo_gain=1,.damage=1,.defense=1,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,17,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,17,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
     assert(dilation==1.5f && writes==before_speed+4 && mgt_mailbox_ack(slot,hi,lo,17)==MGT_MAILBOX_OK);
@@ -1110,7 +1110,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(dilation==1 && writes==before_speed+5 && !lop_world_speed.owned);
     lop_pc_ready_entry(player);
     assert(dilation==1 && writes==before_speed+5); // no sticky reapply
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f, .ergo_gain=1,.damage=1,.defense=1,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,18,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,18,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
     assert(dilation==1.5f && writes==before_speed+6 && mgt_mailbox_ack(slot,hi,lo,18)==MGT_MAILBOX_OK);
@@ -1128,7 +1128,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(lop_optional_install_result(0,true,&lop_current_items_verified)==0);
     assert(lop_optional_install_result(0,true,&lop_current_durability_verified)==0);
     fixture_durability_point=25;fixture_durability_max=100;
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f,.ergo_gain=2.5f,.damage=1,.defense=1,
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f,.ergo_gain=2.5f,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,
         .mask=LOP_REPAIR|LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,19,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,19,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
@@ -1151,7 +1151,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     lop_durability_normal_dispatch(fixture_durability_normal,&db,fi_image,fi_image+0x14d5f10,lop_fighter.weapon,7,true,&consumed,NULL);
     assert(fixture_durability_cost==0 && consumed);
     fixture_durability_point=0;
-    packet=(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1};
+    packet=(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
     assert(mgt_mailbox_submit(slot,hi,lo,20,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,20,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
     assert(strstr(report,"\"active\":1536") && strstr(report,"\"sharpness\":0") && mgt_mailbox_ack(slot,hi,lo,20)==MGT_MAILBOX_OK);
@@ -1160,7 +1160,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     assert(lop_item_ergo_factor()==1 && lop_ergo_desired()==2.5f && !atomic_load(&lop_stat_effects) && dilation==1);
     lop_pc_ready_entry(player);
     assert(session.token!=old_item_token && lop_item_ergo_factor()==2.5f && dilation==1);
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1,.ergo_gain=3,.damage=1,.defense=1,.binding=old_item_token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1,.ergo_gain=3,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=old_item_token};
     assert(mgt_mailbox_submit(slot,hi,lo,21,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,21,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_ERROR && receipt.status==LOP_CHANGED);
     assert(lop_item_ergo_factor()==2.5f && mgt_mailbox_ack(slot,hi,lo,21)==MGT_MAILBOX_OK);
@@ -1171,7 +1171,7 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     lop_waiting_ready_event=true;lop_lifecycle_reset(false);lop_pc_ready_entry(player);
     assert(lop_item_ergo_factor()==1 && !atomic_load(&lop_stat_effects));
     // Still-owned speed close witness from the actual independent command.
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f,.ergo_gain=1,.damage=1,.defense=1,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=1.5f,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,23,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,23,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS && mgt_mailbox_ack(slot,hi,lo,23)==MGT_MAILBOX_OK);
     atomic_store(&lop_enemy_ergo_installed,false);atomic_store(&lop_item_approval_installed,false);atomic_store(&lop_item_consume_installed,false);
@@ -1222,7 +1222,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
         uint32_t producer=(uint32_t)getppid();
         assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
         int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
-        LOPPacket read={.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1};
+        LOPPacket read={.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
         MGTMailboxReceipt receipt;char report[LOP_REPORT_CAPACITY];
         assert(mgt_mailbox_submit(slot,hi,lo,1,&read,sizeof read)==MGT_MAILBOX_OK);
         gameFrame();
@@ -1236,7 +1236,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             // Explicit pure intent without a player token is a confirmed
             // dormant lease choice. No game stat or world-speed write.
             unsigned calls[4];memcpy(calls,lop_fixture.calls,sizeof calls);int prior_writes=writes;
-            LOPPacket desired={.operation=LOP_APPLY,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.mask=3};
+            LOPPacket desired={.operation=LOP_APPLY,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.mask=3};
             assert(mgt_mailbox_submit(slot,hi,lo,2,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,2,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
             assert(strstr(report,"\"binding\":\"0\"") && strstr(report,"\"active\":0") &&
@@ -1274,6 +1274,40 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             assert(strstr(report,"\"damageFactor\":1065353216")&&strstr(report,"\"defenseFactor\":1065353216")&&mgt_mailbox_ack(slot,hi,lo,6)==MGT_MAILBOX_OK);
             resident_image=lop_damage_image=0;lop_damage_base_installed=lop_damage_slots_installed=false;lop_current_damage_verified=false;
             puts("lies_of_p_damage_defense_command_receipt_rebind_ok");
+            // Exact independently installed P1 event hooks, current lease
+            // verification required for each factor independently.
+            resident_image=lop_movement_image=lop_attack_speed_image=UINT64_C(0x100000000);
+            atomic_store(&lop_movement_apply_installed,true);atomic_store(&lop_movement_stat_installed,true);
+            atomic_store(&lop_guard_installed,true);atomic_store(&lop_attack_start_installed,true);atomic_store(&lop_attack_add_installed,true);
+            const uint32_t p1caps=LOP_CAP_MOVEMENT|LOP_CAP_GUARD|LOP_CAP_ATTACK_SPEED;
+            const uint32_t p1effects=LOP_MOVEMENT_EFFECT_BIT|LOP_GUARD_EFFECT_BIT|LOP_ATTACK_SPEED_EFFECT_BIT;
+            assert(!(lop_event_capabilities()&p1caps));
+            assert(!lop_optional_install_result(0,true,&lop_current_movement_verified));
+            assert(!lop_optional_install_result(0,true,&lop_current_guard_verified));
+            assert(!lop_optional_install_result(0,true,&lop_current_attack_speed_verified));
+            assert((lop_event_capabilities()&p1caps)==p1caps);
+            desired=lop_defaults();desired.movement=1.5f;desired.guard=2;desired.attack_speed=.5f;desired.binding=session.token;
+            assert(mgt_mailbox_submit(slot,hi,lo,7,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,7,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"movementFactor\":1069547520")&&strstr(report,"\"guardFactor\":1073741824")&&strstr(report,"\"attackSpeedFactor\":1056964608")&&mgt_mailbox_ack(slot,hi,lo,7)==MGT_MAILBOX_OK);
+            assert((atomic_load(&lop_stat_effects)&p1effects)==p1effects);
+            old=session.token;lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            assert(lop_movement_factor()==1&&lop_guard_factor()==1&&lop_attack_speed_factor()==1&&!atomic_load(&lop_stat_effects));
+            lop_pc_ready_entry(player);assert(session.token!=old&&lop_movement_factor()==1.5f&&lop_guard_factor()==2&&lop_attack_speed_factor()==.5f);
+            desired.binding=old;desired.guard=3;
+            assert(mgt_mailbox_submit(slot,hi,lo,8,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,8,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_ERROR && receipt.status==LOP_CHANGED);
+            assert(mgt_mailbox_ack(slot,hi,lo,8)==MGT_MAILBOX_OK&&lop_guard_desired==2);
+            desired=lop_defaults();
+            assert(mgt_mailbox_submit(slot,hi,lo,9,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
+            assert(mgt_mailbox_read(slot,hi,lo,9,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(strstr(report,"\"movementFactor\":1065353216")&&strstr(report,"\"guardFactor\":1065353216")&&strstr(report,"\"attackSpeedFactor\":1065353216")&&mgt_mailbox_ack(slot,hi,lo,9)==MGT_MAILBOX_OK);
+            assert(!(atomic_load(&lop_stat_effects)&p1effects));
+            resident_image=lop_movement_image=lop_attack_speed_image=0;
+            atomic_store(&lop_movement_apply_installed,false);atomic_store(&lop_movement_stat_installed,false);atomic_store(&lop_guard_installed,false);
+            atomic_store(&lop_attack_start_installed,false);atomic_store(&lop_attack_add_installed,false);
+            lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=false;
+            puts("lies_of_p_movement_guard_attack_command_receipts_ok");
         }
         if(pass<2) {
             // Even if the old native marker remains true, closing one lease
@@ -1318,12 +1352,12 @@ static void unknown_speed_mailbox(MGTUnrealAPI *ue) {
     uint64_t hi=91,lo=92;uint32_t producer=(uint32_t)getppid();
     assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
     int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
-    LOPPacket packet={.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1};MGTMailboxReceipt receipt;char report[LOP_REPORT_CAPACITY];
+    LOPPacket packet={.operation=LOP_READ,.speed=1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};MGTMailboxReceipt receipt;char report[LOP_REPORT_CAPACITY];
     assert(mgt_mailbox_submit(slot,hi,lo,1,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,1,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS && session.token);
     assert(mgt_mailbox_ack(slot,hi,lo,1)==MGT_MAILBOX_OK);
     int before=writes;
-    packet=(LOPPacket){.operation=LOP_APPLY,.speed=3, .ergo_gain=1,.damage=1,.defense=1,.binding=session.token};
+    packet=(LOPPacket){.operation=LOP_APPLY,.speed=3, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.binding=session.token};
     assert(mgt_mailbox_submit(slot,hi,lo,2,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,2,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_UNKNOWN && receipt.status==LOP_UNCONFIRMED);
     assert(process_tainted && lop_world_speed.unknown && dilation==2 && writes==before+1 &&
@@ -1355,7 +1389,7 @@ static void partial_refill_mailbox(MGTUnrealAPI *ue) {
     uint32_t producer = (uint32_t)getppid();
     assert(mgt_mailbox_init(slot, hi, lo, producer, (uint32_t)getpid()) == MGT_MAILBOX_OK);
     int producer_fd = fixture_install(fd, hi, lo, producer, diagnostic, sizeof diagnostic);
-    LOPPacket read = {.operation = LOP_READ, .speed = 1, .ergo_gain=1,.damage=1,.defense=1};
+    LOPPacket read = {.operation = LOP_READ, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
     assert(mgt_mailbox_submit(slot, hi, lo, 1, &read, sizeof read) == MGT_MAILBOX_OK);
     gameFrame();
     MGTMailboxReceipt first; char initial[LOP_REPORT_CAPACITY];
@@ -1363,7 +1397,7 @@ static void partial_refill_mailbox(MGTUnrealAPI *ue) {
     assert(first.outcome == MGT_MAILBOX_SUCCESS && mgt_mailbox_ack(slot, hi, lo, 1) == MGT_MAILBOX_OK);
     assert(session.token);
     api.stats.recover_stat = recover_then_hide_legion;
-    LOPPacket packet = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1, .binding = session.token};
+    LOPPacket packet = {.operation = LOP_REFILL, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .binding = session.token};
     assert(mgt_mailbox_submit(slot, hi, lo, 2, &packet, sizeof packet) == MGT_MAILBOX_OK);
     gameFrame();
     MGTMailboxReceipt receipt;
@@ -1382,7 +1416,7 @@ static void report_capacity(void) {
     // Serialization stress only: deliberately maximal-width numeric fields,
     // not a semantically valid game observation or an accepted wire report.
     LOPSession sample = {.token = UINT64_MAX};
-    LOPScene scene = {.ergo = 999999999, .speed = 3, .ergo_gain=1,.damage=1,.defense=1, .active = UINT32_MAX};
+    LOPScene scene = {.ergo = 999999999, .speed = 3, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1, .active = UINT32_MAX};
     scene.stats.valid = UINT32_MAX;
     for (int i = 0; i < LOP_STAT_COUNT; ++i)
         scene.stats.values[i] = (LOPStatValue){INT32_MIN, INT32_MIN};

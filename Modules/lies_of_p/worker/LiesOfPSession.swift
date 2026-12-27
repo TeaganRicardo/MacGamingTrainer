@@ -21,8 +21,11 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let pulseCells = Self(rawValue: 1 << 10)
     static let damage = Self(rawValue: 1 << 12)
     static let defense = Self(rawValue: 1 << 13)
+    static let movement = Self(rawValue: 1 << 14)
+    static let perfectGuard = Self(rawValue: 1 << 15)
+    static let attackSpeed = Self(rawValue: 1 << 16)
     static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells]
-    static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense]
+    static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed]
     static let nativeEvents: Self = [.nativeIntent,.gameSpeed]
 }
 
@@ -36,6 +39,9 @@ struct LiesOfPSettings: Equatable {
     var ergoGain = 1.0
     var damageFactor = 1.0
     var defenseFactor = 1.0
+    var movementFactor = 1.0
+    var guardFactor = 1.0
+    var attackSpeedFactor = 1.0
     var durability = false
     var consumables = false
     var pulseCells = false
@@ -120,13 +126,16 @@ extension LiesOfPSettings {
         if !capabilities.contains(.ergoGain) { admitted.ergoGain = 1 }
         if !capabilities.contains(.damage) { admitted.damageFactor = 1 }
         if !capabilities.contains(.defense) { admitted.defenseFactor = 1 }
+        if !capabilities.contains(.movement) { admitted.movementFactor = 1 }
+        if !capabilities.contains(.perfectGuard) { admitted.guardFactor = 1 }
+        if !capabilities.contains(.attackSpeed) { admitted.attackSpeedFactor = 1 }
         if !capabilities.contains(.legacyAttributes) { admitted.boosts = Array(repeating: 0, count: boosts.count) }
         return admitted
     }
 
     var fields: BackendFields {
         let attributes = Dictionary(uniqueKeysWithValues: zip(Self.attributeIDs, boosts.map { BackendValue.integer(Int64($0)) }))
-        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "attributes": .object(attributes)]
+        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "movementFactor": .init(number: movementFactor), "guardFactor": .init(number: guardFactor), "attackSpeedFactor": .init(number: attackSpeedFactor), "attributes": .object(attributes)]
         for resource in LiesOfPResource.all { values[resource.id] = .bool(self[keyPath: resource.setting]) }
         return values
     }
@@ -136,8 +145,8 @@ extension LiesOfPSettings {
         // intent, but never reinterpret a health refill as damage prevention.
         let optionalChoices=Set(["invulnerability","consumables","pulseCells"])
         let absent=optionalChoices.filter { fields[$0] == nil }
-        let absentFactors = ["ergoGain","damageFactor","defenseFactor"].filter { fields[$0] == nil }
-        guard fields.count == LiesOfPResource.all.count + 5 - absent.count - absentFactors.count,
+        let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor"].filter { fields[$0] == nil }
+        guard fields.count == LiesOfPResource.all.count + 8 - absent.count - absentFactors.count,
               case .object(let attributes)? = fields["attributes"], attributes.count == Self.attributeIDs.count,
               let value = fields["speed"]?.number, Self.validSpeed(value) else { return nil }
         speed = value
@@ -150,6 +159,15 @@ extension LiesOfPSettings {
         }
         if !absentFactors.contains("defenseFactor") {
             guard let factor=fields["defenseFactor"]?.number, Self.validSpeed(factor) else { return nil };defenseFactor=factor
+        }
+        if !absentFactors.contains("movementFactor") {
+            guard let factor=fields["movementFactor"]?.number, Self.validSpeed(factor) else { return nil };movementFactor=factor
+        }
+        if !absentFactors.contains("guardFactor") {
+            guard let factor=fields["guardFactor"]?.number, Self.validSpeed(factor) else { return nil };guardFactor=factor
+        }
+        if !absentFactors.contains("attackSpeedFactor") {
+            guard let factor=fields["attackSpeedFactor"]?.number, Self.validSpeed(factor) else { return nil };attackSpeedFactor=factor
         }
         for (index, id) in Self.attributeIDs.enumerated() {
             guard let amount = attributes[id]?.liesOfPCount(in: Self.attributeRange) else { return nil }
@@ -203,6 +221,9 @@ struct LiesOfPObservation {
     var ergoGainFactor: Double? = nil
     var damageFactor: Double? = nil
     var defenseFactor: Double? = nil
+    var movementFactor: Double? = nil
+    var guardFactor: Double? = nil
+    var attackSpeedFactor: Double? = nil
     var ergo: Int? = nil
     var attributes: [Int]? = nil
     var level: Int? = nil

@@ -46,7 +46,7 @@
     "liesOfP.stat.motivity.search": "力量 力量加点",
     "liesOfP.stat.technique.search": "敏捷 技巧 加点",
     "liesOfP.stat.advance.search": "元素 加点",
-    "liesOfP.profile.help": "保存功能开关、游戏速度、自我素获取倍率、伤害和防御倍率及快捷键。加载配置不改变自我素余额，也不重放一次性操作。",
+    "liesOfP.profile.help": "保存功能开关、游戏速度、倍率及快捷键。加载配置不改变自我素余额，也不重放一次性操作。",
     "liesOfP.diagnostics.help": "检查 Steam 安装、连接、配置和本地存档，不修改游戏。",
     "liesOfP.diagnostics.game": "Steam 游戏",
     "liesOfP.diagnostics.profiles": "自定义配置",
@@ -145,6 +145,12 @@
     "liesOfP.feature.damageMultiplier.help": "按设定倍率调整你对符合条件的普通可重生敌人造成的已支持普通命中总伤害，100% 为正常值。首领、格挡命中、剧情或阶段目标、处决攻击路径、坠落及未确认的伤害不受影响。不保证一击击败。",
     "liesOfP.feature.defenseMultiplier": "防御倍率",
     "liesOfP.feature.defenseMultiplier.help": "将来自符合条件的普通可重生敌人的已支持普通命中伤害除以防御倍率。200% 表示符合条件的伤害在通常取整前减半，100% 为正常值。首领、格挡命中、剧情或阶段目标、处决攻击路径、坠落及其他未确认的伤害不受影响。不等于无敌。",
-    "liesOfP.error.factor": "请输入 25% 至 300% 之间的整数百分比。"
+    "liesOfP.error.factor": "请输入 25% 至 300% 之间的整数百分比。",
+    "liesOfP.feature.movementSpeedMultiplier": "移动速度倍率",
+    "liesOfP.feature.movementSpeedMultiplier.help": "在游戏原生限制范围内调整当前角色已支持的普通步行和冲刺速度计算，不改变剧情指定的移动速度。不会改变攻击、通用动作速度、世界时间、飞行或瞬间加速。",
+    "liesOfP.feature.attackSpeedMultiplier": "攻击速度倍率",
+    "liesOfP.feature.attackSpeedMultiplier.help": "在游戏原生限制范围内调整新开始的、已支持的攻击动作速度。停用后，已开始的符合条件的攻击可能按原先速度自然结束。不改变通用动作或动画速度、移动速度和世界时间。",
+    "liesOfP.feature.perfectGuardMultiplier": "完美格挡判定窗口倍率",
+    "liesOfP.feature.perfectGuardMultiplier.help": "调整新开始的、已支持的完美格挡判定窗口时长。不会使格挡自动完美，也不改变已开始的判定窗口；停用后，先前已生效的判定窗口可能自然结束。"
   }
 }

@@ -33,7 +33,8 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
         }
-        for id in ["gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier"] {
+        for id in ["gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
+                   "movementSpeedMultiplier", "attackSpeedMultiplier", "perfectGuardMultiplier"] {
             journey.require(value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
                             model.unavailableReason(row(id)) != nil,
                             "the detached desired setting became a confirmed native coefficient: " + id)
@@ -53,16 +54,23 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         guard let search = context.resolvedWorkbenchSearch(localization: journey.localization) else {
             journey.fail("no Lies of P Workbench catalog")
         }
-        for (language, health, invulnerable, refill, durability, consumables, pulseCells, ergoGain, damage, defense) in [
-            (TrainerPresentationLanguage.en, "Keep Health Full", "Invulnerability", "Restore All Now", "Weapon Durability Protection",
-             "Consumables Do Not Decrease", "Pulse Cells Do Not Decrease", "Ergo Gain Multiplier", "Damage Multiplier", "Defense Multiplier"),
-            (.zhCN, "保持满血", "无敌模式", "立即恢复全部", "武器耐久保护", "消耗品不减", "脉冲电池不减", "自我素获取倍率", "伤害倍率", "防御倍率")
-        ] {
+        let expectedTitles: [(TrainerPresentationLanguage, [(String, String)])] = [
+            (.en, [("keepHealth", "Keep Health Full"), ("preventDamage", "Invulnerability"), ("refill", "Restore All Now"),
+                   ("keepDurability", "Weapon Durability Protection"), ("keepConsumables", "Consumables Do Not Decrease"),
+                   ("keepPulseCells", "Pulse Cells Do Not Decrease"), ("ergoGainMultiplier", "Ergo Gain Multiplier"),
+                   ("damageMultiplier", "Damage Multiplier"), ("defenseMultiplier", "Defense Multiplier"),
+                   ("movementSpeedMultiplier", "Movement Speed Multiplier"), ("attackSpeedMultiplier", "Attack Speed Multiplier"),
+                   ("perfectGuardMultiplier", "Perfect Guard Window Multiplier")]),
+            (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
+                     ("keepDurability", "武器耐久保护"), ("keepConsumables", "消耗品不减"), ("keepPulseCells", "脉冲电池不减"),
+                     ("ergoGainMultiplier", "自我素获取倍率"), ("damageMultiplier", "伤害倍率"), ("defenseMultiplier", "防御倍率"),
+                     ("movementSpeedMultiplier", "移动速度倍率"), ("attackSpeedMultiplier", "攻击速度倍率"),
+                     ("perfectGuardMultiplier", "完美格挡判定窗口倍率")])
+        ]
+        for (language, titles) in expectedTitles {
             journey.changeLanguage(language)
             let entries = search.search("", journey.localization)
-            for (id, title) in [("keepHealth", health), ("preventDamage", invulnerable), ("refill", refill),
-                                ("keepDurability", durability), ("keepConsumables", consumables), ("keepPulseCells", pulseCells),
-                                ("ergoGainMultiplier", ergoGain), ("damageMultiplier", damage), ("defenseMultiplier", defense)] {
+            for (id, title) in titles {
                 let matches = entries.filter { $0.id == "control." + id }
                 journey.require(matches.count == 1 && matches[0].title == title && matches[0].canNavigate,
                                 "wrong localized mounted action: " + id)

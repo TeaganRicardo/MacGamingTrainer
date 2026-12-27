@@ -140,7 +140,10 @@ extension LiesOfPObservation {
         let factors: [(String, LiesOfPEventCapabilities, Double, Double?)] = [
             ("ergoGainMultiplier", .ergoGain, settings.ergoGain, ergoGainFactor),
             ("damageMultiplier", .damage, settings.damageFactor, damageFactor),
-            ("defenseMultiplier", .defense, settings.defenseFactor, defenseFactor)
+            ("defenseMultiplier", .defense, settings.defenseFactor, defenseFactor),
+            ("movementSpeedMultiplier", .movement, settings.movementFactor, movementFactor),
+            ("attackSpeedMultiplier", .attackSpeed, settings.attackSpeedFactor, attackSpeedFactor),
+            ("perfectGuardMultiplier", .perfectGuard, settings.guardFactor, guardFactor)
         ]
         for (id, capability, desired, observed) in factors {
             let reported = connected && eventCapabilities.contains(capability)
