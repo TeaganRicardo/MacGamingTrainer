@@ -14,11 +14,12 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
     }
 
-    private func expect(_ code: String, earlier: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
+    private func expect(_ code: String, earlier: Bool? = nil, completed: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
         do {
             try body()
         } catch let failure as WorkerFailure {
-            try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier), line: line)
+            try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier) &&
+                        (completed == nil || failure.completedUnconfirmed == completed), line: line)
             return
         }
         try require(false, line: line)
@@ -341,7 +342,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
         let owner = ProcessLifetime(pid: pid, identity: params["birth"] as? String)
         let journal = RuntimeRecoveryJournal(path: URL(fileURLWithPath: params["journal"] as! String),
-                                            codec: JournalFormat.receipts(version: 1))
+                                            codec: JournalFormat.availableReceipts(version: 2, previous: .receipts(version: 1)))
         if mode == "bootstrap-admission" {
             try verifyBootstrapAdmission(journal: journal, owner: owner)
             return WorkerReply(["admission": true, "reservation": true]).wireResponse
@@ -356,6 +357,15 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             let apply = mode == "options-same-lifetime"
             try require(saved?.requests.first?.requestID == (apply ? "options-both" : "write-1"))
             try require(saved?.requests.first?.method == (apply ? "apply" : "ergo"))
+        }
+        if mode == "completed-same-lifetime" {
+            let before = try Data(contentsOf: journal.path)
+            let rows = try journal.unconfirmed(in: owner)
+            try require(rows.count == 1)
+            try journal.prepare(owner)
+            try journal.requireClear(owner)
+            try require(try journal.unresolvedRequestID(for: owner) == nil && Data(contentsOf: journal.path) == before)
+            return WorkerReply(["allowed": true]).wireResponse
         }
         if mode == "same-lifetime" || mode == "options-same-lifetime" {
             try unknown()
@@ -398,7 +408,46 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         defer { try? channel.close() }
 
         func read() throws -> LiesOfPObservation { try channel.exchange(.read, current: current) }
+        func unconfirmedRow(_ id: String) throws {
+            let rows = try journal.unconfirmed(in: owner)
+            try require(rows.count == 1 && rows.first?.requestID == id)
+            try require(try journal.unresolvedRequestID(for: owner) == nil)
+            try require(channel.isUsable && channel.awaitingObservation)
+            let waiting = try channel.passive(for: owner, current: current)
+            try require(waiting?.awaitingObservation == true && waiting?.binding == nil)
+        }
         let first = try read()
+        if ["loading-write", "loading-read", "read-lost", "read-malformed"].contains(mode) {
+            let write = mode == "loading-write"
+            let stalled = write || mode == "loading-read"
+            let code = stalled ? "runtime_not_ready" : "observation_unavailable"
+            try expect(code) {
+                if write {
+                    _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1",
+                                             timeout: 0.25, current: current)
+                } else {
+                    _ = try channel.exchange(.read, timeout: 0.25, current: current)
+                }
+            }
+            try require(try clear())
+            if mode == "read-lost" {
+                try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
+                return WorkerReply(["observationUnavailable": true, "routeUsable": false]).wireResponse
+            }
+            try require(channel.isUsable && channel.awaitingObservation)
+            let waiting = try channel.passive(for: owner, current: current)
+            try require(waiting?.awaitingObservation == true && waiting?.binding == nil && waiting?.ergo == nil)
+            // Neither a rejected old binding nor a stale cached value may
+            // become a replay when the native game thread starts again.
+            try expect("runtime_not_ready") {
+                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "blocked-while-loading", current: current)
+            }
+            let fresh = try read()
+            try require(fresh.ergo == first.ergo && fresh.binding == first.binding && !channel.awaitingObservation)
+            let changed = try channel.exchange(.ergo, value: 111, binding: "17", requestID: "new-after-reading", current: current)
+            try require(changed.ergo == 111 && clear())
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
         if mode.hasPrefix("options-") {
             let features: LiesOfPEventCapabilities = [.dropRate100, .flight, .criticalRate]
             let drop = LiesOfPEventCapabilities.dropRate100.rawValue
@@ -423,9 +472,22 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                 return WorkerReply(["notReady": true]).wireResponse
             }
             if !["options-confirmed", "options-retired", "options-menu", "options-close"].contains(mode) {
-                // A missing, mismatched or lost evaluated receipt must stay fenced on
-                // this owner's journal. Neither another Apply nor Disable All may run.
-                try expect("outcome_unknown", earlier: false) { _ = try write() }
+                if mode != "options-lost" {
+                    // Authenticated terminal business mismatch is not a
+                    // reason to poison the next read or the entire process.
+                    try expect("outcome_unknown", earlier: false, completed: true) { _ = try write() }
+                    try unconfirmedRow("options-both")
+                    let saved = try Data(contentsOf: journal.path)
+                    try expect("runtime_not_ready") { _ = try write() }
+                    try require(try Data(contentsOf: journal.path) == saved)
+                    if mode == "options-wrong-rate" {
+                        let current = try read()
+                        try require(current.criticalRate == 99 && !channel.awaitingObservation && channel.isUsable)
+                    }
+                    return WorkerReply(["unconfirmed": true]).wireResponse
+                }
+                // The claimed command really lost its terminal receipt.
+                try expect("outcome_unknown", earlier: false, completed: false) { _ = try write() }
                 let pending = try journal.read()
                 try require(pending?.lifetime.same(owner) == true && pending?.requests.count == 1 &&
                             pending?.requests.first?.requestID == "options-both" &&
@@ -506,9 +568,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             let query={ try channel.exchange(queryOp,binding:"17",requestID:"acq-read",current:current) }
             let set={ try channel.exchange(setOp,value:amount,binding:"17",acquisitionNonce:nonce,confirmed:true,requestID:"acq-write",current:current) }
             if mode=="event-acq-humanity-conflict" {
-                try expect("outcome_unknown") { _ = try query() }
-                try require(try clear() && !channel.isUsable)
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("observation_unavailable", completed: false) { _ = try query() }
+                try require(try clear() && channel.isUsable && channel.awaitingObservation)
+                _ = try read()
+                try require(try clear() && channel.isUsable && !channel.awaitingObservation)
+                return WorkerReply(["observationUnavailable":true]).wireResponse
             }
             let captured=try query()
             if human {
@@ -528,11 +592,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                 return WorkerReply(["stale":true]).wireResponse
             }
             if mode != "event-acq-humanity" && mode != "event-acq-wheel" {
-                try expect("outcome_unknown") { _=try set() }
+                try expect("outcome_unknown", completed: true) { _=try set() }
                 let saved=try journal.read()
                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="acq-write" &&
-                            saved?.requests.first?.method==String(describing:setOp) && saved?.requests.first?.outcome == .unknown && !channel.isUsable)
-                return WorkerReply(["unknown":true]).wireResponse
+                            saved?.requests.first?.method==String(describing:setOp) && saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let after=try set()
             if human {
@@ -560,9 +624,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             let nonce="4294967301"
             let set = { try channel.exchange(.setSelectedItemCount,value:7,binding:"17",selectedNonce:nonce,requestID:"selected-write",current:current) }
             if mode == "event-selected-query-malformed" {
-                try expect("outcome_unknown") { _ = try query() }
-                try require(try clear() && !channel.isUsable)
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("observation_unavailable", completed: false) { _ = try query() }
+                try require(try clear() && channel.isUsable && channel.awaitingObservation)
+                _ = try read()
+                try require(try clear() && channel.isUsable && !channel.awaitingObservation)
+                return WorkerReply(["observationUnavailable":true]).wireResponse
             }
             let captured=try query()
             try require(captured.selectedItem == .init(rule:18,count:4,cap:12,stored:2,nonce:nonce,savePending:false) && clear())
@@ -576,11 +642,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                 return WorkerReply(["stale":true]).wireResponse
             }
             if mode != "event-selected" {
-                try expect("outcome_unknown") { _ = try set() }
+                try expect("outcome_unknown", completed: true) { _ = try set() }
                 let saved=try journal.read()
                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="selected-write" &&
-                            saved?.requests.first?.method=="setSelectedItemCount" && saved?.requests.first?.outcome == .unknown && !channel.isUsable)
-                return WorkerReply(["unknown":true]).wireResponse
+                            saved?.requests.first?.method=="setSelectedItemCount" && saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let after=try set()
             try require(after.selectedItem == .init(rule:18,count:7,cap:12,stored:2,nonce:nil,savePending:true) &&
@@ -597,11 +663,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.keepReinforcementMaterials=true
             let apply={try channel.exchange(.apply,settings:desired,requestID:"reinforcement-1",current:current)}
             if mode=="event-reinforcement-malformed" {
-                try expect("outcome_unknown") { _=try apply() }
+                try expect("outcome_unknown", completed: true) { _=try apply() }
                 let saved=try journal.read()
                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="reinforcement-1" &&
-                            saved?.requests.first?.outcome == .unknown && !channel.isUsable)
-                return WorkerReply(["unknown":true]).wireResponse
+                            saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let armed=try apply()
             try require(armed.activeMask==bit && armed.health?.current==20 && armed.ergo==90 && clear())
@@ -618,11 +684,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.keepSpecialGrindstone=true
             let apply={try channel.exchange(.apply,settings:desired,requestID:"grindstone-1",current:current)}
             if mode=="event-grindstone-malformed" {
-                try expect("outcome_unknown") { _=try apply() }
+                try expect("outcome_unknown", completed: true) { _=try apply() }
                 let saved=try journal.read()
                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="grindstone-1" &&
-                            saved?.requests.first?.outcome == .unknown && !channel.isUsable)
-                return WorkerReply(["unknown":true]).wireResponse
+                            saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let armed=try apply()
             try require(armed.activeMask==bit && armed.health?.current==20 && armed.ergo==90 && clear())
@@ -658,9 +724,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.preventEnvironmentalBuildup=true;desired.holdConsumableBuffs=true;desired.ordinaryStagger=true;desired.enemyAnimationFactor=0.5
             let apply={try channel.exchange(.apply,settings:desired,requestID:"p2-1",current:current)}
             if mode=="event-p2-malformed" {
-                try expect("outcome_unknown",earlier:false) {_=try apply()}
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p2-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="p2-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let armed=try apply();try require(armed.activeMask==14680064 && armed.enemyAnimationFactor==0.5 && clear())
             let actual=try read();try require(actual.activeMask==14680064 && actual.enemyAnimationFactor==0.5)
@@ -673,9 +739,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.oneHitOrdinary=true;desired.lightDash=true;desired.durability=true
             let apply={try channel.exchange(.apply,settings:desired,requestID:"ordinary-1",current:current)}
             if mode=="event-ordinary-malformed" {
-                try expect("outcome_unknown",earlier:false) {_=try apply()}
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="ordinary-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="ordinary-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let armed=try apply();try require(armed.activeMask==1572880 && armed.durabilityOrdinaryVerified && armed.lightDashObserved==false && clear())
             let actual=try read();try require(actual.activeMask==1572880 && actual.lightDashObserved==true)
@@ -688,9 +754,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.visualConcealment=true;desired.retainDeathErgo=true
             let apply={try channel.exchange(.apply,settings:desired,requestID:"vd-1",current:current)}
             if mode=="event-sight-death-malformed" {
-                try expect("outcome_unknown",earlier:false) {_=try apply()}
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="vd-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="vd-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let armed=try apply();try require(armed.activeMask==393216 && clear())
             try require(try read().activeMask==393216)
@@ -702,15 +768,15 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(first.eventCapabilities.contains(.weightPenalty) && !first.weightArmed && first.weightActive==false && !first.weightPending)
             let enable={try channel.exchange(.weight,value:1,binding:"17",requestID:"weight-on",current:current)}
             if mode=="event-weight-malformed" {
-                try expect("outcome_unknown",earlier:false) {_=try enable()}
-                try require(!channel.isUsable && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-on")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try enable()}
+                try require(channel.isUsable && channel.awaitingObservation && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-on" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let on=try enable();try require(on.weightArmed && on.weightActive==true && !on.weightPending && channel.weightMayBeOwned && clear())
             if mode=="event-weight-malformed-off" {
-                try expect("outcome_unknown",earlier:false) {_=try channel.exchange(.weight,value:0,binding:"17",requestID:"weight-off",current:current)}
-                try require(!channel.isUsable && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-off")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try channel.exchange(.weight,value:0,binding:"17",requestID:"weight-off",current:current)}
+                try require(channel.isUsable && channel.awaitingObservation && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-off" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let pending=try channel.exchange(.weight,value:0,binding:"17",requestID:"weight-off",current:current)
             try require(!pending.weightArmed && pending.weightActive==nil && pending.weightPending && channel.weightMayBeOwned && channel.isUsable && clear())
@@ -724,9 +790,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.movementFactor=1.5;desired.guardFactor=2;desired.attackSpeedFactor=0.5
             let apply={try channel.exchange(.apply,settings:desired,requestID:"p1-1",current:current)}
             if mode=="event-p1-malformed" {
-                try expect("outcome_unknown",earlier:false) {_=try apply()}
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p1-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="p1-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let applied=try apply();try require(applied.movementFactor==1.5 && applied.guardFactor==2 && applied.attackSpeedFactor==0.5 && clear())
             let actual=try read();try require(actual.movementFactor==1.5 && actual.guardFactor==2 && actual.attackSpeedFactor==0.5)
@@ -739,9 +805,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired=LiesOfPSettings();desired.damageFactor=2;desired.defenseFactor=0.5
             let apply={try channel.exchange(.apply,settings:desired,requestID:"damage-1",current:current)}
             if mode=="event-damage-malformed" {
-                try expect("outcome_unknown",earlier:false) {_=try apply()}
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="damage-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="damage-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let applied=try apply();try require(applied.damageFactor==2 && applied.defenseFactor==0.5 && clear())
             let actual=try read();try require(actual.damageFactor==2 && actual.defenseFactor==0.5)
@@ -755,9 +821,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }
             if mode=="event-p0-malformed" {
-                try expect("outcome_unknown",earlier:false) { _=try apply() }
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p0-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) { _=try apply() }
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="p0-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let applied=try apply()
             try require(applied.activeMask==1552 && applied.ergoGainFactor==2.5 && applied.durability?.current==25 && clear())
@@ -772,10 +838,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             var desired = LiesOfPSettings();desired.speed=1.5
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"speed-1",current:current) }
             if mode == "event-speed-malformed" {
-                try expect("outcome_unknown",earlier:false) { _=try apply() }
-                try require(!channel.isUsable && channel.speedMayBeOwned &&
-                            (try journal.read())?.requests.first?.requestID=="speed-1")
-                return WorkerReply(["unknown":true]).wireResponse
+                try expect("outcome_unknown",earlier:false,completed:true) { _=try apply() }
+                try require(channel.isUsable && channel.awaitingObservation && channel.speedMayBeOwned &&
+                            (try journal.read())?.requests.first?.requestID=="speed-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed":true]).wireResponse
             }
             let applied=try apply()
             try require(applied.speedOwned && applied.speed==1.5 && channel.speedMayBeOwned && clear())
@@ -791,9 +857,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             desired.stamina = true
             let apply = { try channel.exchange(.apply, settings: desired, requestID: "policy-1", current: current) }
             if mode == "event-policy-malformed" {
-                try expect("outcome_unknown", earlier: false) { _ = try apply() }
-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID == "policy-1")
-                return WorkerReply(["unknown": true]).wireResponse
+                try expect("outcome_unknown", earlier: false, completed: true) { _ = try apply() }
+                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID == "policy-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
+                return WorkerReply(["unconfirmed": true]).wireResponse
             }
             let applied = try apply()
             try require(applied.activeMask == 3 && applied.binding == "17" && applied.health?.current == 100 && clear())
@@ -891,7 +957,20 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                                                                  path: path, reidentified: owner) &&
                 (diskProof?.isCurrent(at: executable.url) ?? true)
         }
-        try expect("outcome_unknown", earlier: false) {
+        if ["binding", "value", "badjson"].contains(mode) {
+            try expect("outcome_unknown", earlier: false, completed: true) {
+                _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1", current: checkOwner)
+            }
+            try unconfirmedRow("write-1")
+            try expect("runtime_not_ready") {
+                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "blocked-before-reading", current: current)
+            }
+            let fresh = try read()
+            try require(fresh.ergo == 101 && fresh.binding == (mode == "binding" ? "99" : "17"))
+            try require(try journal.unconfirmed(in: owner).count == 1 && channel.isUsable)
+            return WorkerReply(["unconfirmed": true]).wireResponse
+        }
+        try expect("outcome_unknown", earlier: false, completed: false) {
             _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1",
                                       timeout: mode == "lost" ? 0.25 : 2, current: checkOwner)
         }

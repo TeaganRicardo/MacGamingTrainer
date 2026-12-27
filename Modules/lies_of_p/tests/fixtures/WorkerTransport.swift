@@ -146,11 +146,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
 
     func status(passive: Bool) throws -> LiesOfPObservation {
         record(passive ? "passive" : "status")
+        if session.awaitingObservation && passive {
+            return .init(state: .connected, pid: session.pid, awaitingObservation: true)
+        }
         if !passive, let failure = nextStatusFailure {
             nextStatusFailure = nil
-            if failure.outcomeUnknown { session = .init(state: .restartRequired, pid: session.pid) }
+            if failure.code == "observation_unavailable" { session = .init(state: .transportUnavailable, pid: session.pid) }
+            else if failure.code == "not_ready" || failure.code == "runtime_not_ready" { session.awaitingObservation = true }
             throw failure
         }
+        session.awaitingObservation = false
         // A passive probe returns the last confirmed same-lease observation.
         // It does not enter a scene or dispatch a native read.
         if passive, session.state == .connected { return reported() }
@@ -216,7 +221,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func connect(until deadline: ContinuousClock.Instant) throws -> LiesOfPObservation {
         record("connect")
         if session.state == .restartRequired {
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction(requestID: session.earlierRequestID)
         }
         if session.state == .connected { return reported() }
         if session.state == .signatureRequired { throw WorkerFailure("attach_denied", "liesOfP.error.signatureRequired") }
@@ -254,7 +259,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         clearCaptures()
         if requestID == "unknown" {
             restartChecks = 0
-            session = .init(state: .restartRequired, pid: session.pid)
+            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
         // Refusal injection is before any durable setting is applied. The
@@ -263,18 +268,23 @@ final class LiesOfPTransport: LiesOfPTransporting {
         case "definite-invalid": throw WorkerFailure.invalid("Fixture rejected packet")
         case "definite-value": throw WorkerFailure("invalid_value", "liesOfP.error.ergoGain")
         case "definite-not-ready": throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        case "loading-write":
+            session.awaitingObservation = true
+            throw WorkerFailure("runtime_not_ready", "liesOfP.error.notReady")
+        case "refusal-read-loading":
+            nextStatusFailure = WorkerFailure("runtime_not_ready", "liesOfP.error.notReady")
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         case "refusal-replaced":
             session = .init(state: .available, pid: 43)
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         case "refusal-poisoned":
-            restartChecks = 0
-            session = .init(state: .restartRequired, pid: session.pid)
+            session = .init(state: .transportUnavailable, pid: session.pid)
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         case "refusal-read-unavailable":
             nextStatusFailure = WorkerFailure("not_ready", "liesOfP.error.notReady")
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         case "refusal-read-unknown":
-            nextStatusFailure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            nextStatusFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         case "target-changed":
             session = .init(state: .available, pid: 43)
@@ -318,7 +328,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         clearCaptures()
         if requestID == "weight-lost" {
             restartChecks = 0
-            session = .init(state: .restartRequired, pid: session.pid)
+            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
         if enabled {
@@ -368,12 +378,17 @@ final class LiesOfPTransport: LiesOfPTransporting {
         record("humanity-increase:\(requestID):\(binding):\(nonce):\(amount)")
         humanityPoints += amount
         if requestID=="acq-lost" {
-            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid)
+            restartChecks=0;session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
             throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
         }
         let band=LiesOfPHumanityCapture.band(for:humanityPoints)!
         session.humanity=humanityPoints;session.humanityLevel=band
-        session.humanityCapture = .init(points:humanityPoints,band:requestID=="acq-malformed" ? 1 : band,nonce:nil,savePending:true)
+        if requestID == "acq-malformed" {
+            clearCaptures()
+            session.awaitingObservation = true
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+        }
+        session.humanityCapture = .init(points:humanityPoints,band:band,nonce:nil,savePending:true)
         return reported()
     }
 
@@ -401,10 +416,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
         record("wheel-grant:\(requestID):\(binding):\(nonce):\(amount)")
         wheelCount += amount
         if requestID=="acq-lost" {
-            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid)
+            restartChecks=0;session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
             throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
         }
-        session.wheelCapture = .init(count:wheelCount,cap:capture.cap,stored:requestID=="acq-malformed" ? 3 : capture.stored,nonce:nil,savePending:true)
+        if requestID == "acq-malformed" {
+            clearCaptures()
+            session.awaitingObservation = true
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+        }
+        session.wheelCapture = .init(count:wheelCount,cap:capture.cap,stored:capture.stored,nonce:nil,savePending:true)
         return reported()
     }
 
@@ -438,11 +458,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
         selectedCount = value
         if requestID == "selected-lost" {
             restartChecks = 0
-            session = .init(state: .restartRequired, pid: session.pid)
+            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
+        if requestID == "selected-malformed" {
+            clearCaptures()
+            session.awaitingObservation = true
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+        }
         session.selectedItem = .init(rule: captured.rule, count: value, cap: captured.cap,
-                                     stored: requestID == "selected-malformed" ? captured.stored+1 : captured.stored,
+                                     stored: captured.stored,
                                      nonce: nil, savePending: true)
         return reported()
     }

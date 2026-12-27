@@ -72,22 +72,24 @@ extension LiesOfPObservation {
 
     var status: WorkbenchState.Text {
         switch state {
-        case .connected: .init(player == nil ? "liesOfP.status.waiting" : "host.connected")
+        case .connected: .init(awaitingObservation ? "liesOfP.status.awaitingObservation" :
+                              player == nil ? "liesOfP.status.waiting" : "host.connected")
         case .restartRequired: .init("host.status.restartRequired")
         default: .init("liesOfP.status." + state.rawValue)
         }
     }
 
     var detail: WorkbenchState.Text {
-        .init("liesOfP.status.detail." + (connected && player == nil ? "waiting" : state.rawValue))
+        .init("liesOfP.status.detail." + (awaitingObservation ? "awaitingObservation" :
+                                        connected && player == nil ? "waiting" : state.rawValue))
     }
 
     func workbench(settings: LiesOfPSettings, acquisitionDraft: LiesOfPAcquisitionDraft? = nil) -> LiesOfPWorkbenchPage {
         var controls: BackendFields = [:]
-        let blocked = state == .restartRequired ? detail : nil
+        let blocked = state == .restartRequired || state == .transportUnavailable ? detail : nil
         let unavailable = WorkbenchState.Text("liesOfP.error.eventUnavailable")
         func eventIssue(_ capability: LiesOfPEventCapabilities) -> WorkbenchState.Text? {
-            blocked ?? (!connected || policyCapabilities.contains(capability) ? nil : unavailable)
+            !connected || policyCapabilities.contains(capability) ? nil : awaitingObservation ? detail : unavailable
         }
         // A non-gauge event toggle reports the currently admitted policy;
         // it says nothing about whether an actual sight, death, hit, dodge,
@@ -252,7 +254,8 @@ extension LiesOfPObservation {
         if state != .notRunning { issues["launch"] = detail.field }
         if state != .available && !connected { issues["connect"] = detail.field }
         if !connected { issues["disconnect"] = detail.field }
-        issues["disableAll"] = blocked?.field
+        // Local desired-state clearing is available even when the native
+        // route cannot confirm release; the Host selects localDisableAll.
         var report: BackendFields = [
             "connected": .bool(connected), "waiting": .bool(state == .available),
             "status": status.field, "detail": detail.field, "controls": .object(controls),
@@ -267,7 +270,7 @@ extension LiesOfPObservation {
             // process fence already presents the same blocker. The detailed
             // game-specific recovery explanation remains in `detail`.
             report["currentIssues"] = .array([.object(["id": .string("connection"), "text": status.field])])
-        case .signatureRequired, .incompatible:
+        case .signatureRequired, .incompatible, .transportUnavailable:
             report["currentIssues"] = .array([.object(["id": .string("connection"), "text": detail.field, "title": status.field])])
         default: break
         }

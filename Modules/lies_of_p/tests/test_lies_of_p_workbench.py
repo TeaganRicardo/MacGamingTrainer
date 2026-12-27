@@ -799,7 +799,13 @@ class Workbench(unittest.TestCase):
                     home=home, scenario=scenario)
                 self.assertEqual(page(query)["controls"]["selectedItemCount"]["value"], 4)
                 refused(failed, "outcome_unknown")
-                refused(blocked, "outcome_unknown", earlier=True)
+                if action == "selected-malformed":
+                    self.assertTrue(failed["error"]["completedUnconfirmed"])
+                    refused(blocked, "not_ready")
+                    self.assertNotIn("binding", failed["state"]["workbench"]["controls"]["setSelectedItemCount"])
+                else:
+                    refused(blocked, "outcome_unknown", earlier=True)
+                    self.assertEqual(blocked["error"]["earlierRequestID"], action)
                 trace = self.trace(home)
                 self.assertEqual(trace.count(f"selected-set:{action}:1:{nonce}:6"), 1)
                 self.assertFalse(any("blocked" in row for row in trace))
@@ -913,7 +919,13 @@ class Workbench(unittest.TestCase):
                     refused(failed,"stale_action");refused(retry,"stale_action")
                     self.assertIn("humanity-refused:acq-race",self.trace(home))
                 else:
-                    refused(failed,"outcome_unknown");refused(retry,"outcome_unknown",earlier=True)
+                    refused(failed, "outcome_unknown")
+                    if action == "acq-malformed":
+                        self.assertTrue(failed["error"]["completedUnconfirmed"])
+                        refused(retry, "not_ready")
+                    else:
+                        refused(retry, "outcome_unknown", earlier=True)
+                        self.assertEqual(retry["error"]["earlierRequestID"], action)
                     self.assertEqual(sum(action in r for r in self.trace(home)),1)
                 self.assertFalse(any("repeat" in r for r in self.trace(home)))
 
@@ -1004,6 +1016,37 @@ class Workbench(unittest.TestCase):
         self.assertIn("disconnect:menu-detach", trace)
         self.assertIn("apply:menu-reconnect", trace)
 
+    def test_local_session_cleanup_does_not_submit_live_work(self):
+        for method in ("disconnect_local", "disable_all_local", "quit_local"):
+            with self.subTest(method=method):
+                home = self.base / method
+                (*_, selected, lost, local, passive) = self.exchange(
+                    *self.connect(), call("set_feature", "confirmed", feature="health", enabled=True),
+                    call("set_feature", "unknown", feature="stamina", enabled=True),
+                    call(method, "cleanup"), call("passive_status"), home=home)
+                refused(lost, "outcome_unknown")
+                self.assertTrue(page(selected)["settings"]["health"])
+                self.assertEqual(page(local)["settings"]["health"], method == "disconnect_local")
+                self.assertEqual(local["targetScope"], {"kind": "independent"})
+                self.assertEqual(page(local)["notice"]["text"]["key"], "liesOfP.error.localCleanupOnly")
+                self.assertEqual(page(passive)["status"]["key"], "host.status.restartRequired")
+                self.assertFalse(page(passive)["connected"])
+                self.assertNotIn("binding", page(passive)["controls"]["ergo"])
+                trace = self.trace(home)
+                self.assertEqual(trace[trace.index("apply:unknown")+1:], ["passive", "passive"])
+
+    def test_loading_stops_new_writes_until_a_fresh_read(self):
+        (*_, rejected, blocked, status, edited) = self.exchange(
+            *self.connect(), call("set_feature", "loading-write", feature="stamina", enabled=True),
+            call("set_ergo", "before-read", player="1", value=8), call("status"),
+            call("set_ergo", "after-read", player="1", value=9))
+        refused(rejected, "runtime_not_ready")
+        self.assertEqual(rejected["state"]["workbench"]["status"]["key"], "liesOfP.status.awaitingObservation")
+        refused(blocked, "not_ready")
+        self.assertEqual(page(status)["controls"]["ergo"]["binding"], {"player": "1"})
+        self.assertEqual(page(edited)["controls"]["ergo"]["value"], 9)
+        self.assertEqual([r for r in self.trace() if r.startswith("ergo:")], ["ergo:after-read:1:9"])
+
     def test_unknown_fence_and_process_replacement(self):
         (*_, selected, performed, lost, denied, fenced, retry, replaced, menu, ready) = self.exchange(
             *self.connect(), call("set_feature", "confirmed", feature="health", enabled=True),
@@ -1021,7 +1064,10 @@ class Workbench(unittest.TestCase):
         self.assertFalse(error_page["settings"]["stamina"])
         self.assertNotIn("binding", error_page["controls"]["ergo"])
         self.assertNotIn("shortcutFeedback", error_page)
-        refused(denied, "outcome_unknown", earlier=True)
+        # This independent preference is permitted but cannot touch that process.
+        self.assertEqual(page(denied)["shortcutFeedback"], "deferred")
+        self.assertEqual(page(denied)["settings"]["speed"], 1.5)
+        self.assertEqual(denied["targetScope"], {"kind": "independent"})
         self.assertEqual(page(fenced)["status"]["key"], "host.status.restartRequired")
         self.assertEqual(page(fenced)["detail"]["key"], "liesOfP.status.detail.restartRequired")
         # The shared token lets Core de-duplicate its own process fence issue.
@@ -1030,6 +1076,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(fenced)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
         self.assertNotIn("binding", page(fenced)["controls"]["ergo"])
         refused(retry, "outcome_unknown", earlier=True)
+        self.assertEqual(retry["error"]["earlierRequestID"], "unknown")
         self.assertEqual(page(replaced)["connectionMode"], "attachable")
         self.assertTrue(page(menu)["settings"]["health"])
         self.assertFalse(page(menu)["settings"]["stamina"])
@@ -1095,9 +1142,10 @@ class Workbench(unittest.TestCase):
     def test_refusal_recovery_does_not_retain_replaced_or_poisoned_lease(self):
         for token, code, status_after, recovery_read in [
             ("refusal-replaced", "not_ready", "liesOfP.status.unchecked", True),
-            ("refusal-poisoned", "not_ready", "host.status.restartRequired", True),
-            ("refusal-read-unavailable", "not_ready", "liesOfP.status.unchecked", True),
-            ("refusal-read-unknown", "not_ready", "host.status.restartRequired", True),
+            ("refusal-poisoned", "not_ready", "liesOfP.status.transportUnavailable", True),
+            ("refusal-read-unavailable", "not_ready", "liesOfP.status.awaitingObservation", True),
+            ("refusal-read-loading", "not_ready", "liesOfP.status.awaitingObservation", True),
+            ("refusal-read-unknown", "not_ready", "liesOfP.status.transportUnavailable", True),
             ("target-changed", "target_changed", "liesOfP.status.unchecked", False),
         ]:
             with self.subTest(token=token):
@@ -1108,12 +1156,15 @@ class Workbench(unittest.TestCase):
                 )
                 refused(rejected, code)
                 state = rejected["state"]["workbench"]
-                self.assertFalse(state["connected"])
+                self.assertEqual(state["connected"], status_after == "liesOfP.status.awaitingObservation")
                 self.assertEqual(state["status"]["key"], status_after)
                 self.assertNotIn("binding", state["controls"]["ergo"])
                 refused(follow, "not_ready")
                 trace = self.trace(home)
-                self.assertEqual(trace[trace.index("apply:" + token) + 1:], ["status"] if recovery_read else [])
+                after = ["status"] if recovery_read else []
+                if token.startswith("refusal-read-"):
+                    after.append("passive")
+                self.assertEqual(trace[trace.index("apply:" + token) + 1:], after)
                 self.assertEqual(trace.count("connect"), 1)
                 self.assertFalse(any(line.startswith("ergo:") for line in trace))
 
@@ -1616,7 +1667,10 @@ class Workbench(unittest.TestCase):
         refused(lost, "outcome_unknown")
         self.assertEqual(lost, replay)
         refused(blocked, "outcome_unknown", earlier=True)
-        refused(off, "outcome_unknown", earlier=True)
+        self.assertEqual(blocked["error"]["earlierRequestID"], "weight-lost")
+        self.assertEqual(page(off)["shortcutFeedback"], "unconfirmed")
+        self.assertEqual(page(off)["notice"]["text"]["key"], "liesOfP.error.localCleanupOnly")
+        self.assertEqual(off["targetScope"], {"kind": "independent"})
         report = lost["state"]["workbench"]
         self.assertEqual(report["status"]["key"], "host.status.restartRequired")
         self.assertNotIn("binding", report["controls"]["removeWeightPenalty"])

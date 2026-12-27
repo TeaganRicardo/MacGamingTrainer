@@ -38,7 +38,7 @@ def known_dynamic_keys():
     # LiesOfPWorkbench, LiesOfPWorker and LiesOfPSaveCodec. Update this witness
     # with the associated implementation when adding/migrating a domain.
     states = {"unchecked", "notInstalled", "notRunning", "launching", "signatureRequired",
-              "incompatible", "restartRequired", "available", "connected"}
+              "incompatible", "restartRequired", "available", "connected", "transportUnavailable", "awaitingObservation"}
     status = (states - {"connected", "restartRequired"}) | {"waiting"}
     detail = states | {"waiting"}
     preparation = {"missing", "stock", "prepared", "repair", "conflict", "newer"}

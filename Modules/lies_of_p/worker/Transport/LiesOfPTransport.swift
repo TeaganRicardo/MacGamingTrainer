@@ -9,11 +9,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private let lifecycle = LiesOfPLifecycle()
     private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
     private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-    private static let restart = unknown.aboutEarlierAction
+    private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+
+    private func earlierAction(_ owner: ProcessLifetime) -> WorkerFailure {
+        Self.unknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: owner))
+    }
     #if canImport(Darwin)
     private var verified: (target: BackendTarget, proof: LiesOfPExecutableVerifier.Verification)?
     private var connected: BackendTarget?
     private var channel: LiesOfPReceiptChannel?
+    private var initialReadPending = false
     // Once a compatible listener was seen, its temporary absence cannot
     // authorize another bootstrap of that same process.
     private var residentSeen: ProcessLifetime?
@@ -23,7 +28,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
         installation = try LiesOfPInstallation(manifest: WorkerConfiguration.manifestURL, home: URL(fileURLWithPath: home), dataDirectory: dataDirectory)
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-recovery.json"),
-                                         codec: JournalFormat.receipts(version: 1))
+                                         codec: JournalFormat.availableReceipts(version: 2, previous: .receipts(version: 1)))
     }
 
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
@@ -199,14 +204,22 @@ final class LiesOfPTransport: LiesOfPTransporting {
         }
         let owner = target.lifetime
         do {
-            if let pending = try journal.read(), !owner.replaces(pending.lifetime) {
+            if let pending = try journal.read(), !owner.replaces(pending.lifetime),
+               pending.requests.contains(where: { $0.outcome != .unconfirmed }) {
                 close()
-                return decorate(.init(state: .restartRequired, pid: owner.pid), for: target)
+                return decorate(.init(state: .restartRequired, pid: owner.pid,
+                                      earlierRequestID: try journal.unresolvedRequestID(for: owner)), for: target)
             }
             if connected?.lifetime.same(owner) == true, let channel {
                 guard channel.isUsable else {
                     close()
-                    return decorate(.init(state: .restartRequired, pid: owner.pid), for: target)
+                    return decorate(.init(state: .transportUnavailable, pid: owner.pid), for: target)
+                }
+                if initialReadPending {
+                    // A Connect has installed a lease, but its first native
+                    // read has not completed. Only Connect may finish attach
+                    // and restore settings, never an ordinary status read.
+                    return decorate(.init(state: .available, pid: owner.pid), for: target)
                 }
                 if passive {
                     // Passive diagnostics/readiness must not turn an owned, active
@@ -221,7 +234,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 return try exchange(.read)
             }
         } catch {
-            close()
+            // A terminal read fault may have released its receipt without
+            // producing current readings; keep that verified lease for the
+            // next readiness event. Physical route loss still retires it.
+            if channel?.isUsable != true || channel?.awaitingObservation != true {
+                close()
+            }
             throw error
         }
         // A different lifetime (or a missing lease) retires the old snapshot,
@@ -235,7 +253,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
                                                        eligible: { try eligible(target) })
             let state: LiesOfPObservation.State = switch admission {
             case .cold, .waiting, .ready: .available
-            case .restart: .restartRequired
+            case .restart: .transportUnavailable
             case .signatureRequired: .signatureRequired
             }
             return decorate(.init(state: state, pid: owner.pid), for: target)
@@ -251,10 +269,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
         #if canImport(Darwin) && arch(arm64)
         guard let target = try locate() else { throw WorkerFailure("not_running", "liesOfP.error.notRunning") }
         let lifetime = target.lifetime
-        if connected?.lifetime.same(lifetime) == true, channel != nil { return try exchange(.read) }
+        if connected?.lifetime.same(lifetime) == true, channel != nil {
+            return try readForConnect(target)
+        }
         close()
         do { try journal.prepare(lifetime) }
-        catch is RecoveryFailure { throw Self.restart }
+        catch is RecoveryFailure { throw earlierAction(lifetime) }
         let endpoint = try installation.endpoint(for: target)
         func requireTime(_ seconds: TimeInterval) throws {
             guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.unavailable }
@@ -268,7 +288,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
                                                    eligible: { try eligible(target) })
         switch admission {
         case .ready, .waiting: break
-        case .restart: throw Self.restart
+        case .restart: throw Self.observationFailure
         case .signatureRequired: throw Self.signatureRequired
         case .cold:
             try requireTime(8)
@@ -285,19 +305,19 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 case .unknown: throw Self.unknown
                 case .released: try noteListener(target)
                 }
-            } catch is RecoveryFailure { throw Self.restart }
+            } catch is RecoveryFailure { throw earlierAction(lifetime) }
             // A successful debugger release is not a ready mailbox. Require
             // a fresh authenticated listener; no attach fallback if missing.
             try requireTime(MailboxEndpoint.exchangeSeconds)
             ping = try endpoint.ping()
-            guard ping != nil else { throw Self.restart }
+            guard ping != nil else { throw Self.observationFailure }
         }
 
         // Poll only readiness within the current explicit connect request,
         // never in the background. Healthy not-ready listeners must not
         // cause another bootstrap, even on a later connect.
         while let state = ping {
-            if state.tainted || state.receiptPending { throw Self.restart }
+            if state.tainted || state.receiptPending { throw Self.observationFailure }
             if state.ready {
                 try requireTime(5)
                 guard try current(target) else { throw Self.unavailable }
@@ -305,20 +325,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
                     let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.listener(for: lifetime.pid))
                     channel = LiesOfPReceiptChannel(lifetime: lifetime, mailbox: mailbox, journal: journal,
                                                     version: installation.version)
-                } catch MailboxFailure.restartRequired { throw Self.restart }
+                } catch MailboxFailure.restartRequired { throw Self.observationFailure }
                 connected = target
-                var result = try exchange(.read)
-                if result.activeMask == 0, result.activeAttributes == 0, result.criticalRate == nil, !result.speedOwned,
-                   result.speed == nil || result.speed == 1 {
-                    result.freshDefaultLease = true
-                }
-                return result
+                initialReadPending = true
+                return try readForConnect(target)
             }
             guard try current(target) else { throw Self.unavailable }
             if ContinuousClock.now.advanced(by: .seconds(8.1)) >= deadline { break }
             Thread.sleep(forTimeInterval: 0.1)
             ping = try endpoint.ping()
-            guard ping != nil else { throw Self.restart }
+            guard ping != nil else { throw Self.observationFailure }
         }
         guard try current(target) else { throw Self.unavailable }
         return decorate(.init(state: .available, pid: lifetime.pid), for: target)
@@ -327,21 +343,25 @@ final class LiesOfPTransport: LiesOfPTransporting {
         #endif
     }
 
+    #if canImport(Darwin)
+    private func readForConnect(_ target: BackendTarget) throws -> LiesOfPObservation {
+        var result = try exchange(.read)
+        if initialReadPending {
+            guard !result.awaitingObservation else {
+                return decorate(.init(state: .available, pid: target.lifetime.pid), for: target)
+            }
+            initialReadPending = false
+            if result.activeMask == 0, result.activeAttributes == 0, result.criticalRate == nil, !result.speedOwned,
+               result.speed == nil || result.speed == 1 {
+                result.freshDefaultLease = true
+            }
+        }
+        return result
+    }
+    #endif
+
     func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation {
-        #if canImport(Darwin)
-        if settings == .init(), let channel, !channel.isUsable {
-            close()
-            throw Self.restart
-        }
-        #endif
-        do { return try exchange(.apply, settings: settings, requestID: requestID) }
-        catch {
-            // If explicit Disable All cannot be confirmed, close publishes
-            // its atomic lease fence before notification/descriptor waits.
-            // No prior policy may keep running on a blocked/unknown channel.
-            if settings == .init() { close() }
-            throw error
-        }
+        try exchange(.apply, settings: settings, requestID: requestID)
     }
 
     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation {
@@ -389,9 +409,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func disconnect(requestID: String) throws {
         lifecycle.retire()
         #if canImport(Darwin)
-        guard let channel, let target = connected else { close(); throw Self.unavailable }
+        guard let channel, let target = connected else { close(); return }
         defer { close() }
-        guard channel.isUsable else { throw Self.restart }
+        guard channel.isUsable else { throw Self.observationFailure }
         if channel.speedMayBeOwned || channel.weightMayBeOwned || channel.balanceMayBeLocked {
             // Explicit native coefficient restoration must have its own
             // confirmed receipt before a successful disconnect. A blocked
@@ -415,6 +435,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         try? channel?.close()
         channel = nil
         connected = nil
+        initialReadPending = false
         #endif
     }
 
@@ -425,10 +446,18 @@ final class LiesOfPTransport: LiesOfPTransporting {
         guard let target = connected, let channel else {
             throw WorkerFailure("target_changed", "liesOfP.error.changed")
         }
-        let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
-                                          selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
-                                          requestID: requestID, current: { try current(target) })
-        return decorate(result, for: target)
+        do {
+            let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
+                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
+                                              requestID: requestID, current: { try current(target) })
+            return decorate(result, for: target)
+        } catch let failure as WorkerFailure where operation == .read && (failure.code == "runtime_not_ready" || failure.code == "not_ready") {
+            if channel.awaitingObservation,
+               let waiting = try channel.passive(for: target.lifetime, current: { try current(target) }) {
+                return decorate(waiting, for: target)
+            }
+            throw failure
+        }
         #else
         throw Self.unavailable
         #endif

@@ -37,6 +37,17 @@ static void reservation(const char *method, const char *request_id) {
     mark("reserved");
 }
 
+// A terminal uncertainty row is history, not an active native reservation.
+static bool hasActiveReservation(void) {
+    FILE *file = fopen(getenv("MGT_LOP_QA_JOURNAL"), "r");
+    if (!file) return false;
+    char bytes[8192] = {0};
+    size_t length = fread(bytes, 1, sizeof(bytes) - 1, file);
+    fclose(file);
+    if (!length) _exit(74);
+    return strstr(bytes, "\"outcome\":\"unknown\"") != NULL;
+}
+
 // Independent game-side checks of the high toggle bits and the Apply-only
 // percentage word. A neutral Apply and a 0% critical override must differ.
 static void optionsReceipt(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started,
@@ -52,7 +63,7 @@ static void optionsReceipt(MailboxLease *lease, const MGTMailboxRequest *request
     for (unsigned i = 6; i < 12; ++i) if (words[i]) _exit(76);
     for (unsigned i = 12; i < 19; ++i) if (words[i] != UINT32_C(1065353216)) _exit(76);
     if (words[0] == 1) {
-        if (words[1] || words[3] || words[4] || access(getenv("MGT_LOP_QA_JOURNAL"), F_OK) == 0) _exit(77);
+        if (words[1] || words[3] || words[4] || hasActiveReservation()) _exit(77);
         mark("read");
         if (step && !strcmp(mode,"options-retired")) {
             available = false;
@@ -110,6 +121,20 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (request->length != sizeof(words)) _exit(75);
     memcpy(words, request->source, sizeof(words));
     const char *mode = getenv("MGT_LOP_QA_MODE");
+    static unsigned readCount;
+    if (words[0] == 1 && ++readCount == 2) {
+        if (!strcmp(mode, "read-lost")) {
+            mark("read-claimed");
+            usleep(900000);
+            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{}", 2, started);
+            return;
+        }
+        if (!strcmp(mode, "read-malformed")) {
+            mark("read-malformed");
+            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{bad", 4, started);
+            return;
+        }
+    }
     if (!strncmp(mode, "options-", 8)) {
         optionsReceipt(lease, request, started, mode, words);
         return;
@@ -124,10 +149,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
         for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
         if(words[0]==1) {
-            if(words[3]||words[4]||words[19]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            if(words[3]||words[4]||words[19]||words[20]||words[21]||hasActiveReservation())_exit(77);
             mark("read");nonce=0;
         } else if(words[0]==(human?9u:11u)) {
-            if(words[3]||words[4]!=17||words[19]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            if(words[3]||words[4]!=17||words[19]||words[20]||words[21]||hasActiveReservation())_exit(77);
             mark(human?"humanity-query":"wheel-query");nonce=UINT64_C(8589934597)+queries++;
             if(!strcmp(mode,"event-acq-humanity-conflict")) {
                 snprintf(extra,sizeof extra,",\"acqHumanityPoints\":119,\"acqHumanityBand\":1,\"acqHumanityNonce\":\"8589934597\",\"acqHumanitySavePending\":false,\"wheelCount\":4,\"wheelCap\":12,\"wheelStored\":2,\"wheelNonce\":\"8589934597\",\"wheelSavePending\":false");
@@ -176,10 +201,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
         for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
         if(words[0]==1) {
-            if(words[3]||words[4]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            if(words[3]||words[4]||words[20]||words[21]||hasActiveReservation())_exit(77);
             mark("read");nonce=0;
         } else if(words[0]==7) {
-            if(words[3]||words[4]!=17||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            if(words[3]||words[4]!=17||words[20]||words[21]||hasActiveReservation())_exit(77);
             mark("query");nonce=UINT64_C(4294967301)+query_count++;
             if(!strcmp(mode,"event-selected-query-malformed")) {
                 snprintf(selected,sizeof selected,",\"selectedRule\":18,\"selectedCount\":4,\"selectedCap\":12,\"selectedStored\":2,\"selectedNonce\":\"01\",\"selectedSavePending\":false");
@@ -223,7 +248,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         static const char pending[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":15,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":true}";
         const char *reply=off;
         if(words[0]==1) {
-            if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
+            if(words[1]||words[3]||words[4]||words[5]||hasActiveReservation()) _exit(77);
             mark("read");if(phase==1)reply=on;else if(phase==2)reply=pending;else if(phase==3)phase=0;
         } else if(words[0]==5 && words[4]==17 && !words[5] && !words[1]) {
             if(words[3]==1&&phase==0){reservation("weight","weight-on");mark("weight-on");phase=1;reply=!strcmp(mode,"event-weight-malformed")?pending:on;}
@@ -242,7 +267,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         static const char ready[]="{\"binding\":\"17\",\"vitals\":[[100,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
         const char *reply=menu;
         if(words[0]==1) {
-            if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
+            if(words[1]||words[3]||words[4]||words[5]||hasActiveReservation()) _exit(77);
             mark("read");if(chosen)reply=ready;
         } else if(words[0]==2 && !chosen) {
             if(words[1]!=3 || words[2]!=UINT32_C(1065353216) || words[3] || words[4] || words[5] || words[12]!=UINT32_C(1075838976)) _exit(76);
@@ -269,9 +294,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     static uint32_t enemy_animation=UINT32_C(1065353216);
     uint32_t capabilities=grindstone_mode?805306383u:reinforcement_mode?268435471u:invul_mode?47u:p2_mode?31457295u:ordinary_mode?1572895u:vd_mode?393231u:p1_mode?114767u:damage_mode?12367u:p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
     static int32_t health = 20, stamina = -2, fable = 0, legion = 35;
-    uint32_t binding = 17, returned = ergo, valid = 15;
+    // A replacement changes the identity on later reads too. An old
+    // owner must not be admitted just because the first reply was invalid.
+    static uint32_t binding = 17;
+    uint32_t returned = ergo, valid = 15;
     if (words[0] == 1) {
-        if (words[3] || words[4] || access(getenv("MGT_LOP_QA_JOURNAL"), F_OK) == 0) _exit(77);
+        if (words[3] || words[4] || hasActiveReservation()) _exit(77);
         mark("read");
         if(p0_mode&&p0_applied){sharpness=0;active&=~UINT32_C(16);}
         if(ordinary_mode&&ordinary_applied&&active&UINT32_C(1048576))light_observed=true;
@@ -298,7 +326,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         if(!strcmp(mode,"event-policy-malformed") && active) active=0;
         if(!strcmp(mode,"event-speed-malformed")&&speed_owned)speed_owned=false;
     } else if (words[0] == 4) {
-        reservation("ergo", words[4] == binding ? "write-1" : "stale-1");
+        bool afterLoading = !strcmp(mode, "loading-write") || !strcmp(mode, "loading-read") ||
+                            !strcmp(mode, "read-malformed");
+        reservation("ergo", afterLoading ? "new-after-reading" : words[4] == binding ? "write-1" : "stale-1");
         if (words[4] != binding) {
             mark("refused");
             finishRequest(lease, request, MGT_MAILBOX_ERROR, -42, "changed", 7, started);
@@ -348,5 +378,13 @@ EXPORT void MGTTestRdvPump(void) {
     if (active_wake_fd < 0) return;
     uint8_t hint = 0;
     ssize_t count = recv(active_wake_fd, &hint, sizeof hint, MSG_DONTWAIT);
-    if (count == 1 && hint == 1) mgtCommandMailboxPump();
+    if (count == 1 && hint == 1) {
+        static unsigned wakes;
+        const char *mode = getenv("MGT_LOP_QA_MODE");
+        if (++wakes == 2 && (!strcmp(mode, "loading-write") || !strcmp(mode, "loading-read"))) {
+            mark("loading-unclaimed");
+            return;
+        }
+        mgtCommandMailboxPump();
+    }
 }

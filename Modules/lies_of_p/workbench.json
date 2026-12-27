@@ -4,7 +4,9 @@
     "observedReadiness": true, "refreshAfterSaveRestore": true, "refresh": {"command": "status"},
     "passiveRefresh": {"command": "passive_status"}, "launch": {"command": "launch"}, "connect": {"command": "connect"},
     "disconnect": {"command": "disconnect"}, "disableAll": {"command": "disable_all"},
-    "restore": {"command": "restore_settings"}, "quit": {"command": "quit"}
+    "restore": {"command": "restore_settings"}, "quit": {"command": "quit"},
+    "localDisconnect": {"command": "disconnect_local"}, "localDisableAll": {"command": "disable_all_local"},
+    "localQuit": {"command": "quit_local"}
   },
   "shortcuts": {
     "storageVersion": 2,

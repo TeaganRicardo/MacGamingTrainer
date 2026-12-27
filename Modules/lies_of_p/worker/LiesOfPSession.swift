@@ -391,11 +391,13 @@ enum LiesOfPPreparationState: String {
 
 struct LiesOfPObservation {
     enum State: String {
-        case unchecked, notInstalled, notRunning, launching, signatureRequired, incompatible, restartRequired, available, connected
+        case unchecked, notInstalled, notRunning, launching, signatureRequired, incompatible, restartRequired, transportUnavailable, available, connected
     }
 
     var state: State
     var pid: Int32? = nil
+    var awaitingObservation = false // verified lease, but no current gameplay binding
+    var earlierRequestID: String? = nil // original durable reservation, never this refusal
     var preparation: LiesOfPPreparationState = .missing
     var canPrepare = false
     var canRestore = false

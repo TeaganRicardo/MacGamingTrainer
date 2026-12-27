@@ -151,7 +151,8 @@ class ReceiptTests(unittest.TestCase):
             ("options-close", {"confirmed": True}, applied, False),
         ]
         for fault in ("lost", "missing", "wrong-rate", "wrong-flight", "wrong-drop", "out-of-range", "no-capability"):
-            cases.append(("options-" + fault, {"unknown": True}, applied, True))
+            result = {"unknown": True} if fault == "lost" else {"unconfirmed": True}
+            cases.append(("options-" + fault, result, applied + (["read"] if fault == "wrong-rate" else []), True))
         for mode, result, trace_rows, pending in cases:
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -163,10 +164,13 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(journal.exists(), pending)
                     if pending:
                         saved = journal.read_bytes()
-                        # A new Worker for the same process may not clear or send
-                        # anything, even when the first launch lost its reply.
-                        self.assertEqual(self.invoke(work, journal, pid, "birth-A", "options-same-lifetime"),
-                                         {"denied": True})
+                        # Only a physically unknown route is fenced. An
+                        # authenticated terminal row persists without blocking
+                        # a fresh observation in the same process.
+                        physical = mode == "options-lost"
+                        retry = "options-same-lifetime" if physical else "completed-same-lifetime"
+                        self.assertEqual(self.invoke(work, journal, pid, "birth-A", retry),
+                                         {"denied": True} if physical else {"allowed": True})
                         self.assertEqual(journal.read_bytes(), saved)
                         self.assertEqual(trace.read_text().splitlines(), trace_rows)
 
@@ -182,7 +186,7 @@ class ReceiptTests(unittest.TestCase):
     def test_event_policy_capabilities_and_exact_active_receipt(self):
         for mode, result, rows, pending in (
             ("event-policy", {"confirmed": True}, ["read", "reserved", "policy", "read", "reserved", "policy"], False),
-            ("event-policy-malformed", {"unknown": True}, ["read", "reserved", "policy"], True),
+            ("event-policy-malformed", {"unconfirmed": True}, ["read", "reserved", "policy"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -198,12 +202,12 @@ class ReceiptTests(unittest.TestCase):
             ("event-acq-humanity", {"confirmed": True}, ["read","humanity-query","reserved","humanity-increase","read","humanity-query"], False),
             ("event-acq-wheel", {"confirmed": True}, ["read","wheel-query","reserved","wheel-grant","read","wheel-query"], False),
             ("event-acq-wheel-stale", {"stale": True}, ["read","wheel-query","reserved","stale","read"], False),
-            ("event-acq-humanity-conflict", {"unknown": True}, ["read","humanity-query"], False),
+            ("event-acq-humanity-conflict", {"observationUnavailable": True}, ["read","humanity-query","read"], False),
         ]
         for suffix in ("unknown","wrong-points","wrong-band"):
-            cases.append(("event-acq-humanity-"+suffix,{"unknown":True},["read","humanity-query","reserved","humanity-increase"],True))
+            cases.append(("event-acq-humanity-"+suffix,{"unconfirmed":True},["read","humanity-query","reserved","humanity-increase"],True))
         for suffix in ("wrong-count","wrong-storage"):
-            cases.append(("event-acq-wheel-"+suffix,{"unknown":True},["read","wheel-query","reserved","wheel-grant"],True))
+            cases.append(("event-acq-wheel-"+suffix,{"unconfirmed":True},["read","wheel-query","reserved","wheel-grant"],True))
         for mode,result,rows,pending in cases:
             with self.subTest(mode=mode):
                 work=self.base / mode
@@ -218,10 +222,10 @@ class ReceiptTests(unittest.TestCase):
         cases = [
             ("event-selected", {"confirmed": True}, ["read", "query", "reserved", "set", "read", "query"], False),
             ("event-selected-stale", {"stale": True}, ["read", "query", "reserved", "stale", "read"], False),
-            ("event-selected-query-malformed", {"unknown": True}, ["read", "query"], False),
+            ("event-selected-query-malformed", {"observationUnavailable": True}, ["read", "query", "read"], False),
         ]
         for suffix in ("unknown", "wrong-count", "wrong-storage", "wrong-rule", "wrong-cap", "bad-nonce"):
-            cases.append(("event-selected-" + suffix, {"unknown": True}, ["read", "query", "reserved", "set"], True))
+            cases.append(("event-selected-" + suffix, {"unconfirmed": True}, ["read", "query", "reserved", "set"], True))
         for mode, result, rows, pending in cases:
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -235,9 +239,9 @@ class ReceiptTests(unittest.TestCase):
     def test_reinforcement_and_special_grindstone_policy_receipts_are_exact_and_neutral(self):
         for mode,result,rows,pending in (
             ("event-reinforcement",{"confirmed":True},["read","reserved","reinforcement","read","reserved","reinforcement"],False),
-            ("event-reinforcement-malformed",{"unknown":True},["read","reserved","reinforcement"],True),
+            ("event-reinforcement-malformed",{"unconfirmed":True},["read","reserved","reinforcement"],True),
             ("event-grindstone",{"confirmed":True},["read"]+["reserved","grindstone"]*3+["read","reserved","grindstone"],False),
-            ("event-grindstone-malformed",{"unknown":True},["read","reserved","grindstone"],True),
+            ("event-grindstone-malformed",{"unconfirmed":True},["read","reserved","grindstone"],True),
         ):
             with self.subTest(mode=mode):
                 work=self.base / mode
@@ -261,7 +265,7 @@ class ReceiptTests(unittest.TestCase):
     def test_scoped_p2_armed_and_enemy_factor_receipts(self):
         for mode, result, rows, pending in (
             ("event-p2", {"confirmed": True}, ["read", "reserved", "p2", "read", "reserved", "p2"], False),
-            ("event-p2-malformed", {"unknown": True}, ["read", "reserved", "p2"], True),
+            ("event-p2-malformed", {"unconfirmed": True}, ["read", "reserved", "p2"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -275,7 +279,7 @@ class ReceiptTests(unittest.TestCase):
     def test_ordinary_effects_armed_vs_observed_receipts(self):
         for mode, result, rows, pending in (
             ("event-ordinary", {"confirmed": True}, ["read", "reserved", "ordinary", "read", "reserved", "ordinary"], False),
-            ("event-ordinary-malformed", {"unknown": True}, ["read", "reserved", "ordinary"], True),
+            ("event-ordinary-malformed", {"unconfirmed": True}, ["read", "reserved", "ordinary"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -289,7 +293,7 @@ class ReceiptTests(unittest.TestCase):
     def test_scoped_sight_death_pure_policy_receipts(self):
         for mode, result, rows, pending in (
             ("event-sight-death", {"confirmed": True}, ["read", "reserved", "sight-death", "read", "reserved", "sight-death"], False),
-            ("event-sight-death-malformed", {"unknown": True}, ["read", "reserved", "sight-death"], True),
+            ("event-sight-death-malformed", {"unconfirmed": True}, ["read", "reserved", "sight-death"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -303,8 +307,8 @@ class ReceiptTests(unittest.TestCase):
     def test_weight_dedicated_pending_and_unknown_receipts(self):
         for mode, result, rows, pending in (
             ("event-weight", {"confirmed": True}, ["read", "reserved", "weight-on", "reserved", "weight-off", "reserved", "weight-release", "read"], False),
-            ("event-weight-malformed", {"unknown": True}, ["read", "reserved", "weight-on"], True),
-            ("event-weight-malformed-off", {"unknown": True}, ["read", "reserved", "weight-on", "reserved", "weight-off"], True),
+            ("event-weight-malformed", {"unconfirmed": True}, ["read", "reserved", "weight-on"], True),
+            ("event-weight-malformed-off", {"unconfirmed": True}, ["read", "reserved", "weight-on", "reserved", "weight-off"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -318,7 +322,7 @@ class ReceiptTests(unittest.TestCase):
     def test_independent_movement_guard_attack_exact_receipt(self):
         for mode, result, rows, pending in (
             ("event-p1", {"confirmed": True}, ["read", "reserved", "p1", "read", "reserved", "p1"], False),
-            ("event-p1-malformed", {"unknown": True}, ["read", "reserved", "p1"], True),
+            ("event-p1-malformed", {"unconfirmed": True}, ["read", "reserved", "p1"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -332,7 +336,7 @@ class ReceiptTests(unittest.TestCase):
     def test_ordinary_damage_defense_exact_receipt(self):
         for mode, result, rows, pending in (
             ("event-damage", {"confirmed": True}, ["read", "reserved", "damage", "read", "reserved", "damage"], False),
-            ("event-damage-malformed", {"unknown": True}, ["read", "reserved", "damage"], True),
+            ("event-damage-malformed", {"unconfirmed": True}, ["read", "reserved", "damage"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -346,7 +350,7 @@ class ReceiptTests(unittest.TestCase):
     def test_qualified_p0_item_ergo_durability_receipts(self):
         for mode, result, rows, pending in (
             ("event-p0", {"confirmed": True}, ["read", "reserved", "p0", "read", "reserved", "p0"], False),
-            ("event-p0-malformed", {"unknown": True}, ["read", "reserved", "p0"], True),
+            ("event-p0-malformed", {"unconfirmed": True}, ["read", "reserved", "p0"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -360,7 +364,7 @@ class ReceiptTests(unittest.TestCase):
     def test_exact_speed_ownership_and_restore(self):
         for mode, result, rows, pending in (
             ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed"], False),
-            ("event-speed-malformed", {"unknown": True}, ["read", "reserved", "speed"], True),
+            ("event-speed-malformed", {"unconfirmed": True}, ["read", "reserved", "speed"], True),
         ):
             with self.subTest(mode=mode):
                 work = self.base / mode
@@ -383,8 +387,38 @@ class ReceiptTests(unittest.TestCase):
             ])
             self.assertFalse(journal.exists())
 
+    def test_unstarted_and_failed_reads_do_not_create_unknown_writes(self):
+        for mode, result, expected in (
+            ("loading-write", {"confirmed": True}, ["read", "loading-unclaimed", "read", "reserved", "write"]),
+            ("loading-read", {"confirmed": True}, ["read", "loading-unclaimed", "read", "reserved", "write"]),
+            ("read-malformed", {"confirmed": True}, ["read", "read-malformed", "read", "reserved", "write"]),
+            ("read-lost", {"observationUnavailable": True, "routeUsable": False}, ["read", "read-claimed"]),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), expected)
+                    self.assertFalse(journal.exists())
+
+    def test_terminal_edit_mismatch_preserves_evidence_and_allows_read(self):
+        for mode in ("binding", "value", "badjson"):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode, image=str(self.host)), {"unconfirmed": True})
+                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read"])
+                    before = journal.read_bytes()
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", "completed-same-lifetime"), {"allowed": True})
+                    self.assertEqual(journal.read_bytes(), before)
+                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read"])
+
     def test_unknown_never_replayed_after_worker_restart(self):
-        for mode in ("binding", "value", "badjson", "lost", "retired", "disk-replaced"):
+        for mode in ("lost", "retired", "disk-replaced"):
             with self.subTest(mode=mode):
                 work = self.base / mode
                 work.mkdir(mode=0o700)

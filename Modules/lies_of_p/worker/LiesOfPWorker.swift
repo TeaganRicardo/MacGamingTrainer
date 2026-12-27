@@ -92,7 +92,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 && (observation.enemyAnimationFactor == nil || observation.enemyAnimationFactor == 1)
                 && observation.criticalRate == nil && !observation.weightArmed
             observation.freshDefaultLease = false
-            if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
+            if observation.connected && !observation.awaitingObservation && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
             target = observation.scope
         case .prepare, .restore:
             guard !observation.connected else {
@@ -109,7 +109,28 @@ final class LiesOfPWorker: WorkerAdapter {
                     try transport.disconnect(requestID: request.id)
                     return .init(state: .available, pid: observation.pid)
                 }
+            } else {
+                transport.close()
+                target = .independent
+                if observation.state == .restartRequired || observation.state == .transportUnavailable {
+                    notice = .init(text: .init("liesOfP.error.localCleanupOnly"), tone: .warning)
+                }
             }
+        case .disconnectLocal, .disableAllLocal, .quitLocal:
+            // The Host selected an explicitly local action. Retire this
+            // Worker/lease, never post native Disable All on an unsafe route.
+            if command != .disconnectLocal { settings = .init() }
+            let previous = observation
+            transport.close()
+            if previous.state == .restartRequired || previous.state == .transportUnavailable {
+                observation = .init(state: previous.state, pid: previous.pid,
+                                    earlierRequestID: previous.earlierRequestID)
+            } else {
+                observation = .init(state: .unchecked, pid: previous.pid)
+            }
+            target = .independent
+            if command == .disableAllLocal { feedback = .unconfirmed }
+            notice = .init(text: .init("liesOfP.error.localCleanupOnly"), tone: .warning)
         case .restoreSettings:
             guard !observation.connected, let restored = LiesOfPSettings(fields: params) else {
                 throw WorkerFailure.invalid("invalid settings or live session")
@@ -198,7 +219,7 @@ final class LiesOfPWorker: WorkerAdapter {
             try apply(next, requestID: request.id)
             if observation.enemyAnimationFactor == nil { feedback = .deferred }
         case .setWeightPenalty:
-            if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
+            if observation.state == .restartRequired { throw earlierAction() }
             guard params.count==2, case .bool(let enabled)?=params["enabled"] else { throw WorkerFailure.invalid("invalid weight choice") }
             let player=try owner(params,available:observation.eventCapabilities.contains(.weightPenalty) || (!enabled && observation.weightArmed))
             observation=try native(recoverDefiniteRefusal:true) { try transport.setWeightPenalty(enabled,binding:player,requestID:request.id) }
@@ -262,7 +283,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 let fresh=try transport.queryHumanity(binding:player,requestID:request.id)
                 guard fresh.binding==player, fresh.eventCapabilities.contains(.humanityIncrease),
                       let sample=fresh.humanityCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
-                    throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                    throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
                 }
                 return fresh
             }
@@ -282,7 +303,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 let fresh=try transport.queryWheel(binding:player,requestID:request.id)
                 guard fresh.binding==player, fresh.eventCapabilities.contains(.wheelGrant),
                       let sample=fresh.wheelCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
-                    throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                    throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
                 }
                 return fresh
             }
@@ -321,7 +342,7 @@ final class LiesOfPWorker: WorkerAdapter {
                         let fresh=try transport.increaseHumanity(amount,binding:player,nonce:nonce,requestID:request.id)
                         guard fresh.binding==player, fresh.eventCapabilities.contains(capability),
                               let sample=fresh.humanityCapture, sample.confirms(amount,after:captured) else {
-                            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
                         }
                         return fresh
                     }
@@ -331,7 +352,7 @@ final class LiesOfPWorker: WorkerAdapter {
                         let fresh=try transport.grantWheel(amount,binding:player,nonce:nonce,requestID:request.id)
                         guard fresh.binding==player, fresh.eventCapabilities.contains(capability),
                               let sample=fresh.wheelCapture, sample.confirms(amount,after:captured) else {
-                            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
                         }
                         return fresh
                     }
@@ -346,7 +367,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 let fresh = try transport.querySelectedItem(binding: player, requestID: request.id)
                 guard fresh.binding == player, fresh.eventCapabilities.contains(.selectedItem),
                       let item = fresh.selectedItem, item.isValid, item.nonce != nil, !item.savePending else {
-                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                    throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
                 }
                 return fresh
             }
@@ -366,14 +387,20 @@ final class LiesOfPWorker: WorkerAdapter {
                 let fresh = try transport.setSelectedItemCount(value, binding: player, nonce: nonce, requestID: request.id)
                 guard fresh.binding == player, fresh.eventCapabilities.contains(.selectedItem),
                       let item = fresh.selectedItem, item.confirms(value, after: captured) else {
-                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
                 }
                 return fresh
             }
             notice = .init(text: .init("liesOfP.feature.selectedItem.savePending"), tone: .information)
         case .disableAll:
             settings = .init() // explicit safety intent survives refusal/lease close
-            if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
+            if observation.state == .restartRequired || observation.state == .transportUnavailable {
+                transport.close()
+                target = .independent
+                feedback = .unconfirmed
+                notice = .init(text: .init("liesOfP.error.localCleanupOnly"), tone: .warning)
+                break
+            }
             if observation.connected { observation=try native(recoverDefiniteRefusal:true) { try transport.disableAll(requestID:request.id) } }
             if observation.weightPending { throw weightCleanupFailure() }
             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
@@ -419,22 +446,17 @@ final class LiesOfPWorker: WorkerAdapter {
 
     /// Detached controls record preferences; a connected lease must actually support them.
     private func requireIntent(_ capability: LiesOfPEventCapabilities) throws {
-        if observation.connected || observation.state == .restartRequired { try requireEvent(capability) }
+        if observation.connected { try requireEvent(capability) }
     }
 
     private func requireEvent(_ capability: LiesOfPEventCapabilities) throws {
-        if observation.state == .restartRequired {
-            throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
-        }
+        if observation.state == .restartRequired { throw earlierAction() }
         guard observation.policyCapabilities.contains(capability) else {
             throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
         }
     }
 
     private func apply(_ next: LiesOfPSettings, requestID: String, authorizeSpeed: Bool = false) throws {
-        if observation.state == .restartRequired {
-            throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
-        }
         if observation.connected {
             var admitted = next.nativeProjection(observation.policyCapabilities)
             // Pure policy updates must never silently install an old speed
@@ -446,10 +468,14 @@ final class LiesOfPWorker: WorkerAdapter {
         settings = next
     }
 
-    /// Only the explicitly definite business-refusal paths may ask once for
-    /// a fresh read from the already owned lease. Active status never installs
-    /// a lease: it revalidates the existing exact lifetime, journal and receipt
-    /// channel. Never retain a stale player, reconnect or retry the mutation.
+    private func earlierAction() -> WorkerFailure {
+        WorkerFailure("outcome_unknown", "host.status.restartRequired")
+            .aboutEarlierAction(requestID: observation.earlierRequestID)
+    }
+
+    /// Only a definite business refusal may ask once for a fresh read.
+    /// An unstarted or authenticated-unconfirmed result invalidates the
+    /// binding and waits for another observation. Never retry the mutation.
     private func native(recoverDefiniteRefusal: Bool = false, refreshConnectionRefusal: Bool = false, _ work: () throws -> LiesOfPObservation) throws -> LiesOfPObservation {
         do { return try work() }
         catch {
@@ -458,40 +484,58 @@ final class LiesOfPWorker: WorkerAdapter {
                 ?? WorkerFailure("operation_failed", "liesOfP.error.connectionFailed", diagnostic: BackendDiagnostic.detail(for: error))
             let previous = observation
             var confirmed: LiesOfPObservation?
-            var needsRestart = failure.outcomeUnknown
-            if recoverDefiniteRefusal, previous.connected, let pid = previous.pid,
-               !failure.outcomeUnknown, !failure.earlierAction, !failure.terminal,
-               ["stale_action", "invalid_request", "invalid_value", "not_ready"].contains(failure.code) {
+            var needsRestart = failure.outcomeUnknown && !failure.completedUnconfirmed
+            var routeUnavailable = failure.code == "observation_unavailable"
+            func passiveFailureState() -> LiesOfPObservation? {
+                guard let fresh = try? transport.status(passive: true),
+                      previous.pid == nil || fresh.pid == previous.pid else { return nil }
+                // A cached ordinary player reading cannot settle a failed
+                // action. Only an invalidated lease, or explicit route state,
+                // can be admitted without a fresh observation.
+                if fresh.awaitingObservation || fresh.state == .restartRequired ||
+                   fresh.state == .transportUnavailable ||
+                   (refreshConnectionRefusal && fresh.state == .available) {
+                    return fresh
+                }
+                return nil
+            }
+            if failure.code == "runtime_not_ready" || failure.completedUnconfirmed ||
+                routeUnavailable || failure.outcomeUnknown {
+                confirmed = passiveFailureState()
+            } else if recoverDefiniteRefusal, previous.connected, let pid = previous.pid,
+                      !failure.earlierAction, !failure.terminal,
+                      ["stale_action", "invalid_request", "invalid_value", "not_ready"].contains(failure.code) {
                 do {
                     let fresh = try transport.status(passive: false)
                     if fresh.pid == pid {
-                        if fresh.connected { confirmed = fresh }
-                        else if fresh.state == .restartRequired { needsRestart = true }
+                        if fresh.connected || fresh.state == .restartRequired ||
+                            fresh.state == .transportUnavailable { confirmed = fresh }
                     }
                 } catch let readFailure as WorkerFailure {
-                    // The refused mutation remains definite. A failed read
-                    // must not erase a discovered fence or claim a new live owner.
-                    needsRestart = readFailure.outcomeUnknown
+                    // A new observation fault is not a second failed write.
+                    // A proved no-start keeps its still-admitted lease.
+                    needsRestart = readFailure.earlierAction && readFailure.outcomeUnknown
+                    routeUnavailable = readFailure.code == "observation_unavailable"
+                    if readFailure.code == "runtime_not_ready" || readFailure.code == "not_ready" ||
+                       routeUnavailable || needsRestart {
+                        confirmed = passiveFailureState()
+                    }
                 } catch { /* No verified observation; retire this lease below. */ }
             }
-            // A typed, definite attach refusal is not an unknown gameplay
-            // result. Re-read only passive discovery to present the current
-            // reason; never retain a stale player or install a lease here.
             if refreshConnectionRefusal, !previous.connected, !failure.outcomeUnknown,
                !failure.earlierAction, !failure.terminal,
                ["attach_denied", "incompatible"].contains(failure.code) {
                 do {
                     let fresh = try transport.status(passive: true)
-                    if fresh.state == .signatureRequired || fresh.state == .incompatible { confirmed = fresh }
-                    else if fresh.state == .restartRequired { needsRestart = true }
-                } catch let readFailure as WorkerFailure {
-                    needsRestart = readFailure.outcomeUnknown
+                    if fresh.state == .signatureRequired || fresh.state == .incompatible ||
+                        fresh.state == .restartRequired || fresh.state == .transportUnavailable { confirmed = fresh }
                 } catch { /* Never manufacture a reason from a stale observation. */ }
             }
             if let confirmed { observation = confirmed }
             else {
                 transport.close()
-                observation = .init(state: needsRestart ? .restartRequired : .unchecked, pid: previous.pid)
+                observation = .init(state: needsRestart ? .restartRequired : routeUnavailable ? .transportUnavailable : .unchecked,
+                                    pid: previous.pid, earlierRequestID: previous.earlierRequestID)
             }
             var report = observation.workbench(settings: settings)
             report.notice = .init(text: .init(failure.presentation, arguments: failure.presentationArguments), tone: .warning)
