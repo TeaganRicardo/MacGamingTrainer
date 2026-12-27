@@ -1554,7 +1554,23 @@
             "searchInput": "exactReward",
             "searchTerms": [
               "hades2.shortcut.acquireExactBoon"
-            ]
+            ],
+            "layout": {
+              "header": [
+                "exactLevel",
+                "exactRarity"
+              ],
+              "rows": [
+                [
+                  "exactSource",
+                  "exactReward",
+                  "acquireExactBoon"
+                ],
+                [
+                  "forceExactBoon"
+                ]
+              ]
+            }
           }
         },
         {
@@ -1619,7 +1635,20 @@
             ],
             "searchTerms": [
               "hades2.shortcut.acquireChaosPair"
-            ]
+            ],
+            "layout": {
+              "header": [
+                "chaosLevel",
+                "chaosRarity"
+              ],
+              "rows": [
+                [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "acquireChaosPair"
+                ]
+              ]
+            }
           }
         },
         {
@@ -1639,7 +1668,7 @@
               {
                 "kind": "number",
                 "id": "traitLevel",
-                "title": "hades2.traits.targetLevel",
+                "title": "hades2.traits.levelLabel",
                 "param": "targetLevel",
                 "dependsOn": "currentRunTrait",
                 "count": {
@@ -1683,6 +1712,9 @@
                 "subject": "currentRunTrait",
                 "changes": [
                   "traitLevel"
+                ],
+                "searchTerms": [
+                  "hades2.traits.targetLevel"
                 ]
               },
               {
@@ -1755,7 +1787,27 @@
                 ]
               }
             ],
-            "searchInput": "currentRunTrait"
+            "searchInput": "currentRunTrait",
+            "layout": {
+              "header": [
+                "currentRunTrait"
+              ],
+              "rows": [
+                [
+                  "traitLevel",
+                  "set_trait_level",
+                  "traitRarity",
+                  "set_trait_rarity",
+                  "remove_trait"
+                ],
+                [
+                  "traitUses",
+                  "set_trait_remaining_uses",
+                  "expire_trait",
+                  "advance_trait_lifecycle"
+                ]
+              ]
+            }
           }
         }
       ]

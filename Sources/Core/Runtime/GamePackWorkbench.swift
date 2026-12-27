@@ -698,6 +698,33 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     /// its declared inputs. Worker receipts, not game-specific Core rules,
     /// determine the available subjects and dependent field values.
     public struct ChoiceEditor: Decodable, Hashable, Sendable, Identifiable {
+        /// The input and action IDs that belong together. Core derives every width from what a row holds.
+        public struct Layout: Decodable, Hashable, Sendable {
+            /// Inputs on the title's line.
+            public let header: [String]
+            public let rows: [[String]]
+            private enum CodingKeys: String, CodingKey, CaseIterable { case header, rows }
+            public init(from decoder: Decoder) throws {
+                let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
+                header = try f.decodeStrictOptional([String].self, forKey: .header) ?? []
+                rows = try f.decode([[String]].self, forKey: .rows)
+            }
+        }
+
+        /// What stays together when a line wraps.
+        package enum Part: Hashable, Sendable, Identifiable {
+            /// An input, an action that reads it, and the actions that edit only this input.
+            case input(Input, reader: Row, actions: [Row])
+            case action(Row)
+
+            package var id: String {
+                switch self {
+                case .input(let input, _, _): input.id
+                case .action(let row): row.id
+                }
+            }
+        }
+
         public struct Operation: Decodable, Hashable, Sendable {
             public let id: String
             public let button: String
@@ -736,7 +763,8 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let searchTerms: [String]
         public let inputs: [Input]
         public let actions: [Operation]
-        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions, searchTerms }
+        public let layout: Layout
+        private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon, searchInput, inputs, actions, layout, searchTerms }
         public init(from decoder: Decoder) throws {
             let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
             id = try f.decode(String.self, forKey: .id)
@@ -746,8 +774,27 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             searchTerms = try f.decodeStrictOptional([String].self, forKey: .searchTerms) ?? []
             inputs = try f.decode([Input].self, forKey: .inputs)
             actions = try f.decode([Operation].self, forKey: .actions)
+            layout = try f.decode(Layout.self, forKey: .layout)
         }
         public var rows: [Row] { actions.map { Row(editor: self, action: $0) } }
+        package var headerParts: [Part] { parts(layout.header) }
+        package var lineParts: [[Part]] { layout.rows.map(parts) }
+
+        private func parts(_ ids: [String]) -> [Part] {
+            let operations = rows
+            var result: [Part] = []
+            for id in ids {
+                if let input = inputs.first(where: { $0.id == id }),
+                   let reader = operations.first(where: { $0.inputs.contains(input) }) {
+                    result.append(.input(input, reader: reader, actions: []))
+                } else if let row = operations.first(where: { $0.id == id }) {
+                    if case .input(let input, let reader, let actions)? = result.last, row.changedInputs == [input.id] {
+                        result[result.count - 1] = .input(input, reader: reader, actions: actions + [row])
+                    } else { result.append(.action(row)) }
+                }
+            }
+            return result
+        }
     }
 
     /// A catalog lies outside the complete state reports: it is either a
@@ -1513,6 +1560,17 @@ extension GamePackWorkbench {
                     }
                     try require(used == Set(prior.keys), "Every editor input must belong to an action.")
                     for operation in editor.rows { try validateRow(operation, sharedInputs: true) }
+                    let layout = editor.layout, placed = layout.header + layout.rows.flatMap { $0 }
+                    let placeable = Set(prior.keys).union(editor.actions.map(\.id))
+                    try require(!layout.rows.contains(where: \.isEmpty), "\(editor.id) layout has an empty row.")
+                    for id in placed { try require(placeable.contains(id), "\(editor.id) layout names unknown \(id).") }
+                    for id in layout.header { try require(prior[id] != nil, "\(editor.id) layout header takes inputs only, not \(id).") }
+                    for id in placeable.sorted() {
+                        try require(placed.filter { $0 == id }.count == 1, "\(editor.id) layout must place \(id) exactly once.")
+                    }
+                    for case .action(let row) in editor.lineParts.flatMap({ $0 }) {
+                        try require(row.changedInputs?.count != 1, "\(row.id) must stand right after the input it edits.")
+                    }
                 case .acquisition(let entry):
                     try validateRow(entry)
                     try require((1...3).contains(entry.inputs.count) && entry.inputs.last?.kind == .choice,
