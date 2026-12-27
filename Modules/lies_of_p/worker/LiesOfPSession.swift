@@ -33,9 +33,10 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let holdConsumableBuffs = Self(rawValue: 1 << 22)
     static let ordinaryStagger = Self(rawValue: 1 << 23)
     static let enemyAnimation = Self(rawValue: 1 << 24)
+    static let selectedItem = Self(rawValue: 1 << 25) // bound explicit query/set only
     static let nativeToggles: Self = [.nativeStatEvents,.durability,.invulnerability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.enemyAnimation]
-    static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty]
+    static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty,.selectedItem]
 }
 
 struct LiesOfPSettings: Equatable {
@@ -219,6 +220,34 @@ extension LiesOfPSettings {
     }
 }
 
+/// Selected-inventory results are one explicit capture, not continuous
+/// observation or a player preference. Only a query issues an edit nonce.
+struct LiesOfPSelectedItem: Equatable {
+    let rule: Int
+    let count: Int
+    let cap: Int
+    let stored: Int
+    let nonce: String?
+    let savePending: Bool
+
+    // Exact stock-rule order in LiesOfPItemEventPolicy.h; actual current cap
+    // can be smaller. The localization fixture verifies both order and caps.
+    static let stockCaps = [3,3,3,3,3,5,5,5,5,5,1,1,1,1,3,3,3,30,3,3,3,3,5,5,5,3,3,3,3]
+    static func validNonce(_ text: String) -> Bool {
+        guard let value = UInt64(text), value != 0 else { return false }
+        return text == String(value)
+    }
+    var isValid: Bool {
+        (1...Self.stockCaps.count).contains(rule) && cap >= 1 && cap <= Self.stockCaps[rule-1]
+        && count >= 1 && count <= cap && stored >= 0 && stored <= Int(Int32.max)
+        && (savePending ? nonce == nil : nonce.map(Self.validNonce) == true)
+    }
+    func confirms(_ value: Int, after capture: Self) -> Bool {
+        isValid && capture.isValid && capture.nonce != nil && savePending && nonce == nil
+        && rule == capture.rule && cap == capture.cap && stored == capture.stored && count == value
+    }
+}
+
 struct LiesOfPVital: Equatable {
     let current: Int
     let maximum: Int
@@ -276,6 +305,7 @@ struct LiesOfPObservation {
     var humanityLevel: Int? = nil
     var hasWeapon = false
     var durability: LiesOfPVital? = nil
+    var selectedItem: LiesOfPSelectedItem? = nil // omitted after any ordinary native read
     var activeAttributes: UInt32 = 0
     // Internal receipt provenance, never a Host/workbench field. Only the
     // first fresh native lease read after verified reset may set this.
@@ -291,6 +321,8 @@ protocol LiesOfPTransporting: AnyObject {
     func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation
     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation
     func disableAll(requestID: String) throws -> LiesOfPObservation
+    func querySelectedItem(binding: String, requestID: String) throws -> LiesOfPObservation
+    func setSelectedItemCount(_ value: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
     func refill(binding: String, requestID: String) throws -> LiesOfPObservation
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?

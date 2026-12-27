@@ -200,6 +200,33 @@
       ]
     },
     {
+      "id": "selectedInventory",
+      "title": "liesOfP.section.selectedInventory",
+      "icon": "box",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action", "id": "querySelectedItem", "title": "liesOfP.feature.selectedItem.query",
+              "help": "liesOfP.feature.selectedItem.query.help", "icon": "box",
+              "button": "liesOfP.feature.selectedItem.query.button", "action": {"command": "query_selected_item"}
+            }
+          ]
+        },
+        {
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "selectedItemCount", "title": "liesOfP.metric.selectedItemCount", "icon": "box",
+              "help": "liesOfP.metric.selectedItemCount.help",
+              "edit": {"count": {"minimum": 1, "maximum": 30}, "action": {"command": "set_selected_item_count", "valueParam": "value"}}
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "attributes",
       "title": "liesOfP.section.attributes",
       "icon": "person",

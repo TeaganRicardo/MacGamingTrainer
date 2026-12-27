@@ -43,6 +43,16 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
         const int32_t *a = combat->attributes;
         LOP_PRINT(",\"attributes\":[%d,%d,%d,%d,%d,%d]", a[0], a[1], a[2], a[3], a[4], a[5]);
     }
+    if(scene->selected_valid) {
+        if(!session->token || !(scene->capabilities&LOP_CAP_SELECTED_ITEM) ||
+           !scene->selected_rule || scene->selected_rule>29 || scene->selected_count<1 ||
+           scene->selected_count>scene->selected_cap || scene->selected_cap>30 || scene->selected_stored<0 ||
+           (scene->selected_save_pending == (scene->selected_nonce!=0))) return false;
+        LOP_PRINT(",\"selectedRule\":%u,\"selectedCount\":%d,\"selectedCap\":%d,\"selectedStored\":%d,\"selectedSavePending\":%s",
+            scene->selected_rule,scene->selected_count,scene->selected_cap,scene->selected_stored,
+            scene->selected_save_pending?"true":"false");
+        if(scene->selected_nonce)LOP_PRINT(",\"selectedNonce\":\"%llu\"", (unsigned long long)scene->selected_nonce);
+    }
     LOP_PRINT("}");
 #undef LOP_PRINT
     return true;

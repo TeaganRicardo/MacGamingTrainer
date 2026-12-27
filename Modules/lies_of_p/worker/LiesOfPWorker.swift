@@ -42,13 +42,14 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .querySelectedItem, .setSelectedItemCount, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
 
         var target: BackendTargetScope = observation.connected ? observation.scope : .independent
         var feedback: WorkbenchState.ShortcutFeedback?
+        var notice: WorkbenchState.ReceiptNotice?
         switch command {
         case .diagnostics: return diagnose()
         case .status, .passiveStatus:
@@ -198,6 +199,38 @@ final class LiesOfPWorker: WorkerAdapter {
             }
             let player = try owner(params, available: observation.ergo != nil)
             observation = try native(recoverDefiniteRefusal: true) { try transport.setErgo(value, binding: player, requestID: request.id) }
+        case .querySelectedItem:
+            guard params.count == 1 else { throw WorkerFailure.invalid("unexpected selected item query parameters") }
+            try requireEvent(.selectedItem)
+            let player = try owner(params, available: observation.eventCapabilities.contains(.selectedItem))
+            observation = try native(recoverDefiniteRefusal: true) {
+                let fresh = try transport.querySelectedItem(binding: player, requestID: request.id)
+                guard fresh.binding == player, fresh.eventCapabilities.contains(.selectedItem),
+                      let item = fresh.selectedItem, item.isValid, item.nonce != nil, !item.savePending else {
+                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                }
+                return fresh
+            }
+        case .setSelectedItemCount:
+            guard params.count == 3, case .string(let nonce)? = params["selectedNonce"],
+                  LiesOfPSelectedItem.validNonce(nonce) else { throw WorkerFailure.invalid("invalid selected item binding") }
+            try requireEvent(.selectedItem)
+            let player = try owner(params, available: observation.eventCapabilities.contains(.selectedItem))
+            guard let captured = observation.selectedItem, captured.isValid, captured.nonce == nonce else {
+                throw WorkerFailure("stale_action", "liesOfP.error.selectedItemRefresh")
+            }
+            guard let value = params["value"]?.liesOfPCount(in: 1...captured.cap) else {
+                throw WorkerFailure("invalid_value", "liesOfP.error.selectedItemCount", arguments: [String(captured.cap)])
+            }
+            observation = try native(recoverDefiniteRefusal: true) {
+                let fresh = try transport.setSelectedItemCount(value, binding: player, nonce: nonce, requestID: request.id)
+                guard fresh.binding == player, fresh.eventCapabilities.contains(.selectedItem),
+                      let item = fresh.selectedItem, item.confirms(value, after: captured) else {
+                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                }
+                return fresh
+            }
+            notice = .init(text: .init("liesOfP.feature.selectedItem.savePending"), tone: .information)
         case .disableAll:
             settings = .init() // explicit safety intent survives refusal/lease close
             if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
@@ -213,7 +246,9 @@ final class LiesOfPWorker: WorkerAdapter {
             feedback = .completed
         default: throw WorkerFailure.invalid("unknown command")
         }
-        return LiesOfPReceipt(state: observation.workbench(settings: settings), target: target, feedback: feedback)
+        var report = observation.workbench(settings: settings)
+        report.notice = notice
+        return LiesOfPReceipt(state: report, target: target, feedback: feedback)
     }
 
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {

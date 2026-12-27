@@ -21,6 +21,8 @@
   {"name": "set_attack_speed_multiplier", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "set_weight_penalty", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "set_enemy_animation_multiplier", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+  {"name": "query_selected_item", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+  {"name": "set_selected_item_count", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "refill", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "list_profiles", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "save_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},

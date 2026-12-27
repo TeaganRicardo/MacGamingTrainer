@@ -144,10 +144,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     private func verifyWireBounds() throws {
         func report(_ stamina: Int32, maximum: Int32 = 80, health: Int32 = 20,
                     fable: Int32 = 0, valid: UInt32 = 15,
-                    speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17) throws -> LiesOfPObservation {
+                    speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17, extra: String = "") throws -> LiesOfPObservation {
             let json = """
             {"binding":"\(binding)","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"enemyAnimationFactor":0,"activeAttributes":0,"weapon":false,"durabilityOrdinaryVerified":false,"weightArmed":false,"weightPending":false}
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"enemyAnimationFactor":0,"activeAttributes":0,"weapon":false,"durabilityOrdinaryVerified":false,"weightArmed":false,"weightPending":false\(extra)}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -190,6 +190,23 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         let speedOwner=try report(12,speed:1.5,capabilities:79,owned:true)
         try require(speedOwner.speedOwned && speedOwner.speed==1.5 && speedOwner.eventCapabilities.contains(.gameSpeed))
         try malformed { try report(12,speed:1.5,capabilities:15,owned:true) }
+        let selectedCap = LiesOfPEventCapabilities.selectedItem.rawValue
+        let selectedFields = ",\"selectedRule\":18,\"selectedCount\":4,\"selectedCap\":12,\"selectedStored\":2"
+        let selection = selectedFields + ",\"selectedNonce\":\"4294967301\",\"selectedSavePending\":false"
+        let sampled = try report(12,capabilities:selectedCap,intent:0,extra:selection)
+        try require(sampled.selectedItem == .init(rule:18,count:4,cap:12,stored:2,nonce:"4294967301",savePending:false))
+        try malformed { try report(12,capabilities:0,intent:0,extra:selection) }
+        try malformed { try report(12,capabilities:selectedCap,intent:selectedCap,extra:selection) }
+        try malformed { try report(12,capabilities:selectedCap,intent:0,extra:selectedFields) }
+        try malformed { try report(12,capabilities:selectedCap,intent:0,extra:selection.replacingOccurrences(of:"4294967301",with:"01")) }
+        try malformed { try report(12,capabilities:selectedCap,intent:0,extra:selection.replacingOccurrences(of:"false",with:"true")) }
+        try malformed { try report(12,capabilities:selectedCap,intent:0,extra:selection.replacingOccurrences(of:"18,",with:"19,")) } // rule19 has native stock cap3
+        try malformed { try report(12,capabilities:selectedCap,intent:0,extra:selection.replacingOccurrences(of:"12,",with:"3,")) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.querySelectedItem,binding:"17",selectedNonce:"1") }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setSelectedItemCount,value:7,binding:"17",selectedNonce:"0") }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setSelectedItemCount,value:7,binding:"17",selectedNonce:"01") }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setSelectedItemCount,value:31,binding:"17",selectedNonce:"1") }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.read,selectedNonce:"1") }
     }
 
     /// Use the exact production admission and shared-session adapter with
@@ -334,6 +351,44 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-selected") {
+            try require(first.eventCapabilities.contains(.selectedItem) && !first.intentCapabilities.contains(.selectedItem)
+                        && first.selectedItem == nil && clear())
+            let query = { try channel.exchange(.querySelectedItem,binding:"17",requestID:"selected-read",current:current) }
+            let nonce="4294967301"
+            let set = { try channel.exchange(.setSelectedItemCount,value:7,binding:"17",selectedNonce:nonce,requestID:"selected-write",current:current) }
+            if mode == "event-selected-query-malformed" {
+                try expect("outcome_unknown") { _ = try query() }
+                try require(try clear() && !channel.isUsable)
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let captured=try query()
+            try require(captured.selectedItem == .init(rule:18,count:4,cap:12,stored:2,nonce:nonce,savePending:false) && clear())
+            try require(try channel.passive(for:owner,current:current)?.selectedItem == captured.selectedItem)
+            if mode == "event-selected-stale" {
+                try expect("stale_action") { _ = try set() }
+                try require(try clear())
+                let after=try read()
+                try require(after.selectedItem == nil && channel.isUsable)
+                try expect("stale_action") { _ = try set() }
+                return WorkerReply(["stale":true]).wireResponse
+            }
+            if mode != "event-selected" {
+                try expect("outcome_unknown") { _ = try set() }
+                let saved=try journal.read()
+                try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="selected-write" &&
+                            saved?.requests.first?.method=="setSelectedItemCount" && saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let after=try set()
+            try require(after.selectedItem == .init(rule:18,count:7,cap:12,stored:2,nonce:nil,savePending:true) &&
+                        after.health?.current==20 && after.ergo==90 && clear())
+            try expect("stale_action") { _ = try set() }
+            try require(try read().selectedItem == nil && clear())
+            let next=try query()
+            try require(next.selectedItem == .init(rule:18,count:7,cap:12,stored:2,nonce:"4294967302",savePending:false) && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode == "event-invul" {
             try require(first.eventCapabilities.rawValue & 33 == 33 && first.activeMask == 0 && first.health?.current == 20)
             var desired=LiesOfPSettings();desired.invulnerability=true
@@ -446,7 +501,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

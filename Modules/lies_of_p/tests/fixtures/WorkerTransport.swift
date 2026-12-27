@@ -9,6 +9,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private var desired = LiesOfPSettings()
     private var refills = 0
     private var scene = 0
+    private var selectedNonce: UInt64 = 4294967300
+    private var selectedCount = 4
     private var restartChecks = 0
     private var pendingCleanupReads = 0
     private var nextStatusFailure: WorkerFailure?
@@ -56,8 +58,10 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private var bound: LiesOfPEventCapabilities {
         guard session.binding != nil, session.state == .connected, scenario != "unsupported-events" else { return [] }
         if scenario == "health-only" { return .health }
-        if session.weightPending || scenario == "weight-no-cap" { return .nativeEvents.subtracting(.weightPenalty) }
-        return .nativeEvents
+        var caps = LiesOfPEventCapabilities.nativeEvents
+        if !scenario.hasPrefix("selected-") || scenario == "selected-no-cap" { caps.remove(.selectedItem) }
+        if session.weightPending || scenario == "weight-no-cap" { caps.remove(.weightPenalty) }
+        return caps
     }
 
     private var policy: LiesOfPEventCapabilities { session.binding == nil ? installed : bound }
@@ -75,6 +79,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private func enterScene() {
         scene += 1
         session.binding = String(scene)
+        session.selectedItem = nil
         session.health = .init(current: 20, maximum: 100)
         session.stamina = .init(current: -2, maximum: 80)
         session.fable = .init(current: 0, maximum: 300)
@@ -126,6 +131,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // A passive probe returns the last confirmed same-lease observation.
         // It does not enter a scene or dispatch a native read.
         if passive, session.state == .connected { return reported() }
+        session.selectedItem = nil
         if !passive, session.state == .restartRequired {
             restartChecks += 1
             // The controlled replacement is visible only after two active probes.
@@ -210,6 +216,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // independent of whether the Workbench claimed it was unavailable.
         precondition(!settings.weightPenalty && settings == settings.nativeProjection(policy))
         record("apply:\(requestID)")
+        session.selectedItem = nil
         if requestID == "unknown" {
             restartChecks = 0
             session = .init(state: .restartRequired, pid: session.pid)
@@ -273,6 +280,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         try checkOwner(binding, requestID: requestID)
         precondition(bound.contains(.weightPenalty) || (!enabled && session.weightArmed))
         record("weight:\(requestID):\(binding):\(enabled)")
+        session.selectedItem = nil
         if requestID == "weight-lost" {
             restartChecks = 0
             session = .init(state: .restartRequired, pid: session.pid)
@@ -291,9 +299,48 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func disableAll(requestID: String) throws -> LiesOfPObservation {
         precondition(session.state == .connected)
         record("disable-all:\(requestID)")
+        session.selectedItem = nil
         desired = .init()
         measureEffects()
         releaseWeight()
+        return reported()
+    }
+
+    func querySelectedItem(binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        precondition(bound.contains(.selectedItem))
+        record("selected-query:\(requestID):\(binding)")
+        if requestID == "selected-unavailable" {
+            session.selectedItem = nil
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        }
+        selectedNonce += 1
+        session.selectedItem = .init(rule: 18, count: selectedCount, cap: 12, stored: 2,
+                                     nonce: String(selectedNonce), savePending: false)
+        return reported()
+    }
+
+    func setSelectedItemCount(_ value: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        precondition(bound.contains(.selectedItem))
+        guard let captured = session.selectedItem, captured.nonce == nonce && (1...captured.cap).contains(value) else {
+            throw WorkerFailure("stale_action", "liesOfP.error.selectedItemRefresh")
+        }
+        session.selectedItem = nil // one shot, no re-use even if the selection changes
+        if requestID == "selected-race" {
+            record("selected-refused:\(requestID)")
+            throw WorkerFailure("stale_action", "liesOfP.error.changed")
+        }
+        record("selected-set:\(requestID):\(binding):\(nonce):\(value)")
+        selectedCount = value
+        if requestID == "selected-lost" {
+            restartChecks = 0
+            session = .init(state: .restartRequired, pid: session.pid)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+        }
+        session.selectedItem = .init(rule: captured.rule, count: value, cap: captured.cap,
+                                     stored: requestID == "selected-malformed" ? captured.stored+1 : captured.stored,
+                                     nonce: nil, savePending: true)
         return reported()
     }
 
@@ -305,6 +352,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         }
         record("refill:\(requestID):\(binding)")
+        session.selectedItem = nil
         refills += 1
         for field in [\LiesOfPObservation.health, \.stamina, \.fable, \.legion] {
             guard let reading = session[keyPath: field] else { continue }
@@ -317,6 +365,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
         try checkOwner(binding, requestID: requestID)
         record("ergo:\(requestID):\(binding):\(value)")
+        session.selectedItem = nil
         session.ergo = value
         return reported()
     }

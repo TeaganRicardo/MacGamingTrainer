@@ -178,6 +178,24 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), rows)
                     self.assertEqual(journal.exists(), pending)
 
+    def test_selected_item_query_and_one_shot_receipt_ownership(self):
+        cases = [
+            ("event-selected", {"confirmed": True}, ["read", "query", "reserved", "set", "read", "query"], False),
+            ("event-selected-stale", {"stale": True}, ["read", "query", "reserved", "stale", "read"], False),
+            ("event-selected-query-malformed", {"unknown": True}, ["read", "query"], False),
+        ]
+        for suffix in ("unknown", "wrong-count", "wrong-storage", "wrong-rule", "wrong-cap", "bad-nonce"):
+            cases.append(("event-selected-" + suffix, {"unknown": True}, ["read", "query", "reserved", "set"], True))
+        for mode, result, rows, pending in cases:
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), rows)
+                    self.assertEqual(journal.exists(), pending)
+
     def test_distinct_pre_reaction_and_hp_debit_receipts(self):
         mode = "event-invul"
         work = self.base / mode

@@ -43,14 +43,28 @@ final class LiesOfPReceiptChannel {
     }
 
     func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
-                  value: Int = 0, binding: String? = nil, requestID: String? = nil,
+                  value: Int = 0, binding: String? = nil, selectedNonce: String? = nil, requestID: String? = nil,
                   timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
         let admittedBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1 || settings.movementFactor != 1 || settings.guardFactor != 1 || settings.attackSpeedFactor != 1 || settings.enemyAnimationFactor != 1) ? lastConfirmed?.binding : binding
-        let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding)
+        let capturedItem = lastConfirmed?.selectedItem
+        if operation == .querySelectedItem || operation == .setSelectedItemCount {
+            guard lastConfirmed?.binding != nil, lastConfirmed?.binding == binding,
+                  lastConfirmed?.eventCapabilities.contains(.selectedItem) == true else {
+                throw WorkerFailure("stale_action", "liesOfP.error.changed")
+            }
+            if operation == .setSelectedItemCount {
+                guard let capturedItem, capturedItem.isValid, let nonce = capturedItem.nonce,
+                      selectedNonce == nonce, (1...capturedItem.cap).contains(value) else {
+                    throw WorkerFailure("stale_action", "liesOfP.error.selectedItemRefresh")
+                }
+            }
+        }
+        let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding,
+                                              selectedNonce: selectedNonce)
         let reservation: RecoveryRequest?
         do {
             guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
-            if operation == .read {
+            if operation == .read || operation == .querySelectedItem {
                 do { try journal.requireClear(lifetime) } catch { throw Self.restart }
                 reservation = nil
             } else {
@@ -141,6 +155,18 @@ final class LiesOfPReceiptChannel {
                       settings.enemyAnimationFactor == 1 || result.policyCapabilities.contains(.enemyAnimation), result.enemyAnimationFactor == expectedEnemyAnimation else {
                     throw BackendStorageError.malformed
                 }
+            }
+            if operation == .querySelectedItem {
+                guard let item = result.selectedItem, item.isValid, item.nonce != nil, !item.savePending else {
+                    throw BackendStorageError.malformed
+                }
+            } else if operation == .setSelectedItemCount {
+                guard let item = result.selectedItem, let capturedItem,
+                      item.confirms(value, after: capturedItem) else { throw BackendStorageError.malformed }
+            } else if result.selectedItem != nil {
+                // A status, setting or other command cannot issue an edit nonce
+                // or report an implicit inventory mutation.
+                throw BackendStorageError.malformed
             }
             if operation == .weight {
                 guard value==1 ? (result.weightArmed && !result.weightPending && result.weightActive != nil) : (!result.weightArmed && result.weightActive != true) else { throw BackendStorageError.malformed }

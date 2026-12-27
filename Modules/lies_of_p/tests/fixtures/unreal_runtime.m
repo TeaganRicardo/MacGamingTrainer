@@ -40,6 +40,40 @@ static Object objects[] = {{11, false}, {12, false}, {13, false},
                            {21, false}, {22, false}, {23, false}, {31, false}, {32, false}, {41,false},{42,false},{43,false},{44,false},{51,false},{52,false},{53,false},{54,false},{55,false},{56,false},{57,false},{58,false}};
 static Object durability_weapon;
 static unsigned char fdrop[0x300], fenemy[0x1500], fdeath[0x300], fmanager[0x400], fsystem[0x300], finventory[0x300], fitem[0x100], fpulse[0x100], fcommon[0x1c0], fconsume[0x110], fpcommon[0x1c0], fpconsume[0x110], fchanged_consume[0x110];
+// Fake only the selected-item adapter's UE-facing operations. The actual
+// native packet decode, owner-bound dispatcher, SDK request claim, nonce
+// cache, receipt serialization, lifecycle/lease retirement and poison run.
+static bool selected_supported,selected_visible,selected_uncertain,selected_owner_lost;
+static unsigned selected_captures,selected_writes;
+static int32_t selected_held;
+static uint64_t selected_row;
+bool fixtureLopSelectedSupported(void){return selected_supported;}
+static LOPSelectedSample fixture_selected_sample(void){
+    return (LOPSelectedSample){.epoch=lop_event_binding.epoch,.session=lop_event_binding.token,
+        .world=lop_event_binding.world,.player=lop_event_binding.pawn,.save=lop_event_binding.save,
+        .ui=6,.main=7,.window=8,.list=9,.group=10,.row=selected_row,
+        .instance=12,.system=13,.inventory=14,.item=15,.locker=16,.asset=17,
+        .code=18,.rule=18,.held=selected_held,.cap=30,.stored=20};
+}
+static bool fixture_selected_capture(LOPSelectedSample *out){
+    ++selected_captures;
+    if(!selected_visible)return false;
+    *out=fixture_selected_sample();return true;
+}
+static LOPSelectedResult fixture_selected_write(const LOPSelectedSample *expected,int32_t quantity,LOPSelectedSample *out){
+    LOPSelectedSample now=fixture_selected_sample();
+    assert(active_lease.slot&&mgt_mailbox_state(active_lease.slot)==MGT_MAILBOX_EXECUTING&&!lop_selected_cache.nonce);
+    if(!selected_visible||!lop_selected_same(expected,&now))return LOP_SELECTED_STALE;
+    ++selected_writes;selected_held=quantity;
+    if(selected_uncertain)return LOP_SELECTED_UNKNOWN;
+    *out=fixture_selected_sample();
+    if(selected_owner_lost)lop_lifecycle_reset(true);
+    return LOP_SELECTED_LIVE_SAVE_PENDING;
+}
+const LOPSelectedOps *fixtureLopSelectedOps(void){
+    static const LOPSelectedOps ops={fixture_selected_capture,fixture_selected_write};
+    return &ops;
+}
 static void *world = &objects[0], *player = &objects[1], *settings = &objects[2];
 static uint32_t thread_id;
 static uint8_t initialized, running, exiting, collecting;
@@ -1490,6 +1524,134 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
 #endif
 
 #if defined(__arm64__) || defined(__aarch64__)
+static LOPPacket selected_packet(uint32_t op,uint64_t token,int32_t qty,uint64_t nonce){
+    LOPPacket packet=lop_defaults();
+    packet.operation=op;packet.binding=token;packet.value=qty;
+    packet.reserved_tail=(uint32_t)nonce;packet.reserved_end=(uint32_t)(nonce>>32);
+    return packet;
+}
+static void selected_wire_cases(void){
+    LOPPacket p=selected_packet(LOP_SELECTED_QUERY,17,0,0),decoded;
+    assert(lop_decode(&p,sizeof p,&decoded));
+    p.reserved_tail=1;assert(!lop_decode(&p,sizeof p,&decoded));p.reserved_tail=0;
+    p.value=1;assert(!lop_decode(&p,sizeof p,&decoded));p.value=0;
+    p.binding=0;assert(!lop_decode(&p,sizeof p,&decoded));
+    p=selected_packet(LOP_SELECTED_SET,17,30,UINT64_C(0xf123456789abcdef));
+    assert(lop_decode(&p,sizeof p,&decoded)&&lop_selection_nonce(&decoded)==UINT64_C(0xf123456789abcdef));
+    p.reserved=1;assert(!lop_decode(&p,sizeof p,&decoded));p.reserved=0;
+    p.value=0;assert(!lop_decode(&p,sizeof p,&decoded));p.value=31;assert(!lop_decode(&p,sizeof p,&decoded));p.value=1;
+    p.binding=0;assert(!lop_decode(&p,sizeof p,&decoded));p.binding=17;
+    p.reserved_tail=p.reserved_end=0;assert(!lop_decode(&p,sizeof p,&decoded));
+    for(uint32_t op=LOP_READ;op<=LOP_DISABLE_ALL;++op){
+        p=selected_packet(op,op==LOP_READ||op==LOP_DISABLE_ALL?0:17,0,1);
+        assert(!lop_decode(&p,sizeof p,&decoded));
+    }
+    p=selected_packet(LOP_APPLY,17,0,0);p.mask=LOP_CAP_SELECTED_ITEM;
+    assert(!lop_decode(&p,sizeof p,&decoded)); // capability never intent.
+}
+static MGTMailboxReceipt selected_turn(MGTMailboxSlot *slot,uint64_t hi,uint64_t lo,
+    uint64_t seq,LOPPacket packet,char *report){
+    unsigned before=(unsigned)atomic_load(&slot->claimed_count);
+    assert(mgt_mailbox_submit(slot,hi,lo,seq,&packet,sizeof packet)==MGT_MAILBOX_OK);
+    gameFrame();memset(report,0,LOP_REPORT_CAPACITY);
+    MGTMailboxReceipt receipt;
+    assert(mgt_mailbox_read(slot,hi,lo,seq,&receipt,report,LOP_REPORT_CAPACITY)==MGT_MAILBOX_OK);
+    assert(atomic_load(&slot->claimed_count)==before+1);
+    if(receipt.outcome!=MGT_MAILBOX_UNKNOWN)
+        assert(mgt_mailbox_ack(slot,hi,lo,seq)==MGT_MAILBOX_OK);
+    return receipt;
+}
+static void selected_inventory_mailbox(MGTUnrealAPI *ue){
+    selected_wire_cases();api=fixture_runtime(ue);
+    atomic_store(&lop_consume_installed,true);atomic_store(&lop_lifecycle_installed,true);
+    atomic_store(&lop_load_installed,true);lop_lifecycle_image=UINT64_C(0x100000000);
+    lop_combat_fixture_link(player,0,(void *)(lop_lifecycle_image+LOP_PC_VPTR_RVA));
+    fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
+    selected_supported=true;selected_visible=true;selected_held=3;selected_row=11;
+    selected_uncertain=selected_owner_lost=false;
+    uint64_t prior_nonce=lop_selected_nonce_counter;
+    for(unsigned pass=0;pass<3;++pass){
+        char path[]="/tmp/mgt-lop-selected-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY];
+        int fd=mkstemp(path);
+        assert(fd>=0&&unlink(path)==0&&fchmod(fd,0600)==0&&ftruncate(fd,sizeof(MGTMailboxSlot))==0);
+        MGTMailboxSlot *slot=mmap(NULL,sizeof(*slot),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+        assert(slot!=MAP_FAILED);
+        uint64_t hi=101+pass,lo=111+pass,seq=0;uint32_t producer=(uint32_t)getppid();
+        assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
+        int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
+        unsigned reads=selected_captures,sets=selected_writes;
+#define TURN(op,token,qty,nonce) selected_turn(slot,hi,lo,++seq,selected_packet(op,token,qty,nonce),report)
+#define SUCCESS(expr) do {MGTMailboxReceipt r=(expr);assert(r.outcome==MGT_MAILBOX_SUCCESS&&!r.status);} while(0)
+#define REFUSAL(expr,code) do {MGTMailboxReceipt r=(expr);assert(r.outcome==MGT_MAILBOX_ERROR&&r.status==(code)&&!process_tainted);} while(0)
+        assert(!lop_selected_cache.nonce&&lop_selected_nonce_counter==prior_nonce);
+        SUCCESS(TURN(LOP_READ,0,0,0));
+        uint64_t token=session.token;
+        assert(token&&(lop_event_capabilities()&LOP_CAP_SELECTED_ITEM)&&
+            !(lop_intent_capabilities()&LOP_CAP_SELECTED_ITEM)&&!strstr(report,"\"selectedRule\"")&&selected_captures==reads);
+        SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));
+        uint64_t nonce=lop_selected_cache.nonce;char nonce_field[64];
+        snprintf(nonce_field,sizeof nonce_field,"\"selectedNonce\":\"%llu\"",(unsigned long long)nonce);
+        assert(nonce>prior_nonce&&strstr(report,nonce_field)&&strstr(report,"\"selectedRule\":18")&&
+            strstr(report,"\"selectedCount\":3")&&strstr(report,"\"selectedCap\":30")&&
+            strstr(report,"\"selectedStored\":20")&&strstr(report,"\"selectedSavePending\":false")&&selected_writes==sets);
+        if(pass==0){
+            SUCCESS(TURN(LOP_READ,0,0,0));assert(!strstr(report,"\"selectedNonce\"")&&selected_captures==reads+1);
+            SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));uint64_t fresh=lop_selected_cache.nonce;
+            assert(fresh>nonce);
+            REFUSAL(TURN(LOP_SELECTED_SET,token,5,nonce),LOP_CHANGED);assert(lop_selected_cache.nonce==fresh&&selected_writes==sets);
+            SUCCESS(TURN(LOP_SELECTED_SET,token,5,fresh));
+            assert(strstr(report,"\"selectedCount\":5")&&strstr(report,"\"selectedSavePending\":true")&&
+                !strstr(report,"\"selectedNonce\"")&&!lop_selected_cache.nonce&&selected_writes==sets+1);
+            assert(mgt_mailbox_submit(slot,hi,lo,seq,&(LOPPacket){0},sizeof(LOPPacket))!=MGT_MAILBOX_OK);
+            REFUSAL(TURN(LOP_SELECTED_SET,token,8,fresh),LOP_CHANGED);assert(selected_writes==sets+1);
+            SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));nonce=lop_selected_cache.nonce;++selected_row;
+            REFUSAL(TURN(LOP_SELECTED_SET,token,6,nonce),LOP_CHANGED);assert(!lop_selected_cache.nonce&&selected_writes==sets+1);
+            SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));nonce=lop_selected_cache.nonce;
+            selected_visible=false;REFUSAL(TURN(LOP_SELECTED_QUERY,token,0,0),LOP_NOT_READY);
+            assert(!lop_selected_cache.nonce&&selected_writes==sets+1);selected_visible=true;
+            SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));nonce=lop_selected_cache.nonce;
+            REFUSAL(TURN(LOP_SELECTED_QUERY,token^1,0,0),LOP_CHANGED);assert(!lop_selected_cache.nonce&&selected_writes==sets+1);
+            SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));nonce=lop_selected_cache.nonce;
+            SUCCESS(TURN(LOP_DISABLE_ALL,0,0,0));assert(!lop_selected_cache.nonce&&!strstr(report,"\"selectedRule\""));
+            REFUSAL(TURN(LOP_SELECTED_SET,token,6,nonce),LOP_CHANGED);assert(selected_writes==sets+1);
+            SUCCESS(TURN(LOP_SELECTED_QUERY,token,0,0));nonce=lop_selected_cache.nonce;
+            lop_waiting_ready_event=true;lop_lifecycle_reset(false);assert(!lop_selected_cache.nonce);
+            lop_pc_ready_entry(player);assert(session.token&&session.token!=token);
+            REFUSAL(TURN(LOP_SELECTED_SET,session.token,6,nonce),LOP_CHANGED);
+            SUCCESS(TURN(LOP_SELECTED_QUERY,session.token,0,0));
+            prior_nonce=lop_selected_nonce_counter;assert(lop_selected_cache.nonce==prior_nonce);
+            assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
+            assert(!lop_selected_cache.nonce&&lop_selected_nonce_counter==prior_nonce&&!process_tainted);
+        } else {
+            selected_uncertain=pass==1;selected_owner_lost=pass==2;
+            MGTMailboxReceipt result=TURN(LOP_SELECTED_SET,token,7,nonce);
+            assert(result.outcome==MGT_MAILBOX_UNKNOWN&&result.status==LOP_UNCONFIRMED&&
+                process_tainted&&mgt_mailbox_flags(slot)&MGT_MAILBOX_POISONED_FLAG);
+            assert(!lop_selected_cache.nonce&&selected_writes==sets+1);
+            LOPPacket retry=selected_packet(LOP_SELECTED_SET,token,7,nonce);
+            assert(mgt_mailbox_submit(slot,hi,lo,++seq,&retry,sizeof retry)!=MGT_MAILBOX_OK);
+            gameFrame();assert(selected_writes==sets+1);
+            prior_nonce=lop_selected_nonce_counter;
+        }
+        fixture_retire_mapping(slot,wake);
+        if(pass){
+            // New independent synthetic process scenario, never a production retry.
+            process_tainted=0;atomic_store(&leased,false);lop_waiting_ready_event=false;lop_retire_events();
+            lop_lifecycle_reset(false);lop_pc_ready_entry(player);
+        }
+        selected_held=3;selected_uncertain=selected_owner_lost=false;
+#undef TURN
+#undef SUCCESS
+#undef REFUSAL
+    }
+    selected_supported=false;
+    atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
+    lop_combat_fixture_link(player,0,NULL);player=&objects[1];
+    puts("lies_of_p_selected_inventory_native_command_nonce_receipt_no_replay_ok");
+}
+#endif
+
+#if defined(__arm64__) || defined(__aarch64__)
 static void unknown_speed_mailbox(MGTUnrealAPI *ue) {
     // Independent owned synthetic lease: native SetGlobalTimeDilation
     // clamps the requested 3.0 to 2.0. An attempted but unconfirmed value is
@@ -1639,6 +1801,7 @@ static void *game_thread(void *context) {
     mailbox_journey(api);
 #if defined(__arm64__) || defined(__aarch64__)
     waiting_across_leases_journey(api);
+    selected_inventory_mailbox(api);
 #endif
     report_capacity();
 #if defined(__arm64__) || defined(__aarch64__)

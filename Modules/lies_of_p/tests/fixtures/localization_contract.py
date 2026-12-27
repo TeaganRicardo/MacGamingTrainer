@@ -53,7 +53,7 @@ def known_dynamic_keys():
     return {f"liesOfP.{prefix}.{suffix}" for prefix, values in (
         ("status", status), ("status.detail", detail), ("manage.signing", preparation),
         ("diagnostics", diagnostics), ("saveEditor", save)
-    ) for suffix in values}
+    ) for suffix in values} | {f"liesOfP.feature.selectedItem.rule{i}" for i in range(1,30)}
 
 
 def direct_keys(module):
@@ -117,6 +117,20 @@ def verify(module=MODULE):
         assert Counter(PLACEHOLDER.findall(en[key])) == Counter(PLACEHOLDER.findall(zh[key])), (
             f"Placeholder multiset differs: {key}"
         )
+    # The finite native rule number, never an arbitrary item identifier, is
+    # the localized editor identity. Prove every rule, cap and official name
+    # against the pinned native whitelist and existing bilingual catalog.
+    table = (module / "native/LiesOfPItemEventPolicy.h").read_text().split("lop_ordinary_items[] = {", 1)[1].split("};", 1)[0]
+    rules = re.findall(r'\{"([^"]+)",\s*\d+,\s*(\d+)\}', table)
+    assert len(rules) == 29 and len({code for code, _ in rules}) == 29
+    swift = (module / "worker/LiesOfPSession.swift").read_text()
+    caps = re.search(r"static let stockCaps = \[([\d,]+)\]", swift)
+    assert caps and [int(n) for n in caps.group(1).split(",")] == [int(cap) for _, cap in rules]
+    names = json.loads((module / "data/item_names.json").read_text())["items"]
+    for i, (code, _) in enumerate(rules, 1):
+        key = f"liesOfP.feature.selectedItem.rule{i}"
+        assert en[key] == names[code]["en"] + " · Captured cap {0} · Storage {1}"
+        assert zh[key] == names[code]["zh-CN"] + " · 读取时上限 {0} · 仓库 {1}"
     required = direct_keys(module) | known_dynamic_keys()
     assert required <= en.keys(), f"Missing localized keys: {sorted(required - en.keys())}"
     retired = {f"liesOfP.error.{suffix}" for suffix in

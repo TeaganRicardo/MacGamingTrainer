@@ -42,6 +42,54 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (request->length != sizeof(words)) _exit(75);
     memcpy(words, request->source, sizeof(words));
     const char *mode = getenv("MGT_LOP_QA_MODE");
+    if(!strncmp(mode,"event-selected",14)) {
+        static unsigned query_count=0;
+        static uint64_t nonce=0;
+        static int held=4;
+        char selected[224]={0};
+        if(words[1]||words[2]!=UINT32_C(1065353216)||words[5]||words[19])_exit(76);
+        for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
+        for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
+        if(words[0]==1) {
+            if(words[3]||words[4]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            mark("read");nonce=0;
+        } else if(words[0]==7) {
+            if(words[3]||words[4]!=17||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            mark("query");nonce=UINT64_C(4294967301)+query_count++;
+            if(!strcmp(mode,"event-selected-query-malformed")) {
+                snprintf(selected,sizeof selected,",\"selectedRule\":18,\"selectedCount\":4,\"selectedCap\":12,\"selectedStored\":2,\"selectedNonce\":\"01\",\"selectedSavePending\":false");
+            } else {
+                snprintf(selected,sizeof selected,",\"selectedRule\":18,\"selectedCount\":%d,\"selectedCap\":12,\"selectedStored\":2,\"selectedNonce\":\"%llu\",\"selectedSavePending\":false",held,(unsigned long long)nonce);
+            }
+        } else if(words[0]==8) {
+            if(words[3]!=7||words[4]!=17||!nonce||words[20]!=(uint32_t)nonce||words[21]!=(uint32_t)(nonce>>32))_exit(76);
+            reservation("setSelectedItemCount","selected-write");nonce=0;
+            if(!strcmp(mode,"event-selected-stale")) {
+                mark("stale");finishRequest(lease,request,MGT_MAILBOX_ERROR,-42,"changed",7,started);return;
+            }
+            mark("set");held=7;
+            if(!strcmp(mode,"event-selected-unknown")) {
+                finishRequest(lease,request,MGT_MAILBOX_ERROR,-43,"unconfirmed",11,started);return;
+            }
+            int report_count=!strcmp(mode,"event-selected-wrong-count")?6:held;
+            int stored=!strcmp(mode,"event-selected-wrong-storage")?3:2;
+            int rule=!strcmp(mode,"event-selected-wrong-rule")?19:18;
+            int cap=!strcmp(mode,"event-selected-wrong-cap")?11:12;
+            if(!strcmp(mode,"event-selected-bad-nonce")) {
+                snprintf(selected,sizeof selected,",\"selectedRule\":18,\"selectedCount\":7,\"selectedCap\":12,\"selectedStored\":2,\"selectedNonce\":\"4294967302\",\"selectedSavePending\":true");
+            } else {
+                snprintf(selected,sizeof selected,",\"selectedRule\":%d,\"selectedCount\":%d,\"selectedCap\":%d,\"selectedStored\":%d,\"selectedSavePending\":true",rule,report_count,cap,stored);
+            }
+        } else _exit(78);
+        char result[1024];
+        int n=snprintf(result,sizeof result,
+          "{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,"
+          "\"capabilities\":33554447,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,"
+          "\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,"
+          "\"ergo\":90,\"activeAttributes\":0,\"weapon\":false,\"durabilityOrdinaryVerified\":false,\"weightArmed\":false,\"weightPending\":false%s}",selected);
+        if(n<0||(size_t)n>=sizeof result)_exit(79);
+        finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,result,(size_t)n,started);return;
+    }
     if(!strncmp(mode,"event-weight",12)) {
         static unsigned phase=0;
         static const char off[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":2063,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false,\"weightActive\":false}";

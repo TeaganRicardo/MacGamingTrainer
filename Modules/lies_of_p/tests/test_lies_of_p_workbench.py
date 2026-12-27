@@ -536,6 +536,99 @@ class Workbench(unittest.TestCase):
             "keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "refill", "preventDamage",
             "decreaseGameSpeed", "increaseGameSpeed", "disableAll", "keepConsumables", "keepPulseCells"])
 
+    def test_selected_inventory_explicit_capture_ceiling_and_one_shot(self):
+        def query(token):
+            return call("query_selected_item", token, player="1")
+        def update(token, nonce, qty, player="1"):
+            return call("set_selected_item_count", token, player=player, selectedNonce=nonce, value=qty)
+        n1, n2, n3, n4 = (str(4294967301+i) for i in range(4))
+        (detached, initial, launching, available, menu, menu_denied, ready,
+         no_capture, query1, passive, excessive, fractional, wrong_owner, stale_nonce, first,
+         repeat, absent, query2, race, query3, status, stale_after_status, query4, final) = self.exchange(
+            query("detached-query"), *self.connect()[:-1], query("menu-query"), call("status"),
+            update("no-capture", n1, 5), query("query1"), call("passive_status"),
+            update("too-high", n1, 13), update("fraction", n1, 5.5),
+            update("wrong-owner", n1, 5, player="2"), update("wrong-nonce", n2, 5),
+            update("first-set", n1, 7), update("reuse", n1, 8), call("status"),
+            query("query2"), update("selected-race", n2, 9),
+            query("query3"), call("status"), update("stale-status", n3, 10),
+            query("query4"), update("last-set", n4, 12),
+            scenario="selected-ordinary",
+        )
+        for receipt in (detached, menu_denied):
+            refused(receipt, "not_ready")
+        for receipt in (initial, available, menu):
+            controls = page(receipt)["controls"]
+            self.assertIn("issue", controls["querySelectedItem"])
+            self.assertNotIn("binding", controls["querySelectedItem"])
+            self.assertNotIn("value", controls["selectedItemCount"])
+        self.assertEqual(page(ready)["controls"]["querySelectedItem"]["binding"], {"player": "1"})
+        self.assertIn("issue", page(ready)["controls"]["selectedItemCount"])
+        refused(no_capture, "stale_action")
+        def capture(receipt, nonce, count):
+            control = page(receipt)["controls"]["selectedItemCount"]
+            self.assertEqual(control, {"value": count, "ceiling": 12,
+                                      "binding": {"player": "1", "selectedNonce": nonce},
+                                      "detail": {"key": "liesOfP.feature.selectedItem.rule18", "arguments": ["12", "2"]}})
+            self.assertNotIn("selectedNonce", page(receipt)["settings"])
+        capture(query1, n1, 4)
+        self.assertEqual(page(query1), page(passive))
+        for receipt in (excessive, fractional): refused(receipt, "invalid_value")
+        for receipt in (wrong_owner, stale_nonce, repeat, race, stale_after_status): refused(receipt, "stale_action")
+        for receipt, count in ((first, 7), (final, 12)):
+            report = page(receipt)
+            control = report["controls"]["selectedItemCount"]
+            self.assertEqual(control["value"], count)
+            self.assertEqual(control["ceiling"], 12)
+            self.assertNotIn("binding", control)
+            self.assertEqual(control["issue"]["key"], "liesOfP.feature.selectedItem.savePending")
+            self.assertEqual(report["notice"], {"text": {"key": "liesOfP.feature.selectedItem.savePending"}, "tone": "information"})
+            self.assertEqual(report["controls"]["health"], {"value": 20, "maximum": 100})
+            self.assertEqual(report["controls"]["ergo"]["value"], 4321)
+        for receipt in (absent, status):
+            self.assertNotIn("value", page(receipt)["controls"]["selectedItemCount"])
+            self.assertNotIn("binding", page(receipt)["controls"]["selectedItemCount"])
+        capture(query2, n2, 7)
+        capture(query3, n3, 7)
+        capture(query4, n4, 7)
+        self.assertEqual(self.trace(), ["status", "launch", "status", "connect", "status",
+            "selected-query:query1:1", "passive", f"selected-set:first-set:1:{n1}:7", "status",
+            "selected-query:query2:1", "selected-refused:selected-race", "status",
+            "selected-query:query3:1", "status", "selected-query:query4:1", f"selected-set:last-set:1:{n4}:12"])
+
+    def test_selected_inventory_unavailable_and_unknown_never_replays(self):
+        for scenario, action in (("selected-no-cap", None), ("selected-ordinary", "selected-unavailable"),
+                                 ("selected-ordinary", "selected-lost"), ("selected-ordinary", "selected-malformed")):
+            with self.subTest(action=action):
+                home = self.base / ("selected-" + str(action))
+                if action is None:
+                    (*_, ready, denied) = self.exchange(*self.connect(),
+                        call("query_selected_item", "denied", player="1"), home=home, scenario=scenario)
+                    refused(denied, "not_ready")
+                    self.assertIn("issue", page(ready)["controls"]["querySelectedItem"])
+                    self.assertFalse(any(row.startswith("selected-") for row in self.trace(home)))
+                    continue
+                if action == "selected-unavailable":
+                    (*_, denied, after) = self.exchange(*self.connect(),
+                        call("query_selected_item", action, player="1"), call("status"), home=home, scenario=scenario)
+                    refused(denied, "not_ready")
+                    self.assertTrue(page(after)["connected"])
+                    self.assertNotIn("value", page(after)["controls"]["selectedItemCount"])
+                    self.assertEqual(self.trace(home).count("selected-query:selected-unavailable:1"), 1)
+                    continue
+                nonce = "4294967301"
+                (*_, query, failed, blocked) = self.exchange(*self.connect(),
+                    call("query_selected_item", "query", player="1"),
+                    call("set_selected_item_count", action, player="1", selectedNonce=nonce, value=6),
+                    call("set_selected_item_count", "blocked", player="1", selectedNonce=nonce, value=7),
+                    home=home, scenario=scenario)
+                self.assertEqual(page(query)["controls"]["selectedItemCount"]["value"], 4)
+                refused(failed, "outcome_unknown")
+                refused(blocked, "outcome_unknown", earlier=True)
+                trace = self.trace(home)
+                self.assertEqual(trace.count(f"selected-set:{action}:1:{nonce}:6"), 1)
+                self.assertFalse(any("blocked" in row for row in trace))
+
     def test_only_admitted_native_preferences_are_projected(self):
         retained = {"health": True, "stamina": False, "fable": False, "legion": False,
                     "durability": False, "invulnerability": True, "speed": 1.5, "ergoGain": 3,

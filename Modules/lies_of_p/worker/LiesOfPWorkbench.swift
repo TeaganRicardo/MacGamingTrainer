@@ -13,7 +13,7 @@ private extension WorkbenchState.Text {
 
 private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: Bool? = nil,
                      issue: WorkbenchState.Text? = nil, binding: BackendFields? = nil,
-                     maximum: BackendValue? = nil, detail: WorkbenchState.Text? = nil,
+                     maximum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: WorkbenchState.Text? = nil,
                      readback: WorkbenchState.Readback? = nil) -> BackendValue {
     var fields: BackendFields = [:]
     fields["value"] = value
@@ -22,6 +22,7 @@ private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: B
     fields["issue"] = issue?.field
     fields["binding"] = binding.map(BackendValue.object)
     fields["maximum"] = maximum
+    fields["ceiling"] = ceiling
     fields["detail"] = detail?.field
     if let readback {
         var reading: BackendFields = ["kind": .string(readback.kind.rawValue)]
@@ -113,6 +114,20 @@ extension LiesOfPObservation {
             }
         }
         let owner: BackendFields? = player.map { ["player": .string($0)] }
+        let selectedReady = owner != nil && connected && eventCapabilities.contains(.selectedItem)
+        let selectedUnavailable = blocked ?? WorkbenchState.Text("liesOfP.error.eventUnavailable")
+        controls["querySelectedItem"] = control(issue: selectedReady ? nil : selectedUnavailable,
+                                                  binding: selectedReady ? owner : nil)
+        if selectedReady, let item = selectedItem, item.isValid, let player {
+            let itemDetail = WorkbenchState.Text("liesOfP.feature.selectedItem.rule\(item.rule)",
+                                                  arguments: [String(item.cap), String(item.stored)])
+            let itemBinding: BackendFields? = item.nonce.map { ["player": .string(player), "selectedNonce": .string($0)] }
+            controls["selectedItemCount"] = control(value: .integer(Int64(item.count)),
+                issue: itemBinding == nil ? .init("liesOfP.feature.selectedItem.savePending") : nil,
+                binding: itemBinding, ceiling: .integer(Int64(item.cap)), detail: itemDetail)
+        } else {
+            controls["selectedItemCount"] = control(issue: selectedReady ? .init("liesOfP.error.selectedItemRefresh") : selectedUnavailable)
+        }
         // Weight is an explicit stateful owner-bound action, not a pure menu
         // policy. A historical saved choice cannot arm a new character. A
         // pending cleanup has no confirmed affected state at all.

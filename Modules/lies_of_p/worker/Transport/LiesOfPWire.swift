@@ -3,20 +3,22 @@ import Foundation
 /// Exact little-endian payload of LiesOfPWire.h. A character token is supplied
 /// by the game. It is never a pointer and is unusable after a scene change.
 enum LiesOfPWire {
-    enum Operation: UInt32 { case read = 1, apply, refill, ergo, weight, disableAll }
+    enum Operation: UInt32 { case read = 1, apply, refill, ergo, weight, disableAll, querySelectedItem, setSelectedItemCount }
     static let maximumErgo = 999_999_999
     // Supported-build CalculateStat clamps the stamina stat (ELSecondStat 2)
     // to a fixed -100 debt floor, not a fraction of its maximum.
     static let minimumStamina = -100
 
     static func encode(_ operation: Operation, settings: LiesOfPSettings = .init(),
-                       value: Int = 0, binding: String? = nil) throws -> Data {
+                       value: Int = 0, binding: String? = nil, selectedNonce: String? = nil) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
-        let bound = operation == .refill || operation == .ergo || operation == .weight
+        let nonce = selectedNonce.flatMap { UInt64($0) } ?? 0
+        let bound = operation == .refill || operation == .ergo || operation == .weight || operation == .querySelectedItem || operation == .setSelectedItemCount
         let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1 || settings.movementFactor != 1 || settings.guardFactor != 1 || settings.attackSpeedFactor != 1 || settings.enemyAnimationFactor != 1)
         guard (bound ? player != 0 && binding == String(player) :
                admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
-              (operation == .ergo ? (0...maximumErgo).contains(value) : operation == .weight ? (0...1).contains(value) : value == 0),
+              (operation == .ergo ? (0...maximumErgo).contains(value) : operation == .weight ? (0...1).contains(value) : operation == .setSelectedItemCount ? (1...30).contains(value) : value == 0),
+              operation == .setSelectedItemCount ? (nonce != 0 && selectedNonce == String(nonce)) : selectedNonce == nil,
               operation == .apply || settings == LiesOfPSettings(), !settings.weightPenalty,
               settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
               LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain), LiesOfPSettings.validSpeed(settings.damageFactor), LiesOfPSettings.validSpeed(settings.defenseFactor), LiesOfPSettings.validSpeed(settings.movementFactor), LiesOfPSettings.validSpeed(settings.guardFactor), LiesOfPSettings.validSpeed(settings.attackSpeedFactor), LiesOfPSettings.validEnemyAnimationFactor(settings.enemyAnimationFactor) else {
@@ -25,7 +27,7 @@ enum LiesOfPWire {
         var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
                                UInt32(value), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
         words += settings.boosts.map { UInt32($0) }
-        words += [Float(settings.ergoGain).bitPattern,Float(settings.damageFactor).bitPattern,Float(settings.defenseFactor).bitPattern,Float(settings.movementFactor).bitPattern,Float(settings.guardFactor).bitPattern,Float(settings.attackSpeedFactor).bitPattern,Float(settings.enemyAnimationFactor).bitPattern,0,0,0]
+        words += [Float(settings.ergoGain).bitPattern,Float(settings.damageFactor).bitPattern,Float(settings.defenseFactor).bitPattern,Float(settings.movementFactor).bitPattern,Float(settings.guardFactor).bitPattern,Float(settings.attackSpeedFactor).bitPattern,Float(settings.enemyAnimationFactor).bitPattern,0,UInt32(truncatingIfNeeded: nonce),UInt32(nonce >> 32)]
         return words.map(\.littleEndian).withUnsafeBytes { Data($0) }
     }
 
@@ -60,6 +62,12 @@ enum LiesOfPWire {
         let weapon: Bool
         let sharpness: Int32?
         let maxSharpness: Int32?
+        let selectedRule: Int32?
+        let selectedCount: Int32?
+        let selectedCap: Int32?
+        let selectedStored: Int32?
+        let selectedNonce: String?
+        let selectedSavePending: Bool?
 
         func observation(pid: Int32, version: String) throws -> LiesOfPObservation {
             let speed = Float(bitPattern: dilation)
@@ -143,6 +151,17 @@ enum LiesOfPWire {
             result.humanityLevel = humanityLevel.map(Int.init)
             result.attributes = attributes?.map(Int.init)
             result.hasWeapon = weapon
+            if selectedRule != nil || selectedCount != nil || selectedCap != nil || selectedStored != nil ||
+               selectedNonce != nil || selectedSavePending != nil {
+                guard token != 0, result.eventCapabilities.contains(.selectedItem),
+                      let selectedRule, let selectedCount, let selectedCap, let selectedStored, let selectedSavePending else {
+                    throw BackendStorageError.malformed
+                }
+                let item = LiesOfPSelectedItem(rule: Int(selectedRule), count: Int(selectedCount), cap: Int(selectedCap),
+                                               stored: Int(selectedStored), nonce: selectedNonce, savePending: selectedSavePending)
+                guard item.isValid else { throw BackendStorageError.malformed }
+                result.selectedItem = item
+            }
             if weapon {
                 guard let sharpness, let maxSharpness, sharpness >= 0, maxSharpness > 0, sharpness <= maxSharpness else {
                     throw BackendStorageError.malformed

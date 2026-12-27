@@ -39,6 +39,11 @@ typedef struct {
     bool speed_owned,weight_armed,weight_pending,weight_active,weight_active_valid;
     bool durability_ordinary_verified,light_dash_observed,light_dash_observed_valid;
     int32_t ergo;
+    // Only explicit selected inventory command receipts populate these.
+    bool selected_valid,selected_save_pending;
+    uint64_t selected_nonce;
+    unsigned selected_rule;
+    int32_t selected_count,selected_cap,selected_stored;
 } LOPScene;
 
 static inline bool lop_bind(MGTUnrealImage image, LOPFunctions *api) {
