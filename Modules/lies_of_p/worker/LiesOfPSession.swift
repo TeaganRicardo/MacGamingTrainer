@@ -25,7 +25,9 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let movement = Self(rawValue: 1 << 14)
     static let perfectGuard = Self(rawValue: 1 << 15)
     static let attackSpeed = Self(rawValue: 1 << 16)
-    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells]
+    static let visualConcealment = Self(rawValue: 1 << 17)
+    static let retainDeathErgo = Self(rawValue: 1 << 18)
+    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed]
     static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty]
 }
@@ -47,6 +49,8 @@ struct LiesOfPSettings: Equatable {
     var durability = false
     var consumables = false
     var pulseCells = false
+    var visualConcealment = false
+    var retainDeathErgo = false
     static let attributeIDs = ["vitality", "vigor", "capacity", "motivity", "technique", "advance"]
     static let attributeRange = 0...100
     static let ergoRange = 0...999_999_999
@@ -73,7 +77,7 @@ struct LiesOfPResource {
     }
     func canBeActive(in observation: LiesOfPObservation) -> Bool {
         guard observation.binding != nil && observation.state == .connected else { return false }
-        if reading == nil { return true } // qualified future native cost policy, no fake gauge
+        if reading == nil { return true } // qualified bound policy, not proof an event occurred
         guard let observed=currentReading(in:observation) else { return false }
         return id != "durability" || observed.current>0
     }
@@ -89,7 +93,9 @@ struct LiesOfPResource {
         Self(id: "durability", toggle: "keepDurability", bit: 16, setting: \.durability, reading: \.durability),
         Self(id: "invulnerability", toggle: "preventDamage", bit: 32, setting: \.invulnerability, reading: \.health),
         Self(id: "consumables",toggle:"keepConsumables",bit:512,setting:\.consumables,reading:nil),
-        Self(id: "pulseCells",toggle:"keepPulseCells",bit:1024,setting:\.pulseCells,reading:nil)
+        Self(id: "pulseCells",toggle:"keepPulseCells",bit:1024,setting:\.pulseCells,reading:nil),
+        Self(id: "visualConcealment",toggle:"visualConcealment",bit:1 << 17,setting:\.visualConcealment,reading:nil),
+        Self(id: "retainDeathErgo",toggle:"retainDeathErgo",bit:1 << 18,setting:\.retainDeathErgo,reading:nil)
     ]
 }
 
@@ -146,7 +152,7 @@ extension LiesOfPSettings {
     init?(fields: BackendFields) {
         // Old profiles/settings lack this separate choice; preserve all old
         // intent, but never reinterpret a health refill as damage prevention.
-        let optionalChoices=Set(["invulnerability","consumables","pulseCells"])
+        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo"])
         let absent=optionalChoices.filter { fields[$0] == nil }
         let missingWeight = fields["weightPenalty"] == nil
         let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor"].filter { fields[$0] == nil }

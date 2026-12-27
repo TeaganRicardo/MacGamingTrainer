@@ -91,6 +91,8 @@ extension LiesOfPObservation {
         func eventIssue(_ capability: LiesOfPEventCapabilities) -> WorkbenchState.Text? {
             blocked ?? (policyCapabilities.contains(capability) ? nil : unavailable)
         }
+        // A non-gauge event toggle reports the currently admitted policy;
+        // it says nothing about whether an actual sight or death event occurred.
         for resource in LiesOfPResource.all {
             let reading = player == nil ? nil : resource.currentReading(in: self)
             let chosen = settings[keyPath: resource.setting]

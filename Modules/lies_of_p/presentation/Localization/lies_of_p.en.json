@@ -154,6 +154,10 @@
     "liesOfP.feature.perfectGuardMultiplier.help": "Scales the duration of newly started supported perfect-guard windows. It does not make guards automatically perfect or change windows already in progress; an earlier accepted window may finish naturally after disabling.",
     "liesOfP.feature.removeWeightPenalty": "Remove Weight Penalty",
     "liesOfP.feature.removeWeightPenalty.help": "Uses the normal penalty row for supported ordinary heavy loads of the current character. It does not change Capacity, carried weight, light-roll eligibility, attacks, or alternate and scripted movement. Requires explicit activation for the current character; saved preferences do not rearm it after a new character or connection.",
-    "liesOfP.error.weightCleanupPending": "Weight-penalty restoration is not yet confirmed. New weight adjustments are unavailable until cleanup is verified."
+    "liesOfP.error.weightCleanupPending": "Weight-penalty restoration is not yet confirmed. New weight adjustments are unavailable until cleanup is verified.",
+    "liesOfP.feature.visualConcealment": "Suppress New Visual Detection",
+    "liesOfP.feature.visualConcealment.help": "Suppresses supported new visual detection of your current character by unalerted ordinary hostile enemies. Existing detection, targets, warnings, hearing, damage-based detection and scripted or special enemies are unaffected. This is not full invisibility.",
+    "liesOfP.feature.retainDeathErgo": "Retain Ergo on Death",
+    "liesOfP.feature.retainDeathErgo.help": "Protects your character’s current carried Ergo during supported story-mode deaths using the game’s native protection branch. Death and respawn still occur normally. Challenge modes are unaffected. Old or pending Ergo drops retain their native handling, so a lost-Ergo marker may still appear."
   }
 }

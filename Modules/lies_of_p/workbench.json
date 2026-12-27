@@ -116,6 +116,14 @@
             {
               "kind": "toggle", "id": "removeWeightPenalty", "title": "liesOfP.feature.removeWeightPenalty", "help": "liesOfP.feature.removeWeightPenalty.help",
               "icon": "armor", "action": {"command": "set_weight_penalty", "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "visualConcealment", "title": "liesOfP.feature.visualConcealment", "help": "liesOfP.feature.visualConcealment.help",
+              "icon": "eyeOff", "action": {"command": "set_feature", "params": {"feature": "visualConcealment"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "retainDeathErgo", "title": "liesOfP.feature.retainDeathErgo", "help": "liesOfP.feature.retainDeathErgo.help",
+              "icon": "coin", "action": {"command": "set_feature", "params": {"feature": "retainDeathErgo"}, "valueParam": "enabled"}
             }
           ]
         },

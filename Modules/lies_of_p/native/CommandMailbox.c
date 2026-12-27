@@ -138,6 +138,8 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 #include "LiesOfPMovementHooks.h"
 #include "LiesOfPAttackSpeedHooks.h"
 #include "LiesOfPWeightHooks.h"
+#include "LiesOfPPerceptionHooks.h"
+#include "LiesOfPDeathErgoHooks.h"
 static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
 // Historical resident installation flags are not proof of this authenticated
 // lease's successful re-verification. These booleans are game-thread owned,
@@ -145,6 +147,13 @@ static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f
 static bool lop_current_ergo_verified,lop_current_items_verified,lop_current_durability_verified,lop_current_damage_verified;
 static float lop_damage_desired=1,lop_defense_desired=1; // game-thread lease intent only
 static bool lop_current_movement_verified,lop_current_guard_verified,lop_current_attack_speed_verified,lop_current_weight_verified;
+static bool lop_current_visual_verified,lop_current_death_verified;
+// The exact death ticket may finish only the already-admitted native
+// death operation across its one deliberate owner reset, never a new lease.
+static bool lop_death_desired_current(void) {
+    return lop_current_death_verified&&lop_death_ergo_hooks_ready()&&
+        (atomic_load(&lop_stat_desired)&LOP_RETAIN_DEATH_ERGO)!=0;
+}
 static float lop_movement_desired=1,lop_guard_desired=1,lop_attack_speed_desired=1;
 static inline void lop_p1_clear(void) {
     (void)lop_movement_factor_set(1);(void)lop_guard_factor_set(1);(void)lop_attack_speed_factor_set(1);
@@ -155,6 +164,7 @@ static inline void lop_p1_forget(void) {
 static inline void lop_clear_optional_admission(void) {
     lop_current_ergo_verified=lop_current_items_verified=lop_current_durability_verified=lop_current_damage_verified=false;
     lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=lop_current_weight_verified=false;
+    lop_current_visual_verified=lop_current_death_verified=false;
 }
 static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
     *ready=result==0;
@@ -181,7 +191,9 @@ static inline uint32_t lop_intent_capabilities(void) {
         (lop_current_damage_verified&&lop_damage_hook_ready()?(LOP_CAP_DAMAGE|LOP_CAP_DEFENSE):0)|
         (lop_current_movement_verified&&atomic_load(&lop_movement_apply_installed)&&atomic_load(&lop_movement_stat_installed)?LOP_CAP_MOVEMENT:0)|
         (lop_current_guard_verified&&atomic_load(&lop_guard_installed)?LOP_CAP_GUARD:0)|
-        (lop_current_attack_speed_verified&&lop_attack_speed_hook_ready()?LOP_CAP_ATTACK_SPEED:0);
+        (lop_current_attack_speed_verified&&lop_attack_speed_hook_ready()?LOP_CAP_ATTACK_SPEED:0)|
+        (lop_current_visual_verified&&lop_visual_hook_ready()?LOP_VISUAL_CONCEALMENT:0)|
+        (lop_current_death_verified&&lop_death_ergo_hooks_ready()?LOP_RETAIN_DEATH_ERGO:0);
 }
 static inline uint32_t lop_event_capabilities(void) {
     if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
@@ -204,6 +216,8 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     if(move!=1)effects|=LOP_MOVEMENT_EFFECT_BIT;
     if(guard!=1)effects|=LOP_GUARD_EFFECT_BIT;
     if(attack!=1)effects|=LOP_ATTACK_SPEED_EFFECT_BIT;
+    if(ready && (mask&caps&LOP_VISUAL_CONCEALMENT))effects|=LOP_VISUAL_PERCEPTION_EFFECT_BIT;
+    if(ready && (mask&caps&LOP_RETAIN_DEATH_ERGO))effects|=LOP_DEATH_ERGO_EFFECT_BIT;
     atomic_store(&lop_stat_effects,effects);
 }
 #include "LiesOfPWorldSpeed.h"
@@ -338,10 +352,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
                 uint32_t valid=scene.stats.valid;
                 if(session.token && lop_event_binding.token==session.token)
-                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS);
+                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO);
                 if(scene.combat.can_repair && scene.combat.sharpness>0)valid|=LOP_REPAIR;
-                scene.active=lop_event_binding.token==session.token && session.token
-                    ? lop_policy_mask(atomic_load(&lop_stat_effects))&valid:0;
+                uint32_t effects=atomic_load(&lop_stat_effects);
+                uint32_t mask=lop_policy_mask(effects)|((effects&LOP_VISUAL_PERCEPTION_EFFECT_BIT)?LOP_VISUAL_CONCEALMENT:0)|
+                    ((effects&LOP_DEATH_ERGO_EFFECT_BIT)?LOP_RETAIN_DEATH_ERGO:0);
+                scene.active=lop_event_binding.token==session.token && session.token ? mask&valid:0;
             }
         }
         if (!status && !lop_report(&session, &scene, reply, sizeof reply)) status = LOP_UNCONFIRMED;
@@ -451,6 +467,16 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             bool previous=lop_weight_installed;
             int optional=lop_install_weight_entry(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_weight_verified);
+        }
+        if(!hooks) {
+            bool previous=atomic_load(&lop_visual_installed);
+            int optional=lop_install_visual_entry(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_visual_verified);
+        }
+        if(!hooks) {
+            bool previous=lop_death_ergo_partially_installed();
+            int optional=lop_install_death_ergo_entries(resident_image,deadline,lop_death_desired_current);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_death_verified);
         }
         if(hooks) {
             lop_clear_optional_admission();

@@ -4,6 +4,7 @@
 // an engine pointer or a periodically maintained effect.
 static bool lop_waiting_ready_event; // game-thread only
 static void lop_lifecycle_reset(bool hint) {
+    lop_death_ergo_invalidate(); // any reset invalidates a nested/outstanding native death ticket
     atomic_store(&lop_stat_effects,0);
     (void)lop_weight_suspend(); // retain exact pending cleanup, no native dead/loading write
     (void)lop_item_ergo_factor_set(1);
@@ -42,6 +43,7 @@ static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint
     }
     if(lop_hooks_installed()) atomic_store(&lop_structure_validated,true);
     if(same) return true;
+    lop_death_ergo_invalidate();
     if(lop_event_binding.token)(void)lop_weight_suspend();
     // The prior effect admission is no longer current. Never replay a
     // command or carry a prior object's ownership into a replacement.
@@ -109,10 +111,15 @@ __attribute__((used)) static void lop_map_preload_entry(void *self) {
     lop_map_preload_original(self);
 }
 __attribute__((used)) static void lop_pc_death_entry(void *self) {
+    LOPDeathErgoTicket death={0};
     if(MGT_MAILBOX_ON_GAME_THREAD() && atomic_load(&lop_lifecycle_installed) && lop_exact_vptr(self,LOP_PC_VPTR_RVA)) {
         uint64_t identity=mgt_unreal_identity(&api.ue,self);
         void *local=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
         if(!identity || identity==lop_event_binding.pawn || self==local) {
+            // Capture only the exact already-admitted local death operation,
+            // before its deliberate reset clears the living owner. It must
+            // not survive another reset, lease close, or nested death.
+            death=lop_death_ergo_capture(self,lop_current_death_verified);
             // Native death may retain the physical pawn and old ready marker.
             // Invalidate before base/death delegates and wait for genuine
             // post-init; never synthesize a revive or continue old policy.
@@ -120,7 +127,7 @@ __attribute__((used)) static void lop_pc_death_entry(void *self) {
             lop_lifecycle_reset(true);
         }
     }
-    lop_pc_death_original(self);
+    lop_death_ergo_call_original(death,self,lop_pc_death_original);
 }
 // The engine stores even a same-object character reload before dispatching
 // native delegates. Invalidate before original to prevent old owner admission

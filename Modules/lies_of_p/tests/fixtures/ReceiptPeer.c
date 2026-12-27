@@ -77,7 +77,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         } else _exit(78);
         finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,reply,strlen(reply),started);return;
     }
-    bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8),damage_mode=!strncmp(mode,"event-damage",12),p1_mode=!strncmp(mode,"event-p1",8);
+    bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8),damage_mode=!strncmp(mode,"event-damage",12),p1_mode=!strncmp(mode,"event-p1",8),vd_mode=!strncmp(mode,"event-sight-death",17);
     if ((words[0]!=2 && words[1]) ||
         (words[2]!=UINT32_C(1065353216) && !(speed_mode&&words[0]==2&&words[2]==UINT32_C(1069547520))) || words[5] ||
         words[6] || words[7] || words[8] || words[9] || words[10] || words[11] || words[18] || words[19] ||
@@ -92,20 +92,21 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     static bool speed_owned=false;
     static uint32_t damage=UINT32_C(1065353216),defense=UINT32_C(1065353216);
     static uint32_t movement=UINT32_C(1065353216),guard=UINT32_C(1065353216),attack_speed=UINT32_C(1065353216);
-    uint32_t capabilities=p1_mode?114767u:damage_mode?12367u:p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
+    uint32_t capabilities=vd_mode?393231u:p1_mode?114767u:damage_mode?12367u:p0_mode?1887u:speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
     static int32_t health = 20, stamina = -2, fable = 0, legion = 35;
     uint32_t binding = 17, returned = ergo, valid = 15;
     if (words[0] == 1) {
         if (words[3] || words[4] || access(getenv("MGT_LOP_QA_JOURNAL"), F_OK) == 0) _exit(77);
         mark("read");
         if(p0_mode&&p0_applied){sharpness=0;active&=~UINT32_C(16);}
-    } else if (words[0] == 2) {
+    } else if (words[0] == 2 || (vd_mode&&words[0]==6)) {
         bool nondefault=words[1]||words[2]!=UINT32_C(1065353216)||words[12]!=UINT32_C(1065353216)||words[13]!=UINT32_C(1065353216)||words[14]!=UINT32_C(1065353216)||words[15]!=UINT32_C(1065353216)||words[16]!=UINT32_C(1065353216)||words[17]!=UINT32_C(1065353216);
         if(!capabilities || (words[1]&~capabilities) || words[3] ||
             (nondefault?words[4]!=binding:words[4]!=0)) _exit(76);
-        reservation("apply",nondefault?(p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
-        mark(p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
+        reservation(words[0]==6?"disableAll":"apply",nondefault?(vd_mode?"vd-1":p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
+        mark(vd_mode?"sight-death":p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
         active=words[1];
+        if(!strcmp(mode,"event-sight-death-malformed")&&nondefault)active&=~UINT32_C(262144);
         dilation=words[2];speed_owned=dilation!=UINT32_C(1065353216);
         gain=words[12];damage=words[13];defense=words[14];movement=words[15];guard=words[16];attack_speed=words[17];
         if(!strcmp(mode,"event-p1-malformed")&&nondefault)attack_speed=UINT32_C(1065353216);

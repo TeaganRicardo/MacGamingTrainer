@@ -321,6 +321,21 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-sight-death") {
+            try require(first.eventCapabilities.contains([.visualConcealment,.retainDeathErgo]) && first.activeMask==0)
+            var desired=LiesOfPSettings();desired.visualConcealment=true;desired.retainDeathErgo=true
+            let apply={try channel.exchange(.apply,settings:desired,requestID:"vd-1",current:current)}
+            if mode=="event-sight-death-malformed" {
+                try expect("outcome_unknown",earlier:false) {_=try apply()}
+                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="vd-1")
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let armed=try apply();try require(armed.activeMask==393216 && clear())
+            try require(try read().activeMask==393216)
+            let off=try channel.exchange(.disableAll,requestID:"disable-1",current:current)
+            try require(off.activeMask==0 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-weight") {
             try require(first.eventCapabilities.contains(.weightPenalty) && !first.weightArmed && first.weightActive==false && !first.weightPending)
             let enable={try channel.exchange(.weight,value:1,binding:"17",requestID:"weight-on",current:current)}
@@ -373,7 +388,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

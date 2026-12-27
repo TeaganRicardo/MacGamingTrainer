@@ -154,6 +154,10 @@
     "liesOfP.feature.perfectGuardMultiplier.help": "调整新开始的、已支持的完美格挡判定窗口时长。不会使格挡自动完美，也不改变已开始的判定窗口；停用后，先前已生效的判定窗口可能自然结束。",
     "liesOfP.feature.removeWeightPenalty": "消除负重惩罚",
     "liesOfP.feature.removeWeightPenalty.help": "将当前角色符合条件的普通过重负载惩罚调整为正常负载档位。不改变负重属性、实际携带重量、轻负重翻滚资格、攻击或特殊及剧情移动。仅对当前角色明确启用才生效；切换角色或重新连接后不会因保存的偏好而自动启用。",
-    "liesOfP.error.weightCleanupPending": "负重惩罚恢复尚未确认；在恢复得到验证前无法再次调整负重惩罚。"
+    "liesOfP.error.weightCleanupPending": "负重惩罚恢复尚未确认；在恢复得到验证前无法再次调整负重惩罚。",
+    "liesOfP.feature.visualConcealment": "抑制新视觉侦测",
+    "liesOfP.feature.visualConcealment.help": "抑制尚未警觉的普通敌人对当前角色发起的、已支持的新视觉侦测。不影响已有侦测、目标、警戒、听觉、因伤害触发的感知及剧情或特殊敌人。这并非完全隐身。",
+    "liesOfP.feature.retainDeathErgo": "死亡保留自我素",
+    "liesOfP.feature.retainDeathErgo.help": "通过游戏原生保护分支，在已支持的剧情模式死亡中保留当前角色携带的自我素。死亡和重生仍正常发生，挑战模式不受影响。已有或待结算的自我素掉落仍按游戏原有规则处理，因此仍可能出现掉落标记。"
   }
 }
