@@ -8,7 +8,6 @@ import json
 import os
 import plistlib
 from pathlib import Path
-import re
 import shlex
 import shutil
 import subprocess
@@ -1554,57 +1553,6 @@ done
             raw["hostCapabilities"]["quitResetSettingsPaths"] = ["reference_pack/settings.json"]
             (source / "module.json").write_text(json.dumps(raw), encoding="utf-8")
             refuses("quitResetSettingsPaths needs session.quit", source / "module.json")
-
-    def test_host_capabilities_match_frontend_game_modules(self) -> None:
-        for game_id, module_dir in MODULE_DIRS.items():
-            manifest = json.loads((module_dir / "module.json").read_text(encoding="utf-8"))
-            if "frontend" not in manifest:
-                continue
-            declared = manifest["hostCapabilities"]
-
-            frontend_swift = "\n".join(
-                p.read_text(encoding="utf-8") for p in sorted((module_dir / "frontend").rglob("*.swift"))
-            )
-            module_files = [
-                p for p in sorted((module_dir / "frontend").glob("*.swift")) if "TrainerGameModule" in p.read_text()
-            ]
-            self.assertEqual(len(module_files), 1, game_id)
-            module_text = module_files[0].read_text(encoding="utf-8")
-
-            # recoversLostOutcomes: defaults to false unless declared true
-            recover_match = re.search(r"static let recoversLostOutcomes\s*=\s*(true|false)", module_text)
-            expected_recover = recover_match.group(1) == "true" if recover_match else False
-            self.assertEqual(declared["recoversLostOutcomes"], expected_recover, game_id)
-
-            # quitResetSettingsPaths: defaults to [] unless declared
-            quit_match = re.search(r"static let quitResetSettingsPaths\s*=\s*\[([^\]]*)\]", module_text)
-            if quit_match:
-                expected_quit = [
-                    item.replace("\\(descriptor.id)", game_id)
-                    for item in re.findall(r'"([^"]+)"', quit_match.group(1))
-                ]
-            else:
-                expected_quit = []
-            self.assertEqual(declared["quitResetSettingsPaths"], expected_quit, game_id)
-
-            # presentationKeyPrefix: string literal or Presentation.Key.prefix constant
-            prefix_match = re.search(r'static let presentationKeyPrefix\s*=\s*"([^"]+)"', module_text)
-            if prefix_match:
-                expected_prefix = prefix_match.group(1)
-            else:
-                indirect = re.search(r"static let presentationKeyPrefix\s*=\s*([A-Za-z0-9_.]+)", module_text)
-                self.assertIsNotNone(indirect, game_id)
-                key_name = indirect.group(1).split(".")[-1]
-                key_match = re.search(rf'static let {re.escape(key_name)}\s*=\s*"([^"]+)"', frontend_swift)
-                self.assertIsNotNone(key_match, game_id)
-                expected_prefix = key_match.group(1)
-            self.assertEqual(declared["presentationKeyPrefix"], expected_prefix, game_id)
-
-            # sidebarIconResource: declared in *Module.swift or Presentation config
-            icon_match = re.search(r'sidebarIconResource:\s*"([^"]+)"', frontend_swift)
-            expected_icon = icon_match.group(1) if icon_match else None
-            self.assertEqual(declared.get("sidebarIconResource"), expected_icon, game_id)
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

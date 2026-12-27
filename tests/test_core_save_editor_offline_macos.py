@@ -2,7 +2,8 @@
 """Generic Save Editor refusal, recovery and stale replies without a legacy worker.
 
 These are Host/UI checks, not a replacement for the codec and on-disk round trips
-in test_core_generic_save_editor_macos.py. The scripted peer never writes a save.
+in the real declared-pack lifecycle and portable Save Worker tests. The scripted
+peer never writes a save.
 """
 
 import json

@@ -113,11 +113,10 @@ These are local offline results: the compiled synthetic Reference worker, dispos
 
 ### Native macOS checks
 
-On 2026-12-20 the following fixtures ran against production macOS views and disposable fixtures, **not target games**. The Hades, Hades II and Dead Cells entries among them, except `test_deadcells_save_refresh_macos.py`, were retired with the built-in frontends in #2077; `test_deadcells_workbench_percent.py` stays as a portable check. The Reference legacy native frontend journey was retired in #2192. Its current counterpart is the mounted declared-pack test, not a claim every historical assertion was preserved. The [four-pack test](../../tests/fixtures/swift/pack_parity/README.md) now drives the same controls in the built packs:
+On 2026-12-20 the following fixtures ran against production macOS views and disposable fixtures, **not target games**. The Hades, Hades II and Dead Cells entries among them, except `test_deadcells_save_refresh_macos.py`, were retired with the built-in frontends in #2077; `test_deadcells_workbench_percent.py` stays as a portable check. The Reference legacy native frontend journey was retired in #2192; its subsequent exhaustive synthetic declared-page and generic Save UI variants also gave way to a minimal independently built pack mount, real lifecycle and portable Save contracts. This is not a claim every historical assertion was preserved. The [four-pack test](../../tests/fixtures/swift/pack_parity/README.md) now drives the same controls in the built packs:
 
 ```sh
 python3 tests/test_pack_root_resolution_macos.py
-python3 tests/test_core_generic_save_editor_macos.py
 python3 Modules/hades/tests/test_hades_workbench_availability.py
 python3 Modules/hades/tests/test_hades_frontend.py
 python3 Modules/hades2/tests/test_hades2_workbench_percent_ui.py
