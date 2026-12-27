@@ -50,6 +50,8 @@ final class TrainerSectionScroll: ObservableObject {
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
     private weak var monitoredScroll: NSScrollView?
+    private var pageVisible = true
+    private var viewportHidden = false
 
     deinit {
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
@@ -62,7 +64,31 @@ final class TrainerSectionScroll: ObservableObject {
 
     func attachViewport(_ probe: NSView) {
         viewportProbe = probe
+        applyViewportVisibility()
         updateInputMonitoring()
+    }
+
+    /// Opacity and hit testing do not stop AppKit from tracking the tooltips of
+    /// a retained page. Hiding its native viewport does, and keeps its views,
+    /// drafts and scroll offset. Wait for the page fade to finish first.
+    func setPageVisible(_ visible: Bool) {
+        pageVisible = visible
+        guard !visible else {
+            viewportHidden = false
+            applyViewportVisibility()
+            return
+        }
+        cancel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + TrainerMotion.duration(.selection)) { [weak self] in
+            guard let self, !self.pageVisible else { return }
+            self.viewportHidden = true
+            self.applyViewportVisibility()
+        }
+    }
+
+    private func applyViewportVisibility() {
+        guard let scroll = viewportProbe?.enclosingScrollView, scroll.isHidden != viewportHidden else { return }
+        scroll.isHidden = viewportHidden
     }
 
     func detachViewport(_ probe: NSView) {

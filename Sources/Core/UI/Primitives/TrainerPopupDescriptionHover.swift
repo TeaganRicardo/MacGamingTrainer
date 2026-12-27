@@ -121,6 +121,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
 
     weak var button: NSPopUpButton?
+    weak var pageVisibility: TrainerGamePageVisibility?
     var closedText: String? {
         didSet {
             if closedText != oldValue {
@@ -172,12 +173,24 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
             return Target(key: ObjectIdentifier(item), text: text, frame: item.accessibilityFrame(),
                           anchor: frame, opened: true)
         }
-        guard trackedMenus.isEmpty, closedHovered, let button, let window = button.window,
-              let closedText, !closedText.isEmpty else { return nil }
-        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
-        guard frame.contains(point) else { return nil }
+        guard trackedMenus.isEmpty, closedHovered, let button,
+              let closedText, !closedText.isEmpty,
+              let frame = visibleFrame, frame.contains(point) else { return nil }
         return Target(key: ObjectIdentifier(button), text: closedText, frame: frame,
                       anchor: frame, opened: false)
+    }
+
+    /// The part of the closed control the player can see and point at.
+    var visibleFrame: NSRect? {
+        guard ownerIsVisible, let button, let window = button.window else { return nil }
+        let visible = button.visibleRect.intersection(button.bounds)
+        guard !visible.isEmpty else { return nil }
+        return window.convertToScreen(button.convert(visible, to: nil))
+    }
+
+    private var ownerIsVisible: Bool {
+        guard let button, button.window?.isVisible == true else { return false }
+        return pageVisibility?.isVisible != false && !button.isHiddenOrHasHiddenAncestor
     }
 
     private func startTracking() {
@@ -195,7 +208,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
 
     private func update() {
-        guard NSApp.isActive, button?.window?.isVisible == true else {
+        guard NSApp.isActive, ownerIsVisible else {
             reset()
             return
         }

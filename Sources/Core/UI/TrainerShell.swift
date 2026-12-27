@@ -95,7 +95,7 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
         .background {
             TrainerGamePageVisibilityObserver { visible in
                 navigation.setVisible(visible)
-                if !visible { sectionScroll.cancel() }
+                sectionScroll.setPageVisible(visible)
             }
         }
         .onDisappear { sectionScroll.cancel() }
