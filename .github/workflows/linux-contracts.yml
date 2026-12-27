@@ -52,9 +52,6 @@ jobs:
               fi
               if git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
                 base="$PUSH_BEFORE"
-                if bash Tools/ci_scope.sh --base "$base" --documentation-only; then
-                  export MGT_CI_FULL=0
-                fi
               fi
             fi
           fi
@@ -141,6 +138,12 @@ jobs:
 
       - name: Install Lua 5.2
         run: bash Tools/ci_prerequisites/lua52.sh
+
+      - name: Compile test discovery
+        run: |
+          tool="$RUNNER_TEMP/mgt-test-platform"
+          bash Tools/test_platform.sh --compile "$tool"
+          echo "MGT_TEST_PLATFORM_TOOL=$tool" >> "$GITHUB_ENV"
 
       - name: Run portable tests
         run: |
