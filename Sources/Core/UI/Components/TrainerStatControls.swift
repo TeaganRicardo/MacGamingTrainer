@@ -80,7 +80,11 @@ private struct TrainerMetricAccessoryView: View {
                 // Reserve the same header footprint on read-only cards.
                 TrainerLockSlot()
                 if let detail {
-                    Text(detail).font(.caption2).foregroundStyle(.secondary)
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
         }
@@ -173,9 +177,12 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     alignment: .center,
                     font: TrainerTextField.metricFont(size: 19)
                 )
-                .frame(width: 54)
+                .frame(minWidth: 54, maxWidth: .infinity)
                 .disabled(!editable)
-                Text("/").foregroundStyle(.secondary)
+                Text("/")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                 if maximumEditable {
                     TrainerTextField(
                         title: "—",
@@ -187,7 +194,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         alignment: .center,
                         font: TrainerTextField.metricFont(size: 19)
                     )
-                    .frame(width: 54)
+                    .frame(minWidth: 54, maxWidth: .infinity)
                     .disabled(!maximumFieldEnabled)
                     .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
                     .transformEnvironment(\.trainerUnavailableFieldHelp) { if maximumGeneration != nil { $0 = maximumIssue } }
@@ -195,7 +202,11 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     Text(maximum.isEmpty ? "—" : maximum)
                         .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .frame(width: 54)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.72)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 54, maxWidth: .infinity)
                 }
             }
         }
@@ -522,10 +533,20 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 alignment: .center,
                 font: TrainerTextField.metricFont(size: 20)
             )
-            .frame(width: suffix == "%" ? theme.resourceFieldWidth : theme.compactFieldWidth)
+            .frame(
+                minWidth: suffix == "%" ? theme.resourceFieldWidth : max(theme.compactFieldWidth, 72),
+                maxWidth: suffix.isEmpty ? .infinity : max(theme.resourceFieldWidth, 128)
+            )
+            .layoutPriority(1)
             .disabled(!enabled)
             if !suffix.isEmpty {
-                Text(suffix).font(.caption).foregroundStyle(.secondary)
+                Text(suffix)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.75)
+                    .truncationMode(.tail)
             }
         }
     }

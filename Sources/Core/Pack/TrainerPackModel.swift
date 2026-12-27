@@ -1032,15 +1032,17 @@ final class TrainerPackModel: TrainerHostModel {
 
     func pendingMetricTarget(_ id: String) -> Double? { pendingMetricTargets[id] }
 
-    /// Editable metrics without a live reading still accept a locally staged
-    /// target value unless the Worker reports an explicit control issue,
-    /// disables input, or the host/session has a hard trust barrier.
-    private func unobservedEditIssue(_ metric: Metric) -> TrainerTextToken? {
+    /// Editable metrics without a live reading accept a locally staged target
+    /// value unless input is explicitly disabled or the session has a hard
+    /// trust barrier. Transient disconnected/no-reading control issues still
+    /// surface via `unavailableReason(_:)` while permitting pre-entry.
+    func metricEditIssue(_ metric: Metric) -> TrainerTextToken? {
         guard let edit = metric.edit else { return .notReported }
-        if let control = state?.controls[metric.id] {
-            if let issue = control.issue { return issue.token }
-            if control.inputEnabled == false { return .notReported }
+        if reading(metric) != nil {
+            return unavailableReason(metric.id, edit.action, hasReading: true)
+                ?? editReason(metric)
         }
+        if state?.controls[metric.id]?.inputEnabled == false { return .notReported }
         if !status.backendAvailable || !status.protocolCompatible
             || status.requiresTargetRestart || status.targetOwnershipIssue != nil {
             return issue(edit.action, afterBarrier: true) ?? .notReported
@@ -1050,11 +1052,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func unavailableReason(_ metric: Metric) -> TrainerTextToken? {
-        if reading(metric) != nil {
-            return unavailableReason(metric.id, metric.edit?.action, hasReading: true)
-                ?? editReason(metric)
-        }
-        return unobservedEditIssue(metric)
+        unavailableReason(metric.id, metric.edit?.action, hasReading: reading(metric) != nil)
+            ?? editReason(metric)
     }
 
     func unavailableReason(_ row: Row) -> TrainerTextToken? {
@@ -1122,7 +1121,6 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func unobservedLockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
-        if let issue = state?.controls[lock.id]?.issue { return issue.token }
         if !status.backendAvailable || !status.protocolCompatible
             || status.requiresTargetRestart || status.targetOwnershipIssue != nil {
             return issue(lock.action, afterBarrier: true) ?? .notReported
@@ -1391,7 +1389,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
-        guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
+        guard generation == controlGeneration(metric.id), let edit = metric.edit, metricEditIssue(metric) == nil else { return }
         if case .count(let count) = edit.bounds,
            !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) { return }
         if case .percent(let percent) = edit.bounds {

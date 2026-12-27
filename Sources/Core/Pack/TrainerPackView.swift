@@ -107,10 +107,11 @@ private struct TrainerPackMetrics: View {
 
     private func card(_ metric: GamePackWorkbench.Metric) -> some View {
         let reason = model.unavailableReason(metric).map { localization.string($0) }
+        let editIssue = model.metricEditIssue(metric).map { localization.string($0) }
         let generation = model.controlGeneration(metric.id)
-        return card(metric, generation: generation, editable: metric.edit != nil && reason == nil)
+        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil)
             .environment(\.trainerDraftGeneration, generation)
-            .environment(\.trainerUnavailableFieldHelp, reason)
+            .environment(\.trainerUnavailableFieldHelp, editIssue ?? reason)
             .help(reason ?? metric.help.map { localization.string($0) } ?? "")
     }
 
@@ -291,14 +292,14 @@ extension TrainerTextField.Completion {
     /// Send a changed number and show the reading again: only a new report from
     /// the Worker changes it. What cannot be sent stays in the field with the reason.
     @MainActor
-    func finished(showing reading: String, localization: TrainerLocalizationStore,
+    func finished(showing reading: @autoclosure () -> String, localization: TrainerLocalizationStore,
                   restoringOnRejection: Bool = false,
                   parse: (String) throws -> Double, send: (Double) -> Void) -> String {
         guard changed else { return text }
         do { send(try parse(text)) } catch {
             let reason = (error as? TrainerPackRejection)?.reason ?? TrainerTextToken(key: "host.percent.invalid")
-            return rejected(message: localization.string(reason), restoring: restoringOnRejection ? reading : nil)
+            return rejected(message: localization.string(reason), restoring: restoringOnRejection ? reading() : nil)
         }
-        return reading
+        return reading()
     }
 }
