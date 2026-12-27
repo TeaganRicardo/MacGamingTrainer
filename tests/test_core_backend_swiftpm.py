@@ -22,5 +22,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-backend-swiftpm-") as temporar
     for name in ("Plugins", "tests", "ContractFixtures", "Modules"):
         (checkout / name).symlink_to(ROOT / name, target_is_directory=True)
     subprocess.run(["swift", "test", "--package-path", str(checkout), "--scratch-path", str(root / "swiftpm"),
-                    "--manifest-cache", "none", "--filter", "ReferenceTests"], env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in (ROOT / "ContractFixtures/reference_module/frontend/Presentation/Localization").glob("*.json")])), check=True)
+                    "--manifest-cache", "none", "--filter", "ReferenceTests"], env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in (ROOT / "ContractFixtures/reference_module/resources/Localization").glob("*.json")])), check=True)
 print("core_backend_swiftpm_ok")

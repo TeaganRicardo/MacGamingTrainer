@@ -112,12 +112,31 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     func stateForError() -> WorkerErrorObservation? { currentError?.errorObservation }
 }
 """)
+    source_manifest = module / "module.json"
+    declaration = json.loads(source_manifest.read_bytes())
+    declaration["packVersion"] = "7.8.9"
+    source_manifest.write_text(json.dumps(declaration))
     worker = root / "SwiftWorker"
     build_reference_worker(checkout, worker, optimize=True)
+    runtime = root / "relocated-runtime"
+    runtime.mkdir()
+    manifest = runtime / "module.json"
+    shutil.copy2(source_manifest, manifest)
+    for asset in declaration["appResources"]:
+        destination = runtime / asset["destination"]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(module / asset["source"], destination)
+    shutil.rmtree(checkout)
+    assert not checkout.exists()
     home = root / "home"
     home.mkdir()
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
-    manifest = module / "module.json"
+    hello, = worker_exchange(worker, manifest, home, [{"id": "relocated-hello", "command": "hello"}])
+    assert hello["ok"] is True and hello["gameID"] == MODULE_ID
+    assert hello["protocolVersion"] == 6 and hello["moduleProtocolVersion"] == 1
+    assert hello["result"]["backendVersion"] == "7.8.9"
+    assert hello["result"]["game"]["displayName"] == "Reference Fixture"
+    assert "saveManagement" in hello["result"]["game"]
     check_reference_percent_profile(worker, manifest, root / "percentage-profile")
     exercise_host(root, worker, manifest, env)
 

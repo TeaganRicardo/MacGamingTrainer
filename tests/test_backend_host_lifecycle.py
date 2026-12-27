@@ -225,11 +225,19 @@ class BackendHostLifecycle(unittest.TestCase):
             + (ROOT / path).read_text(encoding="utf-8") + "#sourceLocation()"
             for path in fixtures
         ), encoding="utf-8")
+        from command_metadata import parse_command_contract
+        from generate_module_commands import render_manifest_commands
+        declaration = ROOT / "ContractFixtures/reference_module/module.json"
+        raw = json.loads(declaration.read_bytes())
+        spec = parse_command_contract(raw)
+        assert spec is not None
+        binding = folder / "ReferenceFixtureCommand.swift"
+        binding.write_text(render_manifest_commands(declaration, raw, spec, worker=False))
         build_offline_fixture("backend_host_lifecycle",
             modules=[portable_runtime_core_module(ROOT)],
             support_flags=("-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete"),
             harness_sources=[
-                ROOT / "ContractFixtures/reference_module/frontend/Generated/ReferenceFixtureCommand.generated.swift",
+                binding,
                 harness,
             ],
             output=cls.binary, swiftc=swiftc, cwd=ROOT,

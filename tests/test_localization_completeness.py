@@ -36,7 +36,7 @@ TABLES = {
 }
 for english in [
     *sorted(ROOT.glob("Sources/*/Presentation/Localization/*.en.json")),
-    ROOT / "ContractFixtures/reference_module/frontend/Presentation/Localization/reference_fixture.en.json",
+    ROOT / "ContractFixtures/reference_module/resources/Localization/reference_fixture.en.json",
 ]:
     namespace, pair = load_json_localization_table(english)
     TABLES[namespace] = pair
@@ -138,7 +138,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
 
     with patch("module_support.ROOT", project):
         scan()
-        require_missing(module / "frontend/Probe.swift", "referenceFixture.frontendMissing", 'let label = "{key}"')
         require_missing(module / "worker/Probe.swift", "referenceFixture.workerMissing", 'let label = "{key}"')
         probe = module / "worker/Probe.swift"
         for text in ("未经本地化的文案", "卡戎之井"):

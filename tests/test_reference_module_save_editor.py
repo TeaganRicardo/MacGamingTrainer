@@ -17,7 +17,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mgt-reference-save-") as temporary:
         root = Path(temporary)
         checkout = root / "project"
-        module = create_swift_project(checkout)
+        module = create_swift_project(checkout, legacy_app=True)
         adapter = module / "worker/ReferenceWorker.swift"
         adapter.write_text(adapter.read_text().replace("running: { false }", "running: { true }").replace(
             "codec: ReferenceSaveCodec())", "codec: ReferenceSaveCodec(), running: { true })"
@@ -71,7 +71,7 @@ def main():
             chinese_table.write_bytes(original_table)
         # A malformed package must never be repaired by source checkout text,
         # even if an explicit source-only fixture environment leaks into a launch.
-        fixture_files = json.dumps([str(p) for p in (module / "frontend/Presentation/Localization").glob("*.json")])
+        fixture_files = json.dumps([str(p) for p in (module / "resources/Localization").glob("*.json")])
         def launcher(declaration):
             return [sys.executable, "-I", "-S", "-c",
                     "import os,sys;os.environ['MGT_WORKER_LOCALIZATION_FILES']=sys.argv[1];os.execv(sys.argv[2],sys.argv[2:])",

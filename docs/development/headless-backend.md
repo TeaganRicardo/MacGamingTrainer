@@ -23,7 +23,7 @@ The smoke scenario connects to a synthetic target, sets Gold, and reads it back.
 The Save scenario opens a generated document, queries its workspace and
 generation, closes it and checks the original bytes. A development build at the
 same path works with the same runner. The CLI accepts only Swift workers for direct requests.
-[The module packaging contract](../../tests/test_core_module_packaging_contract.py) separately verifies legacy fixture staging and command generation without the old backend layout.
+[The portable Worker test](../../tests/test_reference_swift_worker.py) verifies the compiled Worker and localized runtime after deleting the copied source checkout; [pack manifests](../../tests/test_pack_manifest_contract.py) verify independent packaging.
 [The portable Core/Backend XCTest suite](../../tests/test_core_backend_swiftpm.py) runs the static fixture package on both platforms.
 Installed offline replay cases select their own worker: use `--scenario NAME` alone.
 

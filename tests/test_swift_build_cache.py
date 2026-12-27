@@ -220,7 +220,7 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         # build machine. Linux workers remain native unless the caller opts in.
         (self.project / "app.json").unlink()
         declaration = json.loads(self.declaration.read_text())
-        declaration["frontend"]["minimumMacOS"] = "25.8"
+        declaration["buildRequirements"]["minimumMacOS"] = "25.8"
         self.declaration.write_text(json.dumps(declaration))
         compiler = self.root / "argv-swiftc"
         compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\n')

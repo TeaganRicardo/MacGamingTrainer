@@ -449,7 +449,7 @@ def test_indexed_file_replaced_by_directory():
     with TemporaryDirectory(prefix="mgt-input-file-type-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_swift_project(checkout)
+        module = create_swift_project(checkout, legacy_app=True)
         name = "data/nested/fixture.json"
         declare_data(module, name)
         paths = (module / name, checkout / "Resources/Extra/nested/fixture.json")
@@ -482,7 +482,7 @@ def test_declared_lua_is_in_packaging_inventory():
     with TemporaryDirectory(prefix="mgt-input-declared-lua-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_swift_project(checkout)
+        module = create_swift_project(checkout, legacy_app=True)
         manifest = module / "module.json"
         script = module / "scripts/fixture.lua"
         raw = declare_data(module, "scripts/fixture.lua")
@@ -520,7 +520,7 @@ def test_swift_build_data_does_not_require_a_python_package():
     with TemporaryDirectory(prefix="mgt-input-swift-data-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_swift_project(checkout)
+        module = create_swift_project(checkout, legacy_app=True)
         payload = module / "data/fixture.json"
         payload.parent.mkdir()
         payload.write_bytes(b'{"fixture": true}\n')
@@ -715,7 +715,7 @@ def test_native_direct_inputs_and_worker_routes():
                             for line in p.read_text().splitlines()] for p in folder.glob("*.txt")}
 
         exported = work / "module-only export"
-        reference = create_swift_project(exported)
+        reference = create_swift_project(exported, legacy_app=True)
         assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
         # The actual final product has an empty list of bundled modules, not
         # a dummy module or a second compiler path. Exercise it in a disposable

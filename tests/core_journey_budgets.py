@@ -5,6 +5,7 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "native.backend_stderr_liveness": 20.0,
     "native.host_target_ownership": 20.0,
     "native.core_host_lifecycle": 45.0,
+    "native.declared_pack_workbench": 180.0,
     "native.trainer_text_field_lifecycle": 20.0,
     "native.changeable_game_set": 45.0,
     "native.core_save_batch_delete": 20.0,
@@ -17,7 +18,4 @@ JOURNEY_BUDGETS: dict[str, float] = {
     "native.trainer_tool_windows": 20.0,
     "native.reference_swift_worker": 30.0,
     "native.reference_swift_worker_controls": 10.0,
-    "reference_fixture.suffix_identity": 30.0,
-    "native.reference_fixture_session_integration": 45.0,
-    "multi_game.context_state": 90.0,
 }

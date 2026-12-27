@@ -145,7 +145,7 @@ exec {real} "$@"
             assert output.read_bytes() == good and exercise(project)[-1]["result"]["gold"] == 17
         assert build(project)["action"] == "cold"
         assert exercise(project)[-1]["result"]["gold"] == 18
-        resource = project / "Modules" / MODULE_ID / "frontend/Presentation/Localization/reference_fixture.en.json"
+        resource = project / "Modules" / MODULE_ID / "resources/Localization/reference_fixture.en.json"
         original = resource.read_bytes()
         replacement.write_bytes(original + b"\n")
         candidate = project / "interrupted-snapshot" / "worker"

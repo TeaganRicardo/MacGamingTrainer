@@ -94,7 +94,7 @@ The ordinary command uses the same native compiler as the packaged Worker, inclu
 - `Modules/hades/runtime/` and `Modules/hades2/runtime/` — module-owned scripts and symbol data mapped to their packaged destinations by each manifest.
 - `Modules/<id>/worker/` — each module’s Swift Worker, live controls, and Save capabilities.
 - `Modules/<id>/native/` — module-owned native libraries declared by its manifest.
-- `ContractFixtures/reference_module/` — retained offline legacy compatibility and ownership fixture, not a production module starter.
+- `ContractFixtures/reference_module/` — retained offline Worker, Save and protocol fixture; no frontend or production module template.
 - `ContractFixtures/reference_pack/` — the smallest pack with a [declared workbench](docs/development/game-pack-workbench.md), used to test Core without a game.
 - `Modules/<id>/evidence/` — each game’s research, coverage data, incident records and supported-build evidence.
 - `Modules/<id>/tools/` — module-owned tools, including catalog and code generators where applicable.

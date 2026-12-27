@@ -271,8 +271,8 @@ requested-root helper comparison.
 `test_passive_module_validation.py` copies the module declarations and build
 inputs with only the passive validation tools. The validator runs under
 `-I -B -S` with no top-level Backend; an invalid protocol declaration is
-still refused. `test_core_module_packaging_contract.py` checks the generated
-build version and manifest from a staged Swift worker after its source
+still refused. `test_reference_swift_worker.py` checks the generated
+build version and manifest from a relocated Swift Worker after its copied source
 checkout is removed. The stage holds neither a Python adapter nor a copy of
 `Backend/`.
 
