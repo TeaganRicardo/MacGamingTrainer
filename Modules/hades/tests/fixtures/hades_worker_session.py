@@ -53,7 +53,9 @@ def check_worker_session(root, launcher, invoke):
     assert all(rows[i]["error"]["code"] == "restart_required" and not rows[i]["state"]["connected"] for i in [10, 11])
     data = home / "Library/Application Support/MacGamingTrainer/hades"
     assert not (data / "preferences.json").exists()
-    receipt = json.loads((data / "runtime-request.json").read_bytes())
+    document = json.loads((data / "runtime-request.json").read_bytes())
+    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    receipt = document["requests"][0]
     assert receipt["outcome"] == "confirmed" and receipt["receipt"]["heroId"] == "hero-6"
     assert (home / "trace").read_text().splitlines() == [
         "ping", "bootstrap", "ping", "configure", "ack",
@@ -125,7 +127,9 @@ def check_worker_session(root, launcher, invoke):
             assert observed["diagnostics"]["state"]["features"]["gameSpeed"] == speed
     files = other / "Library/Application Support/MacGamingTrainer/hades"
     assert json.loads((files / "preferences.json").read_bytes())["features"]["gameSpeed"] == 2.5
-    assert json.loads((files / "runtime-request.json").read_bytes())["outcome"] == "confirmed"
+    document = json.loads((files / "runtime-request.json").read_bytes())
+    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    assert document["requests"][0]["outcome"] == "confirmed"
     assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()
 
     # Ownership reacquisition must drop the previous ready Hero, whether or
@@ -158,7 +162,8 @@ def check_worker_session(root, launcher, invoke):
             "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
         ]
 
-    # An edit on a live session is refused the same way, before it is saved.
+    # A blocked live route still admits independent durable preferences;
+    # do not dispatch another gameplay write or alter the earlier marker.
     other = root / "replaced-edit"
     other.mkdir()
     shutil.copy2(home / "Child", other / "Child")
@@ -167,8 +172,15 @@ def check_worker_session(root, launcher, invoke):
                                     dict(batch[9], id="changed-receipt")],
                   worker=worker, replace_journal=data / "runtime-request.json")["replies"]
     assert rows[1]["result"]["heroReady"], rows[1]
-    assert rows[2]["error"]["code"] == "outcome_unknown" and rows[2]["error"]["earlierAction"], rows[2]
-    assert not (data / "preferences.json").exists()
+    assert rows[2]["ok"], rows[2]
+    state = rows[2]["result"]
+    assert not state["connected"] and not state["heroReady"] and state["recovery"]["outcome"] == "unknown", state
+    assert json.loads((data / "preferences.json").read_bytes())["features"]["invincibility"] is True
+    marker = data / "runtime-request.json"
+    assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
+    assert (other / "trace").read_text().splitlines() == [
+        "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
+    ]
 
     # A new lease can supersede a confirmed status before the ACK returns.
     # Same lifetime and method are not enough to identify the receipt.
@@ -258,9 +270,10 @@ def check_worker_session(root, launcher, invoke):
         rows = invoke(other, launcher, requests, worker=worker, replace_journal=marker)["replies"]
         assert all(row["ok"] for row in rows[:3]), rows
         assert rows[2]["result"]["features"]["gameSpeed"] == healthy, rows[2]
-        for row in (rows[3], rows[5]):
-            assert not row["ok"] and row["error"]["code"] == code, row
-            assert row["error"].get("earlierAction", False) == (outcome == "unknown"), row
+        assert rows[3]["ok"] and not rows[3]["result"]["connected"], rows[3]
+        assert rows[3]["result"]["localCleanup"] == "host.backend.error.effectsUnconfirmed", rows[3]
+        assert not rows[5]["ok"] and rows[5]["error"]["code"] == code, rows[5]
+        assert rows[5]["error"].get("earlierAction", False) == (outcome == "unknown"), rows[5]
         assert not rows[4]["result"]["connected"], rows[4]
         assert rows[4]["result"]["recovery"]["outcome"] == outcome, rows[4]
         assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
@@ -299,7 +312,9 @@ def check_worker_session(root, launcher, invoke):
             assert rows[5]["error"]["code"] == error, rows[5]
             assert rows[5]["error"].get("earlierAction", False) is (error == "outcome_unknown"), rows[5]
             marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
-            assert json.loads(marker.read_bytes()).get("outcome", "unknown") == expected_outcome
+            document = json.loads(marker.read_bytes())
+            assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+            assert document["requests"][0]["outcome"] == expected_outcome
             assert events[reset + 1:] == ["close"], events
         else:
             assert rows[3]["ok"] and rows[5]["ok"], rows
@@ -328,8 +343,10 @@ def check_worker_session(root, launcher, invoke):
     assert wrong_rows[4]["error"].get("earlierAction") is True, wrong_rows[4]
     assert not (other / "Library/Application Support/MacGamingTrainer/hades/preferences.json").exists()
     marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
-    record = json.loads(marker.read_bytes())
-    assert record["method"] == "set_feature" and record.get("outcome", "unknown") == "unknown", record
+    document = json.loads(marker.read_bytes())
+    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    record = document["requests"][0]
+    assert record["method"] == "set_feature" and record["outcome"] == "unknown", record
     assert (other / "trace").read_text().splitlines() == ["ping", "status", "ack", "set_feature", "close"]
 
     launch_fixture(

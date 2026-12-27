@@ -89,12 +89,16 @@ for name in save_editor:
 # fixture methods remain an internal transport, not public Worker admissions.
 assert not {"status", "set_desired", "restore_desired", "disable_all"} & commands.keys()
 assert not any(name.startswith("live_") for name in commands)
+assert {name for name, row in commands.items() if row.get("pureObservation")} == {
+    "pack_status", "diagnostics", "list_profiles", "item_description_catalog", "workshop_catalog",
+    "save_editor_inventory", "save_editor_query", "save_editor_detail", "save_editor_review",
+}
 assert {name for name in commands if name.startswith("pack_")} == {
     "pack_status", "pack_connect", "pack_launch", "pack_disconnect", "pack_quit",
     "pack_disable_all", "pack_reset_desired", "pack_restore", "pack_set_desired",
-    "pack_select_equipment", "pack_action",
+    "pack_select_equipment", "pack_action", "pack_local_disconnect", "pack_local_disable_all",
 }
-for name in ("pack_status", "pack_launch", "pack_select_equipment"):
+for name in ("pack_status", "pack_launch", "pack_select_equipment", "pack_local_disconnect", "pack_local_disable_all"):
     assert not commands[name]["requiresTrustedTarget"] and not commands[name]["supportsOfflineIntent"], name
 for name in ("pack_set_desired", "pack_restore", "pack_reset_desired", "load_profile"):
     row = commands[name]
@@ -104,9 +108,9 @@ for name in ("pack_connect", "pack_disconnect", "pack_quit", "pack_disable_all",
     assert row["requiresTrustedTarget"] and not row["supportsOfflineIntent"] and row["requiresTargetOwnership"], name
 for name in (name for name in commands if name.startswith("pack_")):
     row = commands[name]
-    assert row["requiresTargetOwnership"] == (name != "pack_status"), name
+    assert row["requiresTargetOwnership"] == (name not in ("pack_status", "pack_local_disconnect")), name
     assert row["timeoutSeconds"] == {"pack_connect": 120, "pack_launch": 35, "pack_set_desired": 6,
-                                     "pack_restore": 6, "pack_reset_desired": 6, "pack_select_equipment": 6}.get(name, 15), name
+                                     "pack_restore": 6, "pack_reset_desired": 6, "pack_select_equipment": 6, "pack_local_disconnect": 6, "pack_local_disable_all": 6}.get(name, 15), name
 
 # 3. Every key the module uses exists in English and Simplified Chinese.
 check_module_localization("deadcells", expected_namespace="deadcells", check_swift_cjk=True)

@@ -58,6 +58,8 @@ final class DaveTheDiverWorker: WorkerAdapter {
                 throw WorkerFailure.invalid("Unsupported command or parameters.")
             }
             switch action {
+            case .localDisconnect, .localDisableAll, .localQuit:
+                return try live.localCleanup(reset: action != .localDisconnect)
             case .prepare, .restore: return try live.prepare(restore: action == .restore)
             case .launch: return try live.launch()
             case .connect: return try live.connect(until: deadline)

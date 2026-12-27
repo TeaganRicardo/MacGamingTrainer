@@ -145,6 +145,11 @@ package struct BackendFailure: Equatable {
     /// The unknown result belongs to an action before this request, which was
     /// refused or only read it. A warning must not name this request then.
     package var earlierAction = false
+    /// Original journaled request, not a later connect or observation's ID.
+    package var earlierRequestID: String?
+    /// Business uncertainty after authenticated terminal execution. The route
+    /// need not be restarted, but the module must require current owner evidence.
+    package var completedUnconfirmed = false
     var terminal = false
 }
 
@@ -394,6 +399,8 @@ enum BackendOutcomeRecovery {
     struct Reply: Codable {
         let requestId: String
         let settled: Bool
+        /// The original action ended and released its slot; no claim of success.
+        var releasedUnconfirmed: Bool? = nil
     }
 }
 
@@ -549,7 +556,7 @@ private extension KeyedDecodingContainer {
 
 extension BackendFailure: Codable {
     private enum Keys: String, CodingKey {
-        case code, presentation, diagnostic, arguments, recoveryPath, outcomeUnknown, earlierAction, terminal
+        case code, presentation, diagnostic, arguments, recoveryPath, outcomeUnknown, earlierAction, earlierRequestID, completedUnconfirmed, terminal
     }
 
     package init(from decoder: Decoder) throws {
@@ -561,8 +568,11 @@ extension BackendFailure: Codable {
         presentationArguments = try fields.optional([String].self, .arguments) ?? []
         outcomeUnknown = try fields.optional(Bool.self, .outcomeUnknown) ?? (code == "outcome_unknown")
         earlierAction = try fields.optional(Bool.self, .earlierAction) ?? false
+        earlierRequestID = try fields.optional(String.self, .earlierRequestID)
+        completedUnconfirmed = try fields.optional(Bool.self, .completedUnconfirmed) ?? false
         terminal = try fields.optional(Bool.self, .terminal) ?? false
-        if code == "outcome_unknown" && !outcomeUnknown {
+        if (code == "outcome_unknown" || completedUnconfirmed || earlierAction) && !outcomeUnknown
+            || earlierRequestID != nil && !earlierAction {
             throw DecodingError.dataCorruptedError(forKey: .outcomeUnknown, in: fields,
                                                    debugDescription: "Contradictory outcome.")
         }
@@ -578,7 +588,11 @@ extension BackendFailure: Codable {
         if outcomeUnknown && (terminal || code != "outcome_unknown") {
             try fields.encode(true, forKey: .outcomeUnknown)
         }
-        if outcomeUnknown && earlierAction { try fields.encode(true, forKey: .earlierAction) }
+        if outcomeUnknown && earlierAction {
+            try fields.encode(true, forKey: .earlierAction)
+            try fields.encodeIfPresent(earlierRequestID, forKey: .earlierRequestID)
+        }
+        if outcomeUnknown && completedUnconfirmed { try fields.encode(true, forKey: .completedUnconfirmed) }
         if terminal { try fields.encode(true, forKey: .terminal) }
     }
 }

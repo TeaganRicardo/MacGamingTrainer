@@ -232,7 +232,7 @@
     "hades.error.unsupportedRuntime": "The current hero state is incompatible. No change was made.",
     "hades.error.unsupportedBuild": "This Hades image is unsupported. No change was made.",
     "hades.error.attachDenied": "macOS denied the connection to Hades. Check the required permissions and reconnect.",
-    "hades.error.outcomeUnknown": "The operation outcome is unknown and was not retried. Inspect and restart the game before reconnecting.",
+    "hades.error.outcomeUnknown": "The operation outcome is unknown and was not retried. Do not repeat it until its outcome is established.",
     "hades.error.restartRequired": "Restart the game before reconnecting to this runtime.",
     "hades.error.commandResultConnectionLost": "The operation completed in the game, but the acknowledgement connection was lost. Restart the game before reconnecting.",
     "hades.error.runtimeNotReady": "Game scripts are not ready. Refresh when the game is ready.",

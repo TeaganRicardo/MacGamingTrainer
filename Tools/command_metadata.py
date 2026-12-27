@@ -88,7 +88,7 @@ def load_command_rows(manifest_path: Path) -> list[dict]:
     fields = {"name", "timeoutSeconds"} | flags
     seen: set[str] = set()
     for row in rows:
-        if not isinstance(row, dict) or not fields <= row.keys() or row.keys() - fields - {"controls"}:
+        if not isinstance(row, dict) or not fields <= row.keys() or row.keys() - fields - {"controls", "pureObservation"}:
             raise CommandMetadataError(f"{path}: invalid command fields.")
         name = row["name"]
         if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", name) or swift_case(name) in seen:
@@ -96,8 +96,12 @@ def load_command_rows(manifest_path: Path) -> list[dict]:
         seen.add(swift_case(name))
         if not _valid_seconds(row["timeoutSeconds"]):
             raise CommandMetadataError(f"{path}: {name} has invalid timeoutSeconds.")
-        if any(type(row[flag]) is not bool for flag in flags):
+        if any(type(row[flag]) is not bool for flag in flags) or (
+            "pureObservation" in row and type(row["pureObservation"]) is not bool
+        ):
             raise CommandMetadataError(f"{path}: {name} requires boolean admission flags.")
+        if row.get("pureObservation", False) and row["supportsOfflineIntent"]:
+            raise CommandMetadataError(f"{path}: {name} pure observation cannot edit offline intent.")
         if row["supportsOfflineIntent"] and not row["requiresTrustedTarget"]:
             raise CommandMetadataError(f"{path}: {name} supports offline intent but does not require a trusted target.")
         if row["supportsOfflineIntent"] and not row["requiresTargetOwnership"]:

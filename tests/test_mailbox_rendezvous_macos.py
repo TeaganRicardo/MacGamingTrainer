@@ -119,6 +119,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         memmove(source, source + 5, len - 4);
     }}
     static int mutations;
+    if (strcmp(source, "terminal-effect") == 0) {{
+        ++mutations;
+        const char *msg = "TERMINAL: effect not confirmed";
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, 42, msg, strlen(msg), started);
+        return;
+    }}
     if (strcmp(source, "mutation") == 0 || strcmp(source, "count") == 0) {{
         if (strcmp(source, "mutation") == 0) mutations++;
         char count[16];
@@ -210,12 +216,6 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
 #endif
     *number = speed;
     return 0;
-}}
-
-/* Only a "retain:" command's receipt is definite; "mutation" stays unknown. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length) {{
-    return outcome == MGT_MAILBOX_SUCCESS && status == 0 && length > 12 && memcmp(result, "echo:retain:", 12) == 0;
 }}
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {{
@@ -569,6 +569,9 @@ def check_recovered_outcome(dylib, host, worker, arch):
         ("recover_loss", "recover_settle"),
         ("recover_loss", "recover_unproven"),
         ("recover_wrong_id_loss", "recover_wrong_id"),
+        ("recover_terminal_loss", "recover_terminal_release"),
+        ("recover_terminal_marked_loss", "recover_terminal_release"),
+        ("recover_terminal_acked_loss", "recover_terminal_release"),
         ("recovery_rules",),
     ):
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="mgt-recover-") as tmp_dir:
@@ -616,6 +619,12 @@ def check_swift_client(dylib, host, worker, arch):
                         after = rendezvous(path, helper, GAME_UUID_RAW)
                         assert after["ready"] and not after["tainted"], after
                         exercise_worker(worker, directory, "fresh", target, dylib, arch)
+                    elif mode == "worker_loss":
+                        # Terminal transport can be retained; without the
+                        # original journal key it still cannot be discarded.
+                        exercise_worker(worker, directory, "unkeyed-retained", target, dylib, arch)
+                        after = rendezvous(path, helper, GAME_UUID_RAW)
+                        assert after["pending"] and not after["tainted"], after
                     elif mode not in ("exit", "lost_control"):
                         exercise_worker(worker, directory, "reconnect", target, dylib, arch)
 

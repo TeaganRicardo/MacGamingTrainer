@@ -1,5 +1,7 @@
 # Hades I module
 
+The recorded recovery behavior below predates #2285. Use the [current outcome and availability contract](../../../docs/development/game-module-standard.md#6-target-identity-connection-modes-stale-replies--unknown-outcomes) for new implementations; the original validation history remains unchanged.
+
 The module targets the exact Intel Steam image declared in `Modules/hades/module.json.supportedBuild`; `symbols.json` contains only the image-specific symbol RVAs and signatures. It owns its Swift worker, Direct mailbox library (`native/CommandMailbox.c`), resident Lua, desired settings, command validation, catalog and UI. Hades II runtime and preference data are independent.
 
 ## Workbench presentation

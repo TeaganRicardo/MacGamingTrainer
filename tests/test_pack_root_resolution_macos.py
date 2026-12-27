@@ -50,6 +50,21 @@ class PackRootResolutionTests(unittest.TestCase):
                 raw["appResources"].append({"source": "resident.txt", "destination": "resident.txt"})
                 raw["hostCapabilities"]["residentResources"] = ["resident.txt"]
                 (module / "module.json").write_text(json.dumps(raw), encoding="utf-8")
+
+                # Test-only commands are compiled into the existing fixture Workers;
+                # the production reference_pack stays small and unchanged.
+                declaration = module / "commands.json"
+                commands = json.loads(declaration.read_bytes())
+                next(row for row in commands if row["name"] == "status")["pureObservation"] = True
+                for command, trusted, ownership in (
+                    ("fixture_connect", True, True), ("fixture_disconnect", True, True),
+                    ("fixture_local_disconnect", False, False),
+                    ("fixture_local_disable_all", False, True),
+                    ("fixture_local_quit", False, False),
+                ):
+                    commands.append(dict(name=command, timeoutSeconds=6.0, requiresTrustedTarget=trusted,
+                                         supportsOfflineIntent=False, requiresTargetOwnership=ownership))
+                declaration.write_text(json.dumps(commands), encoding="utf-8")
                 for file in [path for path in module.rglob("*") if path.is_file()]:
                     text = file.read_text(encoding="utf-8")
                     for before, after in changes.items():
@@ -80,7 +95,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 # A new Worker gets the setting back, but not the connection.
                 "private var gifts": "private var live = false\n    private var gifts",
                 "connected: false": "connected: live",
-                set_enabled: set_enabled + "            live = value\n",
+                set_enabled: set_enabled + "            live = value && !FileManager.default.fileExists(atPath: blocked.path)\n",
                 live_set: 'case .liveSet:\n            enabled = params["value"] == .bool(true)\n            live = enabled',
                 set_gold: set_gold + "\n            if gold == 13 { exit(3) }\n            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }",
             }
@@ -88,6 +103,117 @@ class PackRootResolutionTests(unittest.TestCase):
                 try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
                 let settings = try? String(contentsOf: dataDirectory.appendingPathComponent("settings.json"), encoding: .utf8)
                 if settings?.contains("\\"schemaVersion\\":2") == true { throw WorkerFailure("newer_settings", "referencePack.error.changed") }"""}
+            # A live game surrogate has its own trace and a persistent blocked
+            # transport marker. Local operations cannot write its live state
+            # or pretend that the outstanding native effect was removed.
+            observed["private var gifts"] = r"""
+    private var live = false
+    private let fixtureDirectory: URL
+    private let fixtureObservedReadiness: Bool
+    private var blocked: URL { fixtureDirectory.appendingPathComponent("fixture-blocked") }
+    private func trace(_ command: String) throws {
+        try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
+        let file = fixtureDirectory.appendingPathComponent("fixture-commands")
+        let line = Data((command + "\n").utf8)
+        if FileManager.default.fileExists(atPath: file.path) {
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            _ = try handle.seekToEnd()
+            try handle.write(contentsOf: line)
+        } else {
+            try line.write(to: file)
+        }
+    }
+    private func requireLiveRoute() throws {
+        if FileManager.default.fileExists(atPath: blocked.path) {
+            let original = try String(contentsOf: blocked, encoding: .utf8)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").aboutEarlierAction(requestID: original)
+        }
+    }
+    private var gifts"""
+            profile_init = "        profiles = ReferencePackProfiles(dataDirectory: dataDirectory,"
+            # The same v2 executable is also mounted in the availability
+            # pack. Follow its actual installed declaration: earlier packs
+            # do not declare observedReadiness and must omit these fields.
+            observed[profile_init] = """
+        fixtureDirectory = dataDirectory
+        let declaration = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL
+            .deletingLastPathComponent().appendingPathComponent("workbench.json")))
+        fixtureObservedReadiness = (declaration["session"] as! [String: Any])["observedReadiness"] as? Bool == true
+""" + profile_init
+            observed["case .status: break"] = """
+        case .status:
+            if FileManager.default.fileExists(atPath: blocked.path) { live = false }
+            let pendingRead = fixtureDirectory.appendingPathComponent("fixture-terminal-read-crash")
+            if FileManager.default.fileExists(atPath: pendingRead.path) {
+                try FileManager.default.removeItem(at: pendingRead)
+                exit(7)
+            }
+        case .fixtureConnect:
+            try trace(request.command)
+            try requireLiveRoute()
+            live = true
+        case .fixtureDisconnect:
+            try trace(request.command)
+            try requireLiveRoute()
+            live = false
+        case .fixtureLocalDisconnect, .fixtureLocalQuit:
+            try trace(request.command)
+            live = false
+        case .fixtureLocalDisableAll:
+            try trace(request.command)
+            enabled = false
+            live = false
+            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            try Data("disabled".utf8).write(to: fixtureDirectory.appendingPathComponent("fixture-intent-cleared"), options: .atomic)
+            let localCrash = fixtureDirectory.appendingPathComponent("fixture-local-reset-crash")
+            if FileManager.default.fileExists(atPath: localCrash.path) {
+                try FileManager.default.removeItem(at: localCrash)
+                exit(7)
+            }
+            var receipt = workbench
+            receipt.notice = .init(text: .init("host.backend.error.intentClearedEffectsUnconfirmed"), tone: .warning)
+            return TypedWorkerReply(body: WorkbenchReport(workbench: receipt), target: .independent)
+"""
+            observed[set_gold] = set_gold + """
+            try trace("set_gold")
+            if gold == 13 { exit(3) }
+            if gold == 14 { Thread.sleep(forTimeInterval: 1.5) }
+            if gold == 16 {
+                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").asCompletedUnconfirmed
+            }
+            if gold == 19 {
+                try Data().write(to: fixtureDirectory.appendingPathComponent("fixture-terminal-read-crash"))
+                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").asCompletedUnconfirmed
+            }
+            if gold == 17 {
+                try Data(request.id.utf8).write(to: blocked, options: .atomic)
+                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
+            }
+"""
+            desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'
+            observed[desired] = desired + """,
+            connectionMode: fixtureObservedReadiness ? .attachable : nil,
+            sessionIssues: fixtureObservedReadiness && FileManager.default.fileExists(
+                atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
+                ? ["connect": .init("host.status.restartRequired")] : nil"""
+            observed['controls["health"]?.maximum'] = """
+        if FileManager.default.fileExists(atPath: blocked.path) { controls["gold"]?.value = nil }
+        controls["health"]?.maximum"""
+            observed["case .setGold:"] = "case .setGold:\n            try requireLiveRoute()"
+            observed["case .disableAll:"] = "case .disableAll:\n            try trace(request.command)\n            try requireLiveRoute()"
+            observed["case .restoreSettings:"] = """
+        case .restoreSettings:
+            if FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-intent-cleared").path),
+               params["enabled"] == .bool(true) { try trace("stale_restore") }
+"""
+            observed['values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }\n        default:'] = """
+            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            if FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-reset-crash").path) {
+                try Data("disabled".utf8).write(to: fixtureDirectory.appendingPathComponent("fixture-intent-cleared"), options: .atomic)
+                exit(7)
+            }
+        default:"""
             # Version 2 keeps its gifts in settings of a newer format, and reads them back.
             second = {'"Add Gold"': '"Add More Gold"', settings: "    private let settings: URL\n" + settings,
                       opening: opening + """
@@ -110,6 +236,24 @@ class PackRootResolutionTests(unittest.TestCase):
             }
             with ThreadPoolExecutor(3) as pool:
                 list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
+            # The same compiled v2 Worker, with an explicit local session
+            # contract. No additional native or Worker compilation.
+            shutil.copytree(packs / "v2", packs / "availability")
+            availability = source("availability", "6.0.0", observed | second)
+            declaration = availability / "workbench.json"
+            workbench = json.loads(declaration.read_bytes())
+            workbench["session"].update({
+                "connect": {"command": "fixture_connect"},
+                "disconnect": {"command": "fixture_disconnect"},
+                "observedReadiness": True,
+                "localDisconnect": {"command": "fixture_local_disconnect"},
+                "localDisableAll": {"command": "fixture_local_disable_all"},
+                "localQuit": {"command": "fixture_local_quit"},
+                "quit": {"command": "fixture_disconnect"},
+            })
+            declaration.write_text(json.dumps(workbench), encoding="utf-8")
+            shutil.copy2(declaration, packs / "availability/workbench.json")
+            variant("availability", availability)
             for name in ("damaged", "incompatible", "broken", "resident", "redeclared", "moved"):
                 shutil.copytree(packs / "v2", packs / name)
             shutil.copytree(packs / "other", packs / "taking")

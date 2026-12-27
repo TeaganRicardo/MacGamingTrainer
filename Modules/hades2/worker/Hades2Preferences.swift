@@ -317,7 +317,7 @@ enum Hades2Preferences {
     static func detached(_ values: Fields, version: String, recovery: Fields?) -> Fields {
         let features = values.filter { toggles.contains($0.key) }
         var state: Fields = [
-            "connected": false, "version": version, "status": recovery == nil ? "disconnected" : "restart_required",
+            "connected": false, "version": version, "status": recovery == nil || recovery?["outcome"] as? String == "unconfirmed" ? "disconnected" : "restart_required",
             "scene": "unknown", "worldActions": ["exits": [Fields]()], "desiredFeatures": features,
             "activeFeatures": inactiveFeatures, "featureSupport": ["gameSpeed": true], "capabilities": disconnectedCapabilities,
             "recovery": recovery as Any? ?? NSNull(),

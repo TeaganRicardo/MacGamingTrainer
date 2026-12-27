@@ -29,6 +29,7 @@ final class Hades2SnapshotReader {
     var supportsTimeWarp: Bool { source.supportsTimeWarp }
     var allowsTimeWarp: Bool { observation.generation != nil }
     var peekFailedAction: Object? { failedAction }
+    var residentMutationUnavailable: Bool { (lastObservation?["runtimeOutcomeUnknown"] as? NSNumber) === kCFBooleanTrue }
     var latest: Hades2Presence.Snapshot {
         .init(owner: source.lifetime, state: lastObservation, connectionLost: connectionError != nil, tainted: source.tainted)
     }
@@ -53,7 +54,10 @@ final class Hades2SnapshotReader {
     /// Clear the resident effects only for an explicit Disconnect. This does
     /// not edit profiles or shortcuts, and never bypasses the recovery journal.
     func disconnect() throws {
-        if connectionError != nil || source.tainted { try close(); return }
+        if connectionError != nil || source.tainted {
+            try closeLocally()
+            throw WorkerFailure("effects_unconfirmed", "host.backend.error.effectsUnconfirmed")
+        }
         do {
             _ = try mutate(command: "disable_all", params: [:], requestID: nil, strictReceipt: false)
         } catch {
@@ -64,6 +68,11 @@ final class Hades2SnapshotReader {
             throw error
         }
         try close()
+    }
+
+    func closeLocally() throws {
+        defer { releaseOwner?() }
+        try source.close(allowSpeedReset: false)
     }
 
     func close() throws {
@@ -166,7 +175,8 @@ final class Hades2SnapshotReader {
         do {
             pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
         } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+                .aboutEarlierAction(requestID: try? journal?.unresolvedRequestID(for: source.lifetime))
         } catch RecoveryFailure.confirmed {
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         } catch RecoveryFailure.lifetime {
@@ -177,14 +187,29 @@ final class Hades2SnapshotReader {
             try initial?.requireLease()
             let raw = try source.status(acknowledgedRevision: observation.revision)
             crossed = true
-            let reply = try accept(decodeSnapshot(raw, initial: initial), initial: initial, statusReceipt: pending)
+            let reply = try accept(decodeSnapshot(raw, initial: initial, statusReceipt: pending), initial: initial, statusReceipt: pending)
             try initial?.requireOwner()
             try finishStatus(pending)
             return reply
+        } catch let failure as Hades2CompletedFailure {
+            try finishStatus(pending, outcome: .unconfirmed, receipt: ["ackSequence": failure.sequence])
+            try failure.acknowledge()
+            invalidateGeneration()
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
         } catch let failure as WorkerFailure where !crossed && !source.tainted &&
-            !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code) {
+            (failure.earlierAction || !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code)) {
             // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
+            if failure.earlierAction {
+                // An older, incompatible resident may fail its initial
+                // baseline. But an authenticated earlier-action refusal
+                // has already released its own complete receipt: do not
+                // manufacture a process restart requirement for this route.
+                if initial != nil && !failure.completedUnconfirmed {
+                    throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+                }
+                throw failure
+            }
             throw failure.code == "lua_error"
                 ? Hades2RuntimeErrorPresentation.present(command: "status", failure: failure)
                 : failure
@@ -204,7 +229,14 @@ final class Hades2SnapshotReader {
         guard var state = latest.projected() else { return nil }
         switch failure.code {
         case "waiting": state["status"] = "waiting"
-        case "outcome_unknown", "restart_required": state["status"] = "restart_required"
+        case "outcome_unknown":
+            if failure.completedUnconfirmed || (failure.earlierAction && !source.tainted) {
+                state = Hades2Presence.waiting(source.lifetime)
+            } else {
+                state["status"] = "restart_required"
+                state["hasCurrentRuntimeObservations"] = false
+            }
+        case "restart_required": state["status"] = "restart_required"
         case "action_observation_failed": break
         default: return nil
         }
@@ -305,10 +337,28 @@ final class Hades2SnapshotReader {
         return try? spec.extract(from: state)
     }
 
+    // A malformed effect witness may still identify an intact, terminal
+    // resident response. Never release contradictory or runtime-unsafe bytes.
+    static func mayReleaseRetainedReceipt(_ bytes: Data, method: String, requestID: String) -> Bool {
+        for marker in ["MGT_OUTCOME_UNKNOWN", "MGT_RESIDENT_RESTART_REQUIRED", "outcome_unknown"]
+        where bytes.range(of: Data(marker.utf8)) != nil { return false }
+        guard let state = (try? TrainerJSON.request(with: bytes)) as? Object,
+              state["__trainerStatusPage"] == nil, state["__trainerTraitTrayHandoff"] == nil,
+              state["runtimeOutcomeUnknown"] == nil || (state["runtimeOutcomeUnknown"] as? NSNumber) === kCFBooleanFalse,
+              let action = state["lastAction"] as? Object,
+              (state["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+              (action["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+              action["command"] as? String == method,
+              let outcome = action["outcome"] as? String, ["completed", "opened", "failed"].contains(outcome),
+              state["actionOutcome"] as? String == outcome else { return false }
+        return true
+    }
+
     func setResource(_ resource: String, amount: Int, requestID: String) throws -> WorkerReply {
         if let connectionError { throw connectionError }
         // A generation reset cannot downgrade an unknown outcome to a stale edit.
         try source.requireUsable()
+        try requireResidentMutation()
         guard let generation = observation.generation, let revision = observation.revision else {
             throw WorkerFailure("disconnected", "hades2.error.notConnected")
         }
@@ -330,6 +380,7 @@ final class Hades2SnapshotReader {
     ) throws -> WorkerReply {
         if let connectionError { throw connectionError }
         try source.requireUsable()
+        if command != "disable_all" { try requireResidentMutation() }
         guard let generation = observation.generation else {
             throw WorkerFailure("disconnected", "hades2.error.notConnected")
         }
@@ -341,9 +392,20 @@ final class Hades2SnapshotReader {
         }
     }
 
+    private func requireResidentMutation() throws {
+        guard residentMutationUnavailable else { return }
+        let action = lastObservation?["lastAction"] as? Object
+        let id = action?["outcome"] as? String == "outcome_unknown" ? action?["requestId"] as? String : nil
+        // Only the Lua resident's mutation owner is closed. The exact
+        // earlier terminal action does not taint native Time Warp or reads.
+        throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            .aboutEarlierAction(requestID: id).asCompletedUnconfirmed
+    }
+
     func reconcile(calls: [(command: String, params: Object)]) throws -> WorkerReply {
         if let connectionError { throw connectionError }
         try source.requireUsable()
+        try requireResidentMutation()
         guard let generation = observation.generation else {
             throw WorkerFailure("disconnected", "hades2.error.notConnected")
         }
@@ -361,7 +423,8 @@ final class Hades2SnapshotReader {
         while true {
             let raw: Data
             do { raw = try send() }
-            catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
+            catch let failure as WorkerFailure where failure.code == "resident_generation_missing" ||
+                failure.completedUnconfirmed || (failure.earlierAction && !source.tainted) {
                 invalidateGeneration()
                 throw failure
             } catch let failure as WorkerFailure where failure.code == "lua_error" {
@@ -385,9 +448,33 @@ final class Hades2SnapshotReader {
         }
     }
 
-    private func decodeSnapshot(_ raw: Data, initial: InitialStatus? = nil) throws -> Object {
+    private func decodeSnapshot(_ raw: Data, initial: InitialStatus? = nil,
+                                statusReceipt: RecoveryRequest? = nil) throws -> Object {
         do { return try snapshot(raw, catalogGeneration: nil, initial: initial) }
-        catch { throw unresolved() }
+        catch let failure as Hades2CompletedFailure {
+            if statusReceipt != nil {
+                try finishStatus(statusReceipt, outcome: .unconfirmed, receipt: ["ackSequence": failure.sequence])
+            } else {
+                try source.recordUnknown(["ackSequence": failure.sequence])
+            }
+            try failure.acknowledge()
+            invalidateGeneration()
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+        } catch { throw try completeUnconfirmed(statusReceipt: statusReceipt) }
+    }
+
+    private func completeUnconfirmed(statusReceipt: RecoveryRequest? = nil, receipt: Object? = nil) throws -> WorkerFailure {
+        // A decoded value/shape error is not transport loss when the exact
+        // completed native ticket is still held. Persist before ACK.
+        guard source.hasPendingReceipt, connectionError == nil else { return unresolved() }
+        if statusReceipt != nil {
+            try finishStatus(statusReceipt, outcome: .unconfirmed, receipt: receipt)
+        } else {
+            try source.recordUnknown(receipt)
+        }
+        try release()
+        invalidateGeneration()
+        return WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
     }
 
     private func unresolved() -> WorkerFailure {
@@ -422,7 +509,7 @@ final class Hades2SnapshotReader {
                 }
             }
         } catch {
-            throw unresolved()
+            throw try completeUnconfirmed(statusReceipt: statusReceipt)
         }
         lastGenerationReset = generationReset
         if wire["__trainerActionObservationError"] == nil {
@@ -433,23 +520,29 @@ final class Hades2SnapshotReader {
         let action = state["lastAction"] as? Object
         let unknown = wire["runtimeOutcomeUnknown"] as? NSNumber
         if unknown === kCFBooleanTrue || action?["outcome"] as? String == "outcome_unknown" {
-            let failure = unresolved()
-            if statusReceipt != nil, let action {
-                try finishStatus(statusReceipt, outcome: .unknown, receipt: action)
-            } else if receiptSpec != nil {
-                try? source.recordUnknown(action)
-            }
-            // A status, or an edit without a receipt, only reports the action.
             let own = action?["outcome"] as? String == "outcome_unknown" && receiptSpec?.requestID.map {
                 (action?["requestId"] as? String)?.utf8.elementsEqual($0.utf8) == true
             } == true
-            throw own ? failure : failure.aboutEarlierAction
+            if own {
+                throw try completeUnconfirmed(statusReceipt: statusReceipt, receipt: action)
+            }
+            // A native status can report an earlier asynchronous action. Its
+            // identity belongs to that action, never to the later observer.
+            if let action, action["outcome"] as? String == "outcome_unknown",
+               let id = action["requestId"] as? String, let method = action["command"] as? String {
+                try journal?.recordUnconfirmed(source.lifetime, method: method, requestID: id, receipt: action)
+            }
+            // Lua explicitly permits status and cleanup even while its
+            // mutation-owner trust is closed. The fresh snapshot is valid.
+            // The actual resident still refuses ordinary Lua mutations.
         }
         if initial != nil {
             let capabilities = state["capabilities"] as? Object
             guard observation.generation != nil, observation.revision != nil,
                   let status = state["status"] as? String, ["ready", "waiting"].contains(status),
-                  (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else { throw unresolved() }
+                  (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else {
+                throw try completeUnconfirmed(statusReceipt: statusReceipt)
+            }
         }
         if let statusReceipt {
             try initial?.requireOwner()

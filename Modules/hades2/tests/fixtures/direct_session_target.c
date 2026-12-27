@@ -377,6 +377,26 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
         if (nresults != 0) push_str_copy(err, strlen(err));
         return 2;
     }
+    /* A complete native SUCCESS with an unprovable business body is
+     * terminal, unlike the raw unsafe Lua markers or the nil receipt below. */
+    if (strcmp(mode, "terminal-invalid-once") == 0) {
+        append_event(had_bootstrap, mode, g_revision);
+        write_scene_mode("ready");
+        const char *body = "{malformed";
+        if (nresults != 0) push_str_copy(body, strlen(body));
+        return 0;
+    }
+    /* A genuinely invalid native result has no string receipt and must
+     * taint the transport. The raw unsafe Lua markers below also quarantine
+     * the live route, because they cannot bind asynchronous owners. */
+    if (strcmp(mode, "physical-unknown-once") == 0) {
+        append_event(had_bootstrap, mode, g_revision);
+        write_scene_mode("ready");
+        if (nresults != 0 && g_top < STACK_CAP) {
+            clear_slot(&g_stack[g_top++]);
+        }
+        return 0;
+    }
     if (strcmp(mode, "unknown-once") == 0 || strcmp(mode, "refused-by-earlier-once") == 0) {
         int earlier = strcmp(mode, "refused-by-earlier-once") == 0;
         append_event(had_bootstrap, mode, g_revision);

@@ -1,8 +1,8 @@
 import Foundation
 
-/// Version 3 records the Legendary conversion's expected readback beside its
-/// mailbox key. A version 2 row retains its key but has no conversion proof;
-/// version 1 rows had neither. Loading never rewrites an unresolved row.
+/// Version 4 distinguishes terminal unconfirmed effects from a potentially
+/// in-flight command and retains both without discarding their exact witness.
+/// Earlier exclusive journals are read without rewriting any pending record.
 enum DeadCellsRecoveryJournal {
-    static let format = JournalFormat.ownedMailboxRequest(version: 3, migratesRequest: 1, migratesOwnedRequest: 2)
+    static let format = JournalFormat.availableReceipts(version: 4, previous: .ownedMailboxRequest(version: 3, migratesRequest: 1, migratesOwnedRequest: 2))
 }

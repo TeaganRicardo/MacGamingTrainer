@@ -72,6 +72,7 @@ private final class LiveLuaSource: Hades2ConnectingSource {
     private let onClose: (() -> Void)?
     private var generationBootstrapped = false
     private var pendingAck = false
+    var hasPendingReceipt: Bool { pendingAck && !tainted }
     private var serial = 0
 
     var supportsTimeWarp: Bool { timeWarpStateURL != nil }

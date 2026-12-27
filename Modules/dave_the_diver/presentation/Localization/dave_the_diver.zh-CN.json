@@ -165,7 +165,7 @@
     "daveTheDiver.status.profile": "请加载存档后刷新状态。",
     "daveTheDiver.status.quitFirst": "请先退出游戏。",
     "daveTheDiver.status.ready": "可以连接",
-    "daveTheDiver.status.restart": "操作结果未知。请重启游戏后再修改。",
+    "daveTheDiver.status.restart": "无法安全复用游戏连接。请重启游戏后再连接。",
     "daveTheDiver.status.restaurant": "请在餐厅营业时刷新状态。",
     "daveTheDiver.status.settings": "无法读写当前设置，请检查设置文件或使用更新版本。",
     "daveTheDiver.status.storage": "游戏尚未载入该仓库，请先前往对应区域。",

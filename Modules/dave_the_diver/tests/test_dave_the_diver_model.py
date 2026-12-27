@@ -544,10 +544,17 @@ def check_unsent_requests(executable, worker, slow_worker, manifest, home, rende
                 if read_first:
                     assert ask("status")["ok"]
                 known = ask("set_feature", **oxygen)
-                assert not known["ok"] and known["error"]["code"] == "runtime_unavailable", known
+                if read_first:
+                    # A fresh read retains the observation, but disables native
+                    # write admission. Independent desired intent stays editable.
+                    assert known["ok"] and "oxygen" in known["result"]["desired"], known
+                else:
+                    assert not known["ok"] and known["error"]["code"] == "runtime_unavailable", known
                 reconnected = ask("connect")
-                assert reconnected["ok"] and "oxygen" not in reconnected["result"]["active"], reconnected
+                assert reconnected["ok"] and ("oxygen" in reconnected["result"]["active"]) == read_first, reconnected
                 assert not journal.exists()
+                if read_first:
+                    assert ask("set_feature", feature="oxygen", enabled=False)["ok"]
 
         # Connect restores saved settings with a write. It is not sent when the first read used up the time.
         (data / "fixture-exchange-mode.slow").touch()
@@ -777,7 +784,7 @@ def check_cold_connect(worker, root):
     source = (MODULE / "worker/Live/DaveDirect.swift").read_text()
     before = "        guard let mailbox else { "
     packet = "                packet: { _ in Data(frame) }"
-    after = "        let result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))"
+    after = "        let result: Result"
     assert all(source.count(anchor) == 1 for anchor in (before, packet, after))
     locate = "        observedPID = nil"
     assert source.count(locate) == 1
@@ -800,6 +807,19 @@ def check_cold_connect(worker, root):
                     case "unacknowledged": throw MailboxFailure.unacknowledged
                     case "restart": throw MailboxFailure.restartRequired
                     case "restartRollback":
+                        // Competing prior receipt evidence arrives after this
+                        // request's local reservation but before it is sent.
+                        // Keep that earlier reservation distinct from our own.
+                        let path = directory.appendingPathComponent("runtime-recovery.json")
+                        var document = try BackendFiles.json(Data(contentsOf: path))
+                        var requests = document["requests"] as! [[String: Any]]
+                        let prior: [String: Any] = ["id": "fixture-retained-reservation",
+                            "method": "set_feature", "requestId": "fixture-prior-action",
+                            "outcome": "unknown", "receipt": NSNull()]
+                        requests.insert(prior, at: 0)
+                        document["requests"] = requests
+                        try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+                            .write(to: path, options: .atomic)
                         // The fixture has already persisted the new desired value.
                         // Deny rollback through its actual private settings lock.
                         try FileManager.default.setAttributes([.posixPermissions: 0],
@@ -974,7 +994,7 @@ def check_cold_connect(worker, root):
                 oxygen_off = dict(command="set_feature", id="off", params={"feature": "oxygen", "enabled": False})
                 for mode, code in (("invalid", "not_ready"), ("notSent", "runtime_unavailable"),
                                    ("rejected", "runtime_unavailable"), ("missing", "runtime_unavailable"),
-                                   ("unacknowledged", "restart_required"), ("restart", "outcome_unknown")):
+                                   ("unacknowledged", "restart_required"), ("restart", "restart_required")):
                     trigger.write_text(mode)
                     initial, refused, status, recovered, on, off = worker_exchange(refusal_worker, manifest, home, [
                         dict(command="connect", id="initial"), dict(oxygen_on, id="refused"),
@@ -982,7 +1002,7 @@ def check_cold_connect(worker, root):
                     ])
                     assert initial["ok"] and "oxygen" not in initial["result"]["active"], initial
                     assert not refused["ok"] and refused["error"]["code"] == code, refused
-                    assert bool(refused["error"].get("earlierAction")) == (mode == "restart"), refused
+                    assert not refused["error"].get("earlierAction") and "earlierRequestID" not in refused["error"], refused
                     assert status["ok"] and not status["result"]["liveRestartRequired"], status
                     assert recovered["ok"] and "oxygen" not in recovered["result"]["active"], recovered
                     assert on["ok"] and "oxygen" in on["result"]["active"], on
@@ -992,7 +1012,7 @@ def check_cold_connect(worker, root):
                 # A prior retained receipt also blocks a read, without calling
                 # it a lost result of the new read. A local unacknowledged lease
                 # is a definite not-sent failure, not a new unknown action.
-                for mode, code in (("unacknowledged", "restart_required"), ("restart", "outcome_unknown")):
+                for mode, code in (("unacknowledged", "restart_required"), ("restart", "restart_required")):
                     trigger.write_text(mode)
                     entered, refused, reentered = worker_exchange(refusal_worker, manifest, home, [
                         dict(command="connect", id="read-connect"), dict(command="observe_items", id="refused-read"),
@@ -1000,7 +1020,7 @@ def check_cold_connect(worker, root):
                     ])
                     assert entered["ok"] and reentered["ok"], (entered, reentered)
                     assert not refused["ok"] and refused["error"]["code"] == code, refused
-                    assert bool(refused["error"].get("earlierAction")) == (mode == "restart"), refused
+                    assert not refused["error"].get("earlierAction") and "earlierRequestID" not in refused["error"], refused
                     assert not journal.exists() and not trigger.exists()
 
                 # Even a failure putting the previous desired value back must
@@ -1019,11 +1039,19 @@ def check_cold_connect(worker, root):
                     assert entered["ok"] and not refused["ok"], (entered, refused)
                     error = refused["error"]
                     assert error["code"] == "outcome_unknown" and error["earlierAction"] is True, refused
+                    assert error["earlierRequestID"] == "fixture-prior-action", refused
                     assert "could not be restored" in error.get("diagnostic", ""), refused
-                    assert not journal.exists() and not trigger.exists()
+                    prior = json.loads(journal.read_bytes())
+                    assert prior["pid"] == proc1.pid and prior["schemaVersion"] == 3
+                    assert prior["requests"] == [{
+                        "id": "fixture-retained-reservation", "method": "set_feature",
+                        "requestId": "fixture-prior-action", "outcome": "unknown", "receipt": None,
+                    }], prior
+                    assert not trigger.exists()
                 finally:
                     settings_lock.chmod(mode)
                     settings.write_bytes(original_settings)
+                    journal.unlink(missing_ok=True)  # Retire only the injected fixture evidence.
                 recovered, = worker_exchange(refusal_worker, manifest, home, [dict(command="connect", id="rollback-reconnect")])
                 assert recovered["ok"] and "oxygen" not in recovered["result"]["active"], recovered
 
@@ -1033,7 +1061,8 @@ def check_cold_connect(worker, root):
                     dict(command="status", id="s3"),
                     dict(command="connect", id="c3"),
                 )
-                assert blocked_status["ok"] and blocked_status["result"]["liveRestartRequired"], blocked_status
+                assert blocked_status["ok"] and not blocked_status["result"]["connected"], blocked_status
+                assert not blocked_status["result"]["liveRestartRequired"], blocked_status
                 assert not blocked_connect["ok"] and blocked_connect["error"]["code"] == "outcome_unknown", blocked_connect
                 assert blocked_connect["error"]["earlierAction"] is True, blocked_connect
             finally:
@@ -1051,12 +1080,13 @@ def check_cold_connect(worker, root):
                 assert st2["ok"] and not st2["result"]["liveRestartRequired"] and st2["result"]["liveAvailable"], st2
                 assert conn2["ok"] and conn2["result"]["connected"] and conn2["result"]["pid"] == proc2.pid, conn2
 
-                # A worker lost during a read leaves a receipt that only the next Connect meets.
+                # A worker lost during a pure read leaves a retained native
+                # receipt, but no mutation identity. Do not invent an action ID.
                 lose_reader(signed_worker, manifest, home, reader)
                 kept, again = run(dict(command="connect", id="c5"), dict(command="connect", id="c6"))
                 for refused in (kept, again):
-                    assert refused["error"]["code"] == "outcome_unknown", refused
-                    assert refused["error"]["earlierAction"] is True, refused
+                    assert refused["error"]["code"] == "restart_required", refused
+                    assert not refused["error"].get("earlierAction") and "earlierRequestID" not in refused["error"], refused
             finally:
                 proc2.terminate()
                 proc2.wait(timeout=5)
@@ -1098,9 +1128,11 @@ def check_cold_connect(worker, root):
                 assert not failed["ok"] and failed["error"]["code"] == "outcome_unknown", failed
                 assert not failed["error"].get("earlierAction", False), failed
                 assert not blocked["ok"] and blocked["error"]["code"] == "outcome_unknown", blocked
-                assert blocked["error"]["earlierAction"], blocked
+                assert blocked["error"]["earlierAction"] and blocked["error"]["earlierRequestID"] == "applied", blocked
                 pending = json.loads(journal.read_bytes())
-                assert pending["pid"] == proc3.pid and any(row["outcome"] == "unknown" for row in pending["requests"]), pending
+                assert pending["pid"] == proc3.pid and len(pending["requests"]) == 1, pending
+                record = pending["requests"][0]
+                assert record["requestId"] == "applied" and record["outcome"] == "unknown", pending
                 assert not trigger.exists()
             finally:
                 proc3.terminate()

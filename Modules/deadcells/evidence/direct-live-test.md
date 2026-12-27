@@ -1,5 +1,7 @@
 # Dead Cells Direct: first installed-game test
 
+The recovery outcomes below record the implementation and policy tested at the time. The later [availability and outcome contract](../../../docs/development/game-module-standard.md#6-target-identity-connection-modes-stale-replies--unknown-outcomes) supersedes the blanket restart rule for unresolved changes (#2285); an actual transport limitation may still require restart.
+
 > **Current state.** Route C has shipped. The App runs Dead Cells through a
 > Swift worker (`buildRequirements.swiftWorker` in `module.json`). The App
 > starts the game through Steam and attaches to it (`.attachable`). On first

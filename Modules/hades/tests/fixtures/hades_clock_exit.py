@@ -54,6 +54,22 @@ def check_clock_exit(host, launcher, worker, module):
     assert not rows[3]["result"]["connected"]
     assert (home / "trace").read_text().splitlines() == restore + ["disable_all", "disable-ack", "reset-refused", "close"]
 
+    # A valid coefficient different from the requested one is an observed
+    # reading, not an unknown dispatch. Disconnect still must verify reset.
+    # A finite, non-1x reset result must not be advertised as clean teardown.
+    adjusted = prepare("adjusted")
+    rows = invoke(adjusted, launcher, [seed, connect, status, disconnect, status | {"id": "after"}])
+    actual = dict(observed, actual=2.0)
+    assert rows[1]["result"]["features"]["gameSpeed"] == actual
+    assert rows[2]["result"]["features"]["gameSpeed"] == actual
+    assert rows[3]["error"]["code"] == "effects_unconfirmed", rows[3]
+    assert not rows[3]["error"].get("outcomeUnknown", False), rows[3]
+    assert not rows[4]["result"]["connected"] and rows[4]["result"]["recovery"] is None
+    assert not (adjusted / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json").exists()
+    assert (adjusted / "trace").read_text().splitlines() == (
+        restore[:-1] + ["adjusted:2.0", "status", "ack", "sample", "disable_all", "disable-ack", "adjusted:1.25", "close"]
+    )
+
     # A stopped target cannot supply a reading or receive another reset.
     (home / "trace").unlink()
     rows = invoke(home, host, [connect, status])
@@ -93,12 +109,15 @@ def check_clock_exit(host, launcher, worker, module):
             assert rows[1]["targetScope"] == {"kind": "process", "pid": owner.pid}, rows[1]
             assert rows[2]["error"]["code"] == code, rows[2]
             before = marker.read_bytes()
-            record = json.loads(before)
-            assert record["pid"] == owner.pid and record["method"] == "spawn_reward", record
+            document = json.loads(before)
+            assert document["pid"] == owner.pid and document["schemaVersion"] == 4 and len(document["requests"]) == 1
+            record = document["requests"][0]
+            assert record["method"] == "spawn_reward" and record["requestId"] == "once", record
+            assert record["outcome"] == outcome
             if outcome == "confirmed":
-                assert record["outcome"] == "confirmed" and record["receipt"]["requestId"] == "once"
+                assert record["receipt"]["requestId"] == "once"
             else:
-                assert set(record) == {"pid", "identity", "method"}, record
+                assert record["receipt"] is None, record
             assert trace.read_text().splitlines() == restore + ["spawn_reward", "close"]
             trace.unlink()
             retries = [connect, status, reward, dict(reward, id="new")]

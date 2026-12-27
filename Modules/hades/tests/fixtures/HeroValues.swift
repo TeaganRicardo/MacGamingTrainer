@@ -14,7 +14,7 @@ final class ValuePeer: WorkerAdapter {
         settings = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
                                           versions: HadesPreferences.versions)
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("journal"),
-                                         codec: JournalFormat.singleRequest(version: 2))
+                                         codec: HadesRecoveryJournal.format)
         connection = HadesColdConnect(journal: journal)
     }
 
@@ -47,7 +47,7 @@ final class ValuePeer: WorkerAdapter {
             return .init(bytes: try JSONSerialization.data(withJSONObject: raw), sequence: UInt64(trace.count)) { [self] in
                 acknowledgements += 1
                 let marker = try journal.read()!.requests[0]
-                precondition(marker.outcome == .confirmed && marker.receipt?["ackId"] as? String == id)
+                precondition((marker.outcome == .confirmed || marker.outcome == .unconfirmed) && marker.receipt?["ackId"] as? String == id)
                 if method == command && command != "connect" && command != "status" {
                     precondition(id != requestID && marker.receipt?["requestId"] as? String == requestID)
                 }
@@ -142,12 +142,20 @@ enum HeroValues {
             source.close()
             if let outstanding = try BackendFiles.read(source.journal.path) {
                 let replacement = try ValuePeer(dataDirectory: directory)
-                let bytes = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "fresh", "command": "connect"])
-                let error = try BackendFiles.json(bytes)["error"] as! ValuePeer.Row
+                let outcome = try replacement.journal.read()!.requests[0].outcome
+                if outcome == .unconfirmed {
+                    try replacement.journal.requireClear(replacement.owner)
+                    let next = try replacement.journal.begin(replacement.owner, method: "status")
+                    let removed = try replacement.journal.finish(next)
+                    precondition(removed)
+                } else {
+                    let bytes = try fixtureRoute(WorkerRouter(adapter: replacement), ["id": "fresh", "command": "connect"])
+                    let error = try BackendFiles.json(bytes)["error"] as! ValuePeer.Row
+                    let unknown = outcome == .unknown
+                    precondition(error["code"] as? String == (unknown ? "outcome_unknown" : "restart_required"))
+                    precondition(error["earlierAction"] as? Bool ?? false == unknown)
+                }
                 let after = try Data(contentsOf: source.journal.path)
-                let unknown = try replacement.journal.read()!.requests[0].outcome == .unknown
-                precondition(error["code"] as? String == (unknown ? "outcome_unknown" : "restart_required"))
-                precondition(error["earlierAction"] as? Bool ?? false == unknown)
                 precondition(replacement.trace.isEmpty && after == outstanding)
             }
         }

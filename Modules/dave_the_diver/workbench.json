@@ -1,6 +1,15 @@
 {
   "workbenchVersion": 1,
   "session": {
+    "localDisconnect": {
+      "command": "local_disconnect"
+    },
+    "localDisableAll": {
+      "command": "local_disable_all"
+    },
+    "localQuit": {
+      "command": "local_quit"
+    },
     "refresh": {
       "command": "status"
     },

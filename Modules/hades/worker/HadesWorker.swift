@@ -127,6 +127,10 @@ final class HadesWorker: WorkerAdapter {
             gainChoices: catalog.gainResourceChoices, chamberObjects: packChoices.chamberObjects) else { return received }
         packTraits.add(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
         if let command { report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(command, params: params, receipt: received.payload) }
+        if let cleanup = received.payload["localCleanup"] as? String {
+            report["shortcutFeedback"] = "unconfirmed"
+            report["notice"] = ["text": ["key": cleanup], "tone": "warning"] as [String: Any]
+        }
         if let warning { report["notice"] = ["text": ["key": warning], "tone": "warning"] as [String: Any] }
         var fields = received.payload
         fields["workbench"] = report
@@ -140,14 +144,25 @@ final class HadesWorker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
         }
+        if [.localDisconnect, .localDisableAll, .localQuit].contains(action) {
+            guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected local cleanup parameters") }
+            return try localCleanup(reset: action != .localDisconnect)
+        }
+        if blockingRecovery() != nil {
+            if action == .disableAll || action == .finishSession { return try localCleanup(reset: true) }
+            if action == .disconnect { return try localCleanup(reset: false) }
+        }
         if let session, action.supportsOfflineIntent && action != .finishSession {
-            return try change(session, action: action, params: params, id: requestID)
+            if blockingRecovery() == nil { return try change(session, action: action, params: params, id: requestID) }
+            // A blocked route cannot own another live write. Independent durable
+            // intent remains editable; retire locally before the detached path.
+            try disconnect(allowSpeedReset: false)
         }
         switch action {
         case .finishSession:
             // The replacement process must not inherit a reset meant for the old one.
             if let session, !session.matches(try presence.observe()) {
-                return try dispatch("disconnect", params: [:], requestID: requestID)
+                return try localCleanup(reset: true)
             }
             do {
                 _ = try dispatch("disable_all", params: [:], requestID: requestID)
@@ -205,10 +220,13 @@ final class HadesWorker: WorkerAdapter {
     private func change(_ lease: HadesWorkerSession, action: SelectedWorkerCommand, params: [String: Any],
                         id: String) throws -> WorkerReply {
         let deadline = ContinuousClock.now.advanced(by: .seconds(action.timeout - 5))
-        guard lease.matches(last), describeRecovery() == nil else {
+        guard lease.matches(last), blockingRecovery() == nil else {
+            if action == .disableAll { return try localCleanup(reset: true) }
             if let owner = last.lifetime {
                 do { try recovery.requireClear(owner) }
-                catch RecoveryFailure.unknown { throw HadesColdConnect.earlierUnknown }
+                catch RecoveryFailure.unknown {
+                    throw HadesColdConnect.earlierUnknown.aboutEarlierAction(requestID: try? recovery.unresolvedRequestID(for: owner))
+                }
                 catch {}
             }
             throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
@@ -273,11 +291,30 @@ final class HadesWorker: WorkerAdapter {
         }
     )
 
-    private func disconnect(disableEffects: Bool = false) throws {
+    private func localCleanup(reset: Bool) throws -> WorkerReply {
+        var persistenceFailure: Error?
+        if reset {
+            loadedPreferences = HadesPreferences.defaults
+            do { try HadesPreferences.save(HadesPreferences.defaults, to: preferenceStore) }
+            catch { persistenceFailure = error }
+        }
+        // Release only the local lease, even when persistence failed.
+        try disconnect(allowSpeedReset: false)
+        if let persistenceFailure { throw persistenceFailure }
+        last = try presence.observe()
+        var payload = last.reply(preferences: preferences, recovery: describeRecovery(observing: last.lifetime)).payload
+        if last.lifetime != nil || last.ambiguous {
+            payload["localCleanup"] = reset ? "host.backend.error.intentClearedEffectsUnconfirmed"
+                                               : "host.backend.error.effectsUnconfirmed"
+        }
+        return WorkerReply(payload)
+    }
+
+    private func disconnect(disableEffects: Bool = false, allowSpeedReset: Bool = true) throws {
         let lease = session
         session = nil
         if disableEffects { try lease?.disconnect() }
-        else { try lease?.close() }
+        else { try lease?.close(allowSpeedReset: allowSpeedReset) }
     }
 
     private func observe(_ action: SelectedWorkerCommand, diagnostics: Bool = false) throws -> WorkerReply {
@@ -294,8 +331,8 @@ final class HadesWorker: WorkerAdapter {
             let target = action == .connect ? try admit(current) : nil
             if !passive {
                 last = current
-                if let session, !session.matches(current) || describeRecovery() != nil {
-                    try disconnect()
+                if let session, !session.matches(current) || blockingRecovery() != nil {
+                    try disconnect(allowSpeedReset: false)
                 }
             }
             if !passive, let session {
@@ -313,7 +350,7 @@ final class HadesWorker: WorkerAdapter {
                 let clock = try lease.start(preferences: preferences, deadline: deadline)
                 reply = try lease.reply(current, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
             } else {
-                let journal = describeRecovery(observing: passive ? current.lifetime : nil)
+                let journal = describeRecovery(observing: current.lifetime)
                 reply = current.reply(preferences: preferences, recovery: journal)
             }
         } catch let failure as WorkerFailure where action == .connect && session?.lockPersistenceFailure != nil &&
@@ -323,7 +360,12 @@ final class HadesWorker: WorkerAdapter {
         } catch {
             // Keep any receipt. Losing a peer or its acknowledgement must not
             // re-enter discovery, bootstrap another lease or retry a command.
-            if !passive { try? disconnect() }
+            // A definite readiness refusal is different: the existing lease
+            // may still own an observed clock which requires its normal reset.
+            if !passive {
+                let rejected = (error as? WorkerFailure).map { $0.code == "runtime_not_ready" && !$0.outcomeUnknown } == true
+                try? disconnect(allowSpeedReset: rejected)
+            }
             throw error
         }
         if action == .connect {
@@ -359,13 +401,17 @@ final class HadesWorker: WorkerAdapter {
         }
         if let pending, !owner.replaces(pending.lifetime) {
             supersededReceipt = nil
-            if pending.requests.contains(where: { $0.outcome == .unknown }) { throw HadesColdConnect.earlierUnknown }
-            throw WorkerFailure("restart_required", owner.same(pending.lifetime) ? "hades.error.commandResultConnectionLost"
-                                                                                 : "host.backend.error.sessionRestartRequired")
+            if pending.requests.contains(where: { $0.outcome == .unknown }) {
+                throw HadesColdConnect.earlierUnknown.aboutEarlierAction(requestID: try? recovery.unresolvedRequestID(for: owner))
+            }
+            guard owner.same(pending.lifetime), pending.requests.allSatisfy({ $0.outcome == .unconfirmed }) else {
+                throw WorkerFailure("restart_required", owner.same(pending.lifetime) ? "hades.error.commandResultConnectionLost"
+                                                                                     : "host.backend.error.sessionRestartRequired")
+            }
+        } else {
+            // Only a truly replaced verified target can hide a superseded receipt.
+            supersededReceipt = snapshot
         }
-        // Only binding a verified session can retire a superseded receipt.
-        // A failed preflight may exclude only the exact record it read.
-        supersededReceipt = snapshot
         // Reuse the selected Intel slice. Release metadata is advisory, and
         // matching the file does not imply a session is ready.
         guard let target = current.verifiedTarget else {
@@ -380,7 +426,7 @@ final class HadesWorker: WorkerAdapter {
         try HadesPreferences.save(features, to: preferenceStore)
         loadedPreferences = features
         last = current
-        let reply = last.reply(preferences: features, recovery: describeRecovery())
+        let reply = last.reply(preferences: features, recovery: describeRecovery(observing: current.lifetime))
         guard let shortcuts else { return reply }
         var state = reply.payload
         state["shortcuts"] = shortcuts
@@ -421,6 +467,11 @@ final class HadesWorker: WorkerAdapter {
         return WorkerReply(payload)
     }
 
+    private func blockingRecovery() -> [String: Any]? {
+        guard let record = describeRecovery(), record["outcome"] as? String != "unconfirmed" else { return nil }
+        return record
+    }
+
     private func describeRecovery(observing lifetime: ProcessLifetime? = nil) -> [String: Any]? {
         do {
             if let supersededReceipt {
@@ -447,11 +498,11 @@ final class HadesWorker: WorkerAdapter {
     private func failureState() -> WorkerReply {
         let record = describeRecovery()
         if let session {
-            if record == nil, let reply = try? session.reply(last, desiredSpeed: desiredSpeed,
+            if blockingRecovery() == nil, let reply = try? session.reply(last, desiredSpeed: desiredSpeed,
                                                               deadline: .now.advanced(by: .seconds(1))) {
                 return reply
             }
-            try? disconnect()
+            try? disconnect(allowSpeedReset: false)
         }
         return last.reply(preferences: preferences, recovery: record, error: true)
     }
@@ -465,6 +516,12 @@ final class HadesWorker: WorkerAdapter {
               let game = (current.build?.uuid).flatMap(UUID.init(uuidString:)) else { return false }
         return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
+        }, mayReleaseUnconfirmed: { row, receipt in
+            guard receipt.status == 0 else { return false }
+            // Require the exact resident envelope, never an arbitrary Lua
+            // diagnostic or another command's response.
+            return (try? HadesColdConnect.Observation(receipt.bytes, id: requestID,
+                read: .command(row.method), pid: target.lifetime.pid)) != nil
         }, prove: { row, receipt in
             HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
                                                    pid: target.lifetime.pid)

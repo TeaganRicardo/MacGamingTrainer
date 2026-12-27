@@ -1737,7 +1737,7 @@ struct Runner {
                 var done: Bool?
                 context.session.send("unknown-reply", operation: "unknown", announceSuccess: false, completion: { done = $0 })
                 waitUntil(message: "unknown-reply settles") { done != nil }
-                check(done == false && context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == "outcome_unknown",
+                check(done == false && context.backendStatus.requiresTargetRestart && context.backendStatus.unresolvedOutcome != nil,
                       "unknown-reply did not lock Context trust gate: \(context.backendStatus)")
             }
 
@@ -1762,7 +1762,7 @@ struct Runner {
             pump(0.05)
             check(context.targetMonitor.isRunning && context.targetMonitor.launchGeneration == 0,
                   "fixture did not discover target without launch")
-            check(context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == "outcome_unknown",
+            check(context.backendStatus.requiresTargetRestart && context.backendStatus.unresolvedOutcome != nil,
                   "target discovery through Context released unknown-outcome trust gate: \(context.backendStatus)")
             let afterDiscovery = sendRuntimeRequest("blocked-after-discovery")
             check(!afterDiscovery.completed && afterDiscovery.failure?.presentation == "host.backend.error.targetRestartRequired",
@@ -1780,7 +1780,7 @@ struct Runner {
             defer { terminateTarget(replacement) }
             context.targetMonitor.refresh()
             pump(0.05)
-            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil && context.backendStatus.unresolvedOutcome == nil,
                   "replacement PID through Context did not release trust gate: \(context.backendStatus)")
             let afterReplacement = sendRuntimeRequest("allowed-after-replacement")
             check(afterReplacement.completed && afterReplacement.failure == nil,
@@ -1791,7 +1791,7 @@ struct Runner {
             sendOutcomeUnknown()
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: replacement.processIdentifier)
             check(context.targetMonitor.launchGeneration == 1 && context.backendStatus.requiresTargetRestart
-                      && context.backendStatus.errorCode == "outcome_unknown",
+                      && context.backendStatus.unresolvedOutcome != nil,
                   "a late launch report of the locked process released trust gate: \(context.backendStatus)")
             let afterLateReport = sendRuntimeRequest("blocked-after-late-launch-report")
             check(!afterLateReport.completed && afterLateReport.failure?.presentation == "host.backend.error.targetRestartRequired",
@@ -1802,7 +1802,7 @@ struct Runner {
             let relaunched = try spawnTargetProcess(at: targetURL)
             defer { terminateTarget(relaunched) }
             postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: relaunched.processIdentifier)
-            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil && context.backendStatus.unresolvedOutcome == nil,
                   "definitive launch through Context did not release trust gate: \(context.backendStatus)")
             let afterLaunch = sendRuntimeRequest("allowed-after-launch")
             check(afterLaunch.completed && afterLaunch.failure == nil,
@@ -1815,7 +1815,7 @@ struct Runner {
             context.restartBackend()
             waitUntil(message: "proven outcome refreshes the module") { model.refreshCount > refreshes }
             check(model.refreshCount == refreshes + 1 && !context.backendStatus.requiresTargetRestart
-                      && context.backendStatus.errorCode == nil,
+                      && context.backendStatus.errorCode == nil && context.backendStatus.unresolvedOutcome == nil,
                   "proven outcome did not refresh the module once: \(context.backendStatus)")
         }
         do {
@@ -1885,7 +1885,7 @@ struct Runner {
                 isRunning: true, launchGeneration: 2, processIdentifier: 200, runningProcessIdentifiers: [200]
             )
             monitor.refresh()
-            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil && context.backendStatus.unresolvedOutcome == nil,
                   "closing locked PID 100 while PID 200 remained failed to release restart lock")
 
             // (d) Lock PID 200, exit all ([]), then launch PID 300 ([300]) -> lock releases only on PID 300.
@@ -1898,7 +1898,7 @@ struct Runner {
                 isRunning: true, launchGeneration: 3, processIdentifier: 300, runningProcessIdentifiers: [300]
             )
             monitor.refresh()
-            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil && context.backendStatus.unresolvedOutcome == nil,
                   "launching PID 300 after PID 200 exited did not release lock")
         }
         do {
@@ -1927,7 +1927,7 @@ struct Runner {
 
             terminateTarget(first)
             context.targetMonitor.refresh()
-            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil,
+            check(!context.backendStatus.requiresTargetRestart && context.backendStatus.errorCode == nil && context.backendStatus.unresolvedOutcome == nil,
                   "real monitor kept lock after locked first copy exited")
         }
 

@@ -149,14 +149,30 @@ extension DaveLive {
         var rates = [String: Float]()
         let results: [UInt32]
 
+        private static let headerCount = 27
+        private static var wordCount: Int { headerCount + DaveLive.fields.count }
+
+        /// A retained terminal packet with the exact supported shape and
+        /// command echo, independent of whether the effect can be verified.
+        static func carriesRetainedReceipt(_ bytes: Data, method: String) -> Bool {
+            guard let words = try? JSONDecoder().decode([UInt32].self, from: bytes) else { return false }
+            return retainedPacket(words, method: method) != nil
+        }
+
+        private static func retainedPacket(_ words: [UInt32], method: String) -> Packet? {
+            guard words.count == wordCount, let command = SelectedWorkerCommand(rawValue: method),
+                  let packet = Packet(echo: words), words.starts(with: packet.echo),
+                  packet.carries(command) else { return nil }
+            return packet
+        }
+
         /// The record to journal for a lost worker's command, or nil when its
         /// reply does not show how the command ended. The reply repeats the
         /// packet it answers, so it must pass every check of a live reply.
         static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
                                           sequence: UInt64) -> [String: Any]? {
-            guard let command = SelectedWorkerCommand(rawValue: method),
-                  let reply = try? JSONDecoder().decode([UInt32].self, from: bytes),
-                  let packet = Packet(echo: reply), packet.carries(command),
+            guard let reply = try? JSONDecoder().decode([UInt32].self, from: bytes),
+                  let packet = retainedPacket(reply, method: method),
                   let snapshot = try? Snapshot(reply, request: packet) else { return nil }
             return ["method": method, "requestId": requestID, "ackSequence": sequence,
                     "accepted": snapshot.accepted, "generation": Int(snapshot.generation)]
@@ -164,8 +180,8 @@ extension DaveLive {
 
         init(_ reply: [UInt32], request: Packet) throws {
             let names = DaveLive.fields
-            let headerCount = 27, actions = DaveLive.actionMask
-            guard reply.count == headerCount + names.count, reply.starts(with: request.echo), reply[6] <= 1,
+            let headerCount = Self.headerCount, actions = DaveLive.actionMask
+            guard reply.count == Self.wordCount, reply.starts(with: request.echo), reply[6] <= 1,
                   reply[7] & ~(DaveLive.featureMask | actions) == 0, reply[8] & ~(reply[7] & ~actions) == 0,
                   reply[9] & ~33 == 0, reply[9] & reply[7] == reply[8] & 33 else {
                 throw DaveLive.unavailable

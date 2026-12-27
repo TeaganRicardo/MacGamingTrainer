@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="hades-connected-state-") as temporary:
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding,
         *(worker / f"{name}.swift" for name in (
-            "HadesPreferences", "HadesColdConnect", "HadesResidentScene", "HadesLockRestoration",
+            "HadesPreferences", "HadesColdConnect", "HadesRecoveryJournal", "HadesResidentScene", "HadesLockRestoration",
             "HadesConnectedPreferences", "HadesHeroValues", "HadesPermanentResource",
         )),
         *(FIXTURES / f"{name}.swift" for name in (

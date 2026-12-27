@@ -406,41 +406,48 @@ private struct DavePackHost {
             model.disableAll()
             waitForPack("release restored speed and lock") { model.active.isEmpty && model.locked.isEmpty && model.ready }
             // A game that is loading starts nothing before the worker's deadline.
-            // Neither a read nor an edit may then end the connection or block writes.
+            // An unstarted read keeps the healthy lease, but its stale owner
+            // readings can no longer authorize a numeric or item edit.
             waitForPack("items before loading") { model.itemCount(ore) == 0 && model.ready }
             let quiet = step(7)
+            let itemRequests = try requestCount(log, "observe_items")
             context.feedback.clearNotice()
             _ = step(31)
             _ = step(33)
             model.refreshFromHost()
-            waitForPack("read while loading") { !model.backendStatus.busy && model.canRefreshFromHost }
-            precondition(model.connected && model.values[.oxygenLevel] == 20)
-            // The item read that follows is withdrawn too. Nobody asked for it, so it
-            // stays silent and marks the items stale for the next explicit observation.
-            let withdrawn = Date().addingTimeInterval(3)
-            waitForPack("item read while loading") {
-                precondition(model.connected && context.feedback.notice == nil)
-                return Date() > withdrawn && !model.backendStatus.busy
+            waitForPack("read while loading") {
+                !model.backendStatus.busy && model.canRefreshFromHost && model.values[.oxygenLevel] == nil
             }
-            precondition(model.itemCount(ore) == 0)
+            precondition(model.connected && !model.backendStatus.requiresTargetRestart &&
+                         model.valueReason(.oxygenLevel) != nil && model.itemCount(ore) == nil &&
+                         model.itemReason(ore) != nil && context.feedback.notice == nil)
+            // Without fresh owner evidence there is no follow-up item read.
             let requestsBeforeIdle = try requestCount(log, "status")
             _ = step(32)
-            // Loading is not a new Host observation. The model retains its last
-            // accepted count; an idle poll must not discover the changed value.
+            // Loading is not a new Host observation. No idle poll may discover
+            // the changed count or restore old numeric authority.
             RunLoop.current.run(until: Date().addingTimeInterval(1.8))
-            precondition(model.itemCount(ore) == 0 && model.connected && context.feedback.notice == nil)
+            precondition(model.itemCount(ore) == nil && model.connected && context.feedback.notice == nil)
             let requestsAfterIdle = try requestCount(log, "status")
             precondition(requestsAfterIdle == requestsBeforeIdle)
+            let itemRequestsAfterIdle = try requestCount(log, "observe_items")
+            precondition(itemRequestsAfterIdle == itemRequests)
             model.hostDidBecomeActive()
-            waitForPack("items after activation") { model.itemCount(ore) == 9 && model.ready }
+            waitForPack("items after activation") {
+                model.itemCount(ore) == 9 && model.values[.oxygenLevel] == 20 && model.ready
+            }
             _ = step(31)
             model.toggle(oxygen)
             precondition(model.featurePresentation(oxygen).enabled)
-            waitForPack("edit while loading") { !model.featurePresentation(oxygen).enabled && model.ready }
-            precondition(model.connected && !model.backendStatus.requiresTargetRestart && model.valueReason(.gold) == nil)
+            waitForPack("edit while loading") {
+                !model.featurePresentation(oxygen).enabled && model.ready && model.valueReason(.gold) != nil
+            }
+            precondition(model.connected && !model.backendStatus.requiresTargetRestart && model.values[.gold] == nil)
             _ = step(32)
             model.refreshFromHost()
-            waitForPack("loaded") { !model.backendStatus.busy && model.active.isEmpty && model.ready }
+            waitForPack("loaded") {
+                !model.backendStatus.busy && model.active.isEmpty && model.ready && model.valueReason(.gold) == nil
+            }
             precondition(model.connected && !model.desired("oxygen") && step(7) == quiet && step(8) == 0)
             model.toggle(oxygen)
             waitForPack("edit after loading") { model.active == ["oxygen"] && model.ready }
@@ -449,19 +456,29 @@ private struct DavePackHost {
             waitForPack("release after loading") { model.active.isEmpty && model.ready }
             // The engine changes scale but returns after the worker deadline.
             precondition(step(5) == 200110)
+            let readsBeforeUnknown = try requestCount(log, "status")
             model.setValue(.gameSpeed, 0.5)
-            waitForPack("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
+            // The new outcome first retires old native readings. Wait for
+            // the single passive reconciliation to restore independent intent,
+            // not just the earlier disconnected/fenced status transition.
+            waitForPack("unknown blocks writes and reconciles independent intent") {
+                model.backendStatus.requiresTargetRestart && !model.connected && model.canRefreshFromHost &&
+                    model.actual.unavailableReason(oxygen) == nil && !model.desired("oxygen")
+            }
+            let readsAfterUnknown = try requestCount(log, "status")
+            precondition(readsAfterUnknown == readsBeforeUnknown + 1)
             let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken])
             precondition(model.actual.sessionIssue(.connect, afterBarrier: true) != nil && model.backendStatus.requiresTargetRestart)
             let warningText = localization
             func warningNamesAction() -> Bool {
-                [(TrainerPresentationLanguage.en, "Game Speed: "), (.zhCN, "游戏速度：")].allSatisfy { language, name in
+                guard let warning = model.backendStatus.unresolvedOutcome else { return false }
+                return [(TrainerPresentationLanguage.en, "Game Speed: "), (.zhCN, "游戏速度：")].allSatisfy { language, name in
                     warningText.language = language
-                    return warningText.string(model.backendStatus.errorText).hasPrefix(name)
+                    return warningText.string(warning).hasPrefix(name)
                 }
             }
-            precondition(warningNamesAction(), "unknown result does not name its action: \(model.backendStatus.errorText)")
+            precondition(warningNamesAction(), "unknown result does not name its action: \(String(describing: model.backendStatus.unresolvedOutcome))")
             // Disconnected toggles stage preferences only. The same command against
             // a live target and any attempt to reconnect must remain blocked.
             precondition(model.backendStatus.requiresTargetRestart)
@@ -477,12 +494,14 @@ private struct DavePackHost {
             model.actual.runDiagnostics()
             waitForPack("inventory after unknown") { model.actual.management.checks.count == 2 }
             waitForPack("persisted restart block") {
-                model.actual.canRefreshFromHost && model.actual.management.checks.count == 2
+                model.actual.canRefreshFromHost && model.actual.management.checks.count == 2 &&
+                    model.backendStatus.requiresTargetRestart && !model.connected &&
+                    model.desired("oxygen") && model.actual.unavailableReason(oxygen) == nil
             }
             precondition(model.backendStatus.requiresTargetRestart)
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken],
                          "Worker restart hid Core's unresolved target blocker")
-            precondition(warningNamesAction(), "a restarted worker lost the action's name: \(model.backendStatus.errorText)")
+            precondition(warningNamesAction(), "a restarted worker lost the action's name: \(String(describing: model.backendStatus.unresolvedOutcome))")
             precondition(!model.connected && !model.ready && model.valueReason(.gold) != nil)
             precondition(model.desired("oxygen") && model.active.isEmpty && model.actual.unavailableReason(oxygen) == nil)
             precondition(step(8) == protectedBefore && step(7) == switchesBefore)

@@ -198,17 +198,17 @@ class Session(OwnedDirectSession):
         return row
 
     def earlier_unknown(self, worker, command, **params):
-        """Refused without sending anything, because an earlier command is unresolved. Only this code makes the Host
-        lock the game, also when the record is from before the App restarted."""
+        """A new request was refused by an earlier physically unresolved command."""
         before = self.marker.read_bytes()
         refused = self.failure(worker, command, "outcome_unknown", **params)["error"]
-        assert refused["presentation"] == "host.backend.error.targetOutcomeUnknown" and refused["earlierAction"] is True, refused
+        assert refused["presentation"] == "host.backend.error.earlierOutcomeUnresolved" and refused["earlierAction"] is True, refused
         assert self.marker.read_bytes() == before
 
     def pending(self, method):
         record = json.loads(self.marker.read_bytes())
-        assert record["pid"] == self.peer.pid and record["method"] == method, record
-        assert record.get("outcome", "unknown") == "unknown", record
+        assert record["pid"] == self.peer.pid, record
+        row, = record["requests"]
+        assert row["method"] == method and row["outcome"] == "unknown", row
         return self.marker.read_bytes()
 
     def touch(self, *names):
@@ -526,31 +526,26 @@ def journey(session, worker, report):
         assert line() == "delivered 21"
         session.assert_running()
         session.touch("garble")
-        lost = session.failure(warm, "pack_connect", "outcome_unknown")
-        assert lost["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown", lost
-        assert line() == "delivered 22"
-        pending = session.pending("status")
+        lost = session.failure(warm, "pack_connect", "observation_unavailable")
+        assert lost["error"]["presentation"] == "host.backend.error.observationUnavailable", lost
+        assert line() == "delivered 22" and not session.marker.exists()
         session.remove("garble")
-        # Never replayed, and nothing else is sent to this process.
-        session.earlier_unknown(warm, "pack_connect")
+        # This is a new pure observation, never a replay or an unknown write.
+        session.read(warm, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
+                     **values)
+        assert line() == "delivered 23"
     with session.start(worker) as later:
-        session.earlier_unknown(later, "pack_connect")
-        # A fresh pack has no observed run so passive Refresh cannot attach,
-        # probe the mailbox, replay a receipt or reclaim the target.
+        # A fresh pack has no observed run; passive Refresh does not attach.
         passive = session.request(later, "pack_status")
         assert passive["ok"] and not session.page(passive)["connected"] and not session.native(), passive
-        assert session.marker.read_bytes() == pending
+        assert not session.marker.exists()
         session.failure(later, "pack_launch", "game_running")
-        # A fresh worker has observed no run yet; the write refuses before any packet.
         session.action_failure(later, "gold", "not_connected", owner={}, value=1)
-        assert session.marker.read_bytes() == pending
-        # A record whose result is known still refuses this process, but is not reported as unknown.
-        known = dict(json.loads(pending), schemaVersion=2, outcome="confirmed",
-                     receipt=dict(method="status", ackSequence=22, runId=13))
-        session.marker.write_text(json.dumps(known))
-        session.failure(later, "pack_connect", "restart_required")
+        session.read(later, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
+                     **values)
+        assert line() == "delivered 24"
     session.touch("done")
-    assert line() == "done 22 50" and session.peer.wait(5) == 0
+    assert line() == "done 24 50" and session.peer.wait(5) == 0
     session.remove("refuse", "newrun", "done")
 
 
@@ -627,18 +622,16 @@ def live_test(session, worker, report):
     assert line() == "declined -1100"
     session.remove("menu")
 
-    # A lost receipt is unknown, and the next run is refused rather than replayed.
+    # A malformed completed status receipt does not reserve a write.
     session.touch("garble")
     code, rows = test("--direct-live-test=status")
-    assert code == 2 and rows[0]["error"]["code"] == "outcome_unknown", (code, rows)
+    assert code == 1 and rows[0]["error"]["code"] == "observation_unavailable", (code, rows)
     assert rows[0]["pid"] == session.peer.pid, rows
-    assert line() == "delivered 15"
-    pending = session.pending("status")
+    assert line() == "delivered 15" and not session.marker.exists()
     session.remove("garble")
-    code, rows = test("--direct-live-test=gold:1")
-    assert code == 2 and [row["step"] for row in rows] == ["status"], (code, rows)
-    assert rows[0]["error"]["code"] == "outcome_unknown", rows
-    assert session.marker.read_bytes() == pending
+    code, rows = test("--direct-live-test=status")
+    assert code == 0 and rows[0]["phase"] == "ready", (code, rows)
+    assert line() == "delivered 16" and not session.marker.exists()
     session.assert_running()
 
 
@@ -658,7 +651,7 @@ def unknown(session, worker):
                 assert session.line().split()[0] == "connected" and session.line() == "delivered 1"
             session.touch(mode)
             if method == "connect":
-                session.failure(worker_process, "pack_connect", "outcome_unknown")
+                session.failure(worker_process, "pack_connect", "restart_required")
                 if mode == "nochannel":
                     assert session.line() == "bootstrapped"
             else:
@@ -669,10 +662,42 @@ def unknown(session, worker):
             session.assert_running()
             session.pending(method)
             session.remove(mode)
-            session.earlier_unknown(worker_process, "pack_connect")
+            if method == "connect":
+                session.failure(worker_process, "pack_connect", "restart_required")
+            else:
+                session.earlier_unknown(worker_process, "pack_connect")
+            detached = session.request(worker_process, "pack_local_disconnect")
+            assert detached["ok"] and not session.page(detached)["connected"], detached
+            reset = session.request(worker_process, "pack_local_disable_all")
+            assert reset["ok"] and session.page(reset)["shortcutFeedback"] == "unconfirmed", reset
     with session, session.start(worker) as restarted:
         session.read(restarted, money=606)
         assert session.line() == "bootstrapped"
+
+
+def terminal_uncertainty(session, worker):
+    """A completed mutation that lost its semantic receipt does not poison the route."""
+    with session, session.start(worker) as active:
+        session.read(active, money=606)
+        assert session.line() == "bootstrapped"
+        assert session.line().split()[0] == "connected" and session.line() == "delivered 1"
+        session.touch("garble")
+        lost = session.action_failure(active, "gold", "outcome_unknown", value=777)
+        assert session.line() == "delivered 2"
+        before = session.marker.read_bytes()
+        record = json.loads(before)["requests"][0]
+        assert record["method"] == "live_set" and record["outcome"] == "unconfirmed", record
+        session.remove("garble")
+        fresh = session.request(active, "pack_connect")
+        assert fresh["ok"] and session.marker.read_bytes() == before, fresh
+        session.check_live(fresh, money=777)
+        assert session.page(fresh)["currentIssues"] and session.line() == "delivered 3"
+        unrelated = session.request(active, "pack_action", control="cells", value=10,
+                                    **session.page(fresh)["controls"]["cells"]["binding"])
+        assert unrelated["ok"] and session.line() == "delivered 4", unrelated
+        assert session.marker.read_bytes() == before
+        session.assert_running()
+
 
 
 def lost_worker(session, worker):
@@ -689,7 +714,7 @@ def lost_worker(session, worker):
             lost.kill()
         session.remove("hold")
         pending = session.pending("live_refill_flasks")
-        assert json.loads(pending)["requestId"] == "refill", pending
+        assert json.loads(pending)["requests"][0]["requestId"] == "refill", pending
 
         def recover(worker_process, name):
             row = session.request(worker_process, "core.runtime.recover_outcome", requestId=name)
@@ -729,6 +754,7 @@ def run(root, target, worker):
         journey(session, worker, report)
     with session:
         live_test(session, worker, report)
+    terminal_uncertainty(session, worker)
     lost_worker(session, worker)
     bundled(session.root, target, worker)
     unknown(session, worker)

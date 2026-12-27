@@ -23,6 +23,12 @@ final class TrainerPackModel: TrainerHostModel {
     var launchReadiness = TrainerLaunchReadinessGate()
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
+    /// A normal Disable All may lose its live receipt after committing its
+    /// desired reset. Never restore the earlier Host cache in that window.
+    private var pendingLocalDisableAll = false
+    @ObservationIgnored private var localDisableAllAttemptedWorker: UUID?
+    @ObservationIgnored private var localDisableAllAttempts = 0
+    var mayRestoreLiveIntent: Bool { !pendingLocalDisableAll }
     private(set) var status: TrainerBackendStatus
 
     /// Nil until the Worker reports, and again once a report no longer applies.
@@ -146,6 +152,28 @@ final class TrainerPackModel: TrainerHostModel {
             guard let self else { return }
             let speedWasAdmitted = self.admitsSpeed
             if self.status != current { self.status = current }
+            if current.outcomeRevision != previous.outcomeRevision {
+                // Unrelated uncertain effects do not revoke an already
+                // acknowledged desired plan (Dead Cells stores it in Host).
+                self.retireReadings()
+                self.hotkeys.invalidateHeldPresses()
+                // Read, don't reconnect or apply a pending setting to settle an
+                // unconfirmed effect. Later work uses the new owner report.
+                let observed = self.services.targetObservation
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.following.ending, self.services.targetObservation == observed,
+                          self.sessionIssue(.refresh) == nil else { return }
+                    self.send(self.refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+                }
+            }
+            if previous.targetOwnershipIssue == nil, current.targetOwnershipIssue != nil,
+               self.pendingLocalDisableAll {
+                // A local write may have escaped with this owner. Never let
+                // its delayed retry overwrite another owner's desired plan.
+                self.reportPendingLocalDisableAll()
+                self.pendingLocalDisableAll = false
+                self.settings = nil
+            }
             if !current.backendAvailable || !current.protocolCompatible || current.requiresTargetRestart
                 || current.targetOwnershipIssue != nil { self.retirePendingMetricIntents() }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
@@ -189,11 +217,25 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
     var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    /// An unavailable native route may project disconnected readings while
+    /// the player still needs to end the local session/automatic following.
+    var localDisconnectAvailable: Bool {
+        (readsWithoutLiveTarget || reportedConnectRefusal != nil
+            || hadWorker && (!status.backendAvailable || !status.protocolCompatible))
+            && workbench.session.localDisconnect != nil && services.targetObservation.isRunning && !isHeld
+    }
+
     private var primaryRole: WorkbenchState.SessionRole {
-        if connected { return .disconnect }
+        if connected || localDisconnectAvailable { return .disconnect }
         return workbench.session.launch != nil && !services.targetObservation.isRunning ? .launch : .connect
     }
     var hostActionsEnabled: Bool {
+        if localDisconnectAvailable {
+            // Without a usable Worker only local Host following can be
+            // released; never claim that native effects were removed.
+            if !status.backendAvailable || !status.protocolCompatible { return !status.busy }
+            return transportActionsEnabled && sessionIssue(.disconnect) == nil
+        }
         guard transportActionsEnabled else { return false }
         guard workbench.session.observedReadiness else { return true }
         return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
@@ -203,16 +245,38 @@ final class TrainerPackModel: TrainerHostModel {
         return (state?.currentIssues ?? []).compactMap {
             // Core already owns this admission blocker.
             if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
+            if status.unresolvedOutcome != nil && $0.text.key == "host.status.outcomeUnresolved" { return nil }
             return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
         }
     }
 
-    /// Only these two trust barriers select a declared passive read. Being
-    /// detached alone is not evidence that the ordinary Worker route is unsafe.
-    var readsWithoutLiveTarget: Bool { status.targetOwnershipIssue != nil || status.requiresTargetRestart }
+    private var reportedConnectRefusal: WorkbenchState.Text? {
+        guard state?.connected == false else { return nil }
+        return state?.sessionIssues?[WorkbenchState.SessionRole.connect.rawValue]
+    }
+
+    /// A successfully read unavailable-route report can precede a failing
+    /// command in a fresh Host. Shared restart advisories are route evidence,
+    /// not a new unknown write. A module that explicitly permits Connect to
+    /// recover a retained receipt must keep that route available.
+    private var reportsUnavailableRoute: Bool {
+        guard state?.connected == false else { return false }
+        let keys: Set<String> = ["host.status.restartRequired", "host.backend.error.sessionRestartRequired",
+                                 "host.backend.error.targetRestartRequired"]
+        if let refusal = reportedConnectRefusal { return keys.contains(refusal.key) }
+        if workbench.session.observedReadiness { return false }
+        return state?.status.map { keys.contains($0.key) } == true
+            || state?.detail.map { keys.contains($0.key) } == true
+            || state?.currentIssues?.contains { keys.contains($0.text.key) } == true
+    }
+
+    /// Being detached alone is not evidence that the ordinary Worker route is unsafe.
+    var readsWithoutLiveTarget: Bool {
+        status.targetOwnershipIssue != nil || status.requiresTargetRestart || reportsUnavailableRoute
+    }
 
     private var refreshAction: Action {
-        if readsWithoutLiveTarget, let passive = workbench.session.passiveRefresh { return passive }
+        if readsWithoutLiveTarget || pendingLocalDisableAll, let passive = workbench.session.passiveRefresh { return passive }
         return workbench.session.refresh
     }
 
@@ -221,24 +285,42 @@ final class TrainerPackModel: TrainerHostModel {
         return .init(command: "diagnostics", params: [:], valueParam: nil)
     }
 
+    private func localSessionAction(_ role: WorkbenchState.SessionRole) -> Action? {
+        guard readsWithoutLiveTarget || role == .disconnect && localDisconnectAvailable
+                || role == .disableAll && pendingLocalDisableAll else { return nil }
+        switch role {
+        case .disconnect: return workbench.session.localDisconnect
+        case .disableAll: return workbench.session.localDisableAll
+        default: return nil
+        }
+    }
+
+    private func sessionAction(_ role: WorkbenchState.SessionRole) -> Action? {
+        if let local = localSessionAction(role) { return local }
+        let session = workbench.session
+        switch role {
+        case .refresh: return refreshAction
+        case .connect: return session.connect
+        case .disconnect: return session.disconnect
+        case .launch: return session.launch
+        case .disableAll: return session.disableAll
+        }
+    }
+
     func sessionIssue(_ role: WorkbenchState.SessionRole, afterBarrier: Bool = false) -> TrainerTextToken? {
         let session = workbench.session
-        let action: Action? = switch role {
-        case .refresh: refreshAction
-        case .connect: session.connect
-        case .disconnect: session.disconnect
-        case .launch: session.launch
-        case .disableAll: session.disableAll
+        if pendingLocalDisableAll, role == .connect || role == .launch {
+            return .init(key: "host.backend.error.intentClearUnconfirmed")
         }
-        guard let action else { return .notReported }
+        guard let action = sessionAction(role) else { return .notReported }
         if let refusal = issue(action, afterBarrier: afterBarrier) { return refusal }
-        if role == .refresh, readsWithoutLiveTarget, session.passiveRefresh != nil { return nil }
+        if localSessionAction(role) != nil || role == .refresh && (readsWithoutLiveTarget || pendingLocalDisableAll) && session.passiveRefresh != nil { return nil }
         if workbench.session.observedReadiness, role != .refresh, state?.connectionMode == nil { return .notReported }
         return state?.sessionIssues?[role.rawValue]?.token
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
+        guard mayRestoreLiveIntent, let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return }
         if reason == .manual {
             following.disconnected = nil
@@ -258,8 +340,17 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func disconnectFromHost() {
-        guard let disconnect = workbench.session.disconnect, transportActionsEnabled, sessionIssue(.disconnect) == nil,
-              !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
+        if localDisconnectAvailable && (!status.backendAvailable || !status.protocolCompatible) {
+            guard !status.busy else { return }
+            following.disconnected = .init(process: services.targetObservation.processIdentifier)
+            following.runtimeReadiness = nil
+            launchReadiness.cancel()
+            retire()
+            services.feedback.present("host.backend.error.effectsUnconfirmed", tone: .warning)
+            return
+        }
+        guard let disconnect = sessionAction(.disconnect), transportActionsEnabled, sessionIssue(.disconnect) == nil,
+              localSessionAction(.disconnect) != nil || !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         retirePendingMetricIntents()
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
         following.runtimeReadiness = nil
@@ -286,6 +377,14 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Says why the card's button cannot work now. Otherwise the Host's own button applies.
     var primaryConnectionAction: TrainerHostPrimaryActionState? {
+        if localDisconnectAvailable {
+            let title = TrainerTextToken(key: "host.disconnectGame")
+            if status.backendAvailable, status.protocolCompatible, let reason = sessionIssue(.disconnect) {
+                return .unavailable(title: title, reason: reason)
+            }
+            return .action(title: title, enabled: hostActionsEnabled,
+                           help: .init(key: "host.backend.error.effectsUnconfirmed"))
+        }
         let session = workbench.session
         if session.observedReadiness, connectionMode == .offlineOnly,
            !connected, !services.targetObservation.isRunning { return nil }
@@ -319,6 +418,7 @@ final class TrainerPackModel: TrainerHostModel {
         // Do not let a passive cached status authorize a change before the
         // Worker has reloaded the durable settings under the new owner.
         services.session.invalidateTargetObservation()
+        pendingLocalDisableAll = false
         settings = nil
         retire()
         launchReadiness.observeRuntimeReset()
@@ -342,19 +442,77 @@ final class TrainerPackModel: TrainerHostModel {
         })
     }
 
-    var disableAllIssue: TrainerTextToken? { workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true) }
+    var disableAllIssue: TrainerTextToken? {
+        if pendingLocalDisableAll, let local = workbench.session.localDisableAll { return issue(local, afterBarrier: true) }
+        return workbench.session.disableAll == nil ? nil : sessionIssue(.disableAll, afterBarrier: true)
+    }
 
     func disableAll() { disableAll(completion: nil) }
 
     func disableAll(reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)?) {
-        guard let action = workbench.session.disableAll, disableAllIssue == nil else { completion?(false); return }
+        let local = pendingLocalDisableAll ? workbench.session.localDisableAll : localSessionAction(.disableAll)
+        guard let action = local ?? sessionAction(.disableAll), issue(action, afterBarrier: true) == nil,
+              local != nil || disableAllIssue == nil else { completion?(false); return }
         retirePendingMetricIntents()
-        send(action, operation: "host.disableAll", reply: reply, failed: failed, completion: completion)
+        // A missing live acknowledgement must not re-install old enable
+        // settings. Preserve this local request until its desired reset is
+        // acknowledged, independently from the game's native cleanup result.
+        settings = nil
+        pendingLocalDisableAll = workbench.session.localDisableAll != nil
+        localDisableAllAttempts = local == nil ? 0 : 1
+        localDisableAllAttemptedWorker = local == nil ? nil : services.session.lifecycleID
+        send(action, operation: "host.disableAll", announceSuccess: local == nil,
+             reply: reply, failed: failed, completion: { [weak self] success in
+                 guard let self else { completion?(success); return }
+                 if success { self.pendingLocalDisableAll = false }
+                 else if !self.finishPendingLocalDisableAll(), !self.status.busy {
+                     self.reportPendingLocalDisableAll()
+                 }
+                 completion?(success)
+             })
+    }
+
+    /// Never replay the original native reset. Finish the idempotent local
+    /// desired clear once per Worker, including at most one replacement if
+    /// that command itself loses its acknowledgement.
+    @discardableResult
+    private func finishPendingLocalDisableAll() -> Bool {
+        guard pendingLocalDisableAll, localDisableAllAttempts < 2, transportActionsEnabled,
+              localDisableAllAttemptedWorker != services.session.lifecycleID,
+              let local = workbench.session.localDisableAll,
+              issue(local, afterBarrier: true) == nil else { return false }
+        localDisableAllAttempts += 1
+        localDisableAllAttemptedWorker = services.session.lifecycleID
+        settings = nil
+        send(local, operation: "host.disableAll", announceSuccess: false, completion: { [weak self] success in
+            guard let self else { return }
+            if success { self.pendingLocalDisableAll = false }
+            else if !self.status.busy { self.reportPendingLocalDisableAll() }
+            guard !self.following.ending, self.sessionIssue(.refresh) == nil else { return }
+            self.send(self.refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        })
+        return true
+    }
+
+    private func reportPendingLocalDisableAll() {
+        guard pendingLocalDisableAll else { return }
+        services.feedback.present("host.backend.error.intentClearUnconfirmed", tone: .warning)
     }
 
     /// Only a new Worker needs the settings, and before anything else.
     private func restoreAndRefresh() {
         guard !following.ending, transportActionsEnabled else { return }
+        if finishPendingLocalDisableAll() { return }
+        if pendingLocalDisableAll {
+            // Do not let a report of the old settings or automatic Connect
+            // re-enable them. Keep reading and allow the player to retry the
+            // explicit local reset if acknowledgement remains unavailable.
+            reportPendingLocalDisableAll()
+            if sessionIssue(.refresh) == nil {
+                send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+            }
+            return
+        }
         if let settings, let restore = workbench.session.restore, issue(restore) == nil {
             send(restore, with: settings, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
         }
@@ -481,6 +639,24 @@ final class TrainerPackModel: TrainerHostModel {
     /// Profiles and diagnostics arrive beside the state, which is applied as usual.
     func applyDecodedBackendReply(_ reply: BackendReply) -> Bool {
         applyManagementReply(reply)
+        if reply.retiredByOutcome,
+           let payload = reply.success ? reply.result : reply.state,
+           let report = payload[WorkbenchState.payloadKey] as? [String: Any] {
+            // The original action just lost live authority. Its independent
+            // durable acknowledgement can settle, but not its old bindings.
+            // The one read-only reconciliation was scheduled at retirement.
+            if reply.isIndependentTargetReply, report["connected"] as? Bool == false {
+                applyBackendPayload(payload, currentResourceReadings: false)
+                if let notice = state?.notice, notice.tone == .warning {
+                    services.feedback.suppressNextStatus(error: !reply.success)
+                    services.feedback.present(notice.text.token, tone: .warning)
+                }
+            } else if let durable = report["settings"] as? [String: Any],
+                      let acknowledged = try? durable.mapValues(BackendValue.init) {
+                if !pendingLocalDisableAll { settings = acknowledged }
+            }
+            return true
+        }
         let refreshCommands = Set(workbench.resourceEditors.compactMap(\.refresh)
             .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
         if reply.success, reply.result?[WorkbenchState.payloadKey] != nil, !refreshCommands.contains(reply.command),
@@ -754,7 +930,7 @@ final class TrainerPackModel: TrainerHostModel {
                 cancelMaintenance()
             }
             if next.waiting == true, !waiting { following.connects = true }
-            settings = next.settings ?? settings
+            if !pendingLocalDisableAll { settings = next.settings ?? settings }
             if state != next {
                 state = next
                 findChoices()
@@ -802,7 +978,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
-        guard let quit = workbench.session.quit, status.backendAvailable, issue(quit) == nil else { completion(); return }
+        let selected = readsWithoutLiveTarget ? workbench.session.localQuit ?? workbench.session.quit : workbench.session.quit
+        guard let quit = selected, status.backendAvailable, issue(quit) == nil else { completion(); return }
         send(quit, operation: "host.disableAll", announceSuccess: false, completion: { _ in completion() })
     }
 
@@ -1676,10 +1853,21 @@ final class TrainerPackModel: TrainerHostModel {
         started: (() -> Void)? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let replyCallback = reply
+        // New explicit durable intent supersedes an older unacknowledged
+        // clear. Never run that clear after the newer setting has reached
+        // the Worker. Observation-derived retirement is not a user edit.
+        let newDesiredIntent = interaction != .observation && commands.rule(for: command)?.supportsOfflineIntent == true
+            && command != workbench.session.disableAll?.request(connected: connected).command
+            && command != workbench.session.localDisableAll?.request(connected: connected).command
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
             interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
-            canDispatch: canDispatch, started: started, reply: { [weak self] reply in
+            canDispatch: canDispatch, started: { [weak self] in
+                if let self, self.pendingLocalDisableAll, newDesiredIntent {
+                    self.pendingLocalDisableAll = false
+                }
+                started?()
+            }, reply: { [weak self] reply in
                 // This callback runs even when a successful reply has no result.
                 // Other session replies (hello, management, failures) are not
                 // workbench commands and need not include the report.
