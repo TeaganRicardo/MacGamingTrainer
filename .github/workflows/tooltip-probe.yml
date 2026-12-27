@@ -1,0 +1,40 @@
+name: tooltip-probe
+on:
+  push:
+    branches: [claude/2280-tooltip-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      VARIANTS: "a b c c2"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build
+        run: |
+          sw_vers; xcodebuild -version; xcrun --show-sdk-version; swiftc --version
+          mkdir -p out Probe.app/Contents/MacOS
+          swiftc -parse-as-library -swift-version 5 -Onone -target arm64-apple-macosx26.0 probe/Probe.swift -o Probe.app/Contents/MacOS/Probe
+          cat > Probe.app/Contents/Info.plist <<'P'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>probe.tooltip</string><key>CFBundleExecutable</key><string>Probe</string><key>CFBundlePackageType</key><string>APPL</string><key>LSMinimumSystemVersion</key><string>26.0</string><key>NSPrincipalClass</key><string>NSApplication</string></dict></plist>
+          P
+          codesign -s - --force Probe.app
+      - name: Run
+        run: |
+          export PROBE_OUT="$PWD/out"
+          for v in $VARIANTS; do
+            echo "=== variant $v"
+            Probe.app/Contents/MacOS/Probe --variant $v 2>&1 | tee "out/$v.log" || true
+          done
+          screencapture -x out/desktop.png || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: probe-out
+          path: |
+            out
+            Probe.app
