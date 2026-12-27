@@ -26,27 +26,43 @@ if [[ "${1:-}" == "--typecheck" ]]; then
     shift
 fi
 DEVELOPMENT_WORKER=0
-WORKER_ARGS=()
 if [[ "${1:-}" == "--development-worker" ]]; then
     DEVELOPMENT_WORKER=1
     shift
-elif [[ "${1:-}" == "--swift-worker" ]]; then
-    [[ -n "${2:-}" && "$2" != -* ]] || { echo "--swift-worker requires a module ID." >&2; exit 2; }
-    WORKER_ARGS=(--swift-worker "$2")
-    shift 2
 fi
-# Build selection is explicit and independent from MGT_GAME_ID, which is a
-# runtime environment value for the backend worker. A bare build is the product.
+# The shipped App is Core-only; games are built independently as packs.
 BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
 [[ "$BUILD_SELECTION" != "--core-only" ]] || BUILD_SELECTION=":core"
-if [[ $# -gt 1 || "$BUILD_SELECTION" == --* ]]; then
-    echo "Usage: ./build.sh [--typecheck] [--development-worker|--swift-worker ID] [--all|--core-only|game-id]" >&2
+if [[ $# -gt 1 || ( "$BUILD_SELECTION" != all && "$BUILD_SELECTION" != :core ) ]]; then
+    echo "Usage: ./build.sh [--typecheck] [--development-worker] [--all|--core-only]" >&2
     exit 2
 fi
 
 BUILD_STARTED_SECONDS=$SECONDS
 PHASE_STARTED_SECONDS=$SECONDS
+if [[ "$BUILD_MODE" == release ]]; then
+    ACTOOL="$(xcrun --find actool 2>/dev/null || true)"
+    [[ -n "$ACTOOL" ]] || {
+        echo "Core App packaging requires actool. Select full Xcode for this build, for example DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./build.sh." >&2
+        exit 2
+    }
+fi
+
+# Test the selected compiler and SDK, not their installation path. Newer SDKs
+# implement @State as a SwiftUI compiler macro supplied by full Xcode.
+if ! "$SWIFTC" -typecheck -sdk "$SDK" - <<'SWIFT'
+import SwiftUI
+struct MGTBuildSwiftUIProbe: View {
+    @State private var value = 0
+    var body: some View { Text(String(value)) }
+}
+SWIFT
+then
+    echo "The selected developer tools cannot typecheck SwiftUI @State. Select full Xcode for this build, for example DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ./build.sh." >&2
+    exit 2
+fi
+
 record_build_timing() {
     local elapsed=$((SECONDS - PHASE_STARTED_SECONDS))
     printf 'MGT_BUILD_TIMING mode=%s selection=%s phase=%s seconds=%d total=%d\n' \
@@ -69,15 +85,14 @@ else
 fi
 
 NORMALIZED_MANIFEST="$GENERATED_DIR/module.normalized.json"
-"$BUILD_TOOL" product-selection "$BUILD_SELECTION" ${WORKER_ARGS[@]+"${WORKER_ARGS[@]}"} > "$NORMALIZED_MANIFEST"
+"$BUILD_TOOL" product-selection "$BUILD_SELECTION" > "$NORMALIZED_MANIFEST"
 
 manifest_field() {
     "$BUILD_TOOL" manifest-field "$NORMALIZED_MANIFEST" "$1"
 }
 
 MODULE_IDS="$(manifest_field moduleIDs)"
-if [[ "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ||
-      -n "$(manifest_field pythonModuleIDs)" ]]; then
+if [[ "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ]]; then
     echo "The App build requires a Swift worker for every selected module and cannot package Python or LLDB." >&2
     exit 1
 fi
@@ -137,8 +152,6 @@ ACCENT_COLOR_NAME="AccentColor"
 [[ -f "${ASSET_CATALOG}/${ACCENT_COLOR_NAME}.colorset/Contents.json" ]] || {
     echo "Missing application accent color: ${ASSET_CATALOG}/${ACCENT_COLOR_NAME}.colorset" >&2; exit 1;
 }
-ACTOOL="$(xcrun --find actool 2>/dev/null || true)"
-[[ -n "$ACTOOL" ]] || { echo "Xcode developer tools must provide actool." >&2; exit 1; }
 ASSET_INFO_PLIST="$GENERATED_DIR/asset-catalog-info.plist"
 "$BUILD_TOOL" asset-catalog "$ACTOOL" "$ASSET_CATALOG" \
     "${CONTENTS}/Resources" "$ASSET_INFO_PLIST" "$SDK" "$MIN_MACOS" "$ACCENT_COLOR_NAME"

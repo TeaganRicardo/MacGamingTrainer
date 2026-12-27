@@ -850,6 +850,10 @@ def check_pack_workbench(binary, work):
         assert state["controls"]["infiniteHealth"]["active"] is True
         assert state["controls"]["gameSpeed"]["value"] == 1.5
         assert state["controls"]["gameSpeed"]["readback"]["kind"] == "coefficient"
+        # A Worker that already has a live owner cannot be seeded again.
+        late_restore = h.fail("pack_restore", "invalid_value", **state["settings"])
+        assert not late_restore["calls"]
+        assert late_restore["desired"] == state["settings"]
         assert state["controls"]["health"]["value"] == 100 and state["controls"]["health"]["maximum"] == 120
         assert state["controls"]["ammo"]["value"] == 7 and state["controls"]["ammo"]["capacity"] == 12
         assert "value" not in state["controls"]["ammoSecondary"]

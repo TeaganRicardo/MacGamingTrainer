@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 typealias SelectedWorkerAdapter = DeadCellsWorker
@@ -10,9 +9,8 @@ final class DeadCellsWorker: WorkerAdapter {
     private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
     private let archive: () -> URL
-    private let packSession: DeadCellsPackSession?
+    private let packSession: DeadCellsPackSession
     private var preferences = DeadCellsPreferences()
-    private var hasPolledLiveState = false
     let live: (any DeadCellsLiveRoute)?
     private let controller: DeadCellsLiveController?
 
@@ -32,7 +30,7 @@ final class DeadCellsWorker: WorkerAdapter {
         // The player can install or move the game while the worker runs.
         let archive = { SteamBundleInstall.file("res.pak", home: home, appID: appID, directory: "Dead Cells") }
         self.archive = archive
-        packSession = manifest["packSchemaVersion"] == nil ? nil : DeadCellsPackSession { try DeadCellsDescriptions.read(archive()) }
+        packSession = DeadCellsPackSession { try DeadCellsDescriptions.read(archive()) }
         controller = live.map { route in
             DeadCellsLiveController(route: route) { try DeadCellsLiveCatalog.read(archive()) }
         }
@@ -46,11 +44,6 @@ final class DeadCellsWorker: WorkerAdapter {
                                     WorkerFailure("profile_unsupported_schema", "deadcells.error.profileNewerFormat")
                                 },
                                 normalize: DeadCellsPreferences.normalizeProfile)
-    }
-
-    private struct DetachedStatus: Codable {
-        let connected: Bool
-        let desired: BackendFields
     }
 
     private struct OfflineProfileReceipt: WorkerResponse {
@@ -91,20 +84,8 @@ final class DeadCellsWorker: WorkerAdapter {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
         }
-        if let packSession {
-            if request.command.hasPrefix("pack_") {
-                return try packSession.perform(request, controller: controller, prefs: &preferences).wireResponse
-            }
-            // Built-in frontend commands remain for the bundled Worker only.
-            // Pack live actions must carry their rendered owner binding.
-            guard !request.command.hasPrefix("live_"),
-                  !["status", "set_desired", "restore_desired", "disable_all"].contains(request.command) else {
-                throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
-            }
-        }
-        if request.command == SelectedWorkerCommand.status.rawValue {
-            let status = try DetachedStatus(connected: false, desired: preferences.desired.mapValues(BackendValue.init))
-            return TypedWorkerReply(body: status, target: .observation)
+        if request.command.hasPrefix("pack_") {
+            return try packSession.perform(request, controller: controller, prefs: &preferences).wireResponse
         }
         let params = request.moduleParameters()
         if let action = SelectedWorkerCommand(rawValue: request.command) {
@@ -113,7 +94,7 @@ final class DeadCellsWorker: WorkerAdapter {
                 // Conversion occurs after dispatch so an encoding error cannot
                 // turn a committed profile write into an ordinary refusal.
                 let reply = try profileCommand(action, params)
-                if action == .loadProfile, let packSession {
+                if action == .loadProfile {
                     return packSession.loadedProfile(reply, prefs: preferences).wireResponse
                 }
                 return OfflineProfileReceipt(reply: reply)
@@ -122,10 +103,10 @@ final class DeadCellsWorker: WorkerAdapter {
             default: break
             }
         }
-        return try dispatch(request.command, params: params, requestID: request.id).wireResponse
+        return try dispatch(request.command, params: params).wireResponse
     }
 
-    func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
+    private func dispatch(_ command: String, params: [String: Any]) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             do {
                 return WorkerReply(try saves.dispatch(command, params: params))
@@ -139,42 +120,13 @@ final class DeadCellsWorker: WorkerAdapter {
             throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
         }
         switch action {
-        case .status: return preferences.observation()
-        case .setDesired: return try preferences.set(params)
-        case .liveState, .liveObserve:
-            if !params.isEmpty {
-                guard action == .liveState, params.count == 1, let readOnly = params["readOnly"] as? NSNumber,
-                      CFGetTypeID(readOnly) == CFBooleanGetTypeID(), readOnly.boolValue else {
-                    throw DeadCellsPreferences.invalid
-                }
-            }
-            hasPolledLiveState = true
-            guard let controller else { return preferences.observation(live: ["phase": "stopped", "rows": []]) }
-            return try controller.dispatch(command, params: params, requestID: requestID, preferences: &preferences)
-        case .liveLaunch, .liveApplyPreferences, .liveSet, .liveDisable, .liveEncounter, .liveMutation,
-             .liveResetMutations, .liveGrantRune, .liveCompleteCollector, .liveBlueprintDiscovery, .liveAffix,
-             .liveAddScroll, .liveRefillFlasks, .liveRefreshShop, .liveRestockShop, .liveGearLevel,
-             .liveGearQuality, .liveReforge, .liveSpawnEquipment, .liveOutfit, .liveHead, .liveMakeLegendary:
-            guard let controller else {
-                throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                    diagnostic: "Dead Cells Swift worker does not implement \(command) yet.")
-            }
-            return try controller.dispatch(command, params: params, requestID: requestID, preferences: &preferences)
-        case .restoreDesired:
-            // Only a fresh worker can be seeded. Even a stopped observation starts the session.
-            guard !hasPolledLiveState else { throw DeadCellsPreferences.invalid }
-            return try preferences.restore(params)
-        case .disableAll: return preferences.commit(DeadCellsPreferences.defaults)
-        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile, .diagnostics:
-            return try profileCommand(action, params)
         case .itemDescriptionCatalog:
             guard params.isEmpty else { throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand") }
             return WorkerReply(["itemDescriptions": try DeadCellsDescriptions.read(archive())])
         case .workshopCatalog: return try workshop.catalog(params)
         case .exportWorkshop: return try workshop.export(params)
         default:
-            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
-                                diagnostic: "Dead Cells Swift worker does not implement \(command) yet.")
+            throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
         }
     }
 
@@ -232,13 +184,7 @@ final class DeadCellsWorker: WorkerAdapter {
     }
 
     func stateForError() -> WorkerErrorObservation? {
-        let reply = moduleErrorState()
-        if let packSession { return packSession.errorState(reply, prefs: preferences) }
-        return reply?.errorObservation
-    }
-
-    private func moduleErrorState() -> WorkerReply? {
-        controller?.stateForError()
+        packSession.errorState(controller?.stateForError(), prefs: preferences)
     }
 
     #if canImport(Darwin)

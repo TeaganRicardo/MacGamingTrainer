@@ -58,17 +58,24 @@ def planned(root: Path, base: str, mode: str, **options) -> dict:
     return json.loads(result.stdout)
 
 
+def pack_declaration(module: str) -> dict:
+    return {"id": module, "hostCapabilities": {
+        "recoversLostOutcomes": False, "quitResetSettingsPaths": [],
+        "presentationKeyPrefix": module + ".", "workbench": "workbench.json",
+    }}
+
+
 def check_plan(root: Path, base: str, scopes: str, lanes: str, apps: str, reason: str, *, mode: str, **options) -> None:
     """Compare every field of a plan.
 
-    `lanes` lists the Mac lanes by name and `apps` the diagnostic Apps, after
-    "app" when the unified App is built. A reason ending in "..." is a prefix,
+    `lanes` lists the Mac lanes by name and `apps` the independent packs, after
+    "app" when the Core App is built. A reason ending in "..." is a prefix,
     for text that quotes an operating system or Git error.
     """
     plan = planned(root, base, mode, **options)
-    unified, *diagnostics = apps.split() if apps.startswith("app") else ["", *apps.split()]
+    core, *packs = apps.split() if apps.startswith("app") else ["", *apps.split()]
     expected = {
-        "run": bool(scopes), "scopes": scopes.split(), "app": bool(unified), "diagnostics": diagnostics, "packs": [],
+        "run": bool(scopes), "scopes": scopes.split(), "app": bool(core), "packs": packs,
         "macos_jobs": [{"name": lane, "scopes": lane.split("+")} for lane in lanes.split()],
     }
     actual = plan.pop("reason")
@@ -120,8 +127,7 @@ def check_scenarios(root: Path) -> None:
         check_plan(root, base, scopes, lanes, apps, reason, mode="--plan", full=full)
         artifacts = planned(root, base, "--artifacts", full=full)
         assert artifacts["app"] is apps.startswith("app"), (base, artifacts)
-        assert artifacts["diagnostics"] == apps.removeprefix("app").split(), (base, artifacts)
-        assert artifacts["packs"] == [], (base, artifacts)
+        assert artifacts["packs"] == apps.removeprefix("app").split(), (base, artifacts)
         if not reason.endswith("..."):
             assert artifacts["reason"] == (reason.split("; ")[-1] if scopes else TESTS_ONLY), (base, artifacts)
         if not full:
@@ -131,13 +137,13 @@ def check_scenarios(root: Path) -> None:
     ALPHA_TESTS = f"isolated scopes (alpha); {TESTS_ONLY}"
     BETA_TESTS = f"isolated scopes (beta); {TESTS_ONLY}"
     CORE_TESTS = f"isolated scopes (core); {TESTS_ONLY}"
-    ALPHA_BUILD = "isolated scopes (alpha); build inputs only in alpha"
+    ALPHA_BUILD = "isolated scopes (alpha); build inputs only in independent packs (alpha)"
 
     write(
         "Modules/alpha/module.json",
         json.dumps(
             {
-                "id": "alpha",
+                **pack_declaration("alpha"),
                 "supportedBuild": {"referenceDirectory": "evidence/build1"},
                 "appResources": [
                     {"source": "@supportedBuild/packaged.md", "destination": "packaged.md"},
@@ -150,21 +156,21 @@ def check_scenarios(root: Path) -> None:
     packaged_fixture = "Modules/alpha/tests/fixtures/packaged.json"
     write(packaged_fixture, '{"version": 1}\n')
     write("Modules/alpha/backend/code.py", "value = 1\n")
-    write("Modules/beta/module.json", json.dumps({"id": "beta"}))
+    write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
     write("Modules/beta/backend/code.py", "value = 1\n")
-    write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
+    write("app.json", json.dumps({"modules": []}))
     for test in FULL:
         write(test, "pass\n")
     write("tests/fixtures/shared.py", "value = 1\n")
     base = commit()
 
-    # A change inside one module runs ONLY that module's tests and diagnostic build (no Core/sibling tests, no unified App).
+    # A change inside one module runs ONLY that module's tests and pack build (no Core/sibling tests, no Core App).
     write("Modules/alpha/backend/code.py", "value = 2\n")
     alpha_change = commit()
     expect(base, "alpha", "", "alpha", ALPHA_BUILD)
     expect(base, ALL, "", EVERY_APP, FULL_RUN, full=True)
     # An empty diff runs every scope and builds every product module.
-    expect(alpha_change, ALL, "", EVERY_APP, "full suite for an empty diff; mixed modules or an empty diff")
+    expect(alpha_change, ALL, "", EVERY_APP, "full suite for an empty diff; empty diff")
 
     write(BETA, MAC)
     beta_test_change = commit()
@@ -181,12 +187,12 @@ def check_scenarios(root: Path) -> None:
     shared_change = commit()
     expect(core_test_change, "core", "", "", CORE_TESTS)
 
-    # Mixed module build inputs run both module scopes (no core) and full App build.
+    # Mixed module build inputs run both module scopes and both packs, not Core.
     write("Modules/alpha/backend/code.py", "value = 3\n")
     write("Modules/beta/backend/code.py", "value = 3\n")
     mixed_change = commit()
-    expect(shared_change, "alpha beta", "beta", EVERY_APP,
-           "isolated scopes (alpha, beta); mixed modules or an empty diff")
+    expect(shared_change, "alpha beta", "beta", "alpha beta",
+           "isolated scopes (alpha, beta); build inputs only in independent packs (alpha, beta)")
 
     write(UNKNOWN, "assert True\n")
     unknown_change = commit()
@@ -212,11 +218,11 @@ def check_scenarios(root: Path) -> None:
             expect(previous, ALL, "beta", EVERY_APP, FULL_RUN, full=True)
             previous = current
 
-    # Test change in alpha + build input in beta run [alpha, beta] tests (no core) and build only beta's diagnostic App.
+    # Test change in alpha + build input in beta run [alpha, beta] tests (no core) and build only beta's pack.
     write("Modules/alpha/tests/sample_helper.py", "changed = True\n")
     write("Modules/beta/backend/code.py", "value = 4\n")
     split_change = commit()
-    expect(previous, "alpha beta", "beta", "beta", "isolated scopes (alpha, beta); build inputs only in beta")
+    expect(previous, "alpha beta", "beta", "beta", "isolated scopes (alpha, beta); build inputs only in independent packs (beta)")
 
     # Shared build inputs and documentation mixed with tests keep their own meaning.
     write("Sources/Core/Shared.swift", "struct Core {}\n")
@@ -244,12 +250,12 @@ def check_scenarios(root: Path) -> None:
     commit()
     expect(alpha_rename, "core alpha", "", "", f"isolated scopes (core, alpha); {TESTS_ONLY}")
 
-    # Moving code into a module's tests changes only that module's diagnostic App input.
+    # Moving code into a module's tests changes only that module's pack input.
     write("Modules/beta/backend/fixture_data.py", "value = 1\n")
     before_move = commit()
     (root / "Modules/beta/backend/fixture_data.py").rename(root / "Modules/beta/tests/fixture_data.py")
     commit()
-    expect(before_move, "beta", "beta", "beta", "isolated scopes (beta); build inputs only in beta")
+    expect(before_move, "beta", "beta", "beta", "isolated scopes (beta); build inputs only in independent packs (beta)")
 
     # Known non-build docs and non-packaged evidence markdown skip CI; packaged evidence markdown and backend docs do not.
     before_docs = git("rev-parse", "HEAD")
@@ -287,7 +293,7 @@ def check_scenarios(root: Path) -> None:
         "Modules/alpha/module.json",
         json.dumps(
             {
-                "id": "alpha",
+                **pack_declaration("alpha"),
                 "supportedBuild": {"referenceDirectory": "evidence/build1"},
                 "appResources": [
                     {"source": "@supportedBuild/packaged.md", "destination": "packaged.md"},
@@ -304,12 +310,12 @@ def check_scenarios(root: Path) -> None:
 
     write(
         "Modules/beta/module.json",
-        json.dumps({"id": "beta", "appResources": [{"source": "@supportedBuild/bad.md", "destination": "bad.md"}]}),
+        json.dumps({**pack_declaration("beta"), "appResources": [{"source": "@supportedBuild/bad.md", "destination": "bad.md"}]}),
     )
     bad_manifest = commit()
     write("Modules/beta/evidence/notes.md", "Unrelated note")
     commit()
-    expect(bad_manifest, "beta", "beta", "beta", "isolated scopes (beta); build inputs only in beta")
+    expect(bad_manifest, "beta", "beta", "beta", "isolated scopes (beta); build inputs only in independent packs (beta)")
 
     # Editing or deleting the resolved target of an in-module symlinked packaged resource
     # (`evidence/packaged-notes.md -> save_editor.md`) must stay a module build input.
@@ -317,7 +323,7 @@ def check_scenarios(root: Path) -> None:
         "Modules/alpha/module.json",
         json.dumps(
             {
-                "id": "alpha",
+                **pack_declaration("alpha"),
                 "supportedBuild": {"referenceDirectory": "evidence/build1"},
                 "appResources": [
                     {"source": "@supportedBuild/packaged.md", "destination": "packaged.md"},
@@ -356,12 +362,12 @@ def check_scenarios(root: Path) -> None:
     intermediate.unlink()
 
     # Restore valid beta manifest before subsequent checks.
-    write("Modules/beta/module.json", json.dumps({"id": "beta"}))
+    write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
     write(
         "Modules/alpha/module.json",
         json.dumps(
             {
-                "id": "alpha",
+                **pack_declaration("alpha"),
                 "supportedBuild": {"referenceDirectory": "evidence/build1"},
                 "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
             }
@@ -411,7 +417,7 @@ def check_scenarios(root: Path) -> None:
     mac_workflow = "shared or unknown ownership in .github/workflows/build2-macos.yml"
     write(".github/workflows/build2-macos.yml", "name: Build 2 macOS\n")
     commit()
-    expect_mac(linux_change, ALL, ONE_LANE, "app", f"full suite for {mac_workflow}; {mac_workflow}", event="pull_request")
+    expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, f"full suite for {mac_workflow}; {mac_workflow}", event="pull_request")
     prior_wrapper = git("rev-parse", "HEAD")
     write("build.sh", "echo package\n")
     commit()
@@ -452,9 +458,9 @@ def check_linux_only_test_scoping(root: Path) -> None:
     beta_mac = "Modules/beta/tests/test_beta_macos.py"
     core_linux = "tests/test_core_linux.py"
     core_mac = "tests/test_core_macos.py"
-    write(manifest, '{"id":"alpha"}')
-    write("Modules/beta/module.json", '{"id":"beta"}')
-    write("app.json", '{"modules":["alpha","beta"]}')
+    write(manifest, json.dumps(pack_declaration("alpha")))
+    write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
+    write("app.json", '{"modules":[]}')
     write(ALPHA, "assert True\n")
     write(alpha_linux_2, "import test_alpha\n")
     write(alpha_mac, MAC)
@@ -497,7 +503,7 @@ def check_linux_only_test_scoping(root: Path) -> None:
     write("Modules/beta/backend/code.py", "x = 1\n")
     commit()
     expect(base, "beta", "beta", "beta",
-           "isolated scopes (beta); excluded 1 Linux-only test(s); build inputs only in beta")
+           "isolated scopes (beta); excluded 1 Linux-only test(s); build inputs only in independent packs (beta)")
 
     # Changing the declared platform in either direction retains macOS, also from
     # the MGT_PLATFORM form that older revisions used and from unreadable source.
@@ -553,15 +559,15 @@ def check_linux_only_test_scoping(root: Path) -> None:
     commit()
     expect(tool_base, ALL, "core+alpha+beta", "", f"full suite because Tools/runner.py refers to {ALPHA}; {TESTS_ONLY}")
 
-    # Packaged test entrypoints still run macOS and build their owner diagnostic App.
+    # Packaged test entrypoints still run macOS and build their owner pack.
     git("checkout", "-q", "--detach", base)
-    write(manifest, json.dumps({"id": "alpha", "appResources": [
+    write(manifest, json.dumps({**pack_declaration("alpha"), "appResources": [
         {"source": "tests/test_alpha.py", "destination": "test_alpha.py"},
     ]}))
     pkg_base = commit()
     write(ALPHA, "assert 6 == 6\n")
     commit()
-    expect(pkg_base, "alpha", "alpha", "alpha", "isolated scopes (alpha); build inputs only in alpha")
+    expect(pkg_base, "alpha", "alpha", "alpha", "isolated scopes (alpha); build inputs only in independent packs (alpha)")
 
 
 def check_declared_module_scopes(root: Path) -> None:
@@ -577,8 +583,8 @@ def check_declared_module_scopes(root: Path) -> None:
             assert plan["run"] and plan["scopes"] == [scope], plan
             assert plan["macos_jobs"] == [{"name": scope, "scopes": [scope]}], plan
 
-    write("app.json", '{"modules":["product"]}')
-    write("Modules/product/module.json", '{"id":"product","appResources":[]}')
+    write("app.json", '{"modules":[]}')
+    write("Modules/product/module.json", json.dumps({**pack_declaration("product"), "appResources": []}))
     write("Modules/product/tests/test_product_model.py", MAC)
     write("tests/test_core_model.py", MAC)
     before = commit()
@@ -586,7 +592,7 @@ def check_declared_module_scopes(root: Path) -> None:
     current = commit()
     expect(before, "product")
 
-    write("Modules/unbundled/module.json", '{"id":"unbundled","appResources":[]}')
+    write("Modules/unbundled/module.json", json.dumps({**pack_declaration("unbundled"), "appResources": []}))
     write("Modules/unbundled/commands.json", "[]")
     write("Modules/unbundled/tests/test_unbundled_model.py", MAC)
     commit()
@@ -619,9 +625,9 @@ def check_shared_inputs(root: Path) -> None:
     def isolated(change: tuple[str, str], scopes: str, *, setup: tuple[str, str] | None = None) -> None:
         expect(change, scopes, "", f"isolated scopes ({scopes.replace(' ', ', ')}); {TESTS_ONLY}", setup=setup)
 
-    write("Modules/alpha/module.json", json.dumps({"id": "alpha"}))
-    write("Modules/beta/module.json", json.dumps({"id": "beta"}))
-    write("app.json", json.dumps({"modules": ["alpha", "beta"]}))
+    write("Modules/alpha/module.json", json.dumps(pack_declaration("alpha")))
+    write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
+    write("app.json", json.dumps({"modules": []}))
     write("tests/test_core.py", MAC + "from core_helper import value\n")
     write("tests/core_helper.py", "value = 1\n")
     write("tests/alpha_helper.py", "from indirect import value\n")
@@ -798,14 +804,11 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
 
 def check_native_speed_preview_routing(root: Path) -> None:
     _git, write, commit = fixture_repository(root)
-    write("app.json", '{"modules":["beta"]}')
+    write("app.json", '{"modules":[]}')
     for game in ("alpha", "beta"):
-        raw = {"id": game, "commandContract": {"metadata": "commands.json"},
+        raw = {**pack_declaration(game), "commandContract": {"metadata": "commands.json"},
                "appResources": [{"source": "data/catalog.json", "destination": "data/catalog.json"}]}
-        if game == "beta":
-            raw["frontend"] = {"sourceDirectory": "frontend"}
-        else:
-            raw["buildRequirements"] = {"minimumMacOS": "26.0"}
+        raw["buildRequirements"] = {"minimumMacOS": "26.0"}
         write(f"Modules/{game}/module.json", json.dumps(raw))
         write(f"Modules/{game}/commands.json", "[]")
         write(f"Modules/{game}/data/catalog.json", "{}")
@@ -870,7 +873,7 @@ def check_native_speed_preview_routing(root: Path) -> None:
     head = commit()
     assert plan(base)["run"]
     regular = plan(base, mode="--macos-plan")
-    assert regular["scopes"] == ["beta"] and regular["diagnostics"] == ["beta"], regular
+    assert regular["scopes"] == ["beta"] and regular["packs"] == ["beta"] and not regular["app"], regular
 
     assert plan(head, full=True)["run"]
     assert not plan(head)["run"]
@@ -1003,83 +1006,63 @@ def check_discovery(root: Path) -> None:
 
 def check_independent_pack_routes(root: Path) -> None:
     git, write, commit = fixture_repository(root)
+    all_packs = ("alpha", "beta", "gamma", "transitional")
+    scopes = ("core", *all_packs)
+    # Even a configured module may not silently disappear into the removed
+    # bundled path. Reject a nonempty product, then a frontend-less product
+    # which still has a legacy module.
     write("app.json", json.dumps({"modules": ["alpha"]}))
-    write("Modules/alpha/module.json", json.dumps({"id": "alpha"}))
-    for owner in ("beta", "gamma", "transitional"):
-        raw = {"id": owner, "hostCapabilities": {"recoversLostOutcomes": False,
-                "quitResetSettingsPaths": [], "presentationKeyPrefix": owner + ".", "workbench": "workbench.json"}}
-        if owner == "transitional":
-            raw["frontend"] = {"swiftModule": "Legacy"}
-        write(f"Modules/{owner}/module.json", json.dumps(raw))
+    for owner in all_packs:
+        write(f"Modules/{owner}/module.json", json.dumps(pack_declaration(owner)))
         write(f"Modules/{owner}/workbench.json", "{}")
-    for owner in ("alpha", "beta", "gamma", "transitional"):
         write(f"Modules/{owner}/tests/test_worker.py", MAC)
+    write("Modules/transitional/module.json", json.dumps({**pack_declaration("transitional"),
+                                                            "frontend": {"swiftModule": "Legacy"}}))
     write("tests/test_core.py", MAC)
-    base = commit()
-
-    def check(base: str, *, app=False, diagnostics=(), packs=(), scopes=(), full=False, event="push") -> None:
-        artifacts = planned(root, base, "--artifacts", full=full, event=event)
-        assert (artifacts["app"], artifacts["diagnostics"], artifacts["packs"]) == (app, list(diagnostics), list(packs)), artifacts
-        mac = planned(root, base, "--macos-plan", full=full, event=event)
-        assert mac["app"] == app and mac["packs"] == list(packs), mac
-        assert mac["diagnostics"] == ([] if app and event == "pull_request" and not full else list(diagnostics)), mac
-        assert mac["scopes"] == list(scopes), mac
-        linux = planned(root, base, "--plan", full=full, event=event)
-        assert linux["scopes"] == list(scopes) and linux["packs"] == list(packs), linux
-
-    write("Modules/beta/workbench.json", '{"version": 1}')
-    beta = commit()
-    for event in ("push", "pull_request"):
-        check(base, packs=("beta",), scopes=("beta",), event=event)
-
-    write("Modules/gamma/workbench.json", '{"version": 1}')
-    gamma = commit()
-    check(base, packs=("beta", "gamma"), scopes=("beta", "gamma"))
-    check(beta, packs=("gamma",), scopes=("gamma",))
-
-    write("Modules/alpha/worker/Worker.swift", "let value = 1")
-    write("Modules/beta/workbench.json", '{"version": 2}')
-    mixed = commit()
-    check(gamma, diagnostics=("alpha",), packs=("beta",), scopes=("alpha", "beta"))
-
-    write("Sources/Core/Runtime/Contract.swift", "let value = 2")
-    shared = commit()
-    scopes = ("core", "alpha", "beta", "gamma", "transitional")
-    for event in ("push", "pull_request"):
-        check(mixed, app=True, diagnostics=("alpha",), packs=("beta", "gamma"), scopes=scopes, event=event)
-    check(shared, app=True, diagnostics=("alpha",), packs=("beta", "gamma"), scopes=scopes, full=True)
-
-    write("Modules/beta/tests/test_worker.py", MAC + "assert True")
-    tests = commit()
-    check(shared, scopes=("beta",))
-
-    # A declared but still legacy SwiftUI module (not yet bundled) retains
-    # its existing isolated-development / full product verification policy.
-    write("Modules/transitional/workbench.json", '{"version": 2}')
-    commit()
-    check(tests, app=True, diagnostics=("alpha",), scopes=("transitional",))
-
-    # Cutover: default App is Core-only, all four declarations independently
-    # built. A module change must not build Core or any sibling; a shared
-    # change checks Core plus all packs and no legacy diagnostic Apps.
-    prior = git("rev-parse", "HEAD")
+    prior = commit()
+    for mode in ("--artifacts", "--macos-plan", "--plan"):
+        rejected = route(root, prior, mode, full=True)
+        assert rejected.returncode != 0 and "Core-only product requires app.json modules to be empty" in rejected.stderr, rejected
     write("app.json", json.dumps({"modules": []}))
     incomplete = commit()
-    # A premature empty product cannot silently omit still-bundled modules
-    # from both artifact lanes.
     for mode in ("--artifacts", "--macos-plan", "--plan"):
         rejected = route(root, prior, mode)
         assert rejected.returncode != 0 and "Core-only product requires independently declared packs" in rejected.stderr, rejected
         rejected = route(root, incomplete, mode, full=True)
         assert rejected.returncode != 0 and "Core-only product requires independently declared packs" in rejected.stderr, rejected
-    for owner in ("alpha", "transitional"):
-        write(f"Modules/{owner}/module.json", json.dumps({"id": owner, "hostCapabilities": {
-            "recoversLostOutcomes": False, "quitResetSettingsPaths": [], "presentationKeyPrefix": owner + ".",
-            "workbench": "workbench.json"}}))
-        write(f"Modules/{owner}/workbench.json", "{}")
+    write("Modules/transitional/module.json", json.dumps(pack_declaration("transitional")))
     cutover = commit()
-    all_packs = ("alpha", "beta", "gamma", "transitional")
+
+    def check(base: str, *, app=False, packs=(), scopes=(), full=False, event="push") -> None:
+        artifacts = planned(root, base, "--artifacts", full=full, event=event)
+        assert (artifacts["app"], artifacts["packs"]) == (app, list(packs)), artifacts
+        mac = planned(root, base, "--macos-plan", full=full, event=event)
+        assert mac["app"] == app and mac["packs"] == list(packs), mac
+        assert mac["scopes"] == list(scopes), mac
+        linux = planned(root, base, "--plan", full=full, event=event)
+        assert linux["scopes"] == list(scopes) and linux["packs"] == list(packs), linux
+
     check(prior, app=True, packs=all_packs, scopes=scopes)
+    write("Modules/beta/workbench.json", '{"version": 1}')
+    beta = commit()
+    for event in ("push", "pull_request"):
+        check(cutover, packs=("beta",), scopes=("beta",), event=event)
+    write("Modules/gamma/workbench.json", '{"version": 1}')
+    gamma = commit()
+    check(cutover, packs=("beta", "gamma"), scopes=("beta", "gamma"))
+    check(beta, packs=("gamma",), scopes=("gamma",))
+    write("Modules/alpha/worker/Worker.swift", "let value = 1")
+    write("Modules/beta/workbench.json", '{"version": 2}')
+    mixed = commit()
+    check(gamma, packs=("alpha", "beta"), scopes=("alpha", "beta"))
+    write("Sources/Core/Runtime/Contract.swift", "let value = 2")
+    shared = commit()
+    for event in ("push", "pull_request"):
+        check(mixed, app=True, packs=all_packs, scopes=scopes, event=event)
+    check(shared, app=True, packs=all_packs, scopes=scopes, full=True)
+    write("Modules/beta/tests/test_worker.py", MAC + "assert True")
+    cutover = commit()
+    check(shared, scopes=("beta",))
     for owner in all_packs:
         write(f"Modules/{owner}/workbench.json", '{"version": 5}')
         newer = commit()
@@ -1140,11 +1123,11 @@ def check_linux_event_policy(root: Path) -> None:
     script = textwrap.dedent(step.split("        run: |\n", 1)[1])
     git, write, commit = fixture_repository(root)
     write("Modules/alpha/module.json", json.dumps({
-        "id": "alpha", "supportedBuild": {"referenceDirectory": "evidence/build1"},
+        **pack_declaration("alpha"), "supportedBuild": {"referenceDirectory": "evidence/build1"},
         "appResources": [{"source": "@supportedBuild/packaged.md", "destination": "packaged.md"}],
     }))
     write("Modules/alpha/evidence/build1/packaged.md", "packaged\n")
-    write("app.json", json.dumps({"modules": ["alpha"]}))
+    write("app.json", json.dumps({"modules": []}))
     write("tests/test_core.py", "pass\n")
     write("Modules/alpha/tests/test_alpha.py", "pass\n")
     # Only bypass compilation; every policy decision still uses the actual native router.
@@ -1238,13 +1221,11 @@ def check_repository() -> None:
         ["bash", REPO / "Tools/ci_scope.sh", "--base", "HEAD", mode], text=True, env={**os.environ, "MGT_CI_FULL": "1"},
     )) for mode in ("--macos-plan", "--native-preview-plan"))
     lanes = plan.pop("macos_jobs")
-    bundled = json.loads((REPO / "app.json").read_text())["modules"]
-    packs = sorted(module for module in modules if module not in bundled and (
-        (raw := json.loads((REPO / "Modules" / module / "module.json").read_text())).get("frontend") is None
-        and raw.get("hostCapabilities", {}).get("workbench") is not None))
+    assert not json.loads((REPO / "app.json").read_text())["modules"]
+    packs = modules
     assert plan == {
         "run": True, "scopes": scopes, "app": True, "reason": FULL_RUN,
-        "diagnostics": bundled, "packs": packs,
+        "packs": packs,
     }, plan
     assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
     assert len(lanes) == 2 and sorted(scope for lane in lanes for scope in lane["scopes"]) == sorted(scopes), lanes

@@ -135,7 +135,7 @@ package enum BackendFiles {
 
     package static func version(_ raw: Any) throws -> Int {
         if let value = integer(raw), value >= 0 { return value }
-        // Python accepts integers wider than Int and UInt64. Never mistake
+        // A stored JSON integer may be wider than Int and UInt64. Never mistake
         // their floating bridge for a missing key or quarantine future data.
         if let value = raw as? NSNumber, value.doubleValue >= Double(Int.max) {
             throw BackendStorageError.oversizedVersion

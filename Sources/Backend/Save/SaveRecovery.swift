@@ -95,7 +95,7 @@ extension CoreSaveService {
         return ["schemaVersion": 1, "targets": targets]
     }
 
-    // Python and Swift use the same marker. Resolving an entry is monotonic;
+    // Resolving a recovery marker entry is monotonic;
     // never infer that a later legitimate edit reopened a verified rollback.
     func unresolved(for selection: Set<SaveKey>? = nil, admittingWrite: Bool = false) throws -> [URL] {
         var result = [URL]()

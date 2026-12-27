@@ -61,8 +61,8 @@ def check_required_gates() -> None:
     linux = {"SCOPE": "success", "RUN": "true", "CHECKS": "success"}
     mac = {
         "SCOPE": "success", "RUN": "true", "APP_PLANNED": "true",
-        "APP": "success", "DIAGNOSTICS": "skipped", "TESTS": "success", "PACKS": "skipped", "PACKS_PLANNED": "[]",
-        "DIAGNOSTICS_PLANNED": '["fixture"]', "MACOS_JOBS_PLANNED": '[{"name":"core"}]',
+        "APP": "success", "TESTS": "success", "PACKS": "skipped", "PACKS_PLANNED": "[]",
+        "MACOS_JOBS_PLANNED": '[{"name":"core"}]',
     }
     cases = (
         ("linux-contracts.yml", "Require planned checks", linux, ("SCOPE", "CHECKS")),
@@ -75,17 +75,13 @@ def check_required_gates() -> None:
                 assert run(workflow, name, baseline | {key: state}) != 0, (workflow, key, state)
     assert run("linux-contracts.yml", "Require planned checks", linux | {"RUN": "false", "CHECKS": "skipped"}) == 0
     docs = mac | {"RUN": "false", "APP_PLANNED": "false", "APP": "skipped", "TESTS": "skipped",
-                  "DIAGNOSTICS_PLANNED": "[]", "MACOS_JOBS_PLANNED": "[]"}
+                  "MACOS_JOBS_PLANNED": "[]"}
     assert run("build2-macos.yml", "Require every macOS job", docs) == 0
-    diagnostics = docs | {"RUN": "true", "DIAGNOSTICS_PLANNED": '["fixture"]', "DIAGNOSTICS": "success"}
-    assert run("build2-macos.yml", "Require every macOS job", diagnostics) == 0
-    for state in ("", "failure", "cancelled", "pending", "skipped"):
-        assert run("build2-macos.yml", "Require every macOS job", diagnostics | {"DIAGNOSTICS": state}) != 0
     pack = docs | {"RUN": "true", "PACKS_PLANNED": '["fixture"]', "PACKS": "success"}
     assert run("build2-macos.yml", "Require every macOS job", pack) == 0
     for state in ("", "failure", "cancelled", "pending", "skipped"):
         assert run("build2-macos.yml", "Require every macOS job", pack | {"PACKS": state}) != 0
     assert run("build2-macos.yml", "Require every macOS job", mac | {"PACKS": "success"}) != 0
     assert run("build2-macos.yml", "Require every macOS job", pack | {"RUN": "false"}) != 0
-    for key in ("RUN", "APP_PLANNED", "DIAGNOSTICS_PLANNED", "PACKS_PLANNED", "MACOS_JOBS_PLANNED"):
+    for key in ("RUN", "APP_PLANNED", "PACKS_PLANNED", "MACOS_JOBS_PLANNED"):
         assert run("build2-macos.yml", "Require every macOS job", mac | {key: ""}) != 0, key

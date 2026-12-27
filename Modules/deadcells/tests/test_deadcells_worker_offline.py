@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
-from fixtures.offline_contract import DEFAULTS, FLAGS, pak  # noqa: E402
+from fixtures.offline_contract import DEFAULTS, FLAGS, pack_control, pack_settings, pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION  # noqa: E402
 from module_support import load_manifest  # noqa: E402
@@ -126,27 +126,27 @@ def seed_profiles(directory):
 
 
 def profile_requests(send):
-    send("status")
-    send("restore_desired", **{**DEFAULTS, "infiniteHealth": True})
-    send("restore_desired", gameSpeed=1.5)
-    send("restore_desired", **{**DEFAULTS, "cellsMultiplier": False})
-    send("status")
+    send("pack_status")
+    send("pack_restore", **{**DEFAULTS, "infiniteHealth": True})
+    send("pack_restore", gameSpeed=1.5)
+    send("pack_restore", **{**DEFAULTS, "cellsMultiplier": False})
+    send("pack_status")
     # Keep the historical parity request order: health, numeric settings, other flags.
     for key in ("infiniteHealth", *(k for k in DEFAULTS if k not in FLAGS), *FLAGS[1:]):
         initial = DEFAULTS[key]
         value = True if isinstance(initial, bool) else 2.675 if isinstance(initial, float) else 5
-        send("set_desired", feature=key, value=value)
-        send("set_desired", feature=key, value=0 if isinstance(initial, bool) else True)
+        send("pack_set_desired", control=pack_control(key), value=value)
+        send("pack_set_desired", control=pack_control(key), value=0 if isinstance(initial, bool) else True)
     for key, values in (("gameSpeed", [0.2499, 0.25, 1.125, 1.135, 1.005, 2.675, 3, 3.0001]),
                         ("cellsMultiplier", [0, 1, 20, 21, 1.1]), ("blueprintDropChance", [-2, -1, 100, 101, 1.1])):
         for value in values:
-            send("set_desired", feature=key, value=value)
-    send("set_desired", feature="invincibility", value=True)
+            send("pack_set_desired", control=pack_control(key), value=value)
+    send("pack_set_desired", control="invincible", value=True)
     send("list_profiles")
     send("save_profile", name="  试验  ", shortcuts={"_layoutVersion": 2, "rapidFire": {
         "keyCode": 1, "modifiers": 256, "keyLabel": "S",
     }})
-    send("disable_all")
+    send("pack_reset_desired")
     send("load_profile", name="试验")
     send("save_profile", name="without shortcuts")
     send("delete_profile", name="without shortcuts")
@@ -156,13 +156,13 @@ def profile_requests(send):
     # Future versions remain listable even when their integer cannot fit a Swift Int.
     for name in ("Older", "Slow", "Newer", "Broken", "absent", "BeyondInt", "BeyondUInt"):
         send("load_profile", name=name)
-        send("status")
+        send("pack_status")
     for name in ("Newer", "BeyondInt", "BeyondUInt"):
         send("save_profile", name=name)
         send("delete_profile", name=name)
     send("diagnostics")
-    send("disable_all")
-    send("status")
+    send("pack_reset_desired")
+    send("pack_status")
 
 
 def normalize_generated_dates(reply):
@@ -444,20 +444,22 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
         send("workshop_catalog", source=str(sample))
 
     profile_requests(send)
-    # Malformed polls must not close the replacement worker's seed window.
+    # Malformed observations must not close the detached worker's seed window.
+    # The controlled Direct fixture separately proves that a connected owner
+    # refuses a late restore; this offline journey never attempts a real attach.
     for invalid in (False, 1, None, "true"):
-        send("live_state", readOnly=invalid)
-    send("live_state", readOnly=True, pid=17)
-    send("live_observe", readOnly=True)
-    send("restore_desired", **{**DEFAULTS, "infiniteHealth": True})
-    send("live_state", readOnly=True)
+        send("pack_connect", readOnly=invalid)
+    send("pack_connect", readOnly=True, pid=17)
+    send("pack_status", readOnly=True)
+    send("pack_restore", **{**DEFAULTS, "infiniteHealth": True})
+    send("pack_status")
     first_poll = requests[-1]
-    send("set_desired", feature="gameSpeed", value=1.5)
+    send("pack_set_desired", control="gameSpeed", value=1.5)
     requests.append(first_poll)  # Replay the original receipt, not the newer intent.
-    send("restore_desired", **DEFAULTS)  # Too late, even with no target.
-    send("live_state")
-    send("live_state", readOnly=True)
-    send("live_observe")
+    send("pack_restore", **DEFAULTS, money=1)  # Still refuses an invalid snapshot.
+    send("pack_status")
+    send("pack_status")
+    send("pack_status")
     send("diagnostics")
     manifest = load_manifest("deadcells").runtime
     stage(root)
@@ -469,13 +471,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     cli = [sys.executable, "-I", "-B", str(ROOT / "Tools/run_backend.py"),
            "--module", manifest.id, "--implementation", "swift", "--worker", str(root / "worker"), "--request"]
     detached = launch_fixture(
-        [*cli, json.dumps({"command": "set_desired", "params": {"feature": "gameSpeed", "value": 1.5}})],
+        [*cli, json.dumps({"command": "pack_set_desired", "params": {"control": "gameSpeed", "value": 1.5}})],
         capture_output=True, check=True, journey="native.deadcells_headless", provisional=True,
     )
     report = json.loads(detached.stdout)
-    assert report["stateDiff"]["desired"]["after"]["gameSpeed"] == 1.5 and report["cleanShutdown"]
+    assert report["stateDiff"]["workbench"]["after"]["settings"]["gameSpeed"] == 1.5 and report["cleanShutdown"]
     blocked = launch_fixture(
-        [*cli, json.dumps({"command": "live_launch"})], capture_output=True,
+        [*cli, json.dumps({"command": "pack_launch"})], capture_output=True,
         journey="native.deadcells_headless_refusal", provisional=True,
     )
     assert blocked.returncode == 2 and "steps" not in json.loads(blocked.stdout)
@@ -583,7 +585,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             previous_desired = {**previous_desired, **payload.pop("desiredChanges")}
             payload["desired"] = previous_desired
         normalize_generated_dates(actual)
-        assert actual == expected, (i, request, actual, expected)
+        if expected["ok"] and command in {"pack_status", "pack_restore", "pack_set_desired", "pack_reset_desired", "load_profile"}:
+            # Independently retain every historical desired-setting delta and
+            # profile receipt, but inspect the actual new declarative page.
+            assert pack_settings(actual) == previous_desired, (i, request, actual, previous_desired)
+            extras = {key: value for key, value in actual["result"].items() if key != "workbench"}
+            if command == "load_profile":
+                assert extras == payload, (i, request, extras, payload)
+            else:
+                assert not extras, (i, request, extras)
+            assert {key: value for key, value in actual.items() if key != "result"} == {
+                key: value for key, value in expected.items() if key != "result"
+            }, (i, request, actual, expected)
+        else:
+            assert actual == expected, (i, request, actual, expected)
     assert next(captured, None) is None
     saved = json.loads(profile_path(profiles, "试验").read_bytes())
     assert saved["features"] == {

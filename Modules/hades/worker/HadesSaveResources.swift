@@ -43,8 +43,6 @@ struct HadesSaveResources: SaveEditorCodec {
     private static let owner: [HadesCatalogKey] = ["GameState", "Resources"]
 
     typealias Document = HadesSaveDocument
-    // Only for a pack: `hostReply` still renames Core's fields for the Hades frontend.
-    var answersContract = false
     private static let maximum = 9_007_199_254_740_991
 
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure {
@@ -149,39 +147,6 @@ struct HadesSaveResources: SaveEditorCodec {
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
         guard operation == "set" else { throw SaveFailure.value("Expected a header assignment.") }
         try draft.setHeader(entryID, value: .tree(value))
-    }
-
-    /// The Hades Host decodes Lua-typed drafts and plain domain IDs.
-    static func hostReply(_ reply: SaveObject) -> SaveObject {
-        func row(_ input: SaveObject) -> SaveObject {
-            var result = input
-            result.removeValue(forKey: "domain")
-            result["typedValue"] = result.removeValue(forKey: "value")
-            return result
-        }
-        var result = reply
-        if let domains = reply["domains"] as? [SaveObject] { result["domains"] = domains.compactMap { $0["id"] as? String } }
-        if let rows = reply["rows"] as? [SaveObject] {
-            // Domain inventory belongs to Open/Target, not a Hades query page.
-            result.removeValue(forKey: "domain")
-            result.removeValue(forKey: "domains")
-            result["rows"] = rows.map(row)
-            result["parentId"] = NSNull()
-            result["breadcrumbs"] = [SaveObject]()
-        }
-        if let detail = reply["row"] as? SaveObject { result["row"] = row(detail) }
-        if let actions = reply["actions"] as? [SaveObject] {
-            result["actions"] = actions.map { action in
-                var output = row(action)
-                if action["operation"] as? String == "append", let pair = action["value"] as? SaveObject {
-                    output["typedKey"] = pair["key"]
-                    output["typedValue"] = pair["value"]
-                }
-                return output
-            }
-        }
-        if let review = reply["review"] as? SaveObject { result["review"] = hostReply(review) }
-        return result
     }
 }
 

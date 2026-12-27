@@ -78,8 +78,6 @@ protocol SaveEditorCodec {
     associatedtype Document
     var batchPlanner: SaveBatchPlanner<Document>? { get }
     var defaultTarget: Bool { get }
-    /// False while a module's replies are still shaped for its own frontend.
-    var answersContract: Bool { get }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self
     func acceptsTarget(_ key: SaveKey) -> Bool
@@ -105,7 +103,6 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
-    var answersContract: Bool { true }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure { refusal.failure }
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self { self }
@@ -259,12 +256,11 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         pendingRecovery = nil
     }
 
-    /// A request without a number comes from the module's own frontend. Any
-    /// other number is refused before a file is read, never answered in shapes
-    /// the caller did not ask for.
+    /// Direct codec probes may omit the wire contract. A numbered request must
+    /// select the supported Core contract before any file is read.
     private func contract(requested: Any?) throws -> Int? {
         guard let requested else { return nil }
-        guard codec.answersContract, BackendFiles.integer(requested) == TrainerSaveEditorContract.version else {
+        guard BackendFiles.integer(requested) == TrainerSaveEditorContract.version else {
             throw SaveFailure("save_editor_contract_unsupported", "host.saveEditor.unsupportedContract",
                               "This Worker does not answer the requested Save Editor contract.")
         }

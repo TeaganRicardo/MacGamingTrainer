@@ -103,7 +103,7 @@ def check_scope(saves, snapshots, request, run):
     zh = {r["id"]: r for r in result(receipts, "narrative-zh-CN")["rows"]}
     nyx_id = identifier(receipts, nyx)
     nyx_row = en[nyx_id]
-    assert nyx_row["owner"] == "Nyx" and nyx_row["typedValue"] == typed_counter(True)
+    assert nyx_row["owner"] == "Nyx" and nyx_row["value"] is True
     assert nyx_row["content"][0]["speaker"] == "Nyx"
     assert nyx_row["content"][0]["text"].startswith("Do not despair, child.")
     assert nyx_row["content"][1]["speaker"] == "Zagreus"
@@ -255,11 +255,11 @@ def check_scope(saves, snapshots, request, run):
         assert not failure["ok"] and failure["error"]["presentation"] == "hades.saveEditor.error.invalidQuery", failure
     assert identifier(receipts, paths[1]) in {r["id"] for r in result(receipts, "advanced-unknown")["rows"]}
     unknown = result(receipts, "unknown-health")["row"]
-    assert unknown["editable"] and unknown["typedValue"] == typed_counter(7) and unknown["warning"]
+    assert unknown["editable"] and unknown["value"] == 7 and unknown["warning"]
     assert any(r["hasChildren"] for r in result(receipts, "advanced-room")["rows"])
     review = result(receipts, "review")["actions"]
     assert {r["id"] for r in review} == {identifier(receipts, path) for path in (paths[1], paths[4], health)}
-    assert all(r["typedValue"] for r in review)
+    assert all(r["value"] is not None for r in review)
     hero["UnknownFutureField"]["Health"] = 13
     current["RoomHistory"][0]["Name"] = "RoomPreRun"
     hero["Health"] = 41

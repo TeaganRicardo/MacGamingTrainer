@@ -1,7 +1,6 @@
-"""Generate SwiftPM bindings from the product's normal manifests and command contracts."""
+"""Independent binding oracle for the native SwiftPM generator tests."""
 
 from pathlib import Path
-import sys
 
 from swift_worker_sources import shared_worker_sources, worker_binding
 from command_metadata import parse_command_contract
@@ -45,23 +44,3 @@ typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
             raise ValueError(f"Duplicate Swift worker filename: {source.name}")
         sources[source.name] = source.read_bytes()
     return sources
-
-
-def main() -> None:
-    _, destination, name, target, *games = sys.argv
-    output = Path(destination)
-    output.mkdir(parents=True, exist_ok=True)
-    sources = generated(name, Path(target), games)
-    # A prebuild command runs on every invocation. Leave unchanged inputs alone
-    # so an incremental build can reuse its objects. Retire stale outputs, too.
-    for previous in output.glob("*.swift"):
-        if previous.name not in sources:
-            previous.unlink()
-    for filename, contents in sources.items():
-        path = output / filename
-        if not path.exists() or path.read_bytes() != contents:
-            path.write_bytes(contents)
-
-
-if __name__ == "__main__":
-    main()

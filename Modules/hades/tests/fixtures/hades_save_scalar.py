@@ -86,18 +86,18 @@ def check_scalar(saves, snapshots, request, run):
     opened = results["open"]
     expected = captured_results("hades_save_scalar_receipts.json.gz")
     assert expected.keys() == {item["id"] for item in batch} - refused - {"open", "other", "apply", "after"}
-    check_results(opened, by_id, expected)
+    check_results(opened, by_id, expected, batch)
     # The exact same number reopens a different Host editor when entered as raw IEEE bytes.
     decimal = results["decimal"]["actions"][0]
-    assert decimal["typedValue"] == typed_counter(42)
-    assert results["hex"]["actions"] == [dict(decimal, typedValue={
+    assert decimal["value"] == 42
+    assert results["hex"]["actions"] == [dict(decimal, valueType="object", value={
         "luaType": "number", "encoding": "ieee754", "value": "0000000000004540",
     })]
     applied = results["apply"]
     assert applied["continuousDraftEntryIds"] == ["resource:GiftPoints"]
     assert applied["verified"] and applied["hot"] and applied["changeCount"] == 1
     assert applied["baselineGeneration"] != opened["baselineGeneration"]
-    assert results["after"]["row"]["typedValue"] == typed_counter(77.125)
+    assert results["after"]["row"]["value"] == 77.125
     assert applied["installedSHA256"] == sha256(destination.read_bytes()).hexdigest()
     sid = applied["previousSnapshotId"]
     after_snapshots = {path.parent.name for path in snapshots.glob("*/manifest.json")}
@@ -136,9 +136,13 @@ def check_scalar(saves, snapshots, request, run):
     )
     assert bad["error"]["presentation"] == "hades.saveEditor.error.invalidTypedValue"
     assert not bad_unset["ok"] and not bad_unset["error"].get("outcomeUnknown")
-    assert bad_unset["error"]["code"] == "invalid_request"
+    # The shipped Pack validates the supplied typed value before the shared
+    # workspace's operation admission. No request is allowed to mutate the file.
+    assert (bad_unset["error"]["code"], bad_unset["error"]["presentation"]) == (
+        "save_editor_invalid", "hades.saveEditor.error.invalidTypedValue",
+    )
     assert staged["ok"] and staged == replayed and staged["result"]["count"] == 1
-    assert staged["result"]["actions"][0]["typedValue"]["value"] == -(2**64)
+    assert staged["result"]["actions"][0]["value"] == -(2**64)
     assert collided["error"]["code"] == real_collision["error"]["code"] == "duplicate_conflict"
     check_edited_save(destination, prior)
     assert all(path.read_bytes() == data for path, data in untouched.items() if path != destination)

@@ -44,7 +44,7 @@ private func recoveryWorker(at base: URL, in storage: String, provider: any Save
 private func stageRecoveryEdit(_ worker: WorkerSave<HadesSaveResources>, opened: SaveObject, amount: Double) throws -> (SaveObject, SaveObject) {
     let owner: SaveObject = ["workspaceId": opened["workspaceId"]!, "baselineGeneration": opened["baselineGeneration"]!]
     let mutation: SaveObject = ["entryId": "resource:MetaPoints", "operation": "set",
-                                "value": HadesLuaValue.number(bits: amount.bitPattern).typed]
+                                "value": amount]
     let draft = try worker.hades("save_editor_stage", params: owner.merging(mutation) { _, mutation in mutation })
     precondition(draft["count"] as? Int == 1)
     return (owner, draft)

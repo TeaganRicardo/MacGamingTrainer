@@ -7,7 +7,7 @@ import struct
 import zlib
 
 from hades_save import Entries, RawNumber, build_save, check_edited_save, container, literal_lz4, roots, sized
-from hades_save_evidence import captured_results, check_results, typed_counter, verified_checkpoint
+from hades_save_evidence import captured_results, check_receipt, check_results, typed_counter, verified_checkpoint
 
 
 def typed(value):
@@ -106,10 +106,11 @@ def check_browse(saves, snapshots, request, run):
     assert rows.keys() == set(headers) | {f"d{i}" for i in range(len(paths))}
     assert page_receipts.keys() == {f"p{i}" for i in range(len(pages))} | {f"q{i}" for i in range(len(searches))}
     for tag, expected in rows.items():
-        assert normalize(result(tag)["row"], generation) == expected, tag
+        check_receipt(normalize(result(tag)["row"], generation), expected, label=tag)
     for tag, expected in page_receipts.items():
-        assert normalize(result(tag), generation) == expected, tag
-    assert result("h:timestamp")["row"]["typedValue"] == {"luaType": "string", "value": str(0x0102030405060708)}
+        params = next(item["params"] for item in batch if item["id"] == tag)
+        check_receipt(normalize(result(tag), generation), expected, domain="advanced", language=params.get("language", "en"), label=tag)
+    assert result("h:timestamp")["row"]["value"] == str(0x0102030405060708)
     for tag in ["h:unknown", "scalar", "cross", "cross-parent", "stale", "stale-parent", *(f"invalid{i}" for i in range(len(invalid)))]:
         assert replies[tag]["error"]["code"] == "save_editor_invalid", replies[tag]
     assert replies["closed"]["error"]["code"] == "invalid_request"
@@ -118,7 +119,7 @@ def check_browse(saves, snapshots, request, run):
     assert result("stage")["count"] == 1
     applied = result("apply")
     assert applied["workspaceId"] == opened["workspaceId"] and applied["baselineGeneration"] != generation
-    assert normalize(result("fresh")["row"], applied["baselineGeneration"]) == evidence["browse"]["freshRow"]
+    check_receipt(normalize(result("fresh")["row"], applied["baselineGeneration"]), evidence["browse"]["freshRow"], label="fresh")
     assert result("fresh") != result("refresh")
     assert result("fresh-parent")["baselineGeneration"] == applied["baselineGeneration"]
     assert (saves / "Profile1.sav").read_bytes() == original
@@ -183,7 +184,7 @@ def check_header_fields(saves, snapshots, request, run, evidence):
                            set_field("stale", "h:timestamp", "1"))
     actual = {reply["id"]: reply for reply in replies}
     assert {item["id"] for item in batch} == evidence["header"].keys()
-    check_results(loaded["result"], actual, evidence["header"])
+    check_results(loaded["result"], actual, evidence["header"], batch)
     assert all(not actual[item["id"]]["ok"] for item in invalid)
     assert actual["stale"]["error"]["code"] == "stale_baseline"
     assert actual["retained"]["result"] == actual["mixed"]["result"]
@@ -217,7 +218,7 @@ def check_header_fields(saves, snapshots, request, run, evidence):
     actual = {reply["id"]: reply for reply in replies}
     assert all(actual[tag]["error"]["presentation"].endswith("headerConflict") for tag in conflicts)
     assert {item["id"] for item in batch} - conflicts == evidence["headerConflicts"].keys()
-    check_results(loaded["result"], actual, evidence["headerConflicts"])
+    check_results(loaded["result"], actual, evidence["headerConflicts"], batch)
     assert (saves / "Profile2.sav").read_bytes() == previous
     print("Hades Swift Save: all ten SGB1 fields, explicit/projected conflicts, hot Apply and restore verified")
 
@@ -268,7 +269,7 @@ def check_structural(saves, snapshots, request, run, evidence):
                            edit("kept", "review", language="zh-CN"), apply, apply, stage("stale", "2/1", "unset"))
     actual = {r["id"]: r for r in replies}
     assert {item["id"] for item in batch} == evidence["structural"].keys()
-    check_results(opened["result"], actual, evidence["structural"])
+    check_results(opened["result"], actual, evidence["structural"], batch)
     assert not [item["id"] for item in denied if actual[item["id"]]["ok"]]
     assert actual["kept"]["result"] == actual["cn"]["result"]
     assert replies[-3] == replies[-2] and actual["stale"]["error"]["code"] == "stale_baseline"

@@ -54,7 +54,7 @@ def check_aspects(saves, snapshots, request, run):
         actual = {r["id"]: r for r in replies}
         expected = evidence.pop(case)
         assert {item["id"] for item in batch} == expected["accepted"].keys() | set(expected["rejected"]), case
-        check_results(opened["result"], actual, expected["accepted"])
+        check_results(opened["result"], actual, expected["accepted"], batch)
         for rejected in expected["rejected"]:
             assert not actual[rejected]["ok"], (case, rejected)
         assert (saves / "Profile1.sav").read_bytes() == raw
