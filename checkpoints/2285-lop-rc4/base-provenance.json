@@ -1,0 +1,103 @@
+{
+  "scope": "Exact 14 affected RC4 module preimages only; not a complete export of unrelated dirty Lab modifications.",
+  "currentCheckpointParent": "788c0ad41e3018190458fce847954a79ac96ba13",
+  "pairedRc4Commit": "dd8df106a5cec9d0bfbd12e82c5c0bdd8d7731cf",
+  "pairedRc4Tree": "594f50d77b80a2ca922f9ca8050ef70d9688c22c",
+  "pairedTrees": {
+    "Sources": "d85f1ef95f953529efea1e52276e06a78ffb4667",
+    "Native": "7a722de197e76fad4747e7c0fe38c186b268349e",
+    "Tools": "f3b5e4956a16b3d68f55fad0b0c609099c6c5513",
+    "Resources": "077b148b2951e85df80ee1450e8a03fdccf819c6"
+  },
+  "coreMainMergeBase": "3d586aec061fa6bd13dbb327140c75bd85b2330c",
+  "lopEventWakeCommit": "0f6f4157fd1e5ceac2cd382104cb5aee3252739a",
+  "pairedMailboxBlob": "518ca292cd80869fd630ed8ea62a9aafcd149686",
+  "patchSHA256": "249ec04a48067681a953035ca8804bdf6ef4eb0ee80ef584fe1ba58220dcf7fd",
+  "preimages": [
+    {
+      "path": "Modules/lies_of_p/commands.json",
+      "bytes": 7267,
+      "sha256": "32a8e94fa7711d914d15728f61953d84701153a2e60928d345a15a61654f4fbe",
+      "gitBlobSHA": "6f4a474f143a2fdc6efb080fc9f9b71f8c81c34a"
+    },
+    {
+      "path": "Modules/lies_of_p/presentation/Localization/lies_of_p.en.json",
+      "bytes": 23186,
+      "sha256": "2b3f110fda1bfdce5b30c42270280c23d5ef1e7643bfe8aa1df73fccdf419623",
+      "gitBlobSHA": "762f522c05005e0bbe309e60e21d98cf70f3cf49"
+    },
+    {
+      "path": "Modules/lies_of_p/presentation/Localization/lies_of_p.zh-CN.json",
+      "bytes": 22187,
+      "sha256": "4fb1bb884379fcee70c6888d0de02c27fdf85f3e1cf6efa638267eb15a13f68b",
+      "gitBlobSHA": "69503b099f4f43b9716a013f50c2edff73a421aa"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/fixtures/ReceiptFixture.swift",
+      "bytes": 63490,
+      "sha256": "def3d1e5866688d9d54e9f398361c38d1625175cfe496aa86c81718eada5af45",
+      "gitBlobSHA": "fc4b3f582e19c4bf9571191a0b299a381854de55"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/fixtures/ReceiptPeer.c",
+      "bytes": 26349,
+      "sha256": "6d4677a78f5c92f94a029a28675f9b147606959bbd0e1069fc3c395ad3fc4258",
+      "gitBlobSHA": "35840a289c6ae4de59b03d022c7b709a0188808d"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/fixtures/WorkerTransport.swift",
+      "bytes": 25426,
+      "sha256": "41250b3a7d2366c87c26a45f9e805065026fb0144772f422d5d02d510f850806",
+      "gitBlobSHA": "fbba57271ebde88a309d740357092e585568abc9"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/test_lies_of_p_receipt_channel.py",
+      "bytes": 24759,
+      "sha256": "d8f6a3ced885f5d97885eb6cb214710bb5a4612103448320bdeffd10e15f44af",
+      "gitBlobSHA": "2d7292fe9484e267e237cbb5ba8f900eb9ad4592"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/test_lies_of_p_workbench.py",
+      "bytes": 137373,
+      "sha256": "015b27186a20c91c4816359069155e887026444a2eb5838e6fab8729ead7c1d4",
+      "gitBlobSHA": "6ff58b626800bdaf2b82fde7a8fcb026341a9172"
+    },
+    {
+      "path": "Modules/lies_of_p/workbench.json",
+      "bytes": 21936,
+      "sha256": "69bd37586e56b1ca02486b0a6eb7f41456e6ea68b4c03f0908a76aaa8abac50d",
+      "gitBlobSHA": "223a34675967c51c164dae9dbf309dddb6fe8f02"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/LiesOfPSession.swift",
+      "bytes": 23304,
+      "sha256": "97c7cddb17cbcb12ea7e96af62a483022f550fcac155c69f9194d2d6808262da",
+      "gitBlobSHA": "192f3b5fcd182d91aaa5c3f0ef939d9040582bf8"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/LiesOfPWorkbench.swift",
+      "bytes": 18345,
+      "sha256": "6c8d62739edf373679862ff8876871cc60948a428e1eb210147e42adfaef7646",
+      "gitBlobSHA": "5eef57595067e7dfee902de6b5b2aa78eef6779a"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/LiesOfPWorker.swift",
+      "bytes": 32995,
+      "sha256": "47566ccbab5dc99cff6f17cdcc3fda921e694b028700853a037ba65de381b831",
+      "gitBlobSHA": "ccca4a03758179aa37ce36d31b48f28209a2ac37"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/Transport/LiesOfPReceiptChannel.swift",
+      "bytes": 14395,
+      "sha256": "f0e1a44462a569f8b5472f146ca87e61bcbb38243befcb6adbe05df3437e0500",
+      "gitBlobSHA": "ddab0300292317b32f978e9fb43cda813f194f2e"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/Transport/LiesOfPTransport.swift",
+      "bytes": 21328,
+      "sha256": "00010ccba8d604163671ad60dedd44f07434be6a9857469b1d71f5293800840d",
+      "gitBlobSHA": "0a80de97b26b6f49c01fa35cc67d00652f194a87"
+    }
+  ],
+  "validation": "All 14 preimage SHA256 values match the previous immutable patch manifest and untouched current Lab bytes. The paired Sources/Native/Tools/Resources/app.json/Package.swift had no worktree changes; paired commit and mailbox blob were verified on GitHub. No builds or games run."
+}
