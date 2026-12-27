@@ -149,6 +149,11 @@
               "kind": "toggle", "id": "keepReinforcementMaterials", "title": "liesOfP.feature.keepReinforcementMaterials",
               "help": "liesOfP.feature.keepReinforcementMaterials.help", "icon": "anvil",
               "action": {"command": "set_feature", "params": {"feature": "keepReinforcementMaterials"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "keepSpecialGrindstone", "title": "liesOfP.feature.keepSpecialGrindstone",
+              "help": "liesOfP.feature.keepSpecialGrindstone.help", "icon": "flask",
+              "action": {"command": "set_feature", "params": {"feature": "keepSpecialGrindstone"}, "valueParam": "enabled"}
             }
           ]
         },

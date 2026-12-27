@@ -180,6 +180,7 @@ def verify(module=MODULE):
     assert zh["liesOfP.feature.holdConsumableBuffs"] == "保持特定消耗品增益" and en["liesOfP.feature.holdConsumableBuffs"] == "Hold Selected Consumable Buffs"
     assert zh["liesOfP.feature.ordinaryStagger"] == "增强普通敌人失衡累积" and en["liesOfP.feature.ordinaryStagger"] == "Increase Ordinary Stagger Buildup"
     assert zh["liesOfP.feature.keepReinforcementMaterials"] == "刀刃强化材料不减" and en["liesOfP.feature.keepReinforcementMaterials"] == "Preserve Blade Reinforcement Materials"
+    assert zh["liesOfP.feature.keepSpecialGrindstone"] == "特殊研磨石使用次数不减" and en["liesOfP.feature.keepSpecialGrindstone"] == "Preserve Special Grindstone Charges"
     assert zh["liesOfP.feature.enemyAnimationMultiplier"] == "普通敌人动画速度" and en["liesOfP.feature.enemyAnimationMultiplier"] == "Ordinary Enemy Animation Speed"
     assert not any(key.startswith("liesOfP.stat.boost.") for key in en), "Retired temporary-stat messaging"
     assert zh["liesOfP.section.attributes"] == "角色属性"

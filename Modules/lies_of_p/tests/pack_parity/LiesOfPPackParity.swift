@@ -30,7 +30,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                         "the detached pack fabricated live player readings")
         for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
                    "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash",
-                   "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials"] {
+                   "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials", "keepSpecialGrindstone"] {
             journey.require(value(id) == .bool(false) && model.state?.controls[id]?.active == false &&
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
@@ -41,7 +41,8 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                             model.unavailableReason(row(id)) != nil,
                             "the detached desired setting became a confirmed native coefficient: " + id)
         }
-        journey.require(model.state?.controls["consumables"] == nil && model.state?.controls["pulseCells"] == nil,
+        journey.require(model.state?.controls["consumables"] == nil && model.state?.controls["pulseCells"] == nil &&
+                        model.state?.controls["specialGrindstoneCharges"] == nil,
                         "a cost policy fabricated a live item quantity or charge gauge")
         journey.require(value("removeWeightPenalty") == .bool(false) && model.state?.controls["removeWeightPenalty"]?.active == nil &&
                         model.state?.controls["removeWeightPenalty"]?.binding == nil && model.unavailableReason(row("removeWeightPenalty")) != nil,
@@ -83,6 +84,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                    ("preventEnvironmentalBuildup", "Prevent Environmental Buildup"), ("holdConsumableBuffs", "Hold Selected Consumable Buffs"),
                    ("ordinaryStagger", "Increase Ordinary Stagger Buildup"), ("enemyAnimationMultiplier", "Ordinary Enemy Animation Speed"),
                    ("keepReinforcementMaterials","Preserve Blade Reinforcement Materials"),
+                   ("keepSpecialGrindstone","Preserve Special Grindstone Charges"),
                    ("querySelectedItem", "Read Selected Item"), ("selectedItemCount", "Captured Item Count"),
                    ("increaseHumanity","Increase Humanity"),("grantWheel","Increase Sawtoothed Wheel Count")]),
             (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
@@ -95,6 +97,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                      ("preventEnvironmentalBuildup", "防止环境异常累积"), ("holdConsumableBuffs", "保持特定消耗品增益"),
                      ("ordinaryStagger", "增强普通敌人失衡累积"), ("enemyAnimationMultiplier", "普通敌人动画速度"),
                      ("keepReinforcementMaterials","刀刃强化材料不减"),
+                     ("keepSpecialGrindstone","特殊研磨石使用次数不减"),
                      ("querySelectedItem", "读取选中物品"), ("selectedItemCount", "已读取的物品数量"),
                      ("increaseHumanity","增加人性"),("grantWheel","增加锯齿形车轮数量")])
         ]

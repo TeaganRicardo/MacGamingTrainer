@@ -217,10 +217,12 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), rows)
                     self.assertEqual(journal.exists(), pending)
 
-    def test_reinforcement_material_policy_receipt_is_exact_and_neutral(self):
+    def test_reinforcement_and_special_grindstone_policy_receipts_are_exact_and_neutral(self):
         for mode,result,rows,pending in (
             ("event-reinforcement",{"confirmed":True},["read","reserved","reinforcement","read","reserved","reinforcement"],False),
             ("event-reinforcement-malformed",{"unknown":True},["read","reserved","reinforcement"],True),
+            ("event-grindstone",{"confirmed":True},["read"]+["reserved","grindstone"]*3+["read","reserved","grindstone"],False),
+            ("event-grindstone-malformed",{"unknown":True},["read","reserved","grindstone"],True),
         ):
             with self.subTest(mode=mode):
                 work=self.base / mode

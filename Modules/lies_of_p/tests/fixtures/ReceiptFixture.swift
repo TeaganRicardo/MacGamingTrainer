@@ -182,6 +182,13 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try malformed { try report(0,valid:0,intent:reinforcement,active:reinforcement,binding:0) }
         let reinforcementMenu=try report(0,valid:0,intent:reinforcement,binding:0)
         try require(reinforcementMenu.intentCapabilities == .keepReinforcementMaterials && reinforcementMenu.activeMask==0)
+        let grindstone=LiesOfPEventCapabilities.keepSpecialGrindstone.rawValue
+        let grindstoneArmed=try report(12,capabilities:grindstone,active:grindstone)
+        try require(grindstoneArmed.eventCapabilities == .keepSpecialGrindstone && grindstoneArmed.activeMask==grindstone)
+        try malformed { try report(12,capabilities:reinforcement,active:grindstone) }
+        try malformed { try report(0,valid:0,intent:grindstone,active:grindstone,binding:0) }
+        let grindstoneMenu=try report(0,valid:0,intent:grindstone,binding:0)
+        try require(grindstoneMenu.intentCapabilities == .keepSpecialGrindstone && grindstoneMenu.activeMask==0)
         let preReaction = try report(12,capabilities:32,active:32)
         try require(preReaction.eventCapabilities == .invulnerability && preReaction.activeMask == 32)
         try malformed { try report(12,capabilities:0,active:32) }
@@ -495,6 +502,33 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(off.activeMask==0 && off.ergo==90 && clear())
             return WorkerReply(["confirmed":true]).wireResponse
         }
+        if mode.hasPrefix("event-grindstone") {
+            let bit=LiesOfPEventCapabilities.keepSpecialGrindstone.rawValue
+            let reinforcement=LiesOfPEventCapabilities.keepReinforcementMaterials.rawValue
+            try require(first.eventCapabilities.contains([.keepSpecialGrindstone,.keepReinforcementMaterials]) && first.activeMask==0)
+            var desired=LiesOfPSettings();desired.keepSpecialGrindstone=true
+            let apply={try channel.exchange(.apply,settings:desired,requestID:"grindstone-1",current:current)}
+            if mode=="event-grindstone-malformed" {
+                try expect("outcome_unknown") { _=try apply() }
+                let saved=try journal.read()
+                try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="grindstone-1" &&
+                            saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let armed=try apply()
+            try require(armed.activeMask==bit && armed.health?.current==20 && armed.ergo==90 && clear())
+            desired.keepReinforcementMaterials=true
+            let both=try channel.exchange(.apply,settings:desired,requestID:"grindstone-both",current:current)
+            try require(both.activeMask==(bit|reinforcement) && both.ergo==90 && clear())
+            desired.keepSpecialGrindstone=false
+            let other=try channel.exchange(.apply,settings:desired,requestID:"grindstone-other",current:current)
+            try require(other.activeMask==reinforcement && other.ergo==90 && clear())
+            let observed=try read()
+            try require(observed.activeMask==reinforcement && observed.ergo==90)
+            let off=try channel.exchange(.disableAll,requestID:"disable-1",current:current)
+            try require(off.activeMask==0 && off.ergo==90 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode == "event-invul" {
             try require(first.eventCapabilities.rawValue & 33 == 33 && first.activeMask == 0 && first.health?.current == 20)
             var desired=LiesOfPSettings();desired.invulnerability=true
@@ -607,7 +641,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.keepReinforcementMaterials,.humanityIncrease,.wheelGrant,.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.keepSpecialGrindstone,.keepReinforcementMaterials,.humanityIncrease,.wheelGrant,.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

@@ -2066,6 +2066,157 @@ static void reinforcement_mailbox(MGTUnrealAPI *ue){
 #endif
 
 #if defined(__arm64__) || defined(__aarch64__)
+static unsigned grinder_original_approvals,grinder_original_costs;
+static bool grinder_invalidate_inside;
+static void fixture_grinder_original_cost(void*sys,void*item,int32_t cost){
+    (void)sys;(void)item;(void)cost;++grinder_original_costs;
+    assert(!lop_grindstone_gate.debit); // unknown/fallback high cost cannot borrow an outer witness
+    if(grinder_invalidate_inside)lop_grindstone_invalidate();
+}
+static void fixture_grinder_original_approval(void*sys,void*item,int32_t cost,void*actor,bool notify){
+    (void)actor;(void)notify;++grinder_original_approvals;
+    assert(!lop_grindstone_gate.approval&&!lop_grindstone_gate.debit);
+    // Actual central unknown nested high bridge, not another fake entry.
+    lop_item_consume_with_grindstone(fixture_grinder_original_cost,&lop_item_native_bindings,0,0,sys,item,cost);
+}
+static unsigned grinder_offthread_approval_calls,grinder_offthread_cost_calls;
+static void fixture_grinder_offthread_cost(void *sys,void *item,int32_t cost){
+    (void)sys;(void)item;(void)cost;++grinder_offthread_cost_calls;
+}
+static void fixture_grinder_offthread_approval(void*sys,void*item,int32_t cost,void*actor,bool notify){
+    (void)sys;(void)item;(void)cost;(void)actor;(void)notify;++grinder_offthread_approval_calls;
+}
+static void *fixture_grinder_wrong_thread(void *unused){
+    (void)unused;
+    assert(!MGT_MAILBOX_ON_GAME_THREAD()&&!lop_grindstone_bridge_current());
+    lop_item_approval_with_grindstone(fixture_grinder_offthread_approval,&lop_item_native_bindings,0,0,NULL,NULL,0,NULL,false);
+    lop_item_consume_with_grindstone(fixture_grinder_offthread_cost,&lop_item_native_bindings,0,0,NULL,NULL,0);
+    return NULL;
+}
+static void grinder_bridge_fixture(void){
+    LOPGrindstoneApproval old={.generation=lop_grindstone_gate.generation};
+    LOPGrindstoneDebit debit={&old,false};
+    unsigned approvals=grinder_original_approvals,costs=grinder_original_costs;
+    bool approval_installed=atomic_load(&lop_item_approval_installed),consume_installed=atomic_load(&lop_item_consume_installed);
+    // Both original paths (historical pair or partial/uninstalled fallback)
+    // still mask the current outer witnesses before calling exactly once.
+    for(unsigned installed=0;installed<2;++installed){
+        atomic_store(&lop_item_approval_installed,installed!=0);atomic_store(&lop_item_consume_installed,installed!=0);
+        lop_grindstone_gate.approval=&old;lop_grindstone_gate.debit=&debit;
+        lop_item_approval_with_grindstone(fixture_grinder_original_approval,&lop_item_native_bindings,0,0,NULL,NULL,0,NULL,false);
+        assert(grinder_original_approvals==++approvals&&grinder_original_costs==++costs&&
+            lop_grindstone_gate.approval==&old&&lop_grindstone_gate.debit==&debit);
+        lop_item_consume_with_grindstone(fixture_grinder_original_cost,&lop_item_native_bindings,0,0,NULL,NULL,0);
+        assert(grinder_original_costs==++costs&&lop_grindstone_gate.approval==&old&&lop_grindstone_gate.debit==&debit);
+    }
+    // Off-thread invocation uses only old original pipeline; cannot mask,
+    // capture, invalidate, or restore the UE-thread's in-flight witnesses.
+    unsigned oa=grinder_offthread_approval_calls,oc=grinder_offthread_cost_calls;
+    pthread_t thread;
+    assert(pthread_create(&thread,NULL,fixture_grinder_wrong_thread,NULL)==0&&pthread_join(thread,NULL)==0);
+    assert(grinder_offthread_approval_calls==oa+1&&grinder_offthread_cost_calls==oc+1&&
+        lop_grindstone_gate.approval==&old&&lop_grindstone_gate.debit==&debit);
+    grinder_invalidate_inside=true;
+    lop_item_approval_with_grindstone(fixture_grinder_original_approval,&lop_item_native_bindings,0,0,NULL,NULL,0,NULL,false);
+    assert(grinder_original_approvals==++approvals&&grinder_original_costs==++costs&&
+        !lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>old.generation);
+    grinder_invalidate_inside=false;
+    atomic_store(&lop_item_approval_installed,approval_installed);atomic_store(&lop_item_consume_installed,consume_installed);
+}
+static void grindstone_mailbox(MGTUnrealAPI *ue){
+    api=fixture_runtime(ue);
+    atomic_store(&lop_consume_installed,true);atomic_store(&lop_lifecycle_installed,true);
+    atomic_store(&lop_load_installed,true);lop_lifecycle_image=UINT64_C(0x100000000);
+    lop_combat_fixture_link(player,0,(void *)(lop_lifecycle_image+LOP_PC_VPTR_RVA));
+    fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
+    LOPPacket p=lop_defaults(),decoded;p.mask=LOP_KEEP_SPECIAL_GRINDSTONE;
+    assert(lop_decode(&p,sizeof p,&decoded));p.operation=LOP_READ;assert(!lop_decode(&p,sizeof p,&decoded));
+    for(unsigned pass=0;pass<2;++pass){
+        char path[]="/tmp/mgt-lop-grindstone-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY];
+        int fd=mkstemp(path);assert(fd>=0&&unlink(path)==0&&fchmod(fd,0600)==0&&ftruncate(fd,sizeof(MGTMailboxSlot))==0);
+        MGTMailboxSlot*slot=mmap(NULL,sizeof(*slot),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);assert(slot!=MAP_FAILED);
+        uint64_t hi=161+pass,lo=171+pass,seq=0;uint32_t producer=(uint32_t)getppid();
+        assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
+        int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
+        atomic_store(&lop_grindstone_low_installed,true);atomic_store(&lop_item_approval_installed,true);
+        atomic_store(&lop_item_consume_installed,true);
+        p=lop_defaults();p.operation=LOP_READ;
+        MGTMailboxReceipt r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_SUCCESS&&session.token);
+        assert(!lop_current_grindstone_verified&&!lop_current_items_verified&&
+            !(lop_event_capabilities()&LOP_KEEP_SPECIAL_GRINDSTONE)&&!(lop_intent_capabilities()&LOP_KEEP_SPECIAL_GRINDSTONE));
+        p=lop_defaults();p.mask=LOP_KEEP_SPECIAL_GRINDSTONE;p.binding=session.token;
+        r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_ERROR&&r.status==LOP_EVENT_UNAVAILABLE);
+        if(!pass){
+            assert(!lop_optional_install_result(0,true,&lop_current_grindstone_verified));
+            assert(!(lop_event_capabilities()&LOP_KEEP_SPECIAL_GRINDSTONE)); // low alone no current high pair
+            atomic_store(&lop_item_consume_installed,false);
+            assert(!lop_optional_install_result(0,true,&lop_current_items_verified)); // incomplete pair no cap
+            assert(!(lop_event_capabilities()&LOP_KEEP_SPECIAL_GRINDSTONE));
+            atomic_store(&lop_item_consume_installed,true);
+            assert(lop_event_capabilities()&LOP_KEEP_SPECIAL_GRINDSTONE);
+            // Actual direct bridge masks nested/fallback even when feature
+            // is disabled/unknown, and invalidated parent cannot resurrect.
+            grinder_bridge_fixture();
+            uint64_t prior=session.token,generation=lop_grindstone_gate.generation;
+            LOPGrindstoneApproval witness={.generation=generation};LOPGrindstoneDebit debit={&witness,false};
+            lop_grindstone_gate.approval=&witness;lop_grindstone_gate.debit=&debit;
+            lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            assert(!lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>generation);
+            p=lop_defaults();p.mask=LOP_KEEP_SPECIAL_GRINDSTONE;
+            r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"binding\":\"0\"")&&
+                strstr(report,"\"capabilities\":0")&&strstr(report,"\"active\":0")&&
+                (lop_intent_capabilities()&LOP_KEEP_SPECIAL_GRINDSTONE)&&atomic_load(&lop_stat_desired)==LOP_KEEP_SPECIAL_GRINDSTONE);
+            lop_pc_ready_entry(player);assert(session.token&&session.token!=prior&&(atomic_load(&lop_stat_effects)&LOP_GRINDSTONE_BIT));
+            p=lop_defaults();p.operation=LOP_READ;r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":536870912"));
+            p=lop_defaults();p.binding=prior;p.mask=LOP_KEEP_SPECIAL_GRINDSTONE;
+            r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_ERROR&&r.status==LOP_CHANGED&&
+                (atomic_load(&lop_stat_effects)&LOP_GRINDSTONE_BIT));
+            // Explicit OFF then ON with the same owner invalidates instead
+            // of restoring any captured low/approval stack pointer.
+            generation=lop_grindstone_gate.generation;witness.generation=generation;
+            lop_grindstone_gate.approval=&witness;lop_grindstone_gate.debit=&debit;
+            p=lop_defaults();p.binding=session.token;r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":0")&&
+                !lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>generation);
+            generation=lop_grindstone_gate.generation;p.mask=LOP_KEEP_SPECIAL_GRINDSTONE;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":536870912")&&
+                !lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>generation);
+            generation=lop_grindstone_gate.generation;witness.generation=generation;
+            lop_grindstone_gate.approval=&witness;lop_grindstone_gate.debit=&debit;
+            lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            assert(!lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>generation);
+            lop_pc_ready_entry(player);assert(atomic_load(&lop_stat_effects)&LOP_GRINDSTONE_BIT);
+            generation=lop_grindstone_gate.generation;witness.generation=generation;
+            lop_grindstone_gate.approval=&witness;lop_grindstone_gate.debit=&debit;
+            p=lop_defaults();p.operation=LOP_DISABLE_ALL;
+            r=selected_turn(slot,hi,lo,++seq,p,report);
+            assert(r.outcome==MGT_MAILBOX_SUCCESS&&strstr(report,"\"active\":0")&&!atomic_load(&lop_stat_desired)&&
+                !lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>generation);
+            p=lop_defaults();p.binding=session.token;p.mask=LOP_KEEP_SPECIAL_GRINDSTONE;
+            r=selected_turn(slot,hi,lo,++seq,p,report);assert(r.outcome==MGT_MAILBOX_SUCCESS);
+            generation=lop_grindstone_gate.generation;witness.generation=generation;
+            lop_grindstone_gate.approval=&witness;lop_grindstone_gate.debit=&debit;
+            assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
+            assert(!lop_grindstone_gate.approval&&!lop_grindstone_gate.debit&&lop_grindstone_gate.generation>generation&&
+                !lop_current_grindstone_verified&&!lop_current_items_verified&&!atomic_load(&lop_stat_desired));
+        }else{
+            assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
+            assert(lop_optional_install_result(INSTALL_RESTART_REQUIRED,true,&lop_current_grindstone_verified)==
+                INSTALL_RESTART_REQUIRED&&process_tainted&&!lop_current_grindstone_verified);
+            process_tainted=0; // isolated owned fixture scenario only
+        }
+        fixture_retire_mapping(slot,wake);
+    }
+    atomic_store(&lop_grindstone_low_installed,false);atomic_store(&lop_item_approval_installed,false);atomic_store(&lop_item_consume_installed,false);
+    atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
+    lop_combat_fixture_link(player,0,NULL);player=&objects[1];
+    puts("lies_of_p_grindstone_native_shared_bridge_generation_toggle_ok");
+}
+#endif
+
+#if defined(__arm64__) || defined(__aarch64__)
 static void unknown_speed_mailbox(MGTUnrealAPI *ue) {
     // Independent owned synthetic lease: native SetGlobalTimeDilation
     // clamps the requested 3.0 to 2.0. An attempted but unconfirmed value is
@@ -2218,6 +2369,7 @@ static void *game_thread(void *context) {
     selected_inventory_mailbox(api);
     acquisition_mailbox(api);
     reinforcement_mailbox(api);
+    grindstone_mailbox(api);
 #endif
     report_capacity();
 #if defined(__arm64__) || defined(__aarch64__)

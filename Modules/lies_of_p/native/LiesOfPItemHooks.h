@@ -432,10 +432,22 @@ __attribute__((used,noinline)) static void lop_enemy_ergo_entry(void *drop,const
 static void lop_item_approval_with_abnormal(LOPItemApprovalOriginal,const LOPItemHookBindings *,
     uintptr_t,uintptr_t,void *,void *,int32_t,void *,bool);
 #endif
+#if defined(MGT_LOP_GRINDSTONE_BRIDGE)
+// One direct game-specific bridge, after the existing abnormal and item
+// adapters. Both entries are unchanged pinned originals; this adds only
+// synchronous provenance around EVERY invocation, including fallback.
+static void lop_item_approval_with_grindstone(LOPItemApprovalOriginal,const LOPItemHookBindings *,
+    uintptr_t,uintptr_t,void *,void *,int32_t,void *,bool);
+static void lop_item_consume_with_grindstone(LOPItemConsumeOriginal,const LOPItemHookBindings *,
+    uintptr_t,uintptr_t,void *,void *,int32_t);
+#endif
 __attribute__((used,noinline)) static void lop_item_approval_entry(void *system,void *item,int32_t cost,void *actor,bool notify_ui) {
     // Even a partially installed pair must mask its parent on the game
     // thread. If consume entry is not installed the original cost runs.
-#if defined(MGT_LOP_ABNORMAL_BRIDGE)
+#if defined(MGT_LOP_GRINDSTONE_BRIDGE)
+    lop_item_approval_with_grindstone(lop_item_approval_trampoline,&lop_item_native_bindings,lop_item_hooks_image,
+        (uintptr_t)__builtin_return_address(0),system,item,cost,actor,notify_ui);
+#elif defined(MGT_LOP_ABNORMAL_BRIDGE)
     lop_item_approval_with_abnormal(lop_item_approval_trampoline,&lop_item_native_bindings,lop_item_hooks_image,
         (uintptr_t)__builtin_return_address(0),system,item,cost,actor,notify_ui);
 #else
@@ -444,11 +456,16 @@ __attribute__((used,noinline)) static void lop_item_approval_entry(void *system,
 #endif
 }
 __attribute__((used,noinline)) static void lop_item_consume_entry(void *system,void *item,int32_t cost) {
+#if defined(MGT_LOP_GRINDSTONE_BRIDGE)
+    lop_item_consume_with_grindstone(lop_item_consume_trampoline,&lop_item_native_bindings,lop_item_hooks_image,
+        (uintptr_t)__builtin_return_address(0),system,item,cost);
+#else
     if(!atomic_load(&lop_item_approval_installed) || !atomic_load(&lop_item_consume_installed)) {
         lop_item_consume_trampoline(system,item,cost);return;
     }
     lop_item_consume_dispatch(lop_item_consume_trampoline,&lop_item_native_bindings,lop_item_hooks_image,
         (uintptr_t)__builtin_return_address(0),system,item,cost);
+#endif
 }
 
 // Use the resident's existing pinned installer, not a new patch mechanism.

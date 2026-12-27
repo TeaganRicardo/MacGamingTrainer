@@ -171,6 +171,8 @@
     "liesOfP.feature.ordinaryStagger.help": "提高你对符合条件的普通可重生敌人进行的已支持普通命中所产生的正值失衡累积输入。适用条件、结算及受击反应仍由游戏原生规则决定。不会强制失衡、击倒或击败敌人，也不影响首领。",
     "liesOfP.feature.keepReinforcementMaterials": "刀刃强化材料不减",
     "liesOfP.feature.keepReinforcementMaterials.help": "仅在工坊强化当前选中且归角色所有的刃部或完整武器时，在实际材料充足并通过游戏原生资格检查的前提下，符合条件的强化材料不会被扣除；正常强化等级推进和自我素支付仍然生效。不凭空获得材料、不绕过材料不足，也不改变剧情脚本或未验证的强化。",
+    "liesOfP.feature.keepSpecialGrindstone": "特殊研磨石使用次数不减",
+    "liesOfP.feature.keepSpecialGrindstone.help": "仅在当前装备的特殊研磨石进行已支持的普通使用时，保留符合条件的已有使用次数。游戏原有效果和资格检查仍然生效。不恢复次数、不增加上限，也不影响普通研磨石打磨、次数恢复操作、其他复合物品或未验证的使用。",
     "liesOfP.feature.enemyAnimationMultiplier": "普通敌人动画速度",
     "liesOfP.feature.enemyAnimationMultiplier.help": "将符合条件的普通敌人及其自身已登记武器的原生动画速度减至 25% 至 100%。不改变玩家、镜头、全局游戏速度或 AI，也不直接调整移动速度。停用后在下次符合条件的动画更新时恢复原生速度，暂停中的角色可能不会立即更新。",
     "liesOfP.error.enemyAnimationFactor": "请输入 25% 至 100% 之间的整数百分比。",
