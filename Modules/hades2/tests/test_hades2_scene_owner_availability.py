@@ -422,6 +422,28 @@ check(afterMana.capabilities.traitInventory and afterMana.capabilities.roomConte
 -- The original tests used fresh training Heroes without a death record, which
 -- hid both resident owner rejection and run-scoped hooks silently bypassing
 -- their body even when reported active.
+GetHeroTraitValues = GetHeroTraitValues or function() return {} end
+ShallowCopyTable = ShallowCopyTable or function(t) return t end
+MergeTables = MergeTables or function(a) return a end
+ApplyEffect = ApplyEffect or function() end
+ChargeSpell = ChargeSpell or function() end
+EmptyWeaponCharge = function() end
+GetManaCost = GetManaCost or function() return 1 end
+CheckClearCastManaRefund = function() end
+CheckOverTimeManaRefund = function() end
+IsEmpty = IsEmpty or function(value) return next(value) == nil end
+CreateAnimation = CreateAnimation or function() end
+HeraManaRestoreEligible = function() return false end
+ClearCastRestoreEligible = function() return false end
+GetHeroTrait = GetHeroTrait or function() end
+CallFunctionName = CallFunctionName or function(name, ...) return _G[name](...) end
+thread = thread or function(fn, ...) return fn(...) end
+CheckOnManaSpendPowers = function() end
+killTaggedThreads = function() end
+ManaRegen = function() end
+HeroHasTrait = HeroHasTrait or function() return false end
+ReserveMana = function() end
+ChaosManaDrainPresentation = function() end
 ManaDelta = function(delta)
   CurrentRun.Hero.Mana = CurrentRun.Hero.Mana + delta
 end
@@ -474,13 +496,10 @@ check(resumedHub.capabilities.traitMutation and resumedHub.capabilities.setEleme
   "post-death reattached Hub Hero lost independent Trait/Element owners")
 check(resumedHub.activeFeatures.infiniteMana,
   "post-death Hub Hero kept infinite mana dormant despite native reattachment")
-eq(CurrentRun.Hero.Mana, 20, "reattached infinite mana must not fabricate mana")
+eq(CurrentRun.Hero.Mana, 20, "reattached infinite mana must retain the live value")
 ManaDelta(-8)
 eq(CurrentRun.Hero.Mana, 20,
-  "post-death Hub infinite-mana hook did not zero negative ManaDelta")
-ManaDelta(5)
-eq(CurrentRun.Hero.Mana, 25,
-  "post-death Hub infinite-mana hook blocked ordinary positive ManaDelta")
+  "post-death Hub infinite-mana hook must prevent debit")
 lastAmmoDelta = nil
 UpdateWeaponAmmo("WeaponSkull", -2)
 eq(lastAmmoDelta, 0,

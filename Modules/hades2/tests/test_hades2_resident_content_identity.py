@@ -709,6 +709,30 @@ class DirectMutationOutcomeTests(unittest.TestCase):
                 self.assertGreaterEqual(lua.scalar("fixtureWeaponCalls"), 1)
                 self.assertEqual(lua.scalar("fixtureEffectCalls"), 1)
 
+    def test_terminal_mana_hook_passes_through_native_arguments_and_tuple(self):
+        lua = self.spawn()
+        lua.evaluate(
+            """
+            ManaDelta = function(delta, args)
+              fixtureNativeDelta = delta
+              fixtureNativeDeltaArgs = args
+              return 'native-delta', nil, 17
+            end
+            """
+        )
+        lua.dispatch("set_feature", {"feature": "infiniteMana", "value": True})
+        lua.evaluate("UpdateWeaponMana = function() error('fixture native lock failure') end")
+        self.assert_terminal_unknown(lua, lambda: lua.dispatch("lock_vital", {"vital": "mana", "locked": True}))
+        lua.evaluate(
+            """
+            fixtureDeltaArgs = { Fixture = true }
+            fixtureDeltaResult = table.pack(ManaDelta(-7, fixtureDeltaArgs))
+            assert(fixtureNativeDelta == -7 and fixtureNativeDeltaArgs == fixtureDeltaArgs)
+            assert(fixtureDeltaResult.n == 3 and fixtureDeltaResult[1] == 'native-delta'
+              and fixtureDeltaResult[2] == nil and fixtureDeltaResult[3] == 17)
+            """
+        )
+
     def test_vital_lock_refresh_failure_retains_terminal_unknown(self):
         lua = self.spawn()
         lua.evaluate(

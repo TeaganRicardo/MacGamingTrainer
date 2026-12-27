@@ -254,9 +254,11 @@ switch. No game bundle or save file is patched.
   rewards and separate DLC acquisition code remain outside this coverage.
 - The count limit uses `CookStar.MaxWasibiCount`. `WasabiAmount` is one
   grind. The two cooking calls debit zero in the main kitchen and one
-  in the branch. An empty main grater can be filled once on activation
-  after the tutorial, with a same-service readback. A later reset to zero
-  suspends the switch until a refill or an explicit off and on.
+  in the branch. The earlier implementation filled an empty main grater
+  once on activation after the tutorial. #2272 removes that fill: a zero
+  count is a valid reading even while the debit guard is active, and game
+  eligibility and manual grinding are unchanged. This change has fixture
+  coverage, not a new in-game acceptance result.
 - Packet 0xd9 removes the three inventory counters. The service log
   distinguishes missing, empty and positive readings. The timer still
   services the mailbox, scene lifetime and unrelated controls. Neither
@@ -273,6 +275,46 @@ now checks both a truncated section and the supported two-section layout.
 Actual in-process activation, visible popups and kitchen behavior still
 require game testing. Start with a fresh game process when changing helpers.
 
+### Native supply debit guards (#2272)
+
+The archived symbol table, IL2CPP index and ARM64 call graph identify the
+same build (`GameAssembly.dylib` SHA-256 in [source hashes](installed_source_hashes.json),
+ARM64 UUID `4A8F685D-78ED-3F9F-9D02-CA6F9823A2AC`). The index contains
+16-byte method prologues, not full method bodies. The review independently
+matched the following target ranges, fields and direct calls; the instruction
+words in [DaveCatch.h](../../native/DaveCatch.h) are the candidate's expected
+preimages, not independently read bytes from the archived binary.
+
+| Rule | ARM64 offsets and corroborating evidence |
+| --- | --- |
+| Ammo | `0x1bd82a0` inside `GunWeaponHandler.DecreaseBullet` (`0x1bd825c`–`0x1bd8418`); `FireWeapon` calls it at `0x1bd93d8`. `m_CurrentAmmo` is `0x7c`; later calls include `IsPlayersHandler`, slot refresh and `ActionSwitchUI.SetBulletCount`. Expected `0x51000508` (`sub w8,w8,#1`) becomes `nop`, not a skip of the entire method. |
+| Drones | `0x1e6e0c0`, `0x1e6ec5c`, `0x1e97048`, `0x216f480` are inside success closures owned by `NetGear`, `NetGearForTutorial`, `StickyNet` and `AttachBalloonCommand_SO`, respectively. Each captures `player: BaseCharacter` at `0x18`; `PlayerCharacter.AvailableLiftDroneCount` is at `0x278`, confirmed by getter/setter prologues. Expected `0x51000529` (`sub w9,w9,#1`) becomes `nop`. |
+| Traps | `0x1d87844` in `CrabTrapZone` success closure (`0x1d87744`–`0x1d87868`), captures `player` at `0x18` and calls the native `SetUpCrabTrap` async builder. `AvailableCrabTrapCount` is at `0x27c`, confirmed by getter/setter prologues. The same `sub w9,w9,#1` preimage becomes `nop`. |
+| Stamina | `0x1025d04`–`0x1025d18` inside `DaveMoveValue.Update` (`0x1025ba8`–`0x1025e00`). `stamina` is at `0x40`, `DaveMoveData.staminaMax` at `0x24`. The replacement's `fmaxnm`, `fminnm`, then `fmaxnm` implement a floor at the old value and the existing maximum/zero bounds for finite values if the preceding dataflow is as expected; `DaveMoveStaminaUI.OnStamina` remains downstream at `0x1025db8`. Direct callers include `StaffDave.Update`, `JungleSushiBarStaffDave.UpdateMovement` and `DaveMoveValue.Init`. |
+
+The live adapter still requires the exact loaded UUID, `__TEXT,il2cpp` range,
+and every expected original/owned word for the selected switch. A mismatch
+withdraws availability; a partial install rolls back only owned changes.
+These checks protect against an incorrect preimage, not incorrect semantics
+or a different receiver inside a matching method. The raw supported binary
+was not available for independent body disassembly in this review. In
+particular, player-only ammo ownership, inlined drone/trap receiver and
+late callback ownership, and the shared stamina method's initialization and
+main restaurant/DLC boundaries still require supported-image and game
+qualification. No additional debit path or DLC support is claimed.
+
+Native [scene](../../tests/fixtures/DaveScenes.c) and
+[activity](../../tests/fixtures/DaveActivities.c) fixtures passed on Linux:
+115 normal C receipts, enabled zero balances, positive readings when a
+rule is unavailable, ordinary gains/explicit edits, and release when the
+only equipped-weapon rule loses its owner. The activity fixture exercises
+patch-group install/release with simulated preimage words. A separate
+portable check of the actual mounted `DaveGame.c` callbacks through the
+native control policy produced nine receipts, including the initial zero
+but available drone/trap readings and debit/release behavior. These are
+source and fixture results, not execution of the loaded game instructions,
+new macOS runtime acceptance, or E4 evidence.
+
 ### Scene changes
 
 The [scene fixture](../../tests/fixtures/DaveScenes.c) supplies in-memory
@@ -280,10 +322,11 @@ frames for the boat, protected water entry, an active dive, a replacement
 player, restaurant service, loading and another dive. The [settings
 test](../../tests/test_dave_the_diver_settings.py) decodes the resulting
 receipts with the Swift snapshot decoder. An armed switch can resume on
-the first eligible update. A refill from zero must match the observed
-amount before its switch activates. Previous balances, supply floors and
-report locks must stay with their original owner. A failed release stops
-the transition.
+the first eligible update. #2272 separates guarded supply debits from
+balances, including zero-count reads. An explicit battery recharge still
+requires a matching read before its tool switch activates. Previous
+balances and report locks must stay with their original owner. A failed
+release stops the transition.
 
 The mounted journey of the former built-in page (`DaveWorkbench.swift`,
 removed with #2077) held a read in flight, kept the current draft through a

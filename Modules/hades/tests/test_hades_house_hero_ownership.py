@@ -153,7 +153,7 @@ CurrentRun.Money = 100
 AddMoney(10, "RoomReward")
 assert(CurrentRun.Money == 120, "money multiplier did not affect a run reward")
 CurrentRun.Money = 100
-SpendMoney(10)
+SpendMoney(10, "shop")
 assert(CurrentRun.Money == 100, "money no-decrease did not preserve a run purchase")
 CurrentRun.NumRerolls = 3
 AttemptBoonLootReroll()
@@ -197,7 +197,7 @@ CurrentRun.Money = 100
 AddMoney(10, "RoomReward")
 assert(CurrentRun.Money == 110, "money multiplier leaked into the House")
 CurrentRun.Money = 100
-SpendMoney(10)
+SpendMoney(10, "shop")
 assert(CurrentRun.Money == 90, "money no-decrease leaked into the House")
 nativeMetaSelected = true
 CurrentRun.NumRerolls = 3
@@ -231,7 +231,7 @@ assertActive("house", unit, { "resourceMultiplierEnabled" })
 local gems = GameState.Resources.Gems
 AddResource("Gems", 3, "NativeReward")
 assert(GameState.Resources.Gems == gems + 6, "House resource gain was not multiplied")
-assert(gunAmmoMounted(unit), "House Cast was not refilled")
+assert(gunAmmoMounted(unit), "House GunWeapon MaxAmmo was not mounted")
 
 -- Hero- and run-owned one-shots remain available while their native owners
 -- exist. Their values/ordinary traits are replaced by StartNewRun.
@@ -280,7 +280,7 @@ for _, name in ipairs(runOnly) do
   assert(courtyardState.activeFeatures[name] == false and courtyardState.dormantFeatures[name] == true,
     "run-only feature was reported active in the Courtyard: " .. name)
 end
-assert(gunAmmoMounted(unit), "Courtyard Cast was not refilled")
+assert(gunAmmoMounted(unit), "Courtyard GunWeapon MaxAmmo was not mounted")
 Damage(unit, { DamageAmount = 40 })
 assert(unit.Health == 30, "Full Health let Courtyard damage through")
 runtime.set_feature("fullHealth", false)

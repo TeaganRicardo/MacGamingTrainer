@@ -333,6 +333,10 @@ EXPORT void UnityPluginUnload(void) {
         released &= setRule(DAVE_MENU, false);
         released &= setRule(DAVE_WEIGHT, false);
         released &= setRule(DAVE_TOOLS, false);
+        released &= setRule(DAVE_AMMO, false);
+        released &= setRule(DAVE_DRONES, false);
+        released &= setRule(DAVE_TRAPS, false);
+        released &= setRule(DAVE_STAMINA, false);
         released &= setPerfectService(false);
         shareRules(0, 1, 1);
         if (!released) process_tainted = 1;

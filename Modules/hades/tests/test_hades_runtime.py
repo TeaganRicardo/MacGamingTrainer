@@ -51,7 +51,7 @@ function UpdateMoneyUI(value) updates.money = value end
 function UpdateResourceUI(name, value) updates[name] = value end
 function UpdateRerollUI(value) updates.rerolls = value end
 function UpdateSuperMeterUI() updates.gauge = CurrentRun.Hero.SuperMeter end
-GameState = { Resources = { MetaPoints = 17, Gems = 9 }, LifetimeResourcesGained = { MetaPoints = 200 }, RunHistory = {},
+GameState = { Resources = { MetaPoints = 17, Gems = 9 }, LifetimeResourcesGained = { MetaPoints = 200 }, LifetimeResourcesSpent = {}, RunHistory = {},
   KeepsakeChambers = {}, AssistUnlocks = {} }
 WeaponSets = { HeroRushWeapons = { "RushWeapon", "RamWeapon" } }
 TraitData = {
@@ -99,7 +99,7 @@ local function newHero(id)
       DodgeChance = 0.15, ClipRegenInterval = 0.74, MaxAmmo = 12 },
   }
 end
-CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
+CurrentRun = { Hero = newHero(10), Money = 100, MoneySpent = 0, MoneyRecord = {}, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
 -- Thing properties belong to the engine object, independent of damage flags.
 MapState = {}
 local things = {}
@@ -156,36 +156,82 @@ function SetupHeroObject(run, binding)
   }
   return "room", nil, 7
 end
--- SpendMoney follows RoomManager.lua:3261: native spend history remains independent of balance.
+-- Native-shaped accounting and menu witnesses follow the source-backed paths.
+local moneyAnimations, checkpoints, randomSync = 0, 0, {}
+function CreateAnimation(args)
+  assert(args.Name == "SpendMoneyFx" and args.DestinationId == CurrentRun.Hero.ObjectId)
+  moneyAnimations = moneyAnimations + 1
+end
 function SpendMoney(amount, source)
-  if amount == nil or amount <= 0 then return end
-  CurrentRun.Money = CurrentRun.Money - amount
-  CurrentRun.MoneySpent = (CurrentRun.MoneySpent or 0) + amount
-  UpdateMoneyUI(CurrentRun.Money)
-  return "spent", nil, source
+  if not amount or amount <= 0 then return end
+  local run = CurrentRun
+  run.Money = run.Money - amount
+  run.MoneySpent = run.MoneySpent + amount
+  run.MoneyRecord[source] = (run.MoneyRecord[source] or 0) - amount
+  GameState.LifetimeResourcesSpent.Money = (GameState.LifetimeResourcesSpent.Money or 0) + amount
+  CreateAnimation({Name = "SpendMoneyFx", DestinationId = run.Hero.ObjectId})
+  thread(UpdateMoneyUI, run.Money)
 end
 function IsMetaUpgradeSelected() return true end
 local rerollsSeenInMenu = {}
-function AttemptBoonLootReroll(loot, args)
+function RandomSynchronize(value) randomSync[#randomSync + 1] = value end
+function InvalidateCheckpoint() checkpoints = checkpoints + 1 end
+function RerollBoonLoot()
+  rerollsSeenInMenu[#rerollsSeenInMenu + 1] = CurrentRun.NumRerolls
+  if CurrentLootData then SetTraitsOnLoot(CurrentLootData, {ExclusionNames = {"AlreadyOfferedTrait"}}) end
+end
+function AttemptBoonLootReroll()
   if CurrentRun.NumRerolls <= 0 then return end
   CurrentRun.NumRerolls = CurrentRun.NumRerolls - 1
   UpdateRerollUI(CurrentRun.NumRerolls)
-  rerollsSeenInMenu[#rerollsSeenInMenu + 1] = CurrentRun.NumRerolls
-  if loot ~= nil then return SetTraitsOnLoot(loot, args) end
+  RandomSynchronize(CurrentRun.NumRerolls)
+  InvalidateCheckpoint()
+  RerollBoonLoot()
 end
+local blocks, panelRefusals, doorActions = {}, 0, 0
+RerollCosts = { ReuseIncrement = 1 }
+function IncrementTableValue(t, key, value) t[key] = (t[key] or 0) + value end
+function AddInputBlock(args) assert(not blocks[args.Name]); blocks[args.Name] = true end
+function RemoveInputBlock(args) assert(blocks[args.Name]); blocks[args.Name] = nil end
+function HideTopMenuScreenTooltips(args) assert(args.Id == 1) end
+function CannotRerollPanelPresentation(button) panelRefusals = panelRefusals + 1 end
+function RerollPanelPresentation(screen, button) coroutine.yield("native-menu") end
+function NativePanelReward() CurrentRun.NumRerolls = CurrentRun.NumRerolls + 2 end
+function PreRerollPresentation(run, target) assert(blocks.AttemptReroll and run == CurrentRun) end
+function NativeDoorReroll(run, target) assert(run == CurrentRun); doorActions = doorActions + 1 end
+function PostRerollPresentation(run, target) assert(blocks.AttemptReroll and run == CurrentRun) end
 function AttemptPanelReroll(screen, button)
-  if CurrentRun.NumRerolls < button.Cost then return end
+  if CurrentRun.NumRerolls < button.Cost or button.Cost < 0 then CannotRerollPanelPresentation(button); return end
+  local block = {Name = "AttemptPanelReroll"}
+  AddInputBlock(block)
+  HideTopMenuScreenTooltips({Id = button.Id})
   CurrentRun.NumRerolls = CurrentRun.NumRerolls - button.Cost
+  local room = CurrentRun.CurrentRoom
+  room.SpentRerolls = room.SpentRerolls or {}
+  IncrementTableValue(room.SpentRerolls, button.RerollId, RerollCosts.ReuseIncrement)
   UpdateRerollUI(CurrentRun.NumRerolls)
-  coroutine.yield("native-menu")
-  CurrentRun.NumRerolls = CurrentRun.NumRerolls + 2
-  return "panel", nil, 5
+  RandomSynchronize(CurrentRun.NumRerolls)
+  InvalidateCheckpoint()
+  if button.RerollFunctionName and _G[button.RerollFunctionName] then
+    RerollPanelPresentation(screen, button)
+    _G[button.RerollFunctionName]()
+  end
+  RemoveInputBlock(block)
 end
 function AttemptReroll(run, target)
   if run.NumRerolls <= 0 or not target or not target.CanBeRerolled then return end
+  local callback = _G[target.RerollFunctionName]
+  if not callback then return end
   run.NumRerolls = run.NumRerolls - 1
   UpdateRerollUI(run.NumRerolls)
-  return "door"
+  RandomSynchronize(run.NumRerolls)
+  local block = {Name = "AttemptReroll"}
+  AddInputBlock(block)
+  PreRerollPresentation(run, target)
+  callback(run, target)
+  PostRerollPresentation(run, target)
+  InvalidateCheckpoint()
+  RemoveInputBlock(block)
 end
 function IsSuperValid() return CurrentRun.Hero.hasCall == true end
 function BuildSuperMeter(run, amount)
@@ -204,11 +250,14 @@ function DecrementSuperMeter(run, decrement, duration, isFullSuper)
   end
 end
 function StopSuper() CurrentRun.Hero.SuperActive = false end
-function thread() end
-function wait(delay) coroutine.yield(delay) end
+function thread(fn, ...) if fn == UpdateMoneyUI then fn(...) end end
+function wait(delay, tag) coroutine.yield(delay, tag) end
 function IsSuperAvailable(unit) return unit.SuperMeter > 0 end
 function PostEncounterDrainSuperPresentation() end
-SuperUI = { PostEncounterDrainRates = { { Threshold = 0, Rate = 1 } } }
+local warnings = 0
+function SuperWarnPresentation(unit, full) assert(unit == CurrentRun.Hero); warnings = warnings + 1 end
+SuperUI = { ExpiringSoundInterval = 0.25, ExpiringSoundCount = 2, ExpiringShortCount = 1,
+  PostEncounterDrainRates = { { Threshold = 0, Rate = 1 } } }
 RoomThreadName = "RoomThread"
 -- ShoutScripts.lua:274-301: a coroutine started before enabling the feature still calls global UI updates.
 function PostEncounterDrainSuper()
@@ -535,11 +584,10 @@ local rerolled = { Name = "ZeusUpgrade",
   RarityChances = { Rare = 0, Epic = 0, Heroic = 0, Legendary = 0 },
   allowed = { Epic = true, Rare = true } }
 local rerollsBeforeRarity = CurrentRun.NumRerolls
-local rerollResult, rerollMissing, rerollRarity = AttemptBoonLootReroll(
-  rerolled, { ExclusionNames = { "AlreadyOfferedTrait" } }
-)
-assert(rerollResult == "native" and rerollMissing == nil and rerollRarity == "Heroic",
-  "native boon reroll bypassed the minimum-rarity hook")
+CurrentLootData = rerolled
+AttemptBoonLootReroll()
+CurrentLootData = nil
+assert(rerolled.UpgradeOptions[1].Rarity == "Heroic", "native boon reroll bypassed the minimum-rarity hook")
 assert(rerolled.nativeArgs.ExclusionNames[1] == "AlreadyOfferedTrait",
   "native boon reroll lost its exclusion arguments")
 CurrentRun.NumRerolls = rerollsBeforeRarity
@@ -843,12 +891,15 @@ saveFailure = false
 GameState.RunHistory = {}
 
 runtime.set_feature("moneyNoDecrease", true)
-local spent, absent, source = SpendMoney(40, "shop")
-assert(spent == "spent" and absent == nil and source == "shop")
+local animBefore = moneyAnimations
+SpendMoney(40, "shop")
+assert(CurrentRun.MoneyRecord.shop == -40 and GameState.LifetimeResourcesSpent.Money == 40
+  and moneyAnimations == animBefore + 1 and rawget(CurrentRun, "Money") == 100)
 assert(CurrentRun.Money == 100 and CurrentRun.MoneySpent == 40 and updates.money == 100)
 CurrentRun.Money = CurrentRun.Money + 23
 SpendMoney(20, "shop")
-assert(CurrentRun.Money == 123 and CurrentRun.MoneySpent == 60)
+assert(CurrentRun.Money == 123 and CurrentRun.MoneySpent == 60 and CurrentRun.MoneyRecord.shop == -60
+  and GameState.LifetimeResourcesSpent.Money == 60 and moneyAnimations == animBefore + 2)
 SpendMoney(0, "nothing")
 assert(CurrentRun.Money == 123)
 
@@ -872,18 +923,29 @@ assert(runtime.set_value("money", 17).money == 17)
 assert(not runtime.set_feature("moneyNoDecrease", false).moneyLocked, "disabling Infinite restored the old lock")
 
 runtime.set_feature("rerollsNoDecrease", true)
+local checkpointBefore = checkpoints
 AttemptBoonLootReroll()
-assert(CurrentRun.NumRerolls == 3 and rerollsSeenInMenu[1] == 3)
-local panel = coroutine.create(function() return AttemptPanelReroll({}, { Cost = 2 }) end)
+assert(CurrentRun.NumRerolls == 3 and rerollsSeenInMenu[1] == 3 and randomSync[#randomSync] == 2)
+local button = { Cost = 2, Id = 1, RerollId = "store", RerollFunctionName = "NativePanelReward" }
+local panel = coroutine.create(function() AttemptPanelReroll({}, button) end)
 local ok, marker = coroutine.resume(panel)
-assert(ok and marker == "native-menu" and CurrentRun.NumRerolls == 3, "native menu did not yield with its original lifetime")
+assert(ok and marker == "native-menu" and CurrentRun.NumRerolls == 3 and blocks.AttemptPanelReroll,
+  "native menu did not yield with its original lifetime")
+assert(rawget(CurrentRun, "NumRerolls") == 3 and getmetatable(CurrentRun) == nil
+  and CurrentRun.CurrentRoom.SpentRerolls.store == 1 and randomSync[#randomSync] == 1)
 AttemptBoonLootReroll()
-assert(CurrentRun.NumRerolls == 3, "another callback consumed the suspended menu's lease")
-local ok, result, absent, number = coroutine.resume(panel)
-assert(ok and result == "panel" and absent == nil and number == 5)
+assert(CurrentRun.NumRerolls == 3, "another callback consumed the suspended menu's balance")
+assert(coroutine.resume(panel) and coroutine.status(panel) == "dead" and not blocks.AttemptPanelReroll)
 assert(CurrentRun.NumRerolls == 5, "native gains were swallowed")
-assert(AttemptReroll(CurrentRun, { CanBeRerolled = true }) == "door" and CurrentRun.NumRerolls == 5)
-assert(AttemptReroll(CurrentRun, nil) == nil and CurrentRun.NumRerolls == 5)
+AttemptReroll(CurrentRun, { CanBeRerolled = true, RerollFunctionName = "NativeDoorReroll" })
+assert(doorActions == 1 and CurrentRun.NumRerolls == 5 and randomSync[#randomSync] == 4
+  and not blocks.AttemptReroll and checkpoints == checkpointBefore + 4)
+AttemptReroll(CurrentRun, nil)
+AttemptReroll(CurrentRun, { CanBeRerolled = true, RerollFunctionName = "missing" })
+AttemptPanelReroll({}, { Cost = 6, Id = 1, RerollId = "store" })
+AttemptPanelReroll({}, { Cost = -1, Id = 1, RerollId = "store" })
+assert(doorActions == 1 and panelRefusals == 2 and CurrentRun.NumRerolls == 5
+  and CurrentRun.CurrentRoom.SpentRerolls.store == 1 and checkpoints == checkpointBefore + 4)
 
 runtime.set_feature("rerollsNoDecrease", false)
 CurrentRun.NumRerolls = 6
@@ -907,26 +969,49 @@ assert(not runtime.set_feature("rerollsNoDecrease", false).rerollsLocked, "disab
 unit.hasCall, unit.SuperMeter = true, 40
 runtime.set_feature("fullGodGauge", true)
 assert(unit.SuperMeter == 40, "enabling fullGodGauge must not fabricate gauge")
--- Ordinary gains remain native (no inflation to SuperMeterLimit).
 BuildSuperMeter(CurrentRun, 5)
 assert(unit.SuperMeter == 45, "BuildSuperMeter must preserve ordinary gain amount")
--- PostEncounterDrainSuper is blocked while enabled.
 PostEncounterDrainSuper()
 assert(unit.SuperMeter == 45, "PostEncounterDrainSuper drained gauge while fullGodGauge was enabled")
--- DecrementSuperMeter preserves SuperMeter across active Call ticks while advancing native counter.
-unit.SuperActive = true
-local activeCall = coroutine.create(function() DecrementSuperMeter(CurrentRun, 3, 0.3, false) end)
-assert(coroutine.resume(activeCall))
-assert(unit.SuperMeter == 45 and unit.CurrentSuperMeterDecrement == 1)
-assert(coroutine.resume(activeCall))
-assert(unit.SuperMeter == 45 and unit.CurrentSuperMeterDecrement == 2)
--- Turning off mid-Call immediately restores native decrement on remaining ticks.
 runtime.set_feature("fullGodGauge", false)
-assert(coroutine.resume(activeCall))
-assert(unit.SuperMeter == 44 and unit.CurrentSuperMeterDecrement == 3)
+local existingDrain = coroutine.create(PostEncounterDrainSuper)
+assert(coroutine.resume(existingDrain) and unit.SuperMeter == 44)
+runtime.set_feature("fullGodGauge", true)
+assert(coroutine.resume(existingDrain) and coroutine.status(existingDrain) == "dead" and unit.SuperMeter == 44,
+  "already-running encounter drain ignored the new protection")
+runtime.set_feature("fullGodGauge", false)
+unit.SuperActive = true
+local activeCall = coroutine.create(function() DecrementSuperMeter(CurrentRun, 4, 1, false) end)
+local resumed, delay, tag = coroutine.resume(activeCall)
+assert(resumed and delay == 0.25 and tag == RoomThreadName and unit.SuperMeter == 43
+  and unit.CurrentSuperMeterDecrement == 1)
+runtime.set_feature("fullGodGauge", true)
+assert(coroutine.resume(activeCall) and unit.SuperMeter == 43 and unit.CurrentSuperMeterDecrement == 2)
+assert(rawget(unit, "SuperMeter") == 43 and getmetatable(unit) == nil,
+  "active Call must retain native raw fields across a RoomThread wait")
+assert(coroutine.resume(activeCall) and unit.SuperMeter == 43 and unit.CurrentSuperMeterDecrement == 3)
+runtime.set_feature("fullGodGauge", false)
+assert(coroutine.resume(activeCall) and unit.SuperMeter == 42 and unit.CurrentSuperMeterDecrement == 4)
 assert(coroutine.resume(activeCall) and coroutine.status(activeCall) == "dead")
 StopSuper()
-assert(unit.SuperMeter == 44, "StopSuper must not refill gauge")
+assert(unit.SuperMeter == 42, "StopSuper must not refill gauge")
+-- Simulate canceled RoomThread: abandon it without completion or release.
+runtime.set_feature("fullGodGauge", true)
+local canceled = coroutine.create(function() DecrementSuperMeter(CurrentRun, 2, 1, true) end)
+assert(coroutine.resume(canceled) and rawget(unit, "SuperMeter") == 42 and getmetatable(unit) == nil)
+canceled = nil
+collectgarbage()
+runtime.set_feature("fullGodGauge", false)
+assert(rawget(unit, "SuperMeter") == 42 and getmetatable(unit) == nil)
+local warningBaseline = warnings
+runtime.set_feature("fullGodGauge", true)
+local warningCall = coroutine.create(function() DecrementSuperMeter(CurrentRun, 20, 4, false) end)
+for tick = 1, 20 do
+  local ok, delay, tag = coroutine.resume(warningCall)
+  assert(ok and delay == 0.2 and tag == RoomThreadName and unit.CurrentSuperMeterDecrement == tick)
+end
+assert(coroutine.resume(warningCall) and coroutine.status(warningCall) == "dead" and unit.SuperMeter == 42)
+assert(warnings == warningBaseline + 1, "native short Aid warning schedule was lost")
 unit.hasCall, unit.SuperMeter = nil, 20
 runtime.set_feature("fullGodGauge", true)
 assert(unit.SuperMeter == 20 and runtime.status().dormantFeatures.fullGodGauge, "unavailable Call was fabricated")

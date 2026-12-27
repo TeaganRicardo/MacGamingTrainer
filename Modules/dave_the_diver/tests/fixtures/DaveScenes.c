@@ -13,7 +13,7 @@ static float clockRate = 1;
 static unsigned writes, starts, stops, fullReads, saveReads;
 static DaveFlags running, shared;
 static float moneyNow = 1, itemsNow = 1;
-static bool refuseRelease, refuseRefill, refuseShare;
+static bool refuseRelease, refuseShare;
 static int32_t shells = 4;
 static int outcome;
 static unsigned jobs, stockWrites;
@@ -56,7 +56,6 @@ static bool protect(uint64_t owner, DaveFlags bit, bool on) {
 static bool setField(DaveFrame before, DaveMetric key, float value) {
     CHECK(sameScene(before, world) && (world.metrics & (1u << key)));
     writes++;
-    if (key == WASABI && refuseRefill) return true;
     daveRecord(&world, key, value);
     return true;
 }
@@ -639,6 +638,30 @@ int main(void) {
     CHECK(maintain() && !active && !world.protected);
     observe();
 
+    // A sole ammo patch must be released even if the next weapon cannot offer it.
+    world = diving(37, 2);
+    observe();
+    unsigned beforeAmmo = writes;
+    command(DAVE_PLAN | DAVE_AMMO, false, 1, true);
+    CHECK(active == DAVE_AMMO && running == DAVE_AMMO && writes == beforeAmmo);
+    command(DAVE_EDIT | ROUNDS, false, 0, true);
+    CHECK(active == DAVE_AMMO && world.value[ROUNDS] == 0 && writes == beforeAmmo + 1);
+    world.weapon = 0;
+    world.supported &= ~DAVE_AMMO;
+    world.metrics &= ~((1u << ROUNDS) | (1u << MAGAZINE));
+    world.base_rounds = 0;
+    CHECK(maintain() && !active && !running && requested == DAVE_AMMO);
+    observe();
+    command(DAVE_RESET, false, 0, true);
+    CHECK(!running && !active);
+    // Readings remain valid even when their debit hook is unavailable.
+    world = diving(38, 2);
+    world.supported &= ~(DAVE_DRONES | DAVE_TRAPS);
+    world.value[DRONES] = 4;
+    world.value[TRAPS] = 3;
+    observe();
+    CHECK(!(available(world) & (DAVE_DRONES | DAVE_TRAPS)));
+
     // Empty at opening: enabling DAVE_WASABI installs the debit guard without
     // conjuring wasabi. Ordinary gains and explicit edits remain native.
     world = (DaveFrame){.region = RESTAURANT, .actor = 41, .profile = 11, .saveObject = 1,
@@ -652,6 +675,16 @@ int main(void) {
     CHECK(maintain() && writes == previous && world.value[WASABI] == 7);
     world.value[WASABI] = 0;
     CHECK(maintain() && active == DAVE_WASABI && running == DAVE_WASABI && writes == previous);
+    observe();
+    command(DAVE_EDIT | WASABI, false, 7, true);
+    command(DAVE_EDIT | WASABI, false, 0, true);
+    CHECK(maintain() && active == DAVE_WASABI && running == DAVE_WASABI && writes == previous + 2);
+    world.supported |= DAVE_STAMINA;
+    daveRecord(&world, STAMINA, 0.5f);
+    observe();
+    command(DAVE_PLAN | DAVE_WASABI | DAVE_STAMINA, false, 1, true);
+    command(DAVE_EDIT | STAMINA, false, 0, true);
+    CHECK(maintain() && active == (DAVE_WASABI | DAVE_STAMINA) && world.value[STAMINA] == 0 && writes == previous + 3);
     command(DAVE_RESET, false, 0, true);
     CHECK(!running && !active);
     CHECK(reset());

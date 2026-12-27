@@ -28,8 +28,6 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
     a->grater = method(operation, "WasabiGraters", false, grater, a->place);
     a->get[WASABI] = method(grater, "get_NowCount", false, a->integer, NULL);
     a->update = signature(grater, "UpdateWasabiCount", false, a->boolean, 2, (Class *[]){a->place, a->integer});
-    a->tutorialManager = engine.class_from_name(game, "", "TutorialManager");
-    a->tutorialDone = method(a->tutorialManager, "get_TutorialAllDone", false, a->boolean, NULL);
     a->rank = engine.class_from_name(game, "", "SNSInfoManager");
     a->nowRank = method(a->rank, "get_NowCookStar", false, engine.class_from_name(game, "DR", "CookStarEntity"), NULL);
     // The game spells the capacity "MaxWasibiCount". WasabiAmount is one grind.

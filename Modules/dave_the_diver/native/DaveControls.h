@@ -207,10 +207,9 @@ static bool canEdit(DaveFrame f, DaveMetric key, float value) {
     switch (key) {
         case AIR: return whole && value >= 1 && value <= f.value[CAPACITY];
         case CAPACITY: return whole && value >= f.value[AIR] && value <= 9999;
-        case ROUNDS: return whole && value >= ((active & DAVE_AMMO) ? 1 : 0) && value <= f.value[MAGAZINE];
+        case ROUNDS: return whole && value >= 0 && value <= f.value[MAGAZINE];
         case MAGAZINE: return whole && value >= f.base_rounds && value >= f.value[ROUNDS] && value <= 999;
-        case DRONES: case TRAPS:
-            return whole && value <= 99 && value >= ((active & (key == DRONES ? DAVE_DRONES : DAVE_TRAPS)) ? 1 : 0);
+        case DRONES: case TRAPS: return whole && value >= 0 && value <= 99;
         case SWIM: case SPEED: return value >= 0.1f && value <= 5;
         case POWER: return value >= 0.1f && value <= 100;
         case ITEMS: return whole && value >= 1 && value <= 99;
@@ -221,8 +220,8 @@ static bool canEdit(DaveFrame f, DaveMetric key, float value) {
         case CHARM: return whole && value >= 0 && value <= 9999;
         case GOLD: case BEI: case FOLLOWERS: case TIPS: case OTHER_SALES: return whole && value >= 0 && value <= 9999999;
         case FLAME: case RESEARCH: case TRUST: case LIKES: return whole && value >= 0 && value <= 999999;
-        case WASABI: return whole && value >= ((active & DAVE_WASABI) ? 1 : 0) && value <= f.max_wasabi;
-        case STAMINA: return value >= ((active & DAVE_STAMINA) ? 0.01f : 0) && value <= 1;
+        case WASABI: return whole && value >= 0 && value <= f.max_wasabi;
+        case STAMINA: return value >= 0 && value <= 1;
         case BATTERY: return value >= ((active & DAVE_TOOLS) ? 0.01f : 0) && value <= 100;
         case SERVING: return value >= 1 && value <= 9999;
         default: return false;
@@ -416,7 +415,7 @@ static bool maintain(void) {
         releases |= !ready(f) || f.region != region ? LOST_SCENE : LOST_OWNER;
         if (!releaseCurrent()) return false;
         // Two valid owners can follow each other without an empty frame.
-        // Re-read after release: the old guards, clock and supply floors no
+        // Re-read after release: the old guards and clock no
         // longer describe this scene. applyPlan still checks entry protection.
         if (!(requested & SCENE_TOGGLES) && requestedRate == 1 && !requestedLocks) return true;
         return applyPlan(runtime.read(0));
@@ -435,11 +434,11 @@ static bool maintain(void) {
     }
     if (active & PROTECTION & (~f.protected | f.blockedProtection)) releases |= LOST_PROTECTION;
     active &= ~PROTECTION | (f.protected & ~f.blockedProtection);
+    DaveFlags effects = active & EFFECTS;
     if ((active & DAVE_AMMO) && f.weapon != weapon) {
         active &= ~DAVE_AMMO;
         releases |= LOST_WEAPON;
     }
-    DaveFlags effects = active & EFFECTS;
     DaveFlags mask = sceneControls(f);
     if (active & ~mask & DAVE_TOOLS) releases |= LOST_TOOL;
     if (active & ~mask & ~DAVE_TOOLS) releases |= LOST_CONTROL;
@@ -607,20 +606,12 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         ok = applyPlan(frame);
     }
     DaveFrame next = action ? runtime.read(0) : frame;
-    // A refill from zero can make an armed supply eligible. Start it only
-    // after the new amount has been verified on the original slot.
-    if (ok && numeric && accepted && value > 0 && frame.value[key] == 0 &&
-        sameScene(next, frame) && sameSource(key, next, frame) && matches(key, next.value[key], value)) {
-        if (key == BATTERY && (requested & ~active & DAVE_TOOLS & sceneControls(next)))
-            ok = toggle(DAVE_TOOLS, true, next);
-        for (size_t i = 0; i < SUPPLY_COUNT; ++i) {
-            DaveFlags bit = supplies[i].bit;
-            if (key == supplies[i].field && (requested & ~active & bit & sceneControls(next))) {
-                ok = toggle(bit, true, next);
-                break;
-            }
-        }
-    }
+    // Charging an empty battery can make its armed tool eligible. Install
+    // only after the explicit edit has been verified on the original slot.
+    if (ok && numeric && accepted && key == BATTERY && value > 0 && frame.value[key] == 0 &&
+        sameScene(next, frame) && sameSource(key, next, frame) && matches(key, next.value[key], value) &&
+        (requested & ~active & DAVE_TOOLS & sceneControls(next)))
+        ok = toggle(DAVE_TOOLS, true, next);
     observeSave(next);
     uint64_t nextSaveToken = hasSave(next) ? saveToken : 0;
     if (!sameScene(next, observed) || next.weapon != observed.weapon ||

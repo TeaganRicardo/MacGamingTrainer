@@ -119,10 +119,41 @@ UpdateAmmoUI({ Ammo = 0 }); UpdateGunUI({ Ammo = 0 })
 assert(ammoCalls == callsBefore, "UpdateAmmoUI/UpdateGunUI must not call RefillAmmo")
 assert(CurrentRun.CurrentRoom.LoadedAmmo == 2 and CurrentRun.CurrentRoom.ValidVolleys.native
   and unit.StoredAmmo.native, "infiniteAmmo disturbed native projectile/load bookkeeping")
+local gunOwnerId, gunOwnerMap = unit.ObjectId, MapState
+SetupHeroObject(CurrentRun, "preserveCombat")
+assert(unit.ObjectId == gunOwnerId and MapState == gunOwnerMap and unit.properties.MaxAmmo == -1,
+  "same-object native setup lost the equipped gun's active ammo setting")
 runtime.set_feature("infiniteAmmo", false)
-assert(unit.properties.MaxAmmo == 12, "disabling infiniteAmmo did not restore native GunWeapon MaxAmmo")
+assert(unit.properties.MaxAmmo == 12, "same-object native setup recaptured the trainer's -1 as the native capacity")
 UpdateAmmoUI({ Ammo = 0 })
 assert(ammoCalls == callsBefore and updates.castAmmo == 0)
+unit.Weapons.GunWeapon = nil
+local castOnly = runtime.set_feature("infiniteAmmo", true)
+assert(castOnly.dormantFeatures.infiniteAmmo and not castOnly.activeFeatures.infiniteAmmo
+  and unit.properties.MaxAmmo == 12 and ammoCalls == callsBefore)
+UpdateAmmoUI({ Ammo = 0 })
+assert(updates.castAmmo == 0 and ammoCalls == callsBefore)
+runtime.set_feature("infiniteAmmo", false)
+unit.Weapons.GunWeapon = true
+local gun = runtime.set_feature("infiniteAmmo", true)
+assert(gun.activeFeatures.infiniteAmmo and not gun.dormantFeatures.infiniteAmmo)
+unit.properties.MaxAmmo = 6
+assert(not runtime.status().activeFeatures.infiniteAmmo, "an unreadable or overwritten native mount was advertised")
+runtime.set_feature("infiniteAmmo", false)
+assert(unit.properties.MaxAmmo == 6, "disable restored an obsolete native capacity")
+runtime.set_feature("infiniteAmmo", true)
+assert(unit.properties.MaxAmmo == -1)
+runtime.set_feature("infiniteAmmo", false)
+assert(unit.properties.MaxAmmo == 6)
+runtime.set_feature("infiniteAmmo", true)
+-- Rebind with a new map and authoritative native capacity; never restore the
+-- old map's baseline on this native owner.
+MapState = {}
+unit.properties.MaxAmmo = 18
+SetupHeroObject(CurrentRun, "preserveCombat")
+assert(unit.properties.MaxAmmo == -1 and runtime.status().activeFeatures.infiniteAmmo)
+runtime.set_feature("infiniteAmmo", false)
+assert(unit.properties.MaxAmmo == 18)
 
 assert(not CreateBoonLootButtons({}), "default boon permission ignored native Mirror selection")
 assert(not CreateStoreButtons(), "default store permission ignored native Mirror selection")

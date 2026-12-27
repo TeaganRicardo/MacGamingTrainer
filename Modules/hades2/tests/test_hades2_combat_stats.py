@@ -1082,6 +1082,28 @@ Damage = function(hero, args)
   hero.Health = math.max(args.MinHealth or 0, hero.Health - args.DamageAmount)
 end
 SacrificeHealth = function() end
+GetHeroTraitValues = GetHeroTraitValues or function() return {} end
+ShallowCopyTable = ShallowCopyTable or function(t) return t end
+MergeTables = MergeTables or function(a) return a end
+ApplyEffect = ApplyEffect or function() end
+ChargeSpell = ChargeSpell or function() end
+EmptyWeaponCharge = function() end
+GetManaCost = GetManaCost or function() return 1 end
+CheckClearCastManaRefund = function() end
+CheckOverTimeManaRefund = function() end
+IsEmpty = IsEmpty or function(value) return next(value) == nil end
+CreateAnimation = CreateAnimation or function() end
+HeraManaRestoreEligible = function() return false end
+ClearCastRestoreEligible = function() return false end
+GetHeroTrait = GetHeroTrait or function() end
+CallFunctionName = CallFunctionName or function(name, ...) return _G[name](...) end
+thread = thread or function(fn, ...) return fn(...) end
+CheckOnManaSpendPowers = function() end
+killTaggedThreads = function() end
+ManaRegen = function() end
+HeroHasTrait = HeroHasTrait or function() return false end
+ReserveMana = function() end
+ChaosManaDrainPresentation = function() end
 ManaDelta = function(delta) CurrentRun.Hero.Mana = CurrentRun.Hero.Mana + delta end
 
 local M = __MacGamingTrainerV1

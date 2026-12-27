@@ -1,8 +1,6 @@
 // Exercise binding before behavior. Supplying pre-bound methods would hide
 // both the nested-type lookup failure and the wrong OverlappedFlag overload.
 static Class contextType, operationType, graterType, placeType;
-static Class tutorialType, tutorialParent;
-static bool tutorialDone;
 static Class staffType, snsType, snsSingleton, cookStar, cookStarEntity;
 static Class fishBase, fishAI, fishSize, flagType, flagBag;
 static Method fishingMethods[] = {
@@ -11,9 +9,6 @@ static Method fishingMethods[] = {
     {&operationType, "WasabiGraters", &graterType, 1, {&placeType}, false},
     {&graterType, "get_NowCount", &integer, 0, {}, false},
     {&graterType, "UpdateWasabiCount", &boolean, 2, {&placeType, &integer}, false},
-    {&tutorialParent, "get_hasInstance", &boolean, 0, {}, true},
-    {&tutorialParent, "get_Instance", &tutorialType, 0, {}, true},
-    {&tutorialType, "get_TutorialAllDone", &boolean, 0, {}, false},
     {&staffType, "get_PlaceTag", &placeType, 0, {}, false},
     {&snsSingleton, "get_hasInstance", &boolean, 0, {}, true},
     {&snsSingleton, "get_Instance", &snsType, 0, {}, true},
@@ -53,7 +48,6 @@ static Class *fishingClass(const Image *image, const char *ns, const char *key) 
     (void)image;
     static const struct { const char *ns, *name; Class *type; } classes[] = {
         {"", "SushiBarContext", &contextType}, {"SushiBar", "Place", &placeType},
-        {"", "TutorialManager", &tutorialType},
         {"", "StaffDave", &staffType}, {"", "SNSInfoManager", &snsType},
         {"DR", "CookStar", &cookStar}, {"DR", "CookStarEntity", &cookStarEntity},
         {"DR.AI", "SABaseFishSystem", &fishBase}, {"DR.AI", "FishAISystem", &fishAI},
@@ -96,13 +90,11 @@ static void enumConstant(Field *field, void *out) {
 }
 
 static Class *serviceParent(Class *type) {
-    if (type == &tutorialType) return &tutorialParent;
     return type == &snsType ? &snsSingleton : parent(type);
 }
 
 static Method findStaff, staffActive;
 static Object *serviceDispatch(const Method *m, void *target, void **args, Exception **error) {
-    if (m == gameAPI.tutorialDone) return number(&boolean, tutorialDone);
     if (m == gameAPI.operation) return allocate(&operationType);
     if (m == gameAPI.open || m == &staffActive) return number(&boolean, 1);
     if (m == &findStaff) return number(&staffType, 1);
@@ -139,7 +131,6 @@ static void wasabiBindings(void) {
     DaveFrame early = {.region = RESTAURANT, .profile = 1};
     readRestaurant(&emptyKitchen, &early);
     assert((early.metrics & (1u << WASABI)) && (available(early) & DAVE_WASABI));
-    tutorialDone = true;
     // A full grater, and any stock above a single grind, must remain usable.
     for (portions = 0; portions <= 21; ++portions) {
         Scene scene = {.locks = DAVE_WASABI};
