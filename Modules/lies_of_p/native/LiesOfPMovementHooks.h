@@ -228,7 +228,13 @@ static LOPMovementBindings lop_native_movement;
 static uintptr_t lop_movement_image;
 static atomic_bool lop_movement_apply_installed,lop_movement_stat_installed,lop_guard_installed;
 __attribute__((used)) static uintptr_t lop_movement_apply_resume,lop_movement_stat_resume,lop_guard_resume;
-static bool lop_movement_native_class(void *object,uintptr_t rva) {return lop_structural_class(&api,object,rva);}
+static bool lop_movement_native_class(void *object,uintptr_t rva) {
+    if(rva==LOP_GUARD_MANAGER_CLASS_RVA) {
+        void *player=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
+        return lop_stock_act_manager(player,object);
+    }
+    return lop_structural_class(&api,object,rva);
+}
 static bool lop_guard_native_names(uint64_t *perfect,uint64_t *lock) {
     return lop_movement_image && readSelf(lop_movement_image+LOP_GUARD_PERFECT_NAME_RVA,perfect,sizeof *perfect) &&
         readSelf(lop_movement_image+LOP_GUARD_LOCK_NAME_RVA,lock,sizeof *lock);

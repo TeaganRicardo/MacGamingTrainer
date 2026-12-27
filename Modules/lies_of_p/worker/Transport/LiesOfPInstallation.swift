@@ -185,7 +185,22 @@ struct LiesOfPInstallation {
     private func signature(_ install: SteamBundleInstall) -> DebugSignaturePreparation {
         DebugSignaturePreparation(install: install, directory: dataDirectory, bundleIdentifier: bundleIdentifier,
                                   executableName: executableName, supportedUUID: uuid.uuidString,
-                                  supportedOriginalSHA256: originalSHA256)
+                                  supportedOriginalSHA256: originalSHA256,
+                                  extraEntitlements: [[
+                                    "com.apple.security.cs.allow-unsigned-executable-memory",
+                                    "com.apple.security.cs.disable-executable-page-protection",
+                                  ]])
+    }
+
+    // Shared Direct eligibility is checked independently against the live
+    // process. Repair only admits a verified matching backup, not an
+    // externally signed executable with no matching preparation record.
+    static func canPrepareSignature(_ state: LiesOfPPreparationState) -> Bool {
+        state == .stock || state == .repair
+    }
+
+    static func canRestoreSignature(_ state: LiesOfPPreparationState) -> Bool {
+        state == .prepared || state == .repair
     }
 
     func verify(_ executable: URL) throws -> LiesOfPExecutableVerifier.Verification {
@@ -249,8 +264,8 @@ struct LiesOfPInstallation {
         guard let install = steam else { throw WorkerFailure("not_installed", "liesOfP.error.notInstalled") }
         let verified = try verify(install.executable)
         let prep = signature(install)
-        let state = prep.inspect().state
-        guard restore ? state == .prepared : state == .stock else {
+        let state = LiesOfPPreparationState(rawValue: prep.inspect().state.rawValue) ?? .conflict
+        guard restore ? Self.canRestoreSignature(state) : Self.canPrepareSignature(state) else {
             throw WorkerFailure("incompatible", "liesOfP.error.incompatible")
         }
         if restore {
@@ -262,7 +277,7 @@ struct LiesOfPInstallation {
             }, stopped: stopped)
         } else {
             try prep.prepare(beforeChange: { needsBackup, supported in
-                guard needsBackup, supported, verified.isCurrent(at: install.executable) else {
+                guard (!needsBackup || supported), verified.isCurrent(at: install.executable) else {
                     throw WorkerFailure("incompatible", "liesOfP.error.incompatible")
                 }
             }, stopped: stopped)

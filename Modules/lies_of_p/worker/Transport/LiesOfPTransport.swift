@@ -194,7 +194,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
             // A stopped unsupported executable cannot be prepared, but
             // must not prevent the user from opening the game.
             return .init(state: .notRunning, preparation: preparation,
-                         canPrepare: preparation == .stock, canRestore: preparation == .prepared)
+                         canPrepare: LiesOfPInstallation.canPrepareSignature(preparation),
+                         canRestore: LiesOfPInstallation.canRestoreSignature(preparation))
         }
         let owner = target.lifetime
         do {

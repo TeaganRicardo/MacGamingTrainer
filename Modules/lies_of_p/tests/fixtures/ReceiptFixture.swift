@@ -105,6 +105,16 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         let externalProof = try verifier.verify(differentlySigned)
         try require(!externalProof.cacheHit && externalProof.isCurrent(at: differentlySigned))
         try require(try LiesOfPInstallation.buildWarnings(["appid": "1", "buildid": "2"], appID: "1", build: "2").isEmpty)
+        try require(LiesOfPInstallation.canPrepareSignature(.stock))
+        try require(!LiesOfPInstallation.canRestoreSignature(.stock))
+        try require(LiesOfPInstallation.canPrepareSignature(.repair))
+        try require(LiesOfPInstallation.canRestoreSignature(.repair))
+        try require(!LiesOfPInstallation.canPrepareSignature(.prepared))
+        try require(LiesOfPInstallation.canRestoreSignature(.prepared))
+        for state: LiesOfPPreparationState in [.missing, .conflict, .newer] {
+            try require(!LiesOfPInstallation.canPrepareSignature(state))
+            try require(!LiesOfPInstallation.canRestoreSignature(state))
+        }
         try require(try LiesOfPInstallation.buildWarnings([:], appID: "1", build: "2").count == 1)
         try require(try LiesOfPInstallation.buildWarnings(["buildid": "2"], appID: "1", build: "2").count == 1)
         try expect("incompatible") {

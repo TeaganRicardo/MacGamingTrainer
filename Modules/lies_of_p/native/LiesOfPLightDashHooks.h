@@ -139,7 +139,7 @@ static bool lop_light_dash_child(void *object,uintptr_t base_class) {
 }
 static bool lop_light_dash_component(void *actor,void *component,uintptr_t cls,uint64_t *id) {
     void *owner=NULL;uint32_t flags=0;
-    if(!lop_structural_class(&api,component,cls)||
+    if(!(cls==0x17ea3c8?lop_stock_act_manager(actor,component):lop_structural_class(&api,component,cls))||
        !lop_light_dash_read(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)||owner!=actor||
        !lop_light_dash_read(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)||
        (flags&((1u<<24)|(1u<<25)))!=(1u<<24))return false;

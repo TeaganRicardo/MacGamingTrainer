@@ -226,7 +226,10 @@ static bool lop_attack_native_kind(void *object,LOPAttackKind kind) {
     if(kind==LOP_ATTACK_KIND_WEAPON)return lop_durability_kind(object,LOP_KIND_WEAPON);
     if(kind==LOP_ATTACK_KIND_ITEM)return lop_durability_kind(object,LOP_KIND_WEAPON_ITEM);
     if(kind==LOP_ATTACK_KIND_CONSTANTS)return lop_structural_class(&api,object,LOP_ATTACK_CONSTANT_CLASS_RVA);
-    if(kind==LOP_ATTACK_KIND_MANAGER)return lop_structural_class(&api,object,LOP_ATTACK_MANAGER_CLASS_RVA);
+    if(kind==LOP_ATTACK_KIND_MANAGER) {
+        void *player=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
+        return lop_stock_act_manager(player,object);
+    }
     if(kind!=LOP_ATTACK_KIND_ACTION)return false;
     // ULActBase has real native/Blueprint derivatives. Verify UObject
     // header and class, then prove weak identity and class hierarchy.

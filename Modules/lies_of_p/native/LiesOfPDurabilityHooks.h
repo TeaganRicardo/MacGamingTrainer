@@ -231,11 +231,13 @@ static bool lop_durability_kind(void *object,LOPDurabilityKind kind) {
     uintptr_t image=lop_durability_binding_image();
     if(!object || !image) return false;
     // The equipment pointer comes from a raw reflected field: require the
-    // exact current native class before weak-assign. Weapon/item are returned
-    // by the pinned native getter and may be real Blueprint derivatives;
+    // exact stock generated equipment, native ancestry, and current owner.
+    // Weapon/item are returned by the pinned native getter and may be real Blueprint derivatives;
     // prove readable UObject header/class before weak/class qualification.
-    if(kind==LOP_KIND_EQUIPMENT)
-        return lop_structural_class(&api,object,rva);
+    if(kind==LOP_KIND_EQUIPMENT) {
+        void *player=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
+        return lop_stock_equipment(player,object);
+    }
     uintptr_t vptr=0,raw_class=0,class_header=0;
     if((uintptr_t)object>UINTPTR_MAX-0x10 ||
        !readSelf((uintptr_t)object,&vptr,sizeof vptr) || !vptr ||

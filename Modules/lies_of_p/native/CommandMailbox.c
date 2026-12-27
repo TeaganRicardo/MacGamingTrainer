@@ -132,6 +132,7 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 
 #include "LiesOfPStatHooks.h"
 #include "LiesOfPStructural.h"
+#include "LiesOfPStockComponents.h"
 #include "LiesOfPItemHooks.h"
 #include "LiesOfPDurabilityHooks.h"
 #include "LiesOfPDamageHooks.h"

@@ -250,6 +250,10 @@ static LOPDeathErgoBindings lop_death_ergo_bindings;
 __attribute__((used)) static uintptr_t lop_death_make_resume,lop_death_query_resume;
 
 static bool lop_death_native_kind(void *object,uintptr_t rva) {
+    if(rva==LOP_DEATH_MANAGER_RVA) {
+        void *player=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
+        return lop_stock_act_manager(player,object);
+    }
     return lop_structural_class(&api,object,rva);
 }
 static bool lop_death_native_story(void) {

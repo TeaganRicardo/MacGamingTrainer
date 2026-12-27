@@ -213,7 +213,7 @@ static bool lop_weight_load_names(void) {
 }
 static bool lop_weight_component(void *player,void *component,uintptr_t cls,uint64_t *id) {
     void *owner=NULL;uint32_t flags=0;
-    if(!lop_structural_class(&api,component,cls) ||
+    if(!(cls==0x17ea3c8?lop_stock_act_manager(player,component):lop_structural_class(&api,component,cls)) ||
        !lop_weight_read_at(readSelf,component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags) ||
        !lop_weight_read_at(readSelf,component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner) ||
        owner!=player || (flags&((1u<<24)|(1u<<25)))!=(1u<<24))return false;

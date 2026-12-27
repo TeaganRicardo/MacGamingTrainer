@@ -170,6 +170,7 @@ static bool lop_damage_world(void *actor,void *world) {
 }
 static bool lop_damage_actor_component(void *actor,void *component,uintptr_t cls) {
     uint32_t flags=0;void *owner=NULL;
+    if(cls==0x17ea3c8)return lop_stock_act_manager(actor,component);
     return lop_structural_class(&api,component,cls)&&
         lop_damage_read(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)&&
         lop_damage_read(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==actor&&
