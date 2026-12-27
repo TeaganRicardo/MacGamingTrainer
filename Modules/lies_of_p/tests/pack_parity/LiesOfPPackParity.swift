@@ -28,7 +28,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         journey.require(liveMetrics.allSatisfy { model.reading($0) == nil },
                         "the detached pack fabricated live player readings")
         for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
-                   "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo"] {
+                   "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash"] {
             journey.require(value(id) == .bool(false) && model.state?.controls[id]?.active == false &&
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
@@ -64,13 +64,15 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                    ("damageMultiplier", "Damage Multiplier"), ("defenseMultiplier", "Defense Multiplier"),
                    ("movementSpeedMultiplier", "Movement Speed Multiplier"), ("attackSpeedMultiplier", "Attack Speed Multiplier"),
                    ("perfectGuardMultiplier", "Perfect Guard Window Multiplier"), ("removeWeightPenalty", "Remove Weight Penalty"),
-                   ("visualConcealment", "Suppress New Visual Detection"), ("retainDeathErgo", "Retain Ergo on Death")]),
+                   ("visualConcealment", "Suppress New Visual Detection"), ("retainDeathErgo", "Retain Ergo on Death"),
+                   ("oneHitOrdinary", "One-Hit Defeat (Ordinary Enemies)"), ("lightDash", "Light Dodge")]),
             (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
                      ("keepDurability", "武器耐久保护"), ("keepConsumables", "消耗品不减"), ("keepPulseCells", "脉冲电池不减"),
                      ("ergoGainMultiplier", "自我素获取倍率"), ("damageMultiplier", "伤害倍率"), ("defenseMultiplier", "防御倍率"),
                      ("movementSpeedMultiplier", "移动速度倍率"), ("attackSpeedMultiplier", "攻击速度倍率"),
                      ("perfectGuardMultiplier", "完美格挡判定窗口倍率"), ("removeWeightPenalty", "消除负重惩罚"),
-                     ("visualConcealment", "抑制新视觉侦测"), ("retainDeathErgo", "死亡保留自我素")])
+                     ("visualConcealment", "抑制新视觉侦测"), ("retainDeathErgo", "死亡保留自我素"),
+                     ("oneHitOrdinary", "普通敌人一击击败"), ("lightDash", "轻负重闪避")])
         ]
         for (language, titles) in expectedTitles {
             journey.changeLanguage(language)

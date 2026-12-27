@@ -92,7 +92,7 @@ extension LiesOfPObservation {
             blocked ?? (policyCapabilities.contains(capability) ? nil : unavailable)
         }
         // A non-gauge event toggle reports the currently admitted policy;
-        // it says nothing about whether an actual sight or death event occurred.
+        // it says nothing about whether an actual sight, death, hit or dodge event occurred.
         for resource in LiesOfPResource.all {
             let reading = player == nil ? nil : resource.currentReading(in: self)
             let chosen = settings[keyPath: resource.setting]

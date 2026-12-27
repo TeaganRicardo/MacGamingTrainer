@@ -124,6 +124,14 @@
             {
               "kind": "toggle", "id": "retainDeathErgo", "title": "liesOfP.feature.retainDeathErgo", "help": "liesOfP.feature.retainDeathErgo.help",
               "icon": "coin", "action": {"command": "set_feature", "params": {"feature": "retainDeathErgo"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "oneHitOrdinary", "title": "liesOfP.feature.oneHitOrdinary", "help": "liesOfP.feature.oneHitOrdinary.help",
+              "icon": "slashes", "action": {"command": "set_feature", "params": {"feature": "oneHitOrdinary"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "lightDash", "title": "liesOfP.feature.lightDash", "help": "liesOfP.feature.lightDash.help",
+              "icon": "dodge", "action": {"command": "set_feature", "params": {"feature": "lightDash"}, "valueParam": "enabled"}
             }
           ]
         },

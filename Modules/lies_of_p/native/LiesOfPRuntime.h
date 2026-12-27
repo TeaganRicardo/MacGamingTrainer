@@ -37,6 +37,7 @@ typedef struct {
     uint32_t active, capabilities, intent_capabilities;
     float speed,ergo_gain,damage,defense,movement,guard,attack_speed;
     bool speed_owned,weight_armed,weight_pending,weight_active,weight_active_valid;
+    bool durability_ordinary_verified,light_dash_observed,light_dash_observed_valid;
     int32_t ergo;
 } LOPScene;
 

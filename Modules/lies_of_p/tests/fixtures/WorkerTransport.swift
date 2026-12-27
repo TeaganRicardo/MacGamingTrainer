@@ -66,6 +66,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.intentCapabilities = installed
         session.eventCapabilities = bound
         if !bound.contains(.weightPenalty) { session.weightActive = nil }
+        session.durabilityOrdinaryVerified = bound.contains(.durability)
+        // The mock never performs or observes an actual movement action.
+        session.lightDashObserved = bound.contains(.lightDash) ? false : nil
         return session
     }
 

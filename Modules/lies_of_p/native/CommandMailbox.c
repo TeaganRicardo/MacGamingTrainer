@@ -140,6 +140,7 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 #include "LiesOfPWeightHooks.h"
 #include "LiesOfPPerceptionHooks.h"
 #include "LiesOfPDeathErgoHooks.h"
+#include "LiesOfPLightDashHooks.h"
 static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
 // Historical resident installation flags are not proof of this authenticated
 // lease's successful re-verification. These booleans are game-thread owned,
@@ -147,7 +148,7 @@ static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f
 static bool lop_current_ergo_verified,lop_current_items_verified,lop_current_durability_verified,lop_current_damage_verified;
 static float lop_damage_desired=1,lop_defense_desired=1; // game-thread lease intent only
 static bool lop_current_movement_verified,lop_current_guard_verified,lop_current_attack_speed_verified,lop_current_weight_verified;
-static bool lop_current_visual_verified,lop_current_death_verified;
+static bool lop_current_visual_verified,lop_current_death_verified,lop_current_light_dash_verified,lop_current_durability_bp_verified;
 // The exact death ticket may finish only the already-admitted native
 // death operation across its one deliberate owner reset, never a new lease.
 static bool lop_death_desired_current(void) {
@@ -164,7 +165,7 @@ static inline void lop_p1_forget(void) {
 static inline void lop_clear_optional_admission(void) {
     lop_current_ergo_verified=lop_current_items_verified=lop_current_durability_verified=lop_current_damage_verified=false;
     lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=lop_current_weight_verified=false;
-    lop_current_visual_verified=lop_current_death_verified=false;
+    lop_current_visual_verified=lop_current_death_verified=lop_current_light_dash_verified=lop_current_durability_bp_verified=false;
 }
 static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
     *ready=result==0;
@@ -188,12 +189,13 @@ static inline uint32_t lop_intent_capabilities(void) {
     return LOP_EVENT_MASK|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
         (lop_current_items_verified&&lop_item_debit_hook_ready()?(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS):0)|
         (lop_current_durability_verified&&lop_durability_direct_hook_ready()?LOP_REPAIR:0)|
-        (lop_current_damage_verified&&lop_damage_hook_ready()?(LOP_CAP_DAMAGE|LOP_CAP_DEFENSE):0)|
+        (lop_current_damage_verified&&lop_damage_hook_ready()?(LOP_CAP_DAMAGE|LOP_CAP_DEFENSE|LOP_ONE_HIT_ORDINARY):0)|
         (lop_current_movement_verified&&atomic_load(&lop_movement_apply_installed)&&atomic_load(&lop_movement_stat_installed)?LOP_CAP_MOVEMENT:0)|
         (lop_current_guard_verified&&atomic_load(&lop_guard_installed)?LOP_CAP_GUARD:0)|
         (lop_current_attack_speed_verified&&lop_attack_speed_hook_ready()?LOP_CAP_ATTACK_SPEED:0)|
         (lop_current_visual_verified&&lop_visual_hook_ready()?LOP_VISUAL_CONCEALMENT:0)|
-        (lop_current_death_verified&&lop_death_ergo_hooks_ready()?LOP_RETAIN_DEATH_ERGO:0);
+        (lop_current_death_verified&&lop_death_ergo_hooks_ready()?LOP_RETAIN_DEATH_ERGO:0)|
+        (lop_current_light_dash_verified&&lop_light_dash_hook_ready()?LOP_LIGHT_DASH:0);
 }
 static inline uint32_t lop_event_capabilities(void) {
     if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
@@ -204,9 +206,10 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     uint32_t effects=ready?lop_policy_effects(mask&lop_event_capabilities()):0;
     float admitted=(ready && (lop_event_capabilities()&LOP_CAP_ERGO_GAIN))?factor:1.0f;
     (void)lop_item_ergo_factor_set(admitted);
-    if(ready && (lop_event_capabilities()&LOP_CAP_DAMAGE))
+    if(ready && (lop_event_capabilities()&LOP_CAP_DAMAGE)) {
         (void)lop_damage_set_factors(lop_damage_desired,lop_defense_desired);
-    else lop_damage_clear();
+        (void)lop_damage_set_one_hit((mask&lop_event_capabilities()&LOP_ONE_HIT_ORDINARY)!=0);
+    } else lop_damage_clear();
     if(admitted>1)effects|=LOP_EFFECT_ERGO_GAIN;
     const uint32_t caps=ready?lop_event_capabilities():0;
     const float move=(caps&LOP_CAP_MOVEMENT)?lop_movement_desired:1;
@@ -218,6 +221,8 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     if(attack!=1)effects|=LOP_ATTACK_SPEED_EFFECT_BIT;
     if(ready && (mask&caps&LOP_VISUAL_CONCEALMENT))effects|=LOP_VISUAL_PERCEPTION_EFFECT_BIT;
     if(ready && (mask&caps&LOP_RETAIN_DEATH_ERGO))effects|=LOP_DEATH_ERGO_EFFECT_BIT;
+    if(ready && (mask&caps&LOP_LIGHT_DASH))effects|=LOP_LIGHT_DASH_EFFECT;
+    else lop_light_dash_clear();
     atomic_store(&lop_stat_effects,effects);
 }
 #include "LiesOfPWorldSpeed.h"
@@ -344,6 +349,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 if(scene.capabilities&LOP_CAP_MOVEMENT)scene.movement=lop_movement_factor();
                 if(scene.capabilities&LOP_CAP_GUARD)scene.guard=lop_guard_factor();
                 if(scene.capabilities&LOP_CAP_ATTACK_SPEED)scene.attack_speed=lop_attack_speed_factor();
+                scene.durability_ordinary_verified=(scene.capabilities&LOP_REPAIR)&&lop_current_durability_bp_verified&&lop_durability_bp_hook_ready();
+                if(scene.capabilities&LOP_LIGHT_DASH) {
+                    scene.light_dash_observed_valid=true;
+                    scene.light_dash_observed=lop_light_dash_readback();
+                }
                 scene.weight_pending=lop_weight_cleanup_pending();
                 scene.weight_armed=lop_weight_owner.armed && !scene.weight_pending && session.token && lop_event_binding.token==session.token;
                 if(scene.capabilities&LOP_CAP_WEIGHT) {
@@ -352,11 +362,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
                 uint32_t valid=scene.stats.valid;
                 if(session.token && lop_event_binding.token==session.token)
-                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO);
+                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO|LOP_ONE_HIT_ORDINARY|LOP_LIGHT_DASH);
                 if(scene.combat.can_repair && scene.combat.sharpness>0)valid|=LOP_REPAIR;
                 uint32_t effects=atomic_load(&lop_stat_effects);
                 uint32_t mask=lop_policy_mask(effects)|((effects&LOP_VISUAL_PERCEPTION_EFFECT_BIT)?LOP_VISUAL_CONCEALMENT:0)|
-                    ((effects&LOP_DEATH_ERGO_EFFECT_BIT)?LOP_RETAIN_DEATH_ERGO:0);
+                    ((effects&LOP_DEATH_ERGO_EFFECT_BIT)?LOP_RETAIN_DEATH_ERGO:0)|
+                    (lop_damage_one_hit_enabled()?LOP_ONE_HIT_ORDINARY:0)|((effects&LOP_LIGHT_DASH_EFFECT)?LOP_LIGHT_DASH:0);
                 scene.active=lop_event_binding.token==session.token && session.token ? mask&valid:0;
             }
         }
@@ -443,6 +454,11 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             int optional=lop_install_durability_direct_entries(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_durability_verified);
         }
+        if(!hooks&&lop_current_durability_verified) {
+            bool previous=lop_durability_bp_installed;
+            int optional=lop_install_durability_bp_entry(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_durability_bp_verified);
+        }
         if(!hooks) {
             bool previous=lop_damage_base_installed||lop_damage_slots_installed;
             int optional=lop_install_damage_entries(resident_image,deadline);
@@ -477,6 +493,11 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             bool previous=lop_death_ergo_partially_installed();
             int optional=lop_install_death_ergo_entries(resident_image,deadline,lop_death_desired_current);
             hooks=lop_optional_install_result(optional,previous,&lop_current_death_verified);
+        }
+        if(!hooks) {
+            bool previous=lop_light_dash_select_installed||lop_light_dash_start_installed;
+            int optional=lop_install_light_dash_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_light_dash_verified);
         }
         if(hooks) {
             lop_clear_optional_admission();

@@ -27,7 +27,9 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let attackSpeed = Self(rawValue: 1 << 16)
     static let visualConcealment = Self(rawValue: 1 << 17)
     static let retainDeathErgo = Self(rawValue: 1 << 18)
-    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo]
+    static let oneHitOrdinary = Self(rawValue: 1 << 19)
+    static let lightDash = Self(rawValue: 1 << 20)
+    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed]
     static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty]
 }
@@ -51,6 +53,8 @@ struct LiesOfPSettings: Equatable {
     var pulseCells = false
     var visualConcealment = false
     var retainDeathErgo = false
+    var oneHitOrdinary = false
+    var lightDash = false
     static let attributeIDs = ["vitality", "vigor", "capacity", "motivity", "technique", "advance"]
     static let attributeRange = 0...100
     static let ergoRange = 0...999_999_999
@@ -95,7 +99,9 @@ struct LiesOfPResource {
         Self(id: "consumables",toggle:"keepConsumables",bit:512,setting:\.consumables,reading:nil),
         Self(id: "pulseCells",toggle:"keepPulseCells",bit:1024,setting:\.pulseCells,reading:nil),
         Self(id: "visualConcealment",toggle:"visualConcealment",bit:1 << 17,setting:\.visualConcealment,reading:nil),
-        Self(id: "retainDeathErgo",toggle:"retainDeathErgo",bit:1 << 18,setting:\.retainDeathErgo,reading:nil)
+        Self(id: "retainDeathErgo",toggle:"retainDeathErgo",bit:1 << 18,setting:\.retainDeathErgo,reading:nil),
+        Self(id: "oneHitOrdinary",toggle:"oneHitOrdinary",bit:1 << 19,setting:\.oneHitOrdinary,reading:nil),
+        Self(id: "lightDash",toggle:"lightDash",bit:1 << 20,setting:\.lightDash,reading:nil)
     ]
 }
 
@@ -152,7 +158,7 @@ extension LiesOfPSettings {
     init?(fields: BackendFields) {
         // Old profiles/settings lack this separate choice; preserve all old
         // intent, but never reinterpret a health refill as damage prevention.
-        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo"])
+        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash"])
         let absent=optionalChoices.filter { fields[$0] == nil }
         let missingWeight = fields["weightPenalty"] == nil
         let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor"].filter { fields[$0] == nil }
@@ -240,6 +246,8 @@ struct LiesOfPObservation {
     var weightArmed = false
     var weightPending = false
     var weightActive: Bool? = nil // actual affected row only; nil while not confirmed
+    var durabilityOrdinaryVerified = false // current ordinary weapon-wear route verification
+    var lightDashObserved: Bool? = nil // currently observed native light action, not the armed policy
     var ergo: Int? = nil
     var attributes: [Int]? = nil
     var level: Int? = nil

@@ -39,6 +39,14 @@ static inline bool lop_damage_native_ordinary(LOPOrdinaryHitWitness w) {
         default:return false; // fatal/fatal end/dynamic volume/unknown
     }
 }
+// The native ReceiveDamage final path loads receiver+ee0 into
+// ConsumeStat's exception parameter. Nonzero keeps HP >=1 on the native
+// exception path; the normal path clamps at zero. Both native stat
+// calculation paths refuse with component+180 set. Never bypass either.
+static inline bool lop_damage_native_defeat_possible(LOPOrdinaryHitWitness w,bool outgoing,
+    uint64_t npc_code,uint8_t native_floor,uint8_t stat_blocked) {
+    return outgoing&&npc_code&&!native_floor&&!stat_blocked&&lop_damage_native_ordinary(w);
+}
 static inline bool lop_damage_native_base_call(uintptr_t image,uintptr_t lr,bool npc) {
     return image && lr>=image && lr-image==(npc?LOP_DAMAGE_NPC_BASE_LR:LOP_DAMAGE_PC_BASE_LR);
 }
@@ -68,6 +76,11 @@ typedef struct {
     const void *params,*row,*npc_info;
     uint64_t actor_id,attacker_id,instigator_id,npc_id,context_id;
     uint32_t attack_bits,defense_bits;
+    bool one_hit;
+    void *defeat_component,*defeat_list;
+    uint64_t defeat_component_id,defeat_list_id,defeat_npc_code;
+    int32_t defeat_hp,defeat_max;
+    bool defeat_hp_captured;
     LOPOrdinaryHitWitness witness;
 } LOPNativeDamageScope;
 static LOPNativeDamageScope *lop_damage_context; // only during the exact native game-thread original
@@ -77,6 +90,7 @@ __attribute__((used)) static uintptr_t lop_damage_resume;
 static LOPDamageOriginal lop_damage_pc_original,lop_damage_npc_original;
 static atomic_uint_least32_t lop_damage_attack_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
 static atomic_uint_least32_t lop_damage_defense_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
+static atomic_bool lop_damage_one_hit=ATOMIC_VAR_INIT(false);
 
 static inline uintptr_t lop_damage_bound_image(void) {
     return resident_image&&(!lop_damage_image||lop_damage_image==resident_image)?resident_image:0;
@@ -88,6 +102,7 @@ static inline bool lop_damage_hook_ready(void) {
 static inline void lop_damage_clear(void) {
     atomic_store(&lop_damage_attack_bits,UINT32_C(0x3f800000));
     atomic_store(&lop_damage_defense_bits,UINT32_C(0x3f800000));
+    atomic_store(&lop_damage_one_hit,false);
 }
 static inline bool lop_damage_set_factors(float attack,float defense) {
     if(!lop_damage_factor_valid(attack)||!lop_damage_factor_valid(defense)||
@@ -95,6 +110,12 @@ static inline bool lop_damage_set_factors(float attack,float defense) {
     uint32_t a,d;memcpy(&a,&attack,4);memcpy(&d,&defense,4);
     atomic_store(&lop_damage_attack_bits,a);atomic_store(&lop_damage_defense_bits,d);return true;
 }
+static inline bool lop_damage_set_one_hit(bool enabled) {
+    if(enabled&&!lop_damage_hook_ready())return false;
+    atomic_store(&lop_damage_one_hit,enabled);return true;
+}
+static inline bool lop_damage_one_hit_enabled(void) {return atomic_load(&lop_damage_one_hit);}
+
 static bool lop_damage_read(const void *base,size_t off,void *value,size_t size) {
     return base&&(uintptr_t)base<=UINTPTR_MAX-off&&size<=UINTPTR_MAX-((uintptr_t)base+off)&&
         readSelf((uintptr_t)base+off,value,size);
@@ -244,6 +265,7 @@ static bool lop_damage_scope_current(void *raw) {
     if(!lop_stat_hook_current(&s->local)||
        atomic_load(&lop_damage_attack_bits)!=s->attack_bits||
        atomic_load(&lop_damage_defense_bits)!=s->defense_bits||
+       lop_damage_one_hit_enabled()!=s->one_hit||
        !lop_damage_identity_current(s->actor,s->actor_id)||
        !lop_damage_identity_current(s->attacker,s->attacker_id)||
        !lop_damage_identity_current(s->instigator,s->instigator_id)||
@@ -257,7 +279,8 @@ static bool lop_damage_scope_current(void *raw) {
     LOPOrdinaryHitWitness now;
     return lop_damage_read_witness(s,&now)&&now.skill==s->witness.skill&&
         now.skill_type==s->witness.skill_type&&lop_stat_hook_current(&s->local)&&
-        atomic_load(&lop_damage_attack_bits)==s->attack_bits&&atomic_load(&lop_damage_defense_bits)==s->defense_bits;
+        atomic_load(&lop_damage_attack_bits)==s->attack_bits&&atomic_load(&lop_damage_defense_bits)==s->defense_bits&&
+        lop_damage_one_hit_enabled()==s->one_hit;
 }
 static bool lop_damage_capture(void *actor,const void *params,uintptr_t lr,LOPNativeDamageScope *scope) {
     if(!actor||!params||!lop_damage_hook_ready())return false;
@@ -267,8 +290,10 @@ static bool lop_damage_capture(void *actor,const void *params,uintptr_t lr,LOPNa
     if(!npc&&vptr!=image+LOP_DAMAGE_PC_VPTR)return false;
     if(!lop_damage_native_base_call(image,lr,npc))return false;
     *scope=(LOPNativeDamageScope){.actor=actor,.params=params,
-        .attack_bits=atomic_load(&lop_damage_attack_bits),.defense_bits=atomic_load(&lop_damage_defense_bits)};
-    if(scope->attack_bits==UINT32_C(0x3f800000)&&scope->defense_bits==UINT32_C(0x3f800000))return false;
+        .attack_bits=atomic_load(&lop_damage_attack_bits),.defense_bits=atomic_load(&lop_damage_defense_bits),
+        .one_hit=lop_damage_one_hit_enabled()};
+    if(scope->attack_bits==UINT32_C(0x3f800000)&&scope->defense_bits==UINT32_C(0x3f800000)&&
+       (!scope->one_hit||!npc))return false;
     void *local=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
     LOPEventOwner owner;
     if(!local||!lop_stat_hook_scope(&scope->local,api.stats.stat_component(local),&owner))return false;
@@ -298,10 +323,60 @@ static bool lop_damage_ordinary_context(void *attacker,void *source,void *victim
     LOPNativeDamageScope *s=lop_damage_context;
     return s&&s->attacker==attacker&&s->instigator==source&&s->actor==victim&&lop_damage_scope_current(s);
 }
+// Only the actual currently settling outgoing positive ordinary hit may
+// obtain a defeat witness. The game's own scripted/phase HP floor is
+// already applied before the final Modifier and will be read again by
+// native ConsumeStat after the original returns. We never clear it.
+static bool lop_damage_defeat_context(void *attacker,void *source,void *victim) {
+    LOPNativeDamageScope *s=lop_damage_context;
+    if(!s||!s->one_hit||s->attacker!=attacker||s->instigator!=source||s->actor!=victim||
+       s->npc!=victim||source!=s->local.scope.player||!lop_damage_scope_current(s))return false;
+    LOPOrdinaryHitWitness current;
+    void *component=NULL,*list=NULL;MGTUnrealWeakObject weak={-1,0};
+    uint8_t floor=1,blocked=1;uint64_t code=0;
+    if(!lop_damage_read_witness(s,&current)||
+       !lop_damage_read(victim,0xee0,&floor,sizeof floor)||floor||
+       !lop_damage_read(s->npc_info,0x98,&code,sizeof code)||!code||
+       !lop_damage_read(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
+       !lop_damage_actor_component(victim,component,0x19acdd4)||api.stats.stat_component(victim)!=component||
+       !lop_damage_read(component,0xb0,&weak,sizeof weak)||weak.index<0||!weak.serial||api.ue.weak_get(&weak)!=victim||
+       !lop_damage_read(component,0x180,&blocked,sizeof blocked)||
+       !lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||!lop_structural_class(&api,list,0x19ac364)||
+       !lop_damage_native_defeat_possible(current,true,code,floor,blocked))return false;
+    if(!s->defeat_component_id) {
+        uint64_t ci=mgt_unreal_identity(&api.ue,component),li=mgt_unreal_identity(&api.ue,list);
+        if(!ci||!li)return false;
+        s->defeat_component=component;s->defeat_list=list;
+        s->defeat_component_id=ci;s->defeat_list_id=li;s->defeat_npc_code=code;
+    }
+    if(s->defeat_component!=component||s->defeat_list!=list||s->defeat_npc_code!=code||
+       !lop_damage_identity_current(component,s->defeat_component_id)||!lop_damage_identity_current(list,s->defeat_list_id)||
+       !lop_damage_enemy(source,victim)||!lop_damage_scope_current(s))return false;
+    // Recheck the protected floor and blocked stat after all other native
+    // lookups, not just a previously captured normal NPC grade.
+    void *final_component=NULL,*final_list=NULL;uint64_t final_code=0;
+    return lop_damage_read(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)&&final_component==component&&
+        lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)&&final_list==list&&
+        lop_damage_read(s->npc_info,0x98,&final_code,sizeof final_code)&&final_code==s->defeat_npc_code&&
+        lop_damage_read(victim,0xee0,&floor,sizeof floor)&&!floor&&
+        lop_damage_read(component,0x180,&blocked,sizeof blocked)&&!blocked&&
+        lop_damage_identity_current(component,s->defeat_component_id)&&
+        lop_damage_identity_current(list,s->defeat_list_id);
+}
+static bool lop_damage_defeat_hp(void *victim,int32_t *hp,int32_t *maximum) {
+    LOPNativeDamageScope *s=lop_damage_context;
+    if(!s||s->actor!=victim||!hp||!maximum||!lop_damage_defeat_context(s->attacker,s->instigator,victim)||
+       !lop_damage_hp(victim,hp,maximum)||*hp<=0||*hp>*maximum||
+       !lop_damage_defeat_context(s->attacker,s->instigator,victim))return false;
+    if(!s->defeat_hp_captured) {
+        s->defeat_hp=*hp;s->defeat_max=*maximum;s->defeat_hp_captured=true;
+    }
+    return *hp==s->defeat_hp&&*maximum==s->defeat_max;
+}
 static const LOPDamagePolicyAPI lop_native_damage_policy={
     lop_damage_character,lop_damage_npc,lop_damage_projectile,lop_damage_projectile_owner,
     lop_damage_living,lop_damage_enemy,lop_damage_grade,lop_damage_ordinary_context,
-    NULL,NULL // forced defeat/one-hit intentionally not admitted
+    lop_damage_defeat_context,lop_damage_defeat_hp
 };
 __attribute__((used,naked,noinline)) static LOPNativeDamageResult lop_damage_receive_trampoline(void *actor,const void *params) {
     __asm__ volatile(".long 0xd104c3ff\n" ".long 0xa90d6ffc\n" ".long 0xa90e67fa\n" ".long 0xa90f5ff8\n"
@@ -328,13 +403,20 @@ static inline void lop_damage_total_entry(LOPDamageOriginal original,uintptr_t l
     float attack,defense;memcpy(&attack,&s->attack_bits,4);memcpy(&defense,&s->defense_bits,4);
     LOPDamageOwner owner={s->local.scope.player,a,s->instigator,v,{lop_damage_scope_current,s}};
     int32_t native=*total;
-    int32_t changed=lop_damage_transform(&lop_native_damage_policy,owner,LOP_DAMAGE_ORDINARY_TOTAL,self,a,v,
-                                          native,attack,defense,false);
+    // Existing ordinary factors are composed exactly once. Only a
+    // separately verified outgoing defeat context can raise the scaled
+    // positive amount to actual current HP (never an arbitrary max).
+    bool defeat=native>0&&s->one_hit&&lop_damage_defeat_context(a,s->instigator,v);
+    int32_t changed=lop_damage_transform(&lop_native_damage_policy,owner,
+        defeat?LOP_DAMAGE_ORDINARY_DEFEAT_TOTAL:LOP_DAMAGE_ORDINARY_TOTAL,self,a,v,native,attack,defense,defeat);
     // Preserve the exact original value if any native callback altered
-    // ownership or this out parameter; the final short lease check is the
-    // same current-producer admission as the scoped resource debit hooks.
+    // ownership, protected floor, or this result. Final short lease check
+    // is the same current-producer admission as scoped resources. Native
+    // itself retains HP floor, actual settlement and death processing.
+    int32_t hp=0,maximum=0;
     if(changed!=native&&*total==native&&lop_damage_scope_current(s)&&
-       lop_stat_lease_current(s->local.epoch))*total=changed;
+       (!defeat||(s->defeat_hp_captured&&lop_damage_defeat_hp(v,&hp,&maximum)))&&
+       lop_stat_lease_current(s->local.epoch)&&*total==native)*total=changed;
 }
 __attribute__((used,noinline)) static void lop_damage_pc_entry(void *self,void *a,void *v,int32_t *total) {
     lop_damage_total_entry(lop_damage_pc_original,(uintptr_t)__builtin_return_address(0),self,a,v,total);

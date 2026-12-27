@@ -5,6 +5,7 @@
 static bool lop_waiting_ready_event; // game-thread only
 static void lop_lifecycle_reset(bool hint) {
     lop_death_ergo_invalidate(); // any reset invalidates a nested/outstanding native death ticket
+    lop_light_dash_clear();
     atomic_store(&lop_stat_effects,0);
     (void)lop_weight_suspend(); // retain exact pending cleanup, no native dead/loading write
     (void)lop_item_ergo_factor_set(1);
@@ -43,7 +44,7 @@ static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint
     }
     if(lop_hooks_installed()) atomic_store(&lop_structure_validated,true);
     if(same) return true;
-    lop_death_ergo_invalidate();
+    lop_death_ergo_invalidate();lop_light_dash_clear();
     if(lop_event_binding.token)(void)lop_weight_suspend();
     // The prior effect admission is no longer current. Never replay a
     // command or carry a prior object's ownership into a replacement.

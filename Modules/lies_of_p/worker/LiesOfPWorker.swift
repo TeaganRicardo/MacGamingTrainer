@@ -336,7 +336,10 @@ final class LiesOfPWorker: WorkerAdapter {
                            "detail": count == nil ? "liesOfP.diagnostics.unreadable" : key + ".count",
                            "detailArguments": count.map { [String($0)] } ?? []])
         }
-        let state: [String: Any] = ["runtime": target.state.rawValue, "preparation": target.preparation.rawValue, "buildWarnings": target.buildWarnings, "eventCapabilities": target.eventCapabilities.rawValue, "settings": settings.fields.mapValues(\.foundation)]
+        var state: [String: Any] = ["runtime": target.state.rawValue, "preparation": target.preparation.rawValue, "buildWarnings": target.buildWarnings, "eventCapabilities": target.eventCapabilities.rawValue, "settings": settings.fields.mapValues(\.foundation), "durabilityOrdinaryVerified": target.durabilityOrdinaryVerified]
+        // The last admitted native dodge may not be playing. Do not make
+        // a selection or a missing observation into a positive readback.
+        if let observed = target.lightDashObserved { state["lightDashObserved"] = observed }
         return WorkerReply(["diagnostics": diagnostics.make(checks: checks, state: state)], scope: target.scope).wireResponse
     }
 }

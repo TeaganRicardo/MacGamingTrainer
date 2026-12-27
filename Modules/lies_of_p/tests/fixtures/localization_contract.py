@@ -153,6 +153,8 @@ def verify(module=MODULE):
     assert "尚未确认" in zh["liesOfP.error.weightCleanupPending"] and "not yet confirmed" in en["liesOfP.error.weightCleanupPending"]
     assert zh["liesOfP.feature.visualConcealment"] == "抑制新视觉侦测" and en["liesOfP.feature.visualConcealment"] == "Suppress New Visual Detection"
     assert zh["liesOfP.feature.retainDeathErgo"] == "死亡保留自我素" and en["liesOfP.feature.retainDeathErgo"] == "Retain Ergo on Death"
+    assert zh["liesOfP.feature.oneHitOrdinary"] == "普通敌人一击击败" and en["liesOfP.feature.oneHitOrdinary"] == "One-Hit Defeat (Ordinary Enemies)"
+    assert zh["liesOfP.feature.lightDash"] == "轻负重闪避" and en["liesOfP.feature.lightDash"] == "Light Dodge"
     assert not any(key.startswith("liesOfP.stat.boost.") for key in en), "Retired temporary-stat messaging"
     assert zh["liesOfP.section.attributes"] == "角色属性"
     assert zh["liesOfP.metric.durability"] == "武器耐久度"

@@ -137,7 +137,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                     speed: Float = 1, capabilities: UInt32 = 0, intent: UInt32? = nil, active: UInt32 = 0, owned: Bool = false, binding: UInt64 = 17) throws -> LiesOfPObservation {
             let json = """
             {"binding":"\(binding)","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"activeAttributes":0,"weapon":false,"weightArmed":false,"weightPending":false}
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"intentCapabilities":\(intent ?? (capabilities & ~UInt32(64))),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"damageFactor":0,"defenseFactor":0,"movementFactor":0,"guardFactor":0,"attackSpeedFactor":0,"activeAttributes":0,"weapon":false,"durabilityOrdinaryVerified":false,"weightArmed":false,"weightPending":false}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -321,6 +321,21 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-ordinary") {
+            try require(first.eventCapabilities.contains([.oneHitOrdinary,.lightDash,.durability]) && first.activeMask==0 && first.durabilityOrdinaryVerified && first.lightDashObserved==false)
+            var desired=LiesOfPSettings();desired.oneHitOrdinary=true;desired.lightDash=true;desired.durability=true
+            let apply={try channel.exchange(.apply,settings:desired,requestID:"ordinary-1",current:current)}
+            if mode=="event-ordinary-malformed" {
+                try expect("outcome_unknown",earlier:false) {_=try apply()}
+                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="ordinary-1")
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let armed=try apply();try require(armed.activeMask==1572880 && armed.durabilityOrdinaryVerified && armed.lightDashObserved==false && clear())
+            let actual=try read();try require(actual.activeMask==1572880 && actual.lightDashObserved==true)
+            let off=try channel.exchange(.disableAll,requestID:"disable-1",current:current)
+            try require(off.activeMask==0 && off.lightDashObserved==false && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-sight-death") {
             try require(first.eventCapabilities.contains([.visualConcealment,.retainDeathErgo]) && first.activeMask==0)
             var desired=LiesOfPSettings();desired.visualConcealment=true;desired.retainDeathErgo=true
@@ -388,7 +403,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

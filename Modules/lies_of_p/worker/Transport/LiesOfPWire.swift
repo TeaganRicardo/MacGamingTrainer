@@ -47,6 +47,8 @@ enum LiesOfPWire {
         let weightArmed: Bool
         let weightPending: Bool
         let weightActive: Bool?
+        let durabilityOrdinaryVerified: Bool
+        let lightDashObserved: Bool?
         let ergo: Int32?
         let attributes: [Int32]?
         let activeAttributes: UInt32
@@ -79,6 +81,9 @@ enum LiesOfPWire {
                   weightActive == nil || (token != 0 && capabilities & LiesOfPEventCapabilities.weightPenalty.rawValue != 0),
                   weightActive != true || weightArmed,
                   weightArmed || capabilities & LiesOfPEventCapabilities.weightPenalty.rawValue == 0 || weightActive == false,
+                  !durabilityOrdinaryVerified || (token != 0 && capabilities & LiesOfPEventCapabilities.durability.rawValue != 0),
+                  (lightDashObserved != nil) == (token != 0 && capabilities & LiesOfPEventCapabilities.lightDash.rawValue != 0),
+                  lightDashObserved != true || active & LiesOfPEventCapabilities.lightDash.rawValue != 0,
                   active & ~LiesOfPEventCapabilities.nativeToggles.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
                   active & 16 == 0 || (weapon && (sharpness ?? 0)>0), activeAttributes == 0,
                   (token == 0) == (valid == 0), token == 0 || valid & 1 != 0,
@@ -125,6 +130,7 @@ enum LiesOfPWire {
             result.guardFactor = guardFactor == 0 ? nil : Double(guardValue)
             result.attackSpeedFactor = attackSpeedFactor == 0 ? nil : Double(attackSpeed)
             result.weightArmed=weightArmed;result.weightPending=weightPending;result.weightActive=weightActive
+            result.durabilityOrdinaryVerified=durabilityOrdinaryVerified;result.lightDashObserved=lightDashObserved
             result.ergo = ergo.map(Int.init)
             result.level = level.map(Int.init)
             result.nextLevelErgo = nextLevel.map(Int.init)

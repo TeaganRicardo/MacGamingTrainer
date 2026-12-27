@@ -43,6 +43,18 @@ int main(void) {
         LOPOrdinaryHitWitness guard=standard();guard.processed_guard=(uint16_t)f;
         assert(!lop_damage_native_ordinary(guard)); // params flags remain zero
     }
+    // Native protected-story HP floor / stat block qualify the stronger
+    // ordinary outgoing one-hit independently of plain damage factors.
+    LOPOrdinaryHitWitness defeat=standard();
+    assert(lop_damage_native_defeat_possible(defeat,true,8,0,0));
+    assert(!lop_damage_native_defeat_possible(defeat,false,8,0,0));
+    assert(!lop_damage_native_defeat_possible(defeat,true,0,0,0));
+    assert(!lop_damage_native_defeat_possible(defeat,true,8,1,0));
+    assert(!lop_damage_native_defeat_possible(defeat,true,8,0,1));
+    defeat.processed_guard=0x8;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
+    defeat=standard();defeat.npc_phase=1;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
+    defeat=standard();defeat.grade=5;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
+    defeat=standard();defeat.protected_state=true;assert(!lop_damage_native_defeat_possible(defeat,true,8,0,0));
     LOPOrdinaryHitWitness w=standard();w.npc_kind=2;w.npc_faction=7;assert(lop_damage_native_ordinary(w));
     w=standard();w.grade=5;assert(!lop_damage_native_ordinary(w));
     w=standard();w.grade=2;assert(!lop_damage_native_ordinary(w));

@@ -22,7 +22,7 @@
     "liesOfP.feature.keepLegion": "无限军团",
     "liesOfP.feature.keepLegion.help": "防止已装备军团义手在已验证消耗结算中的军团扣减。已有充能亏损及未确认的消耗不变。",
     "liesOfP.feature.keepDurability": "武器耐久保护",
-    "liesOfP.feature.keepDurability.help": "防止当前符合条件的武器因已支持的投射物和异常效果结算而扣减耐久。普通近战和格挡磨损暂不支持。不会修复已损坏或损毁的武器。",
+    "liesOfP.feature.keepDurability.help": "防止当前符合条件的武器因已支持的投射物和异常效果结算而扣减耐久；当前原版普通磨损路径通过验证时，也防止符合条件的普通近战和格挡磨损。剧情或未确认的磨损不受影响。不会修复已损坏或损毁的武器。",
     "liesOfP.feature.refill": "立即恢复全部",
     "liesOfP.feature.refill.help": "为当前存活角色一次性补满生命、精力、虚构和军团。不恢复武器耐久，也不会改变持续功能的开关设置。",
     "liesOfP.feature.refill.button": "补满",
@@ -158,6 +158,10 @@
     "liesOfP.feature.visualConcealment": "抑制新视觉侦测",
     "liesOfP.feature.visualConcealment.help": "抑制尚未警觉的普通敌人对当前角色发起的、已支持的新视觉侦测。不影响已有侦测、目标、警戒、听觉、因伤害触发的感知及剧情或特殊敌人。这并非完全隐身。",
     "liesOfP.feature.retainDeathErgo": "死亡保留自我素",
-    "liesOfP.feature.retainDeathErgo.help": "通过游戏原生保护分支，在已支持的剧情模式死亡中保留当前角色携带的自我素。死亡和重生仍正常发生，挑战模式不受影响。已有或待结算的自我素掉落仍按游戏原有规则处理，因此仍可能出现掉落标记。"
+    "liesOfP.feature.retainDeathErgo.help": "通过游戏原生保护分支，在已支持的剧情模式死亡中保留当前角色携带的自我素。死亡和重生仍正常发生，挑战模式不受影响。已有或待结算的自我素掉落仍按游戏原有规则处理，因此仍可能出现掉落标记。",
+    "liesOfP.feature.oneHitOrdinary": "普通敌人一击击败",
+    "liesOfP.feature.oneHitOrdinary.help": "在普通伤害倍率结算后，将对符合条件的普通可重生敌人的已支持正值伤害提高至至少其当前生命值。生命值、保护机制和击败流程仍由游戏原生规则控制；首领、格挡、处决、剧情或受保护的命中不受影响。不保证击败。",
+    "liesOfP.feature.lightDash": "轻负重闪避",
+    "liesOfP.feature.lightDash.help": "对符合条件的新开始普通闪避，将原本选中的正常或重负重动作切换为游戏原生轻负重动作。不改变实际携带重量、负重惩罚、攻击或全局游戏速度，也不解锁不可用的闪避。连续闪避、起身闪避、剧情动作和长柄武器锁定闪避保持原样。"
   }
 }

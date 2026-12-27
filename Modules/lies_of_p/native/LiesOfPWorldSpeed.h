@@ -17,7 +17,7 @@ static inline void lop_speed_uncertain(void) {
     atomic_store(&lop_stat_desired,0);
     lop_ergo_desire(1);(void)lop_item_ergo_factor_set(1);
     lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();
-    (void)lop_weight_suspend();lop_death_ergo_invalidate();
+    (void)lop_weight_suspend();lop_death_ergo_invalidate();lop_light_dash_clear();
     process_tainted=1;
     if(active_lease.slot)(void)mgt_mailbox_poison(active_lease.slot,active_lease.hi,active_lease.lo);
     lop_event_request();

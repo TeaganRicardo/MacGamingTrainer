@@ -22,7 +22,7 @@
     "liesOfP.feature.keepLegion": "Unlimited Legion",
     "liesOfP.feature.keepLegion.help": "Prevents verified Legion costs of the equipped Legion Arm. Existing charge shortages and unverified costs remain unchanged.",
     "liesOfP.feature.keepDurability": "Weapon Durability Protection",
-    "liesOfP.feature.keepDurability.help": "Prevents supported projectile and abnormal-effect wear of the current eligible weapon. Ordinary melee and guard wear are not yet covered. Does not repair a damaged or broken weapon.",
+    "liesOfP.feature.keepDurability.help": "Prevents supported projectile and abnormal-effect wear of the current eligible weapon, and eligible ordinary melee and guard wear when the stock ordinary route is currently verified. Scripted and unverified wear remain unchanged. Does not repair a damaged or broken weapon.",
     "liesOfP.feature.refill": "Restore All Now",
     "liesOfP.feature.refill.help": "Fills health, stamina, Fable and Legion once for the current living character. It does not restore weapon durability or change your persistent switches.",
     "liesOfP.feature.refill.button": "Refill",
@@ -158,6 +158,10 @@
     "liesOfP.feature.visualConcealment": "Suppress New Visual Detection",
     "liesOfP.feature.visualConcealment.help": "Suppresses supported new visual detection of your current character by unalerted ordinary hostile enemies. Existing detection, targets, warnings, hearing, damage-based detection and scripted or special enemies are unaffected. This is not full invisibility.",
     "liesOfP.feature.retainDeathErgo": "Retain Ergo on Death",
-    "liesOfP.feature.retainDeathErgo.help": "Protects your character’s current carried Ergo during supported story-mode deaths using the game’s native protection branch. Death and respawn still occur normally. Challenge modes are unaffected. Old or pending Ergo drops retain their native handling, so a lost-Ergo marker may still appear."
+    "liesOfP.feature.retainDeathErgo.help": "Protects your character’s current carried Ergo during supported story-mode deaths using the game’s native protection branch. Death and respawn still occur normally. Challenge modes are unaffected. Old or pending Ergo drops retain their native handling, so a lost-Ergo marker may still appear.",
+    "liesOfP.feature.oneHitOrdinary": "One-Hit Defeat (Ordinary Enemies)",
+    "liesOfP.feature.oneHitOrdinary.help": "After the ordinary damage multiplier, raises a supported positive hit against a qualifying ordinary respawning enemy to at least its current health. Native health, protection and defeat handling remain in control; bosses, guarded, fatal, scripted or protected hits are unaffected. Does not guarantee a defeat.",
+    "liesOfP.feature.lightDash": "Light Dodge",
+    "liesOfP.feature.lightDash.help": "Selects the stock light-load action for supported newly started ordinary dodges that would otherwise use a normal- or heavy-load action. Does not change carried weight, weight penalties, attack or overall game speed, or unlock unavailable dodges. Double dodges, get-up dodges, scripted moves and polearm lock-on dodges remain unchanged."
   }
 }

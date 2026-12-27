@@ -29,6 +29,8 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
               speed, scene->speed_owned?"true":"false", gain, damage, defense, movement, guard, attack_speed, combat->active_attributes, combat->can_repair ? "true" : "false");
     LOP_PRINT(",\"weightArmed\":%s,\"weightPending\":%s",scene->weight_armed?"true":"false",scene->weight_pending?"true":"false");
     if(scene->weight_active_valid)LOP_PRINT(",\"weightActive\":%s",scene->weight_active?"true":"false");
+    LOP_PRINT(",\"durabilityOrdinaryVerified\":%s",scene->durability_ordinary_verified?"true":"false");
+    if(scene->light_dash_observed_valid)LOP_PRINT(",\"lightDashObserved\":%s",scene->light_dash_observed?"true":"false");
     if (combat->can_repair)
         LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d", combat->sharpness, combat->max_sharpness);
     if (lop_ergo_valid(scene->ergo)) LOP_PRINT(",\"ergo\":%d", scene->ergo);

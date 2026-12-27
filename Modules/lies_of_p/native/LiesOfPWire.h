@@ -7,7 +7,7 @@
 
 enum { LOP_READ = 1, LOP_APPLY, LOP_REFILL, LOP_ERGO, LOP_WEIGHT, LOP_DISABLE_ALL };
 enum { LOP_INVALID = -41, LOP_CHANGED = -42, LOP_UNCONFIRMED = -43, LOP_NOT_READY = -44, LOP_EVENT_UNAVAILABLE = -45, LOP_WEIGHT_PENDING = -46 };
-enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6, LOP_CAP_ERGO_GAIN = 1u << 8, LOP_ORDINARY_CONSUMABLES = 1u << 9, LOP_PULSE_CELLS = 1u << 10, LOP_CAP_WEIGHT = 1u << 11, LOP_CAP_DAMAGE = 1u << 12, LOP_CAP_DEFENSE = 1u << 13, LOP_CAP_MOVEMENT = 1u << 14, LOP_CAP_GUARD = 1u << 15, LOP_CAP_ATTACK_SPEED = 1u << 16, LOP_VISUAL_CONCEALMENT = 1u << 17, LOP_RETAIN_DEATH_ERGO = 1u << 18 };
+enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6, LOP_CAP_ERGO_GAIN = 1u << 8, LOP_ORDINARY_CONSUMABLES = 1u << 9, LOP_PULSE_CELLS = 1u << 10, LOP_CAP_WEIGHT = 1u << 11, LOP_CAP_DAMAGE = 1u << 12, LOP_CAP_DEFENSE = 1u << 13, LOP_CAP_MOVEMENT = 1u << 14, LOP_CAP_GUARD = 1u << 15, LOP_CAP_ATTACK_SPEED = 1u << 16, LOP_VISUAL_CONCEALMENT = 1u << 17, LOP_RETAIN_DEATH_ERGO = 1u << 18, LOP_ONE_HIT_ORDINARY = 1u << 19, LOP_LIGHT_DASH = 1u << 20 };
 
 typedef struct {
     uint32_t operation;
@@ -35,7 +35,7 @@ static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
        !isfinite(out->attack_speed)||out->attack_speed<.25f||out->attack_speed>3||roundf(out->attack_speed*100)/100!=out->attack_speed)return false;
     if (out->operation == LOP_APPLY) {
         for (int i = 0; i < 6; ++i) if (out->boosts[i] < 0 || out->boosts[i] > 100) return false;
-        return !(out->mask & ~(LOP_EVENT_MASK | LOP_REPAIR | LOP_INVULNERABILITY | LOP_ORDINARY_CONSUMABLES | LOP_PULSE_CELLS | LOP_VISUAL_CONCEALMENT | LOP_RETAIN_DEATH_ERGO)) && !out->value
+        return !(out->mask & ~(LOP_EVENT_MASK | LOP_REPAIR | LOP_INVULNERABILITY | LOP_ORDINARY_CONSUMABLES | LOP_PULSE_CELLS | LOP_VISUAL_CONCEALMENT | LOP_RETAIN_DEATH_ERGO | LOP_ONE_HIT_ORDINARY | LOP_LIGHT_DASH)) && !out->value
             && isfinite(out->speed) && out->speed >= 0.25f && out->speed <= 3;
     }
     for (int i = 0; i < 6; ++i) if (out->boosts[i]) return false;
