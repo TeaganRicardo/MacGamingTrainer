@@ -207,6 +207,27 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.setSelectedItemCount,value:7,binding:"17",selectedNonce:"01") }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.setSelectedItemCount,value:31,binding:"17",selectedNonce:"1") }
         try expect("invalid_request") { _ = try LiesOfPWire.encode(.read,selectedNonce:"1") }
+        let humanCap=LiesOfPEventCapabilities.humanityIncrease.rawValue
+        let wheelCap=LiesOfPEventCapabilities.wheelGrant.rawValue
+        let humanFields=",\"acqHumanityPoints\":119,\"acqHumanityBand\":1,\"acqHumanityNonce\":\"8589934597\",\"acqHumanitySavePending\":false"
+        let wheelFields=",\"wheelCount\":4,\"wheelCap\":12,\"wheelStored\":2,\"wheelNonce\":\"8589934597\",\"wheelSavePending\":false"
+        try require(try report(12,capabilities:humanCap,intent:0,extra:humanFields).humanityCapture ==
+                    .init(points:119,band:1,nonce:"8589934597",savePending:false))
+        try require(try report(12,capabilities:wheelCap,intent:0,extra:wheelFields).wheelCapture ==
+                    .init(count:4,cap:12,stored:2,nonce:"8589934597",savePending:false))
+        try malformed { try report(12,capabilities:humanCap|wheelCap,intent:0,extra:humanFields+wheelFields) }
+        try malformed { try report(12,capabilities:humanCap|selectedCap,intent:0,extra:humanFields+selection) }
+        try malformed { try report(12,capabilities:humanCap,intent:0,extra:humanFields.replacingOccurrences(of:"119,",with:"120,")) }
+        try malformed { try report(12,capabilities:humanCap,intent:0,extra:humanFields.replacingOccurrences(of:"119,",with:"1801,")) }
+        try malformed { try report(12,capabilities:humanCap,intent:humanCap,extra:humanFields) }
+        try malformed { try report(12,capabilities:wheelCap,intent:0,extra:wheelFields.replacingOccurrences(of:"12,",with:"3,")) }
+        try malformed { try report(12,capabilities:wheelCap,intent:0,extra:wheelFields.replacingOccurrences(of:"\"wheelStored\":2,",with:"\"wheelStored\":-1,")) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.queryHumanity,binding:"17",confirmed:true) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.increaseHumanity,value:1,binding:"17",acquisitionNonce:"8589934597") }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.increaseHumanity,value:1801,binding:"17",acquisitionNonce:"1",confirmed:true) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.grantWheel,value:31,binding:"17",acquisitionNonce:"1",confirmed:true) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.grantWheel,value:1,binding:"17",selectedNonce:"1",acquisitionNonce:"1",confirmed:true) }
+        try expect("invalid_request") { _ = try LiesOfPWire.encode(.setSelectedItemCount,value:1,binding:"17",selectedNonce:"1",confirmed:true) }
     }
 
     /// Use the exact production admission and shared-session adapter with
@@ -351,6 +372,64 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-acq-") {
+            let human=mode.hasPrefix("event-acq-humanity"), nonce="8589934597"
+            let capability:LiesOfPEventCapabilities=human ? .humanityIncrease : .wheelGrant
+            let queryOp:LiesOfPWire.Operation=human ? .queryHumanity : .queryWheel
+            let setOp:LiesOfPWire.Operation=human ? .increaseHumanity : .grantWheel
+            let amount=human ? 1 : 3
+            try require(first.eventCapabilities.contains(capability) && !first.intentCapabilities.contains(capability) &&
+                        first.humanityCapture==nil && first.wheelCapture==nil && clear())
+            let query={ try channel.exchange(queryOp,binding:"17",requestID:"acq-read",current:current) }
+            let set={ try channel.exchange(setOp,value:amount,binding:"17",acquisitionNonce:nonce,confirmed:true,requestID:"acq-write",current:current) }
+            if mode=="event-acq-humanity-conflict" {
+                try expect("outcome_unknown") { _ = try query() }
+                try require(try clear() && !channel.isUsable)
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let captured=try query()
+            if human {
+                try require(captured.humanityCapture == .init(points:119,band:1,nonce:nonce,savePending:false) && captured.wheelCapture==nil)
+            } else {
+                try require(captured.wheelCapture == .init(count:4,cap:12,stored:2,nonce:nonce,savePending:false) && captured.humanityCapture==nil)
+            }
+            try require(try clear())
+            try expect("stale_action") { _=try channel.exchange(setOp,value:amount,binding:"17",acquisitionNonce:nonce,confirmed:false,requestID:"not-confirmed",current:current) }
+            try require(try clear())
+            if mode=="event-acq-wheel-stale" {
+                try expect("stale_action") { _=try set() }
+                try require(try clear())
+                let after=try read()
+                try require(after.wheelCapture==nil && channel.isUsable)
+                try expect("stale_action") { _=try set() }
+                return WorkerReply(["stale":true]).wireResponse
+            }
+            if mode != "event-acq-humanity" && mode != "event-acq-wheel" {
+                try expect("outcome_unknown") { _=try set() }
+                let saved=try journal.read()
+                try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="acq-write" &&
+                            saved?.requests.first?.method==String(describing:setOp) && saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let after=try set()
+            if human {
+                try require(after.humanityCapture == .init(points:120,band:2,nonce:nil,savePending:true)
+                            && after.humanity==120 && after.humanityLevel==2 && after.wheelCapture==nil)
+            } else {
+                try require(after.wheelCapture == .init(count:7,cap:12,stored:2,nonce:nil,savePending:true) && after.humanityCapture==nil)
+            }
+            try require(after.health?.current==20 && after.ergo==90 && clear())
+            try expect("stale_action") { _=try set() }
+            let status=try read()
+            try require(status.humanityCapture==nil && status.wheelCapture==nil && clear())
+            let next=try query()
+            if human {
+                try require(next.humanityCapture == .init(points:120,band:2,nonce:"8589934598",savePending:false))
+            } else {
+                try require(next.wheelCapture == .init(count:7,cap:12,stored:2,nonce:"8589934598",savePending:false))
+            }
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-selected") {
             try require(first.eventCapabilities.contains(.selectedItem) && !first.intentCapabilities.contains(.selectedItem)
                         && first.selectedItem == nil && clear())
@@ -501,7 +580,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p0") {
-            try require(first.eventCapabilities == .nativeEvents.subtracting([.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            try require(first.eventCapabilities == .nativeEvents.subtracting([.humanityIncrease,.wheelGrant,.selectedItem,.invulnerability,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.weightPenalty,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger,.enemyAnimation]) && first.ergoGainFactor == 1 && first.durability?.current == 25)
             var desired=LiesOfPSettings()
             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }

@@ -43,10 +43,32 @@ final class LiesOfPReceiptChannel {
     }
 
     func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
-                  value: Int = 0, binding: String? = nil, selectedNonce: String? = nil, requestID: String? = nil,
+                  value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
+                  acquisitionNonce: String? = nil, confirmed: Bool = false, requestID: String? = nil,
                   timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
         let admittedBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1 || settings.damageFactor != 1 || settings.defenseFactor != 1 || settings.movementFactor != 1 || settings.guardFactor != 1 || settings.attackSpeedFactor != 1 || settings.enemyAnimationFactor != 1) ? lastConfirmed?.binding : binding
         let capturedItem = lastConfirmed?.selectedItem
+        let capturedHumanity = lastConfirmed?.humanityCapture
+        let capturedWheel = lastConfirmed?.wheelCapture
+        if operation == .queryHumanity || operation == .increaseHumanity || operation == .queryWheel || operation == .grantWheel {
+            let humanity = operation == .queryHumanity || operation == .increaseHumanity
+            guard lastConfirmed?.binding != nil, lastConfirmed?.binding == binding,
+                  lastConfirmed?.eventCapabilities.contains(humanity ? .humanityIncrease : .wheelGrant) == true else {
+                throw WorkerFailure("stale_action", "liesOfP.error.changed")
+            }
+            if operation == .increaseHumanity {
+                guard let capturedHumanity, capturedHumanity.isValid, let nonce = capturedHumanity.nonce,
+                      acquisitionNonce == nonce, confirmed, value >= 1, value <= capturedHumanity.remaining else {
+                    throw WorkerFailure("stale_action", "liesOfP.error.acquisitionRefresh")
+                }
+            }
+            if operation == .grantWheel {
+                guard let capturedWheel, capturedWheel.isValid, let nonce = capturedWheel.nonce,
+                      acquisitionNonce == nonce, confirmed, value >= 1, value <= capturedWheel.remaining else {
+                    throw WorkerFailure("stale_action", "liesOfP.error.acquisitionRefresh")
+                }
+            }
+        }
         if operation == .querySelectedItem || operation == .setSelectedItemCount {
             guard lastConfirmed?.binding != nil, lastConfirmed?.binding == binding,
                   lastConfirmed?.eventCapabilities.contains(.selectedItem) == true else {
@@ -60,11 +82,11 @@ final class LiesOfPReceiptChannel {
             }
         }
         let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding,
-                                              selectedNonce: selectedNonce)
+                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed)
         let reservation: RecoveryRequest?
         do {
             guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
-            if operation == .read || operation == .querySelectedItem {
+            if operation == .read || operation == .querySelectedItem || operation == .queryHumanity || operation == .queryWheel {
                 do { try journal.requireClear(lifetime) } catch { throw Self.restart }
                 reservation = nil
             } else {
@@ -168,6 +190,22 @@ final class LiesOfPReceiptChannel {
                 // or report an implicit inventory mutation.
                 throw BackendStorageError.malformed
             }
+            if operation == .queryHumanity {
+                guard let sample = result.humanityCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
+                    throw BackendStorageError.malformed
+                }
+            } else if operation == .increaseHumanity {
+                guard let sample = result.humanityCapture, let capturedHumanity,
+                      sample.confirms(value, after: capturedHumanity) else { throw BackendStorageError.malformed }
+            } else if result.humanityCapture != nil { throw BackendStorageError.malformed }
+            if operation == .queryWheel {
+                guard let sample = result.wheelCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
+                    throw BackendStorageError.malformed
+                }
+            } else if operation == .grantWheel {
+                guard let sample = result.wheelCapture, let capturedWheel,
+                      sample.confirms(value, after: capturedWheel) else { throw BackendStorageError.malformed }
+            } else if result.wheelCapture != nil { throw BackendStorageError.malformed }
             if operation == .weight {
                 guard value==1 ? (result.weightArmed && !result.weightPending && result.weightActive != nil) : (!result.weightArmed && result.weightActive != true) else { throw BackendStorageError.malformed }
             }

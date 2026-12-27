@@ -629,6 +629,101 @@ class Workbench(unittest.TestCase):
                 self.assertEqual(trace.count(f"selected-set:{action}:1:{nonce}:6"), 1)
                 self.assertFalse(any("blocked" in row for row in trace))
 
+    def test_acquisition_stages_without_native_packets_and_confirms_exact_amount(self):
+        h, w = "8589934597", "8589934598"
+        def stage_h(id, amount): return call("stage_humanity_increase",id,player="1",humanityNonce=h,value=amount)
+        def increase(id, amount, confirmed=True):
+            return call("increase_humanity",id,player="1",humanityNonce=h,amount=amount,confirmed=confirmed)
+        def stage_w(id, amount): return call("stage_wheel_grant",id,player="1",wheelNonce=w,value=amount)
+        def grant(id, amount, confirmed=True):
+            return call("grant_wheel",id,player="1",wheelNonce=w,amount=amount,confirmed=confirmed)
+        (initial, launching, available, menu, denied, ready, read_h, invalid_h, staged_h, passive, unconfirmed_h,
+         confirmed_h, read_w, invalid_w, staged_w, unconfirmed_w, confirmed_w, next_status) = self.exchange(
+            *self.connect()[:-1],call("query_humanity","menu",player="1"),call("status"),
+            call("query_humanity","humanity-read",player="1"),stage_h("too-high",1682),
+            stage_h("stage-h",1),call("passive_status"),increase("missing-confirm",1,False),increase("confirm-h",1),
+            call("query_wheel","wheel-read",player="1"),stage_w("too-many",9),stage_w("stage-w",8),
+            grant("unconfirmed-wheel",8,False),grant("confirm-w",8),call("status"),scenario="acq-ordinary")
+        refused(denied,"not_ready")
+        for receipt in (initial,available,menu):
+            self.assertIn("issue",page(receipt)["controls"]["queryHumanity"])
+            self.assertNotIn("binding",page(receipt)["controls"]["increaseHumanity"])
+        self.assertEqual(page(ready)["controls"]["queryHumanity"]["binding"],{"player":"1"})
+        self.assertNotIn("binding",page(ready)["controls"]["increaseHumanity"])
+        h_controls=page(read_h)["controls"]
+        self.assertEqual(h_controls["capturedHumanity"],{"value":119,"detail":{"key":"liesOfP.feature.acquisition.humanityCaptured","arguments":["1"]}})
+        self.assertEqual(h_controls["humanityIncreaseAmount"]["value"],0)
+        self.assertEqual(h_controls["humanityIncreaseAmount"]["ceiling"],1681)
+        self.assertNotIn("binding",h_controls["increaseHumanity"])
+        self.assertEqual(page(staged_h),page(passive))
+        hc=page(staged_h)["controls"]
+        self.assertEqual(hc["humanityIncreaseAmount"]["value"],1)
+        self.assertEqual(hc["increaseHumanity"]["binding"],{"player":"1","humanityNonce":h,"amount":1})
+        self.assertEqual(hc["increaseHumanity"]["subject"]["title"]["arguments"],["1","120","2"])
+        refused(invalid_h,"invalid_value");refused(invalid_w,"invalid_value")
+        refused(unconfirmed_h,"invalid_request");refused(unconfirmed_w,"invalid_request")
+        h_done=page(confirmed_h)["controls"]
+        self.assertEqual(h_done["capturedHumanity"]["value"],120)
+        self.assertEqual(h_done["humanity"]["value"],120)
+        self.assertEqual(h_done["humanityLevel"]["value"],2)
+        self.assertEqual(h_done["capturedHumanity"]["detail"]["key"],"liesOfP.feature.acquisition.humanityCapturedPending")
+        self.assertNotIn("binding",h_done["humanityIncreaseAmount"])
+        self.assertNotIn("binding",h_done["increaseHumanity"])
+        self.assertEqual(page(confirmed_h)["notice"]["text"]["key"],"liesOfP.feature.acquisition.humanityPending")
+        wc=page(read_w)["controls"]
+        self.assertEqual(wc["capturedWheel"]["value"],4)
+        self.assertEqual(wc["wheelGrantAmount"]["ceiling"],8)
+        self.assertNotIn("value",wc["capturedHumanity"])
+        wc=page(staged_w)["controls"]
+        self.assertEqual(wc["grantWheel"]["binding"],{"player":"1","wheelNonce":w,"amount":8})
+        self.assertEqual(wc["grantWheel"]["subject"]["title"]["arguments"],["8","12"])
+        wc=page(confirmed_w)["controls"]
+        self.assertEqual(wc["capturedWheel"],{"value":12,"detail":{"key":"liesOfP.feature.acquisition.wheelCapturedPending","arguments":["12","2"]}})
+        self.assertNotIn("binding",wc["grantWheel"])
+        self.assertEqual(page(confirmed_w)["notice"]["text"]["key"],"liesOfP.feature.acquisition.wheelPending")
+        for result in (confirmed_h,confirmed_w,staged_h,staged_w):
+            self.assertEqual(page(result)["settings"],page(ready)["settings"])
+            self.assertEqual(page(result)["controls"]["health"]["value"],20)
+        self.assertNotIn("value",page(next_status)["controls"]["capturedWheel"])
+        self.assertEqual(self.trace(),["status","launch","status","connect","status","humanity-query:humanity-read:1",
+            "passive",f"humanity-increase:confirm-h:1:{h}:1","wheel-query:wheel-read:1",f"wheel-grant:confirm-w:1:{w}:8","status"])
+
+    def test_acquisition_stale_drafts_and_unknown_never_replay(self):
+        n1,n2,n3=(str(8589934597+i) for i in range(3))
+        (*_, ready, first, staged, refreshed, stale_h, wheel, wheel_stage, new_h, stale_w, last, unstaged) = self.exchange(
+            *self.connect(),call("query_humanity","first",player="1"),
+            call("stage_humanity_increase","stage",player="1",humanityNonce=n1,value=1),call("status"),
+            call("increase_humanity","stale-h",player="1",humanityNonce=n1,amount=1,confirmed=True),
+            call("query_wheel","wheel",player="1"),call("stage_wheel_grant","stage-w",player="1",wheelNonce=n2,value=1),
+            call("query_humanity","new-h",player="1"),
+            call("grant_wheel","stale-w",player="1",wheelNonce=n2,amount=1,confirmed=True),
+            call("query_humanity","last",player="1"),
+            call("increase_humanity","unstaged",player="1",humanityNonce=str(int(n3)+1),amount=1,confirmed=True),
+            scenario="acq-ordinary")
+        for result in (stale_h,stale_w,unstaged): refused(result,"stale_action")
+        self.assertNotIn("binding",page(refreshed)["controls"]["increaseHumanity"])
+        self.assertNotIn("binding",page(new_h)["controls"]["grantWheel"])
+        self.assertFalse(any("humanity-increase" in row or "wheel-grant" in row for row in self.trace()))
+        # Native stale after a valid staged confirmation, outcome unknown, and
+        # malformed positive receipt are distinct; no action may replay.
+        for kind, action in (("humanity","acq-race"),("humanity","acq-lost"),("wheel","acq-malformed")):
+            with self.subTest(kind=kind,action=action):
+                home=self.base / ("acq-"+kind+"-"+action)
+                query,stage,commit,key=(("query_humanity","stage_humanity_increase","increase_humanity","humanityNonce")
+                                       if kind=="humanity" else ("query_wheel","stage_wheel_grant","grant_wheel","wheelNonce"))
+                (*_, capture, staged, failed, retry) = self.exchange(*self.connect(),
+                    call(query,"query",player="1"),call(stage,"stage",player="1",value=1,**{key:n1}),
+                    call(commit,action,player="1",amount=1,confirmed=True,**{key:n1}),
+                    call(commit,"repeat",player="1",amount=1,confirmed=True,**{key:n1}),
+                    scenario="acq-ordinary",home=home)
+                if action=="acq-race":
+                    refused(failed,"stale_action");refused(retry,"stale_action")
+                    self.assertIn("humanity-refused:acq-race",self.trace(home))
+                else:
+                    refused(failed,"outcome_unknown");refused(retry,"outcome_unknown",earlier=True)
+                    self.assertEqual(sum(action in r for r in self.trace(home)),1)
+                self.assertFalse(any("repeat" in r for r in self.trace(home)))
+
     def test_only_admitted_native_preferences_are_projected(self):
         retained = {"health": True, "stamina": False, "fable": False, "legion": False,
                     "durability": False, "invulnerability": True, "speed": 1.5, "ergoGain": 3,

@@ -43,6 +43,7 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
         const int32_t *a = combat->attributes;
         LOP_PRINT(",\"attributes\":[%d,%d,%d,%d,%d,%d]", a[0], a[1], a[2], a[3], a[4], a[5]);
     }
+    if((unsigned)scene->selected_valid+(unsigned)scene->acq_humanity_valid+(unsigned)scene->wheel_valid>1)return false;
     if(scene->selected_valid) {
         if(!session->token || !(scene->capabilities&LOP_CAP_SELECTED_ITEM) ||
            !scene->selected_rule || scene->selected_rule>29 || scene->selected_count<1 ||
@@ -52,6 +53,23 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
             scene->selected_rule,scene->selected_count,scene->selected_cap,scene->selected_stored,
             scene->selected_save_pending?"true":"false");
         if(scene->selected_nonce)LOP_PRINT(",\"selectedNonce\":\"%llu\"", (unsigned long long)scene->selected_nonce);
+    }
+    if(scene->acq_humanity_valid){
+        if(!session->token||!(scene->capabilities&LOP_CAP_HUMANITY)||
+           scene->acq_humanity_points<0||scene->acq_humanity_points>1800||
+           scene->acq_humanity_band<1||scene->acq_humanity_band>10||
+           (scene->acq_humanity_pending==(scene->acq_humanity_nonce!=0)))return false;
+        LOP_PRINT(",\"acqHumanityPoints\":%d,\"acqHumanityBand\":%d,\"acqHumanitySavePending\":%s",
+            scene->acq_humanity_points,scene->acq_humanity_band,scene->acq_humanity_pending?"true":"false");
+        if(scene->acq_humanity_nonce)LOP_PRINT(",\"acqHumanityNonce\":\"%llu\"", (unsigned long long)scene->acq_humanity_nonce);
+    }
+    if(scene->wheel_valid){
+        if(!session->token||!(scene->capabilities&LOP_CAP_WHEEL)||scene->wheel_count<1||
+           scene->wheel_count>scene->wheel_cap||scene->wheel_cap>30||scene->wheel_stored<0||
+           (scene->wheel_pending==(scene->wheel_nonce!=0)))return false;
+        LOP_PRINT(",\"wheelCount\":%d,\"wheelCap\":%d,\"wheelStored\":%d,\"wheelSavePending\":%s",
+            scene->wheel_count,scene->wheel_cap,scene->wheel_stored,scene->wheel_pending?"true":"false");
+        if(scene->wheel_nonce)LOP_PRINT(",\"wheelNonce\":\"%llu\"", (unsigned long long)scene->wheel_nonce);
     }
     LOP_PRINT("}");
 #undef LOP_PRINT

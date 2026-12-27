@@ -227,6 +227,49 @@
       ]
     },
     {
+      "id": "acquisition",
+      "title": "liesOfP.section.acquisition",
+      "icon": "gift",
+      "groups": [
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "queryHumanity", "title": "liesOfP.feature.acquisition.queryHumanity",
+           "button": "liesOfP.feature.acquisition.read", "icon": "heart", "action": {"command": "query_humanity"}}
+        ]},
+        {"kind": "metrics", "columns": 2, "metrics": [
+          {"id": "capturedHumanity", "title": "liesOfP.metric.capturedHumanity", "icon": "person",
+           "help": "liesOfP.feature.acquisition.humanityHelp"},
+          {"id": "humanityIncreaseAmount", "title": "liesOfP.metric.humanityIncreaseAmount", "icon": "spark",
+           "edit": {"count": {"minimum": 1, "maximum": 1800},
+                    "action": {"command": "stage_humanity_increase", "valueParam": "value"}}}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "increaseHumanity", "title": "liesOfP.feature.acquisition.increaseHumanity",
+           "help": "liesOfP.feature.acquisition.humanityHelp", "button": "liesOfP.feature.acquisition.confirmIncrease",
+           "icon": "heart", "confirmation": {"title": "liesOfP.feature.acquisition.increaseHumanity",
+               "message": "liesOfP.feature.acquisition.humanityConfirm"},
+           "action": {"command": "increase_humanity", "params": {"confirmed": true}}}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "queryWheel", "title": "liesOfP.feature.acquisition.queryWheel",
+           "button": "liesOfP.feature.acquisition.read", "icon": "box", "action": {"command": "query_wheel"}}
+        ]},
+        {"kind": "metrics", "columns": 2, "metrics": [
+          {"id": "capturedWheel", "title": "liesOfP.metric.capturedWheel", "icon": "box",
+           "help": "liesOfP.feature.acquisition.wheelHelp"},
+          {"id": "wheelGrantAmount", "title": "liesOfP.metric.wheelGrantAmount", "icon": "gift",
+           "edit": {"count": {"minimum": 1, "maximum": 30},
+                    "action": {"command": "stage_wheel_grant", "valueParam": "value"}}}
+        ]},
+        {"kind": "rows", "rows": [
+          {"kind": "action", "id": "grantWheel", "title": "liesOfP.feature.acquisition.grantWheel",
+           "help": "liesOfP.feature.acquisition.wheelHelp", "button": "liesOfP.feature.acquisition.confirmIncrease",
+           "icon": "gift", "confirmation": {"title": "liesOfP.feature.acquisition.grantWheel",
+              "message": "liesOfP.feature.acquisition.wheelConfirm"},
+           "action": {"command": "grant_wheel", "params": {"confirmed": true}}}
+        ]}
+      ]
+    },
+    {
       "id": "attributes",
       "title": "liesOfP.section.attributes",
       "icon": "person",

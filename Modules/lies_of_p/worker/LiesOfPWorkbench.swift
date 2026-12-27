@@ -14,7 +14,7 @@ private extension WorkbenchState.Text {
 private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: Bool? = nil,
                      issue: WorkbenchState.Text? = nil, binding: BackendFields? = nil,
                      maximum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: WorkbenchState.Text? = nil,
-                     readback: WorkbenchState.Readback? = nil) -> BackendValue {
+                     readback: WorkbenchState.Readback? = nil, subject: BackendFields? = nil) -> BackendValue {
     var fields: BackendFields = [:]
     fields["value"] = value
     fields["active"] = active.map(BackendValue.bool)
@@ -24,6 +24,7 @@ private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: B
     fields["maximum"] = maximum
     fields["ceiling"] = ceiling
     fields["detail"] = detail?.field
+    fields["subject"] = subject.map(BackendValue.object)
     if let readback {
         var reading: BackendFields = ["kind": .string(readback.kind.rawValue)]
         reading["value"] = readback.value
@@ -85,7 +86,7 @@ extension LiesOfPObservation {
         return nil
     }
 
-    func workbench(settings: LiesOfPSettings) -> LiesOfPWorkbenchPage {
+    func workbench(settings: LiesOfPSettings, acquisitionDraft: LiesOfPAcquisitionDraft? = nil) -> LiesOfPWorkbenchPage {
         var controls: BackendFields = [:]
         let blocked = state == .restartRequired ? detail : nil
         let unavailable = WorkbenchState.Text("liesOfP.error.eventUnavailable")
@@ -127,6 +128,67 @@ extension LiesOfPObservation {
                 binding: itemBinding, ceiling: .integer(Int64(item.cap)), detail: itemDetail)
         } else {
             controls["selectedItemCount"] = control(issue: selectedReady ? .init("liesOfP.error.selectedItemRefresh") : selectedUnavailable)
+        }
+        // Explicit capture, stage, confirm. The numeric field is a Worker-only
+        // draft, while the confirmed-action binding carries the exact amount
+        // and captured nonce. No live packet is sent by editing this number.
+        let humanReady = owner != nil && connected && eventCapabilities.contains(.humanityIncrease)
+        let wheelReady = owner != nil && connected && eventCapabilities.contains(.wheelGrant)
+        let captureRequired=WorkbenchState.Text("liesOfP.error.acquisitionRefresh")
+        let stageRequired=WorkbenchState.Text("liesOfP.error.acquisitionStage")
+        let atCap=WorkbenchState.Text("liesOfP.error.acquisitionAtCap")
+        controls["queryHumanity"]=control(issue:humanReady ? nil : selectedUnavailable,binding:humanReady ? owner : nil)
+        controls["queryWheel"]=control(issue:wheelReady ? nil : selectedUnavailable,binding:wheelReady ? owner : nil)
+        let draft = acquisitionDraft.flatMap { $0.isCurrent(in:self) ? $0 : nil }
+        if humanReady, let sample=humanityCapture, sample.isValid, let player {
+            let key=sample.savePending ? "liesOfP.feature.acquisition.humanityCapturedPending" : "liesOfP.feature.acquisition.humanityCaptured"
+            controls["capturedHumanity"]=control(value:.integer(Int64(sample.points)),detail:.init(key,arguments:[String(sample.band)]))
+            if let nonce=sample.nonce, sample.remaining>0 {
+                let humanDraft=draft.flatMap { $0.kind == .humanity ? $0 : nil }
+                let inputBinding:BackendFields=["player":.string(player),"humanityNonce":.string(nonce)]
+                controls["humanityIncreaseAmount"]=control(value:.integer(Int64(humanDraft?.amount ?? 0)),
+                    binding:inputBinding,ceiling:.integer(Int64(sample.remaining)),detail:.init("liesOfP.feature.acquisition.amountDetail",arguments:[String(sample.remaining)]))
+                if let humanDraft, let band=LiesOfPHumanityCapture.band(for:sample.points+humanDraft.amount) {
+                    let binding=inputBinding.merging(["amount":.integer(Int64(humanDraft.amount))]) { _,new in new }
+                    controls["increaseHumanity"]=control(binding:binding,subject:[
+                        "id":.string("humanity"),"title":WorkbenchState.Text("liesOfP.feature.acquisition.humanityPlan",
+                            arguments:[String(humanDraft.amount),String(sample.points+humanDraft.amount),String(band)]).field])
+                } else { controls["increaseHumanity"]=control(issue:stageRequired) }
+            } else {
+                let issue=sample.savePending ? WorkbenchState.Text("liesOfP.feature.acquisition.humanityPending") : atCap
+                controls["humanityIncreaseAmount"]=control(issue:issue)
+                controls["increaseHumanity"]=control(issue:issue)
+            }
+        } else {
+            let issue=humanReady ? captureRequired : selectedUnavailable
+            controls["capturedHumanity"]=control(issue:issue)
+            controls["humanityIncreaseAmount"]=control(issue:issue)
+            controls["increaseHumanity"]=control(issue:issue)
+        }
+        if wheelReady, let sample=wheelCapture, sample.isValid, let player {
+            let key=sample.savePending ? "liesOfP.feature.acquisition.wheelCapturedPending" : "liesOfP.feature.acquisition.wheelCaptured"
+            controls["capturedWheel"]=control(value:.integer(Int64(sample.count)),detail:.init(key,arguments:[String(sample.cap),String(sample.stored)]))
+            if let nonce=sample.nonce, sample.remaining>0 {
+                let wheelDraft=draft.flatMap { $0.kind == .wheel ? $0 : nil }
+                let inputBinding:BackendFields=["player":.string(player),"wheelNonce":.string(nonce)]
+                controls["wheelGrantAmount"]=control(value:.integer(Int64(wheelDraft?.amount ?? 0)),
+                    binding:inputBinding,ceiling:.integer(Int64(sample.remaining)),detail:.init("liesOfP.feature.acquisition.amountDetail",arguments:[String(sample.remaining)]))
+                if let wheelDraft {
+                    let binding=inputBinding.merging(["amount":.integer(Int64(wheelDraft.amount))]) { _,new in new }
+                    controls["grantWheel"]=control(binding:binding,subject:[
+                        "id":.string("wheel"),"title":WorkbenchState.Text("liesOfP.feature.acquisition.wheelPlan",
+                            arguments:[String(wheelDraft.amount),String(sample.count+wheelDraft.amount)]).field])
+                } else { controls["grantWheel"]=control(issue:stageRequired) }
+            } else {
+                let issue=sample.savePending ? WorkbenchState.Text("liesOfP.feature.acquisition.wheelPending") : atCap
+                controls["wheelGrantAmount"]=control(issue:issue)
+                controls["grantWheel"]=control(issue:issue)
+            }
+        } else {
+            let issue=wheelReady ? captureRequired : selectedUnavailable
+            controls["capturedWheel"]=control(issue:issue)
+            controls["wheelGrantAmount"]=control(issue:issue)
+            controls["grantWheel"]=control(issue:issue)
         }
         // Weight is an explicit stateful owner-bound action, not a pure menu
         // policy. A historical saved choice cannot arm a new character. A

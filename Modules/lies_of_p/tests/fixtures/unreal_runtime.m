@@ -74,6 +74,71 @@ const LOPSelectedOps *fixtureLopSelectedOps(void){
     static const LOPSelectedOps ops={fixture_selected_capture,fixture_selected_write};
     return &ops;
 }
+// Only UE acquisition adapter replaced by an owned synthetic source. Its
+// typed query provenance is distinct from the selected-inventory adapter.
+static bool acquisition_supported,acquisition_visible,acquisition_unknown,acquisition_owner_lost,acquisition_refused;
+static unsigned acquisition_begins,humanity_queries,wheel_queries,humanity_writes,wheel_writes;
+static uint64_t acquisition_data_id,acquisition_instance_id;
+static LOPHumanityValue humanity_live;
+static LOPGrantValue wheel_live;
+bool fixtureLopAcquisitionSupported(void){return acquisition_supported;}
+static bool fixture_acq_begin(LOPAcqResidentScope *r){
+    ++acquisition_begins;
+    if(!acquisition_visible)return false;
+    r->stat.binding=lop_event_binding;r->data_id=acquisition_data_id;r->instance_id=acquisition_instance_id;
+    return true;
+}
+static bool fixture_acq_current(void *p){
+    LOPAcqResidentScope*r=p;
+    return acquisition_visible&&lop_event_binding_current(r->stat.binding)&&
+        r->data_id==acquisition_data_id&&r->instance_id==acquisition_instance_id;
+}
+static bool fixture_humanity_query(LOPAcqResidentScope*r,LOPAcqResidentHumanityQuery*out){
+    ++humanity_queries;if(!fixture_acq_current(r))return false;
+    *out=(LOPAcqResidentHumanityQuery){lop_acq_resident_owner_value(r),humanity_live};return true;
+}
+static bool fixture_wheel_query(LOPAcqResidentScope*r,LOPAcqResidentGrantQuery*out){
+    ++wheel_queries;if(!fixture_acq_current(r))return false;
+    *out=(LOPAcqResidentGrantQuery){lop_acq_resident_owner_value(r),wheel_live};return true;
+}
+static LOPAcqResult fixture_humanity_increase(LOPAcqResidentScope*r,const LOPAcqResidentHumanityQuery*expected,
+    const LOPHumanityRequest*p,bool confirmed,LOPAcqClaim claim,void*ctx,LOPHumanityValue*out){
+    assert(!lop_humanity_cache.nonce&&!lop_wheel_cache.nonce&&!lop_selected_cache.nonce);
+    if(!fixture_acq_current(r)||!lop_acq_resident_owner_same(expected->owner,lop_acq_resident_owner_value(r))||
+       !lop_acq_humanity_value_same(expected->value,humanity_live))return LOP_ACQ_STALE;
+    assert(confirmed&&p->before_points==humanity_live.points&&p->before_band==humanity_live.band&&
+        p->target_band==lop_acq_band(humanity_live.points+p->delta)&&
+        p->accepted_band_change==(p->target_band!=p->before_band));
+    if(!claim(ctx,p->request,p->token))return LOP_ACQ_ALREADY_CLAIMED;
+    assert(!claim(ctx,p->request,p->token)); // existing actual slot claim cannot be repeated
+    if(acquisition_refused)return LOP_ACQ_REFUSED;
+    ++humanity_writes;humanity_live.points+=p->delta;humanity_live.band=p->target_band;++humanity_live.timer;
+    if(acquisition_unknown)return LOP_ACQ_UNKNOWN;
+    *out=humanity_live;
+    if(acquisition_owner_lost)lop_lifecycle_reset(true);
+    return LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING;
+}
+static LOPAcqResult fixture_wheel_grant(LOPAcqResidentScope*r,const LOPAcqResidentGrantQuery*expected,
+    const LOPGrantRequest*p,bool confirmed,LOPAcqClaim claim,void*ctx,LOPGrantValue*out){
+    assert(!lop_humanity_cache.nonce&&!lop_wheel_cache.nonce&&!lop_selected_cache.nonce);
+    if(!fixture_acq_current(r)||!lop_acq_resident_owner_same(expected->owner,lop_acq_resident_owner_value(r))||
+       !lop_acq_grant_value_same(expected->value,wheel_live))return LOP_ACQ_STALE;
+    assert(confirmed&&p->stack_identity==wheel_live.stack&&p->occupied==wheel_live.occupied&&
+        p->stored==wheel_live.stored&&p->capacity==wheel_live.capacity&&p->amount<=wheel_live.capacity-wheel_live.occupied);
+    if(!claim(ctx,p->request,p->token))return LOP_ACQ_ALREADY_CLAIMED;
+    assert(!claim(ctx,p->request,p->token));
+    if(acquisition_refused)return LOP_ACQ_REFUSED;
+    ++wheel_writes;wheel_live.occupied+=p->amount;
+    if(acquisition_unknown)return LOP_ACQ_UNKNOWN;
+    *out=wheel_live;
+    if(acquisition_owner_lost)lop_lifecycle_reset(true);
+    return LOP_ACQ_LIVE_NORMAL_SAVE_PENDING;
+}
+const LOPAcqCommandOps *fixtureLopAcquisitionOps(void){
+    static const LOPAcqCommandOps ops={fixture_acq_begin,fixture_acq_current,lop_acq_resident_owner_value,
+        fixture_humanity_query,fixture_wheel_query,fixture_humanity_increase,fixture_wheel_grant};
+    return &ops;
+}
 static void *world = &objects[0], *player = &objects[1], *settings = &objects[2];
 static uint32_t thread_id;
 static uint8_t initialized, running, exiting, collecting;
@@ -1569,7 +1634,7 @@ static void selected_inventory_mailbox(MGTUnrealAPI *ue){
     fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
     selected_supported=true;selected_visible=true;selected_held=3;selected_row=11;
     selected_uncertain=selected_owner_lost=false;
-    uint64_t prior_nonce=lop_selected_nonce_counter;
+    uint64_t prior_nonce=lop_query_nonce_counter;
     for(unsigned pass=0;pass<3;++pass){
         char path[]="/tmp/mgt-lop-selected-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY];
         int fd=mkstemp(path);
@@ -1583,7 +1648,7 @@ static void selected_inventory_mailbox(MGTUnrealAPI *ue){
 #define TURN(op,token,qty,nonce) selected_turn(slot,hi,lo,++seq,selected_packet(op,token,qty,nonce),report)
 #define SUCCESS(expr) do {MGTMailboxReceipt r=(expr);assert(r.outcome==MGT_MAILBOX_SUCCESS&&!r.status);} while(0)
 #define REFUSAL(expr,code) do {MGTMailboxReceipt r=(expr);assert(r.outcome==MGT_MAILBOX_ERROR&&r.status==(code)&&!process_tainted);} while(0)
-        assert(!lop_selected_cache.nonce&&lop_selected_nonce_counter==prior_nonce);
+        assert(!lop_selected_cache.nonce&&lop_query_nonce_counter==prior_nonce);
         SUCCESS(TURN(LOP_READ,0,0,0));
         uint64_t token=session.token;
         assert(token&&(lop_event_capabilities()&LOP_CAP_SELECTED_ITEM)&&
@@ -1619,9 +1684,9 @@ static void selected_inventory_mailbox(MGTUnrealAPI *ue){
             lop_pc_ready_entry(player);assert(session.token&&session.token!=token);
             REFUSAL(TURN(LOP_SELECTED_SET,session.token,6,nonce),LOP_CHANGED);
             SUCCESS(TURN(LOP_SELECTED_QUERY,session.token,0,0));
-            prior_nonce=lop_selected_nonce_counter;assert(lop_selected_cache.nonce==prior_nonce);
+            prior_nonce=lop_query_nonce_counter;assert(lop_selected_cache.nonce==prior_nonce);
             assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
-            assert(!lop_selected_cache.nonce&&lop_selected_nonce_counter==prior_nonce&&!process_tainted);
+            assert(!lop_selected_cache.nonce&&lop_query_nonce_counter==prior_nonce&&!process_tainted);
         } else {
             selected_uncertain=pass==1;selected_owner_lost=pass==2;
             MGTMailboxReceipt result=TURN(LOP_SELECTED_SET,token,7,nonce);
@@ -1631,7 +1696,7 @@ static void selected_inventory_mailbox(MGTUnrealAPI *ue){
             LOPPacket retry=selected_packet(LOP_SELECTED_SET,token,7,nonce);
             assert(mgt_mailbox_submit(slot,hi,lo,++seq,&retry,sizeof retry)!=MGT_MAILBOX_OK);
             gameFrame();assert(selected_writes==sets+1);
-            prior_nonce=lop_selected_nonce_counter;
+            prior_nonce=lop_query_nonce_counter;
         }
         fixture_retire_mapping(slot,wake);
         if(pass){
@@ -1648,6 +1713,142 @@ static void selected_inventory_mailbox(MGTUnrealAPI *ue){
     atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
     lop_combat_fixture_link(player,0,NULL);player=&objects[1];
     puts("lies_of_p_selected_inventory_native_command_nonce_receipt_no_replay_ok");
+}
+#endif
+
+#if defined(__arm64__) || defined(__aarch64__)
+static LOPPacket acquisition_packet(uint32_t op,uint64_t token,int32_t value,uint64_t nonce,bool confirmed){
+    LOPPacket p=selected_packet(op,token,value,nonce);p.reserved=confirmed?1:0;return p;
+}
+static void acquisition_wire_cases(void){
+    LOPPacket p,decoded;
+    const uint32_t queries[]={LOP_HUMANITY_QUERY,LOP_WHEEL_QUERY};
+    const uint32_t writes[]={LOP_HUMANITY_INCREASE,LOP_WHEEL_GRANT};
+    for(unsigned i=0;i<2;++i){
+        p=acquisition_packet(queries[i],17,0,0,false);assert(lop_decode(&p,sizeof p,&decoded));
+        p.reserved=1;assert(!lop_decode(&p,sizeof p,&decoded));p.reserved=0;
+        p.reserved_end=1;assert(!lop_decode(&p,sizeof p,&decoded));p.reserved_end=0;
+        p.value=1;assert(!lop_decode(&p,sizeof p,&decoded));p.value=0;p.binding=0;assert(!lop_decode(&p,sizeof p,&decoded));
+        int32_t cap=i==0?1800:30;
+        p=acquisition_packet(writes[i],17,cap,UINT64_C(0xf0123456789abcde),true);
+        assert(lop_decode(&p,sizeof p,&decoded)&&lop_selection_nonce(&decoded)==UINT64_C(0xf0123456789abcde));
+        p.reserved=0;assert(!lop_decode(&p,sizeof p,&decoded));p.reserved=2;assert(!lop_decode(&p,sizeof p,&decoded));p.reserved=1;
+        p.value=cap+1;assert(!lop_decode(&p,sizeof p,&decoded));p.value=0;assert(!lop_decode(&p,sizeof p,&decoded));p.value=1;
+        p.binding=0;assert(!lop_decode(&p,sizeof p,&decoded));p.binding=17;
+        p.reserved_tail=p.reserved_end=0;assert(!lop_decode(&p,sizeof p,&decoded));
+    }
+    p=selected_packet(LOP_APPLY,17,0,0);p.mask=LOP_CAP_HUMANITY;assert(!lop_decode(&p,sizeof p,&decoded));
+    p.mask=LOP_CAP_WHEEL;assert(!lop_decode(&p,sizeof p,&decoded));
+}
+static void acquisition_mailbox(MGTUnrealAPI*ue){
+    acquisition_wire_cases();api=fixture_runtime(ue);
+    atomic_store(&lop_consume_installed,true);atomic_store(&lop_lifecycle_installed,true);
+    atomic_store(&lop_load_installed,true);lop_lifecycle_image=UINT64_C(0x100000000);
+    lop_combat_fixture_link(player,0,(void *)(lop_lifecycle_image+LOP_PC_VPTR_RVA));
+    fixture_init_complete=true;lop_pc_ready_original=fixture_ready_original;lop_pc_ready_entry(player);
+    acquisition_supported=acquisition_visible=true;selected_supported=selected_visible=true;selected_held=3;selected_row=11;
+    acquisition_data_id=100;acquisition_instance_id=101;
+    uint64_t prior_nonce=lop_query_nonce_counter;
+    for(unsigned pass=0;pass<3;++pass){
+        humanity_live=(LOPHumanityValue){.system=201,.db=202,.pc_info=203,.constants=204,.delegate=205,.listener_name=206,.timer=207,.points=119,.band=1};
+        wheel_live=(LOPGrantValue){.system=301,.inventory=302,.locker=303,.asset=304,.stack=305,.buffer=306,.name=307,.occupied=3,.stored=20,.capacity=30};
+        acquisition_unknown=acquisition_owner_lost=acquisition_refused=false;
+        char path[]="/tmp/mgt-lop-acq-XXXXXX",diagnostic[128],report[LOP_REPORT_CAPACITY];
+        int fd=mkstemp(path);assert(fd>=0&&unlink(path)==0&&fchmod(fd,0600)==0&&ftruncate(fd,sizeof(MGTMailboxSlot))==0);
+        MGTMailboxSlot*slot=mmap(NULL,sizeof(*slot),PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);assert(slot!=MAP_FAILED);
+        uint64_t hi=121+pass,lo=131+pass,seq=0;uint32_t producer=(uint32_t)getppid();
+        assert(mgt_mailbox_init(slot,hi,lo,producer,(uint32_t)getpid())==MGT_MAILBOX_OK);
+        int wake=fixture_install(fd,hi,lo,producer,diagnostic,sizeof diagnostic);
+        unsigned begins=acquisition_begins,hq=humanity_queries,wq=wheel_queries,hw=humanity_writes,ww=wheel_writes;
+#define ACQ(op,token,val,nonce,confirm) selected_turn(slot,hi,lo,++seq,acquisition_packet(op,token,val,nonce,confirm),report)
+#define OK(expr) do{MGTMailboxReceipt z=(expr);assert(z.outcome==MGT_MAILBOX_SUCCESS&&!z.status);}while(0)
+#define ACQ_REFUSED(expr,code) do{MGTMailboxReceipt z=(expr);assert(z.outcome==MGT_MAILBOX_ERROR&&z.status==(code)&&!process_tainted);}while(0)
+#define CACHE_EMPTY() (!lop_humanity_cache.nonce&&!lop_wheel_cache.nonce&&!lop_selected_cache.nonce)
+        assert(CACHE_EMPTY()&&lop_query_nonce_counter==prior_nonce);
+        OK(ACQ(LOP_READ,0,0,0,false));uint64_t token=session.token;
+        assert(token&&(lop_event_capabilities()&(LOP_CAP_HUMANITY|LOP_CAP_WHEEL))==(LOP_CAP_HUMANITY|LOP_CAP_WHEEL)&&
+            !(lop_intent_capabilities()&(LOP_CAP_HUMANITY|LOP_CAP_WHEEL))&&acquisition_begins==begins&&
+            !strstr(report,"\"acqHumanityPoints\"")&&!strstr(report,"\"wheelCount\""));
+        if(pass<2){
+            OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));uint64_t hn=lop_humanity_cache.nonce;
+            assert(hn>prior_nonce&&strstr(report,"\"acqHumanityPoints\":119")&&strstr(report,"\"acqHumanityBand\":1")&&
+                strstr(report,"\"acqHumanityNonce\"")&&strstr(report,"\"acqHumanitySavePending\":false")&&!strstr(report,"\"wheelCount\""));
+            if(pass==0){
+                OK(ACQ(LOP_READ,0,0,0,false));assert(humanity_queries==hq+1&&wheel_queries==wq&&!strstr(report,"\"acqHumanityNonce\""));
+                OK(ACQ(LOP_WHEEL_QUERY,token,0,0,false));uint64_t wn=lop_wheel_cache.nonce;assert(wn>hn&&!lop_humanity_cache.nonce);
+                assert(strstr(report,"\"wheelCount\":3")&&strstr(report,"\"wheelCap\":30")&&strstr(report,"\"wheelStored\":20")&&
+                    strstr(report,"\"wheelSavePending\":false")&&strstr(report,"\"wheelNonce\"")&&!strstr(report,"\"acqHumanityPoints\""));
+                ACQ_REFUSED(ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true),LOP_CHANGED);assert(lop_wheel_cache.nonce==wn&&humanity_writes==hw);
+                ACQ_REFUSED(ACQ(LOP_WHEEL_GRANT,token,28,wn,true),LOP_INVALID);assert(CACHE_EMPTY()&&wheel_writes==ww);
+                OK(ACQ(LOP_WHEEL_QUERY,token,0,0,false));wn=lop_wheel_cache.nonce;++wheel_live.stack;
+                ACQ_REFUSED(ACQ(LOP_WHEEL_GRANT,token,1,wn,true),LOP_CHANGED);assert(CACHE_EMPTY()&&wheel_writes==ww);
+                OK(ACQ(LOP_WHEEL_QUERY,token,0,0,false));wn=lop_wheel_cache.nonce;
+                ACQ_REFUSED(ACQ(LOP_WHEEL_GRANT,token,1,wn,false),LOP_INVALID);assert(lop_wheel_cache.nonce==wn&&wheel_writes==ww);
+                acquisition_refused=true;ACQ_REFUSED(ACQ(LOP_WHEEL_GRANT,token,1,wn,true),LOP_INVALID);
+                assert(CACHE_EMPTY()&&wheel_writes==ww);acquisition_refused=false;
+                OK(ACQ(LOP_WHEEL_QUERY,token,0,0,false));wn=lop_wheel_cache.nonce;unsigned before_query=wheel_queries;
+                OK(ACQ(LOP_WHEEL_GRANT,token,2,wn,true));
+                assert(CACHE_EMPTY()&&wheel_writes==ww+1&&wheel_queries==before_query&&strstr(report,"\"wheelCount\":5")&&
+                    strstr(report,"\"wheelSavePending\":true")&&!strstr(report,"\"wheelNonce\"")&&wheel_live.stored==20);
+                ACQ_REFUSED(ACQ(LOP_WHEEL_GRANT,token,2,wn,true),LOP_CHANGED);assert(wheel_writes==ww+1);
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));hn=lop_humanity_cache.nonce;
+                OK(ACQ(LOP_SELECTED_QUERY,token,0,0,false));assert(lop_selected_cache.nonce>hn&&!lop_humanity_cache.nonce);
+                ACQ_REFUSED(ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true),LOP_CHANGED);
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));hn=lop_humanity_cache.nonce;assert(!lop_selected_cache.nonce);
+                ++acquisition_data_id;ACQ_REFUSED(ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true),LOP_CHANGED);assert(CACHE_EMPTY()&&humanity_writes==hw);
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));hn=lop_humanity_cache.nonce;++humanity_live.timer;
+                ACQ_REFUSED(ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true),LOP_CHANGED);assert(CACHE_EMPTY()&&humanity_writes==hw);
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));hn=lop_humanity_cache.nonce;
+                ACQ_REFUSED(ACQ(LOP_HUMANITY_INCREASE,token,1800,hn,true),LOP_INVALID);assert(CACHE_EMPTY()&&humanity_writes==hw);
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));hn=lop_humanity_cache.nonce;before_query=humanity_queries;
+                OK(ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true));
+                assert(CACHE_EMPTY()&&humanity_writes==hw+1&&humanity_queries==before_query&&
+                    strstr(report,"\"acqHumanityPoints\":120")&&strstr(report,"\"acqHumanityBand\":2")&&
+                    strstr(report,"\"acqHumanitySavePending\":true")&&!strstr(report,"\"acqHumanityNonce\"")&&
+                    strstr(report,"\"humanity\":120")&&strstr(report,"\"humanityLevel\":2"));
+                ACQ_REFUSED(ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true),LOP_CHANGED);assert(humanity_writes==hw+1);
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));hn=lop_humanity_cache.nonce;
+                acquisition_visible=false;ACQ_REFUSED(ACQ(LOP_WHEEL_QUERY,token,0,0,false),LOP_NOT_READY);assert(CACHE_EMPTY());acquisition_visible=true;
+                OK(ACQ(LOP_HUMANITY_QUERY,token,0,0,false));OK(ACQ(LOP_DISABLE_ALL,0,0,0,false));assert(CACHE_EMPTY());
+                OK(ACQ(LOP_WHEEL_QUERY,token,0,0,false));wn=lop_wheel_cache.nonce;
+                lop_waiting_ready_event=true;lop_lifecycle_reset(false);assert(CACHE_EMPTY());
+                lop_pc_ready_entry(player);assert(session.token&&session.token!=token);
+                ACQ_REFUSED(ACQ(LOP_WHEEL_GRANT,session.token,1,wn,true),LOP_CHANGED);
+                OK(ACQ(LOP_HUMANITY_QUERY,session.token,0,0,false));prior_nonce=lop_query_nonce_counter;
+                assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
+                assert(CACHE_EMPTY()&&lop_query_nonce_counter==prior_nonce&&!process_tainted);
+            } else {
+                acquisition_unknown=true;
+                MGTMailboxReceipt z=ACQ(LOP_HUMANITY_INCREASE,token,1,hn,true);
+                assert(z.outcome==MGT_MAILBOX_UNKNOWN&&z.status==LOP_UNCONFIRMED&&humanity_writes==hw+1&&process_tainted);
+                assert(CACHE_EMPTY()&&(mgt_mailbox_flags(slot)&MGT_MAILBOX_POISONED_FLAG)&&
+                    mgt_mailbox_submit(slot,hi,lo,++seq,&(LOPPacket){0},sizeof(LOPPacket))!=MGT_MAILBOX_OK);
+                gameFrame();assert(humanity_writes==hw+1);prior_nonce=lop_query_nonce_counter;
+            }
+        } else {
+            OK(ACQ(LOP_WHEEL_QUERY,token,0,0,false));uint64_t wn=lop_wheel_cache.nonce;assert(wn>prior_nonce);
+            acquisition_owner_lost=true;
+            MGTMailboxReceipt z=ACQ(LOP_WHEEL_GRANT,token,1,wn,true);
+            assert(z.outcome==MGT_MAILBOX_UNKNOWN&&z.status==LOP_UNCONFIRMED&&wheel_writes==ww+1&&process_tainted);
+            assert(CACHE_EMPTY()&&(mgt_mailbox_flags(slot)&MGT_MAILBOX_POISONED_FLAG)&&
+                mgt_mailbox_submit(slot,hi,lo,++seq,&(LOPPacket){0},sizeof(LOPPacket))!=MGT_MAILBOX_OK);
+            gameFrame();assert(wheel_writes==ww+1);prior_nonce=lop_query_nonce_counter;
+        }
+        fixture_retire_mapping(slot,wake);
+        if(pass){
+            // Fresh synthetic process scenario, never ordinary production recovery.
+            process_tainted=0;atomic_store(&leased,false);lop_waiting_ready_event=false;lop_retire_events();
+            lop_lifecycle_reset(false);lop_pc_ready_entry(player);
+        }
+#undef ACQ
+#undef OK
+#undef ACQ_REFUSED
+#undef CACHE_EMPTY
+    }
+    acquisition_supported=selected_supported=false;
+    atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
+    lop_combat_fixture_link(player,0,NULL);player=&objects[1];
+    puts("lies_of_p_acquisition_native_command_typed_provenance_consent_no_replay_ok");
 }
 #endif
 
@@ -1802,6 +2003,7 @@ static void *game_thread(void *context) {
 #if defined(__arm64__) || defined(__aarch64__)
     waiting_across_leases_journey(api);
     selected_inventory_mailbox(api);
+    acquisition_mailbox(api);
 #endif
     report_capacity();
 #if defined(__arm64__) || defined(__aarch64__)

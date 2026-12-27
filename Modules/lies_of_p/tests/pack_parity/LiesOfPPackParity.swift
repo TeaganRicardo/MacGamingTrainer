@@ -18,13 +18,14 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         }
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
 
-        journey.require(workbench.sections.map(\.id) == ["values", "common", "selectedInventory", "attributes", "management"],
+        journey.require(workbench.sections.map(\.id) == ["values", "common", "selectedInventory", "acquisition", "attributes", "management"],
                         "Lies of P declared section order changed")
         journey.require(!model.connected && context.canOpenSaveManagementFromHost,
                         "stopped Save management depends on the live game")
         let liveMetrics = ["health", "stamina", "fable", "legion", "durability",
                            "ergo", "level", "nextLevelErgo", "humanity", "humanityLevel",
-                           "selectedItemCount", "vitality", "vigor", "capacity", "motivity", "technique", "advance"]
+                           "selectedItemCount", "capturedHumanity", "humanityIncreaseAmount", "capturedWheel", "wheelGrantAmount",
+                           "vitality", "vigor", "capacity", "motivity", "technique", "advance"]
         journey.require(liveMetrics.allSatisfy { model.reading($0) == nil },
                         "the detached pack fabricated live player readings")
         for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
@@ -49,6 +50,14 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                         model.state?.controls["querySelectedItem"]?.binding == nil &&
                         model.state?.controls["selectedItemCount"]?.binding == nil,
                         "detached selected inventory fabricated an owner or capture")
+        for id in ["queryHumanity","increaseHumanity","queryWheel","grantWheel"] {
+            journey.require(model.unavailableReason(row(id)) != nil && model.state?.controls[id]?.binding == nil,
+                            "detached acquisition fabricated a capture or confirm binding: " + id)
+        }
+        for id in ["increaseHumanity","grantWheel"] {
+            journey.require(row(id).confirmation != nil && row(id).inputs.isEmpty && !row(id).shortcut,
+                            "acquisition bypassed ordinary Core confirmation: " + id)
+        }
         let slots: [String?] = ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability",
                                 "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll",
                                 "keepConsumables", "keepPulseCells"]
@@ -73,7 +82,8 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                    ("oneHitOrdinary", "One-Hit Defeat (Ordinary Enemies)"), ("lightDash", "Light Dodge"),
                    ("preventEnvironmentalBuildup", "Prevent Environmental Buildup"), ("holdConsumableBuffs", "Hold Selected Consumable Buffs"),
                    ("ordinaryStagger", "Increase Ordinary Stagger Buildup"), ("enemyAnimationMultiplier", "Ordinary Enemy Animation Speed"),
-                   ("querySelectedItem", "Read Selected Item"), ("selectedItemCount", "Captured Item Count")]),
+                   ("querySelectedItem", "Read Selected Item"), ("selectedItemCount", "Captured Item Count"),
+                   ("increaseHumanity","Increase Humanity"),("grantWheel","Increase Sawtoothed Wheel Count")]),
             (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
                      ("keepDurability", "武器耐久保护"), ("keepConsumables", "消耗品不减"), ("keepPulseCells", "脉冲电池不减"),
                      ("ergoGainMultiplier", "自我素获取倍率"), ("damageMultiplier", "伤害倍率"), ("defenseMultiplier", "防御倍率"),
@@ -83,7 +93,8 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                      ("oneHitOrdinary", "普通敌人一击击败"), ("lightDash", "轻负重闪避"),
                      ("preventEnvironmentalBuildup", "防止环境异常累积"), ("holdConsumableBuffs", "保持特定消耗品增益"),
                      ("ordinaryStagger", "增强普通敌人失衡累积"), ("enemyAnimationMultiplier", "普通敌人动画速度"),
-                     ("querySelectedItem", "读取选中物品"), ("selectedItemCount", "已读取的物品数量")])
+                     ("querySelectedItem", "读取选中物品"), ("selectedItemCount", "已读取的物品数量"),
+                     ("increaseHumanity","增加人性"),("grantWheel","增加锯齿形车轮数量")])
         ]
         for (language, titles) in expectedTitles {
             journey.changeLanguage(language)

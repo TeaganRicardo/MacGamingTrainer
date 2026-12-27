@@ -11,6 +11,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private var scene = 0
     private var selectedNonce: UInt64 = 4294967300
     private var selectedCount = 4
+    private var acquisitionNonce: UInt64 = 8589934596
+    private var humanityPoints = 119
+    private var wheelCount = 4
+    private func clearCaptures() {
+        session.selectedItem=nil;session.humanityCapture=nil;session.wheelCapture=nil
+    }
     private var restartChecks = 0
     private var pendingCleanupReads = 0
     private var nextStatusFailure: WorkerFailure?
@@ -60,6 +66,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         if scenario == "health-only" { return .health }
         var caps = LiesOfPEventCapabilities.nativeEvents
         if !scenario.hasPrefix("selected-") || scenario == "selected-no-cap" { caps.remove(.selectedItem) }
+        if !scenario.hasPrefix("acq-") || scenario == "acq-no-cap" { caps.subtract([.humanityIncrease,.wheelGrant]) }
         if session.weightPending || scenario == "weight-no-cap" { caps.remove(.weightPenalty) }
         return caps
     }
@@ -79,7 +86,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     private func enterScene() {
         scene += 1
         session.binding = String(scene)
-        session.selectedItem = nil
+        clearCaptures()
         session.health = .init(current: 20, maximum: 100)
         session.stamina = .init(current: -2, maximum: 80)
         session.fable = .init(current: 0, maximum: 300)
@@ -91,8 +98,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.ergo = 4321
         session.level = 10
         session.nextLevelErgo = 500
-        session.humanity = 2
-        session.humanityLevel = 1
+        session.humanity = scenario.hasPrefix("acq-") ? humanityPoints : 2
+        session.humanityLevel = scenario.hasPrefix("acq-") ? LiesOfPHumanityCapture.band(for: humanityPoints) : 1
         // The fixture's verified scene retirement releases the old exact
         // target; no saved preference or pure apply can arm the new owner.
         session.weightArmed = false
@@ -131,7 +138,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // A passive probe returns the last confirmed same-lease observation.
         // It does not enter a scene or dispatch a native read.
         if passive, session.state == .connected { return reported() }
-        session.selectedItem = nil
+        clearCaptures()
         if !passive, session.state == .restartRequired {
             restartChecks += 1
             // The controlled replacement is visible only after two active probes.
@@ -216,7 +223,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // independent of whether the Workbench claimed it was unavailable.
         precondition(!settings.weightPenalty && settings == settings.nativeProjection(policy))
         record("apply:\(requestID)")
-        session.selectedItem = nil
+        clearCaptures()
         if requestID == "unknown" {
             restartChecks = 0
             session = .init(state: .restartRequired, pid: session.pid)
@@ -280,7 +287,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         try checkOwner(binding, requestID: requestID)
         precondition(bound.contains(.weightPenalty) || (!enabled && session.weightArmed))
         record("weight:\(requestID):\(binding):\(enabled)")
-        session.selectedItem = nil
+        clearCaptures()
         if requestID == "weight-lost" {
             restartChecks = 0
             session = .init(state: .restartRequired, pid: session.pid)
@@ -299,16 +306,83 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func disableAll(requestID: String) throws -> LiesOfPObservation {
         precondition(session.state == .connected)
         record("disable-all:\(requestID)")
-        session.selectedItem = nil
+        clearCaptures()
         desired = .init()
         measureEffects()
         releaseWeight()
         return reported()
     }
 
+    func queryHumanity(binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding,requestID:requestID)
+        precondition(bound.contains(.humanityIncrease))
+        clearCaptures()
+        record("humanity-query:\(requestID):\(binding)")
+        acquisitionNonce += 1
+        let band=LiesOfPHumanityCapture.band(for:humanityPoints)!
+        session.humanity=humanityPoints;session.humanityLevel=band
+        session.humanityCapture = .init(points:humanityPoints,band:band,nonce:String(acquisitionNonce),savePending:false)
+        return reported()
+    }
+
+    func increaseHumanity(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding,requestID:requestID)
+        precondition(bound.contains(.humanityIncrease))
+        guard let capture=session.humanityCapture,capture.nonce==nonce,amount>0,amount<=capture.remaining else {
+            throw WorkerFailure("stale_action","liesOfP.error.acquisitionRefresh")
+        }
+        clearCaptures()
+        if requestID=="acq-race" {
+            record("humanity-refused:\(requestID)")
+            throw WorkerFailure("stale_action","liesOfP.error.changed")
+        }
+        record("humanity-increase:\(requestID):\(binding):\(nonce):\(amount)")
+        humanityPoints += amount
+        if requestID=="acq-lost" {
+            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid)
+            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+        }
+        let band=LiesOfPHumanityCapture.band(for:humanityPoints)!
+        session.humanity=humanityPoints;session.humanityLevel=band
+        session.humanityCapture = .init(points:humanityPoints,band:requestID=="acq-malformed" ? 1 : band,nonce:nil,savePending:true)
+        return reported()
+    }
+
+    func queryWheel(binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding,requestID:requestID)
+        precondition(bound.contains(.wheelGrant))
+        clearCaptures()
+        record("wheel-query:\(requestID):\(binding)")
+        acquisitionNonce += 1
+        session.wheelCapture = .init(count:wheelCount,cap:12,stored:2,nonce:String(acquisitionNonce),savePending:false)
+        return reported()
+    }
+
+    func grantWheel(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding,requestID:requestID)
+        precondition(bound.contains(.wheelGrant))
+        guard let capture=session.wheelCapture,capture.nonce==nonce,amount>0,amount<=capture.remaining else {
+            throw WorkerFailure("stale_action","liesOfP.error.acquisitionRefresh")
+        }
+        clearCaptures()
+        if requestID=="acq-race" {
+            record("wheel-refused:\(requestID)")
+            throw WorkerFailure("stale_action","liesOfP.error.changed")
+        }
+        record("wheel-grant:\(requestID):\(binding):\(nonce):\(amount)")
+        wheelCount += amount
+        if requestID=="acq-lost" {
+            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid)
+            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+        }
+        session.wheelCapture = .init(count:wheelCount,cap:capture.cap,stored:requestID=="acq-malformed" ? 3 : capture.stored,nonce:nil,savePending:true)
+        return reported()
+    }
+
     func querySelectedItem(binding: String, requestID: String) throws -> LiesOfPObservation {
         try checkOwner(binding, requestID: requestID)
         precondition(bound.contains(.selectedItem))
+        clearCaptures()
         record("selected-query:\(requestID):\(binding)")
         if requestID == "selected-unavailable" {
             session.selectedItem = nil
@@ -352,7 +426,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         }
         record("refill:\(requestID):\(binding)")
-        session.selectedItem = nil
+        clearCaptures()
         refills += 1
         for field in [\LiesOfPObservation.health, \.stamina, \.fable, \.legion] {
             guard let reading = session[keyPath: field] else { continue }
@@ -365,7 +439,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
         try checkOwner(binding, requestID: requestID)
         record("ergo:\(requestID):\(binding):\(value)")
-        session.selectedItem = nil
+        clearCaptures()
         session.ergo = value
         return reported()
     }

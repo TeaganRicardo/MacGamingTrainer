@@ -44,6 +44,9 @@ typedef struct {
     uint64_t selected_nonce;
     unsigned selected_rule;
     int32_t selected_count,selected_cap,selected_stored;
+    bool acq_humanity_valid,acq_humanity_pending,wheel_valid,wheel_pending;
+    uint64_t acq_humanity_nonce,wheel_nonce;
+    int32_t acq_humanity_points,acq_humanity_band,wheel_count,wheel_cap,wheel_stored;
 } LOPScene;
 
 static inline bool lop_bind(MGTUnrealImage image, LOPFunctions *api) {

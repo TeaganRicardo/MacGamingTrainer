@@ -34,9 +34,11 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let ordinaryStagger = Self(rawValue: 1 << 23)
     static let enemyAnimation = Self(rawValue: 1 << 24)
     static let selectedItem = Self(rawValue: 1 << 25) // bound explicit query/set only
+    static let humanityIncrease = Self(rawValue: 1 << 26) // bound explicit positive native progression
+    static let wheelGrant = Self(rawValue: 1 << 27) // bound existing ordinary stack only
     static let nativeToggles: Self = [.nativeStatEvents,.durability,.invulnerability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger]
     static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.enemyAnimation]
-    static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty,.selectedItem]
+    static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty,.selectedItem,.humanityIncrease,.wheelGrant]
 }
 
 struct LiesOfPSettings: Equatable {
@@ -248,6 +250,70 @@ struct LiesOfPSelectedItem: Equatable {
     }
 }
 
+/// Both acquisitions require an explicit current capture and native proof.
+/// No save or scene pointer belongs in these observations or durable settings.
+struct LiesOfPHumanityCapture: Equatable {
+    let points: Int
+    let band: Int
+    let nonce: String?
+    let savePending: Bool
+    static let maximum = 1800
+    static let thresholds = [0,120,243,371,500,630,762,895,1284,1420] // exact supported PCInfo
+    static func band(for points: Int) -> Int? {
+        guard (0...maximum).contains(points) else { return nil }
+        return thresholds.lastIndex(where: { $0 <= points }).map { $0 + 1 }
+    }
+    var isValid: Bool {
+        Self.band(for: points) == band && (savePending ? nonce == nil : nonce.map(LiesOfPSelectedItem.validNonce) == true)
+    }
+    var remaining: Int { Self.maximum - points }
+    func confirms(_ amount: Int, after capture: Self) -> Bool {
+        isValid && capture.isValid && capture.nonce != nil && savePending && nonce == nil
+        && amount >= 1 && amount <= capture.remaining && points == capture.points + amount
+    }
+}
+
+struct LiesOfPWheelCapture: Equatable {
+    let count: Int
+    let cap: Int
+    let stored: Int
+    let nonce: String?
+    let savePending: Bool
+    var isValid: Bool {
+        (1...30).contains(cap) && (1...cap).contains(count) && (0...Int(Int32.max)).contains(stored)
+        && (savePending ? nonce == nil : nonce.map(LiesOfPSelectedItem.validNonce) == true)
+    }
+    var remaining: Int { cap - count }
+    func confirms(_ amount: Int, after capture: Self) -> Bool {
+        isValid && capture.isValid && capture.nonce != nil && savePending && nonce == nil
+        && amount >= 1 && amount <= capture.remaining && count == capture.count + amount
+        && cap == capture.cap && stored == capture.stored
+    }
+}
+
+/// A positive amount staged in this Worker only; a current captured nonce
+/// and exact owner are required again at the separately confirmed action.
+struct LiesOfPAcquisitionDraft: Equatable {
+    enum Kind: Equatable { case humanity, wheel }
+    let kind: Kind
+    let player: String
+    let nonce: String
+    let amount: Int
+    func isCurrent(in observation: LiesOfPObservation) -> Bool {
+        guard observation.state == .connected, observation.binding == player, amount >= 1 else { return false }
+        switch kind {
+        case .humanity:
+            guard observation.eventCapabilities.contains(.humanityIncrease), let capture = observation.humanityCapture,
+                  capture.isValid, capture.nonce == nonce else { return false }
+            return amount <= capture.remaining
+        case .wheel:
+            guard observation.eventCapabilities.contains(.wheelGrant), let capture = observation.wheelCapture,
+                  capture.isValid, capture.nonce == nonce else { return false }
+            return amount <= capture.remaining
+        }
+    }
+}
+
 struct LiesOfPVital: Equatable {
     let current: Int
     let maximum: Int
@@ -306,6 +372,8 @@ struct LiesOfPObservation {
     var hasWeapon = false
     var durability: LiesOfPVital? = nil
     var selectedItem: LiesOfPSelectedItem? = nil // omitted after any ordinary native read
+    var humanityCapture: LiesOfPHumanityCapture? = nil
+    var wheelCapture: LiesOfPWheelCapture? = nil
     var activeAttributes: UInt32 = 0
     // Internal receipt provenance, never a Host/workbench field. Only the
     // first fresh native lease read after verified reset may set this.
@@ -321,6 +389,10 @@ protocol LiesOfPTransporting: AnyObject {
     func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation
     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation
     func disableAll(requestID: String) throws -> LiesOfPObservation
+    func queryHumanity(binding: String, requestID: String) throws -> LiesOfPObservation
+    func increaseHumanity(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
+    func queryWheel(binding: String, requestID: String) throws -> LiesOfPObservation
+    func grantWheel(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
     func querySelectedItem(binding: String, requestID: String) throws -> LiesOfPObservation
     func setSelectedItemCount(_ value: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation
     func refill(binding: String, requestID: String) throws -> LiesOfPObservation

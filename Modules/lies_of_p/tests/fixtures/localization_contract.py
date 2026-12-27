@@ -127,6 +127,13 @@ def verify(module=MODULE):
     caps = re.search(r"static let stockCaps = \[([\d,]+)\]", swift)
     assert caps and [int(n) for n in caps.group(1).split(",")] == [int(cap) for _, cap in rules]
     names = json.loads((module / "data/item_names.json").read_text())["items"]
+    humanity = json.loads((module / "data/save_rules.json").read_text())
+    bands = re.search(r"static let thresholds = \[([\d,]+)\]", swift)
+    assert bands and [int(n) for n in bands.group(1).split(",")] == [row["minimum"] for row in humanity["humanity"]]
+    assert humanity["humanityMax"] == 1800 and "static let maximum = 1800" in swift
+    assert en["liesOfP.feature.acquisition.grantWheel"] == "Increase " + names["Consume_Throw_Gear"]["en"] + " Count"
+    assert zh["liesOfP.feature.acquisition.grantWheel"] == "增加" + names["Consume_Throw_Gear"]["zh-CN"] + "数量"
+    assert zh["liesOfP.feature.acquisition.increaseHumanity"] == "增加人性"
     for i, (code, _) in enumerate(rules, 1):
         key = f"liesOfP.feature.selectedItem.rule{i}"
         assert en[key] == names[code]["en"] + " · Captured cap {0} · Storage {1}"

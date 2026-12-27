@@ -353,6 +353,22 @@ final class LiesOfPTransport: LiesOfPTransporting {
         catch { close();throw error }
     }
 
+    func queryHumanity(binding: String, requestID: String) throws -> LiesOfPObservation {
+        try exchange(.queryHumanity,binding:binding,requestID:requestID)
+    }
+
+    func increaseHumanity(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation {
+        try exchange(.increaseHumanity,value:amount,binding:binding,acquisitionNonce:nonce,confirmed:true,requestID:requestID)
+    }
+
+    func queryWheel(binding: String, requestID: String) throws -> LiesOfPObservation {
+        try exchange(.queryWheel,binding:binding,requestID:requestID)
+    }
+
+    func grantWheel(_ amount: Int, binding: String, nonce: String, requestID: String) throws -> LiesOfPObservation {
+        try exchange(.grantWheel,value:amount,binding:binding,acquisitionNonce:nonce,confirmed:true,requestID:requestID)
+    }
+
     func querySelectedItem(binding: String, requestID: String) throws -> LiesOfPObservation {
         try exchange(.querySelectedItem, binding: binding, requestID: requestID)
     }
@@ -402,13 +418,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
     }
 
     private func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
-                          value: Int = 0, binding: String? = nil, selectedNonce: String? = nil, requestID: String? = nil) throws -> LiesOfPObservation {
+                          value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
+                          acquisitionNonce: String? = nil, confirmed: Bool = false, requestID: String? = nil) throws -> LiesOfPObservation {
         #if canImport(Darwin)
         guard let target = connected, let channel else {
             throw WorkerFailure("target_changed", "liesOfP.error.changed")
         }
         let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
-                                          selectedNonce: selectedNonce, requestID: requestID, current: { try current(target) })
+                                          selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
+                                          requestID: requestID, current: { try current(target) })
         return decorate(result, for: target)
         #else
         throw Self.unavailable

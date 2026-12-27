@@ -9,6 +9,7 @@ final class LiesOfPWorker: WorkerAdapter {
     private let diagnostics = WorkerDiagnosticsReport()
     private var observation = LiesOfPObservation(state: .unchecked)
     private var settings = LiesOfPSettings()
+    private var acquisitionDraft: LiesOfPAcquisitionDraft?
     private var errorState: WorkerErrorObservation?
 
     init(dataDirectory: URL) throws {
@@ -21,14 +22,16 @@ final class LiesOfPWorker: WorkerAdapter {
 
     func configureSessionIdentity(_ identity: BackendProtocolExpectation) { diagnostics.configure(identity: identity) }
     func stateForError() -> WorkerErrorObservation? { errorState }
-    func close() { transport.close(); saves.editor.close() }
+    func close() { acquisitionDraft = nil; transport.close(); saves.editor.close() }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         errorState = nil
         if request.command.hasPrefix("core.save.") {
+            acquisitionDraft = nil
             return try saves.service.managementReply(request.command, fields: request.params)
         }
         if request.command.hasPrefix("save_editor_") {
+            acquisitionDraft = nil
             guard SelectedWorkerCommand(rawValue: request.command) != nil else {
                 throw WorkerFailure.invalid("Unknown Save Editor command.")
             }
@@ -39,10 +42,17 @@ final class LiesOfPWorker: WorkerAdapter {
             throw WorkerFailure.invalid("unknown command")
         }
         let params = request.params
+        // No draft crosses a new active status/query, unrelated command,
+        // connection, profile or scene. Passive status can preserve only the
+        // exact still-current already captured owner, without a new read.
+        switch command {
+        case .stageHumanityIncrease, .increaseHumanity, .stageWheelGrant, .grantWheel, .passiveStatus: break
+        default: acquisitionDraft = nil
+        }
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .querySelectedItem, .setSelectedItemCount, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -199,6 +209,82 @@ final class LiesOfPWorker: WorkerAdapter {
             }
             let player = try owner(params, available: observation.ergo != nil)
             observation = try native(recoverDefiniteRefusal: true) { try transport.setErgo(value, binding: player, requestID: request.id) }
+        case .queryHumanity:
+            guard params.count == 1 else { throw WorkerFailure.invalid("unexpected Humanity query parameters") }
+            try requireEvent(.humanityIncrease)
+            let player = try owner(params,available:observation.eventCapabilities.contains(.humanityIncrease))
+            observation = try native(recoverDefiniteRefusal:true) {
+                let fresh=try transport.queryHumanity(binding:player,requestID:request.id)
+                guard fresh.binding==player, fresh.eventCapabilities.contains(.humanityIncrease),
+                      let sample=fresh.humanityCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
+                    throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                }
+                return fresh
+            }
+        case .queryWheel:
+            guard params.count == 1 else { throw WorkerFailure.invalid("unexpected Wheel query parameters") }
+            try requireEvent(.wheelGrant)
+            let player = try owner(params,available:observation.eventCapabilities.contains(.wheelGrant))
+            observation = try native(recoverDefiniteRefusal:true) {
+                let fresh=try transport.queryWheel(binding:player,requestID:request.id)
+                guard fresh.binding==player, fresh.eventCapabilities.contains(.wheelGrant),
+                      let sample=fresh.wheelCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
+                    throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                }
+                return fresh
+            }
+        case .stageHumanityIncrease, .stageWheelGrant, .increaseHumanity, .grantWheel:
+            let isHumanity = command == .stageHumanityIncrease || command == .increaseHumanity
+            let stagesOnly = command == .stageHumanityIncrease || command == .stageWheelGrant
+            let capability: LiesOfPEventCapabilities = isHumanity ? .humanityIncrease : .wheelGrant
+            let nonceKey = isHumanity ? "humanityNonce" : "wheelNonce"
+            guard params.count == (stagesOnly ? 3 : 4),
+                  case .string(let nonce)? = params[nonceKey], LiesOfPSelectedItem.validNonce(nonce),
+                  stagesOnly || params["confirmed"] == .bool(true) else {
+                throw WorkerFailure.invalid("invalid acquisition binding or confirmation")
+            }
+            try requireEvent(capability)
+            guard let player=observation.player, case .string(let suppliedPlayer)?=params["player"],
+                  suppliedPlayer==player else { throw acquisitionStale() }
+            let maximum: Int
+            if isHumanity {
+                guard let sample = observation.humanityCapture, sample.isValid, sample.nonce==nonce else { throw acquisitionStale() }
+                maximum=sample.remaining
+            } else {
+                guard let sample = observation.wheelCapture, sample.isValid, sample.nonce==nonce else { throw acquisitionStale() }
+                maximum=sample.remaining
+            }
+            guard maximum > 0, let amount=params[stagesOnly ? "value" : "amount"]?.liesOfPCount(in:1...maximum) else {
+                throw WorkerFailure("invalid_value","liesOfP.error.acquisitionAmount",arguments:[String(maximum)])
+            }
+            let draft=LiesOfPAcquisitionDraft(kind:isHumanity ? .humanity : .wheel,player:player,nonce:nonce,amount:amount)
+            if stagesOnly {
+                acquisitionDraft=draft // explicit draft only, no native packet/profile change
+            } else {
+                guard acquisitionDraft==draft, draft.isCurrent(in:observation) else { throw acquisitionStale() }
+                acquisitionDraft=nil // consume the staged action before dispatch, never replay a failure
+                if isHumanity, let captured=observation.humanityCapture {
+                    observation=try native(recoverDefiniteRefusal:true) {
+                        let fresh=try transport.increaseHumanity(amount,binding:player,nonce:nonce,requestID:request.id)
+                        guard fresh.binding==player, fresh.eventCapabilities.contains(capability),
+                              let sample=fresh.humanityCapture, sample.confirms(amount,after:captured) else {
+                            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                        }
+                        return fresh
+                    }
+                    notice = .init(text:.init("liesOfP.feature.acquisition.humanityPending"),tone:.information)
+                } else if !isHumanity, let captured=observation.wheelCapture {
+                    observation=try native(recoverDefiniteRefusal:true) {
+                        let fresh=try transport.grantWheel(amount,binding:player,nonce:nonce,requestID:request.id)
+                        guard fresh.binding==player, fresh.eventCapabilities.contains(capability),
+                              let sample=fresh.wheelCapture, sample.confirms(amount,after:captured) else {
+                            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+                        }
+                        return fresh
+                    }
+                    notice = .init(text:.init("liesOfP.feature.acquisition.wheelPending"),tone:.information)
+                } else { throw acquisitionStale() }
+            }
         case .querySelectedItem:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected selected item query parameters") }
             try requireEvent(.selectedItem)
@@ -246,7 +332,8 @@ final class LiesOfPWorker: WorkerAdapter {
             feedback = .completed
         default: throw WorkerFailure.invalid("unknown command")
         }
-        var report = observation.workbench(settings: settings)
+        if acquisitionDraft?.isCurrent(in: observation) != true { acquisitionDraft = nil }
+        var report = observation.workbench(settings: settings, acquisitionDraft: acquisitionDraft)
         report.notice = notice
         return LiesOfPReceipt(state: report, target: target, feedback: feedback)
     }
@@ -263,6 +350,14 @@ final class LiesOfPWorker: WorkerAdapter {
             throw WorkerFailure("stale_action", "liesOfP.error.changed")
         }
         return player
+    }
+
+    private func acquisitionStale() -> WorkerFailure {
+        acquisitionDraft=nil
+        observation.humanityCapture=nil;observation.wheelCapture=nil
+        let failure=WorkerFailure("stale_action","liesOfP.error.acquisitionRefresh")
+        errorState=LiesOfPReceipt(state:observation.workbench(settings:settings),target:observation.scope).errorObservation
+        return failure
     }
 
     private func weightCleanupFailure() -> WorkerFailure {
@@ -306,6 +401,7 @@ final class LiesOfPWorker: WorkerAdapter {
     private func native(recoverDefiniteRefusal: Bool = false, refreshConnectionRefusal: Bool = false, _ work: () throws -> LiesOfPObservation) throws -> LiesOfPObservation {
         do { return try work() }
         catch {
+            acquisitionDraft=nil
             let failure = (error as? WorkerFailure) ?? (error as? BackendTargetError)?.workerFailure
                 ?? WorkerFailure("operation_failed", "liesOfP.error.connectionFailed", diagnostic: BackendDiagnostic.detail(for: error))
             let previous = observation

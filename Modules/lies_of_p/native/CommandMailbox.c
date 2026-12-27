@@ -15,7 +15,7 @@ static MGTUnrealEventGate events;
 static LOPSession session;
 static uintptr_t resident_image; // published before event_service_enabled, immutable once started
 static atomic_bool leased, event_service_enabled;
-static void lop_selected_retire(void);
+static void lop_query_retire(void);
 
 // The listener captures the authenticated peer's lifetime before publishing
 // the rendezvous demand. This value is transferred under its work mutex.
@@ -62,7 +62,7 @@ static void lop_discard_events(LOPLeaseEvents watch, bool suspended) {
     }
 }
 static void lop_retire_events(void) {
-    lop_selected_retire();
+    lop_query_retire();
     atomic_store(&active_epoch, 0);
     lop_discard_events(lease_events, false);
     lease_events = (LOPLeaseEvents){0};
@@ -145,9 +145,17 @@ static bool lop_abnormal_bridge_current(void);
 #if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
 #undef MGT_LOP_SELECTED_ITEM_FIXTURE
 #endif
+#include "LiesOfPAcquisitionResident.h"
 static LOPSelectedCache lop_selected_cache; // UE game thread only
-static uint64_t lop_selected_nonce_counter; // process monotonic, never reset
-static void lop_selected_retire(void) {lop_selected_clear(&lop_selected_cache);}
+typedef struct {uint64_t nonce;LOPAcqResidentHumanityQuery query;} LOPHumanityCache;
+typedef struct {uint64_t nonce;LOPAcqResidentGrantQuery query;} LOPWheelCache;
+static LOPHumanityCache lop_humanity_cache;
+static LOPWheelCache lop_wheel_cache;
+static uint64_t lop_query_nonce_counter; // process monotonic across all three explicit query types, never reset
+static void lop_query_retire(void) {
+    lop_selected_clear(&lop_selected_cache);
+    lop_humanity_cache=(LOPHumanityCache){0};lop_wheel_cache=(LOPWheelCache){0};
+}
 
 #ifdef MGT_LOP_RUNTIME_FIXTURE
 extern bool fixtureLopSelectedSupported(void);
@@ -172,6 +180,44 @@ static inline const LOPSelectedOps *lop_selected_ops(void) {
     return NULL;
 #elif defined(__arm64__) || defined(__aarch64__)
     return &lop_selected_native_ops;
+#else
+    return NULL;
+#endif
+}
+
+// UE-facing seam only; native command fixture supplies an owned synthetic
+// resident while the actual adapter is independently compiled/tested.
+typedef struct {
+    bool (*begin)(LOPAcqResidentScope *);
+    bool (*current)(void *);
+    LOPAcqResidentOwnerValue (*owner)(const LOPAcqResidentScope *);
+    bool (*humanity_query)(LOPAcqResidentScope *,LOPAcqResidentHumanityQuery *);
+    bool (*wheel_query)(LOPAcqResidentScope *,LOPAcqResidentGrantQuery *);
+    LOPAcqResult (*humanity)(LOPAcqResidentScope *,const LOPAcqResidentHumanityQuery *,const LOPHumanityRequest *,
+        bool,LOPAcqClaim,void *,LOPHumanityValue *);
+    LOPAcqResult (*wheel)(LOPAcqResidentScope *,const LOPAcqResidentGrantQuery *,const LOPGrantRequest *,
+        bool,LOPAcqClaim,void *,LOPGrantValue *);
+} LOPAcqCommandOps;
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+extern bool fixtureLopAcquisitionSupported(void);
+extern const LOPAcqCommandOps *fixtureLopAcquisitionOps(void);
+#endif
+static inline bool lop_acq_native_supported(void){
+#if defined(MGT_LOP_RUNTIME_FIXTURE)
+    return fixtureLopAcquisitionSupported();
+#else
+    return lop_selected_native_supported();
+#endif
+}
+static inline const LOPAcqCommandOps *lop_acq_command_ops(void){
+#if defined(MGT_LOP_RUNTIME_FIXTURE)
+    return fixtureLopAcquisitionOps();
+#elif defined(MGT_LOP_DIRECT_FIXTURE)
+    return NULL;
+#elif defined(__arm64__) || defined(__aarch64__)
+    static const LOPAcqCommandOps ops={lop_acq_resident_begin,lop_acq_resident_current,lop_acq_resident_owner_value,
+        lop_acq_resident_humanity_query,lop_acq_resident_grant_query,lop_acq_resident_humanity,lop_acq_resident_grant};
+    return &ops;
 #else
     return NULL;
 #endif
@@ -270,6 +316,8 @@ static inline uint32_t lop_event_capabilities(void) {
     return lop_intent_capabilities()|LOP_CAP_SPEED|
         (session.token&&lop_event_binding.token==session.token&&
          lop_stat_lease_flags_current(lop_event_binding.epoch)&&lop_selected_native_supported()?LOP_CAP_SELECTED_ITEM:0)|
+        (session.token&&lop_event_binding.token==session.token&&
+         lop_stat_lease_flags_current(lop_event_binding.epoch)&&lop_acq_native_supported()?(LOP_CAP_HUMANITY|LOP_CAP_WHEEL):0)|
         (lop_current_weight_verified&&lop_weight_hook_ready()&&!lop_weight_cleanup_pending()?LOP_CAP_WEIGHT:0);
 }
 static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready) {
@@ -355,18 +403,18 @@ static inline int lop_selected_command(MailboxLease *lease,const MGTMailboxReque
     uint64_t nonce=0;
     bool save_pending=false;
     if(p->operation==LOP_SELECTED_QUERY){
-        if(lop_selected_nonce_counter==UINT64_MAX)return LOP_EVENT_UNAVAILABLE;
-        nonce=lop_selected_nonce_counter+1;
+        if(lop_query_nonce_counter==UINT64_MAX)return LOP_EVENT_UNAVAILABLE;
+        nonce=lop_query_nonce_counter+1;
         if(!lop_selected_query(ops,&lop_selected_cache,nonce))return LOP_NOT_READY;
         reading=lop_selected_cache.sample;
         if(!lop_selected_sample_owner(&reading,epoch,p->binding)||!lop_selected_bound_current(epoch,p->binding,scene)){
-            lop_selected_retire();return LOP_CHANGED;
+            lop_query_retire();return LOP_CHANGED;
         }
-        lop_selected_nonce_counter=nonce;
+        lop_query_nonce_counter=nonce;
     } else {
         LOPSelectedCommandClaim claim={lease,request,epoch,false};
         if(!lop_selected_sample_owner(&lop_selected_cache.sample,epoch,p->binding)){
-            lop_selected_retire();return LOP_CHANGED;
+            lop_query_retire();return LOP_CHANGED;
         }
         LOPSelectedResult result=lop_selected_set(ops,&lop_selected_cache,p->binding,lop_selection_nonce(p),
             request->sequence,p->value,true,lop_selected_claim,&claim,&reading);
@@ -387,6 +435,120 @@ static inline int lop_selected_command(MailboxLease *lease,const MGTMailboxReque
     return 0;
 }
 
+static inline bool lop_acq_owner_bound(LOPAcqResidentOwnerValue o,uint64_t epoch,uint64_t token){
+    LOPEventBinding b=lop_event_binding;
+    return o.epoch==epoch&&o.token==token&&o.world&&o.world==b.world&&o.player&&o.player==b.pawn&&
+        o.save&&o.save==b.save&&o.component&&o.component==b.component&&o.list&&o.list==b.list&&
+        o.data&&o.instance&&b.epoch==epoch&&b.token==token;
+}
+static inline bool lop_acq_humanity_receipt_valid(LOPHumanityValue v){
+    return v.system&&v.db&&v.pc_info&&v.constants&&v.delegate&&v.listener_name&&
+        v.points>=0&&v.points<=1800&&v.band==lop_acq_band(v.points);
+}
+static inline bool lop_acq_wheel_receipt_valid(LOPGrantValue v){
+    return v.system&&v.inventory&&v.locker&&v.asset&&v.stack&&v.buffer&&v.name&&
+        v.occupied>=1&&v.occupied<=v.capacity&&v.capacity<=30&&v.stored>=0;
+}
+static inline bool lop_acq_command_current(const LOPAcqCommandOps *ops,LOPAcqResidentScope *r,
+    LOPAcqResidentOwnerValue expected,uint64_t epoch,uint64_t token,const LOPScene *scene){
+    return ops->current(r)&&lop_acq_resident_owner_same(expected,ops->owner(r))&&
+        lop_acq_owner_bound(expected,epoch,token)&&lop_selected_bound_current(epoch,token,scene)&&
+        ops->current(r)&&lop_acq_resident_owner_same(expected,ops->owner(r));
+}
+static inline int lop_acq_refusal(LOPAcqResult result){
+    switch(result){
+        case LOP_ACQ_STALE:case LOP_ACQ_ALREADY_CLAIMED:return LOP_CHANGED;
+        case LOP_ACQ_REFUSED:return LOP_INVALID;
+        case LOP_ACQ_NOT_EVALUATED:return LOP_NOT_READY;
+        default:return LOP_UNCONFIRMED;
+    }
+}
+static inline int lop_acq_command(MailboxLease *lease,const MGTMailboxRequest *request,
+    const LOPPacket *p,uint64_t epoch,LOPScene *scene){
+    const bool humanity=p->operation==LOP_HUMANITY_QUERY||p->operation==LOP_HUMANITY_INCREASE;
+    const bool query=p->operation==LOP_HUMANITY_QUERY||p->operation==LOP_WHEEL_QUERY;
+    if(!lop_selected_bound_current(epoch,p->binding,scene))return LOP_CHANGED;
+    if(!(scene->capabilities&(humanity?LOP_CAP_HUMANITY:LOP_CAP_WHEEL)))return LOP_EVENT_UNAVAILABLE;
+    const LOPAcqCommandOps *ops=lop_acq_command_ops();
+    if(!ops||!ops->begin||!ops->current||!ops->owner)return LOP_EVENT_UNAVAILABLE;
+    LOPAcqResidentScope r={0};
+    if(query){
+        if(lop_query_nonce_counter==UINT64_MAX)return LOP_EVENT_UNAVAILABLE;
+        uint64_t nonce=lop_query_nonce_counter+1;
+        if(!ops->begin(&r))return LOP_NOT_READY;
+        LOPAcqResidentOwnerValue owner=ops->owner(&r);
+        if(!lop_acq_owner_bound(owner,epoch,p->binding))return LOP_CHANGED;
+        if(humanity){
+            LOPAcqResidentHumanityQuery reading={0};
+            if(!ops->humanity_query||!ops->humanity_query(&r,&reading)||!lop_acq_humanity_receipt_valid(reading.value))
+                return LOP_NOT_READY;
+            if(!lop_acq_resident_owner_same(owner,reading.owner)||
+               !lop_acq_command_current(ops,&r,owner,epoch,p->binding,scene))return LOP_CHANGED;
+            lop_humanity_cache=(LOPHumanityCache){nonce,reading};
+            scene->acq_humanity_valid=true;scene->acq_humanity_nonce=nonce;
+            scene->acq_humanity_points=reading.value.points;scene->acq_humanity_band=reading.value.band;
+            if(scene->combat.data_valid){scene->combat.humanity=reading.value.points;scene->combat.humanity_level=reading.value.band;}
+        } else {
+            LOPAcqResidentGrantQuery reading={0};
+            if(!ops->wheel_query||!ops->wheel_query(&r,&reading)||!lop_acq_wheel_receipt_valid(reading.value))
+                return LOP_NOT_READY;
+            if(!lop_acq_resident_owner_same(owner,reading.owner)||
+               !lop_acq_command_current(ops,&r,owner,epoch,p->binding,scene))return LOP_CHANGED;
+            lop_wheel_cache=(LOPWheelCache){nonce,reading};
+            scene->wheel_valid=true;scene->wheel_nonce=nonce;
+            scene->wheel_count=reading.value.occupied;scene->wheel_cap=reading.value.capacity;scene->wheel_stored=reading.value.stored;
+        }
+        lop_query_nonce_counter=nonce;
+        return 0;
+    }
+    uint64_t nonce=lop_selection_nonce(p);
+    if(p->reserved!=1||!nonce)return LOP_INVALID;
+    LOPSelectedCommandClaim claim={lease,request,epoch,false};
+    if(humanity){
+        if(lop_humanity_cache.nonce!=nonce)return LOP_CHANGED;
+        LOPAcqResidentHumanityQuery expected=lop_humanity_cache.query;
+        lop_query_retire(); // consume before any fresh native inspection or claim
+        if(!ops->humanity||!lop_acq_humanity_receipt_valid(expected.value)||
+           !lop_acq_owner_bound(expected.owner,epoch,p->binding)||!ops->begin(&r)||
+           !lop_acq_command_current(ops,&r,expected.owner,epoch,p->binding,scene))return LOP_CHANGED;
+        if(p->value<1||p->value>1800-expected.value.points)return LOP_INVALID;
+        const int32_t target=expected.value.points+p->value,band=lop_acq_band(target);
+        LOPHumanityRequest command={.token=p->binding,.request=request->sequence,
+            .before_points=expected.value.points,.before_band=expected.value.band,.delta=p->value,.target_band=band,
+            .accepted_band_change=p->reserved==1&&band!=expected.value.band};
+        LOPHumanityValue reading={0};
+        LOPAcqResult result=ops->humanity(&r,&expected,&command,true,lop_selected_claim,&claim,&reading);
+        if(result!=LOP_ACQ_LIVE_DEFERRED_SAVE_PENDING)return lop_acq_refusal(result);
+        LOPHumanityValue target_value=expected.value;
+        target_value.points=target;target_value.band=band;target_value.timer=reading.timer;
+        if(!claim.claimed||!reading.timer||reading.timer==expected.value.timer||
+           !lop_acq_humanity_value_same(target_value,reading)||
+           !lop_acq_command_current(ops,&r,expected.owner,epoch,p->binding,scene))return LOP_UNCONFIRMED;
+        scene->acq_humanity_valid=true;scene->acq_humanity_pending=true;
+        scene->acq_humanity_points=reading.points;scene->acq_humanity_band=reading.band;
+        if(scene->combat.data_valid){scene->combat.humanity=reading.points;scene->combat.humanity_level=reading.band;}
+    } else {
+        if(lop_wheel_cache.nonce!=nonce)return LOP_CHANGED;
+        LOPAcqResidentGrantQuery expected=lop_wheel_cache.query;
+        lop_query_retire();
+        if(!ops->wheel||!lop_acq_wheel_receipt_valid(expected.value)||
+           !lop_acq_owner_bound(expected.owner,epoch,p->binding)||!ops->begin(&r)||
+           !lop_acq_command_current(ops,&r,expected.owner,epoch,p->binding,scene))return LOP_CHANGED;
+        if(p->value<1||p->value>expected.value.capacity-expected.value.occupied)return LOP_INVALID;
+        LOPGrantRequest command={.token=p->binding,.request=request->sequence,.stack_identity=expected.value.stack,
+            .occupied=expected.value.occupied,.stored=expected.value.stored,.capacity=expected.value.capacity,.amount=p->value};
+        LOPGrantValue reading={0};
+        LOPAcqResult result=ops->wheel(&r,&expected,&command,true,lop_selected_claim,&claim,&reading);
+        if(result!=LOP_ACQ_LIVE_NORMAL_SAVE_PENDING)return lop_acq_refusal(result);
+        LOPGrantValue target_value=expected.value;target_value.occupied+=p->value;
+        if(!claim.claimed||!lop_acq_grant_value_same(target_value,reading)||
+           !lop_acq_command_current(ops,&r,expected.owner,epoch,p->binding,scene))return LOP_UNCONFIRMED;
+        scene->wheel_valid=true;scene->wheel_pending=true;
+        scene->wheel_count=reading.occupied;scene->wheel_cap=reading.capacity;scene->wheel_stored=reading.stored;
+    }
+    return 0;
+}
+
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     LOPPacket packet;
     LOPScene scene;
@@ -399,7 +561,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         const bool apply=packet.operation==LOP_APPLY||disable;
         const bool weight=packet.operation==LOP_WEIGHT;
         const bool selected=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_SELECTED_SET;
-        if(disable||packet.operation==LOP_SELECTED_QUERY)lop_selected_retire();
+        const bool acquisition=packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_HUMANITY_INCREASE||
+            packet.operation==LOP_WHEEL_QUERY||packet.operation==LOP_WHEEL_GRANT;
+        const bool query=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_WHEEL_QUERY;
+        const bool one_shot=selected||acquisition;
+        if(disable||query)lop_query_retire();
         uint64_t epoch=atomic_load(&active_epoch);
         uint32_t caps=packet.binding?lop_event_capabilities():lop_intent_capabilities();
         bool hooks=lop_hooks_installed();
@@ -427,16 +593,16 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_ready(actor,true,false);
                 }
 #endif
-                LOPPacket command=(apply||weight||selected)?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.binding=selected?packet.binding:0}:packet;
+                LOPPacket command=(apply||weight||one_shot)?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1,.binding=one_shot?packet.binding:0}:packet;
                 status=(hooks && !lop_event_binding.token && !apply && packet.operation!=LOP_READ)
                     ? LOP_NOT_READY:lop_command(&api,&session,&command,&scene);
                 // The selected command has not yet attempted a mutation.
                 // A failed bound pre-read is a definite stale refusal.
-                if(selected&&status==LOP_UNCONFIRMED)status=LOP_CHANGED;
+                if(one_shot&&status==LOP_UNCONFIRMED)status=LOP_CHANGED;
                 if(lop_event_binding.token && session.token!=lop_event_binding.token) {
                     lop_waiting_ready_event=true;
                     lop_lifecycle_reset(true);
-                    if(selected)status=LOP_CHANGED;
+                    if(one_shot)status=LOP_CHANGED;
                     else if(!status && !apply && packet.operation!=LOP_READ) status=LOP_UNCONFIRMED;
                     else if(!status) scene=(LOPScene){.ergo=-1,.speed=0};
                 } else if(hooks && !lop_event_binding.token && !status) {
@@ -530,8 +696,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // All ordinary status reads have finished before the one selected
         // native mutation. Do not perform any selected capture on status.
         if(!status&&selected)status=lop_selected_command(lease,request,&packet,epoch,&scene);
+        if(!status&&acquisition)status=lop_acq_command(lease,request,&packet,epoch,&scene);
         if (!status && !lop_report(&session, &scene, reply, sizeof reply)) {
-            if(packet.operation==LOP_SELECTED_QUERY){lop_selected_retire();status=LOP_NOT_READY;}
+            if(query){lop_query_retire();status=LOP_NOT_READY;}
             else status=LOP_UNCONFIRMED;
         }
     }

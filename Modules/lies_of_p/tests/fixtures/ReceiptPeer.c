@@ -42,6 +42,59 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (request->length != sizeof(words)) _exit(75);
     memcpy(words, request->source, sizeof(words));
     const char *mode = getenv("MGT_LOP_QA_MODE");
+    if(!strncmp(mode,"event-acq-",10)) {
+        static uint64_t nonce=0;
+        static unsigned queries=0;
+        static int humanity=119,wheel=4;
+        const bool human=!strncmp(mode,"event-acq-humanity",18);
+        char extra[256]={0};
+        if(words[1]||words[2]!=UINT32_C(1065353216)||words[5])_exit(76);
+        for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
+        for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
+        if(words[0]==1) {
+            if(words[3]||words[4]||words[19]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            mark("read");nonce=0;
+        } else if(words[0]==(human?9u:11u)) {
+            if(words[3]||words[4]!=17||words[19]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
+            mark(human?"humanity-query":"wheel-query");nonce=UINT64_C(8589934597)+queries++;
+            if(!strcmp(mode,"event-acq-humanity-conflict")) {
+                snprintf(extra,sizeof extra,",\"acqHumanityPoints\":119,\"acqHumanityBand\":1,\"acqHumanityNonce\":\"8589934597\",\"acqHumanitySavePending\":false,\"wheelCount\":4,\"wheelCap\":12,\"wheelStored\":2,\"wheelNonce\":\"8589934597\",\"wheelSavePending\":false");
+            } else if(human) {
+                snprintf(extra,sizeof extra,",\"acqHumanityPoints\":%d,\"acqHumanityBand\":%d,\"acqHumanityNonce\":\"%llu\",\"acqHumanitySavePending\":false",humanity,humanity>=120?2:1,(unsigned long long)nonce);
+            } else {
+                snprintf(extra,sizeof extra,",\"wheelCount\":%d,\"wheelCap\":12,\"wheelStored\":2,\"wheelNonce\":\"%llu\",\"wheelSavePending\":false",wheel,(unsigned long long)nonce);
+            }
+        } else if(words[0]==(human?10u:12u)) {
+            if(words[3]!=(human?1u:3u)||words[4]!=17||words[19]!=1||!nonce||words[20]!=(uint32_t)nonce||words[21]!=(uint32_t)(nonce>>32))_exit(76);
+            reservation(human?"increaseHumanity":"grantWheel","acq-write");nonce=0;
+            if(!strcmp(mode,"event-acq-wheel-stale")) {
+                mark("stale");finishRequest(lease,request,MGT_MAILBOX_ERROR,-42,"changed",7,started);return;
+            }
+            mark(human?"humanity-increase":"wheel-grant");
+            if(human)humanity+=1;else wheel+=3;
+            if(!strcmp(mode,"event-acq-humanity-unknown")) {
+                finishRequest(lease,request,MGT_MAILBOX_ERROR,-43,"unconfirmed",11,started);return;
+            }
+            if(human) {
+                int points=!strcmp(mode,"event-acq-humanity-wrong-points")?121:humanity;
+                int band=!strcmp(mode,"event-acq-humanity-wrong-band")?1:2;
+                snprintf(extra,sizeof extra,",\"acqHumanityPoints\":%d,\"acqHumanityBand\":%d,\"acqHumanitySavePending\":true",points,band);
+            } else {
+                int held=!strcmp(mode,"event-acq-wheel-wrong-count")?6:wheel;
+                int stored=!strcmp(mode,"event-acq-wheel-wrong-storage")?3:2;
+                snprintf(extra,sizeof extra,",\"wheelCount\":%d,\"wheelCap\":12,\"wheelStored\":%d,\"wheelSavePending\":true",held,stored);
+            }
+        } else _exit(78);
+        char result[1200];
+        int n=snprintf(result,sizeof result,
+          "{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,"
+          "\"capabilities\":201326607,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,"
+          "\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,"
+          "\"ergo\":90,\"humanity\":%d,\"humanityLevel\":%d,\"activeAttributes\":0,\"weapon\":false,\"durabilityOrdinaryVerified\":false,\"weightArmed\":false,\"weightPending\":false%s}",
+          humanity,humanity>=120?2:1,extra);
+        if(n<0||(size_t)n>=sizeof result)_exit(79);
+        finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,result,(size_t)n,started);return;
+    }
     if(!strncmp(mode,"event-selected",14)) {
         static unsigned query_count=0;
         static uint64_t nonce=0;
