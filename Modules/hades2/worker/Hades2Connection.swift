@@ -109,6 +109,9 @@ struct Hades2Connection {
             guard warm.ready else { throw MailboxFailure.rejected(Int32(MGT_RDV_WAITING), "Game mailbox is not ready") }
             let checkCurrent = peer.currentProvider
             return try peer.acquire(until: deadline, isCurrent: { checkCurrent()?.same(owner) == true }).recoveryLease
+        }, mayReleaseUnconfirmed: { row, receipt in
+            guard receipt.status == 0 else { return false }
+            return Hades2SnapshotReader.mayReleaseRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID)
         }, prove: { row, receipt in
             Hades2SnapshotReader.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID)
         })
@@ -146,6 +149,12 @@ struct Hades2Connection {
         try requireExchange()
         if let warm = try peer.warmPing(until: deadline) {
             guard !warm.tainted else { throw restart }
+            if warm.receiptPending {
+                if let id = try journal.recoveryRequestID(for: owner.lifetime) {
+                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction(requestID: id)
+                }
+                throw restart
+            }
             guard warm.status == MGT_RDV_OK, warm.value == owner.lifetime.pid else { throw lost }
             guard warm.ready else { throw WorkerFailure("waiting", "hades2.error.commandNotExecuted") }
             warmReady = true
@@ -169,6 +178,12 @@ struct Hades2Connection {
             try requireExchange()
             guard let pong = try peer.ping(until: deadline) else { throw lost }
             guard !pong.tainted else { throw restart }
+            if pong.receiptPending {
+                if let id = try journal.recoveryRequestID(for: owner.lifetime) {
+                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction(requestID: id)
+                }
+                throw restart
+            }
             guard pong.status == MGT_RDV_OK, pong.ready, pong.value == owner.lifetime.pid else { throw lost }
         }
         try requireExchange()

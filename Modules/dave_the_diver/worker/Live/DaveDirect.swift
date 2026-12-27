@@ -43,6 +43,7 @@ final class DaveDirect {
     /// Why the last discovery could not single out the running game.
     private(set) var targetIssue: WorkerFailure?
     private(set) var isWarmReady = false
+    private(set) var retainedReceiptPending = false
     #if canImport(Darwin)
     private var activeTarget: BackendTarget?
     private var endpoint: MailboxEndpoint?
@@ -254,6 +255,7 @@ final class DaveDirect {
     func locate(beforePing: () throws -> Void = {}) throws -> BackendTarget? {
         observedPID = nil
         isWarmReady = false
+        retainedReceiptPending = false
         state = .absent
         targetIssue = nil
         #if canImport(Darwin)
@@ -272,7 +274,11 @@ final class DaveDirect {
         try beforePing()
         if let ping = try endpoint.ping() {
             // A kept receipt that recovery did not settle blocks every command.
-            guard !ping.tainted, !ping.receiptPending else { state = .restart; return target }
+            guard !ping.tainted, !ping.receiptPending else {
+                retainedReceiptPending = !ping.tainted && ping.receiptPending
+                state = .restart
+                return target
+            }
             guard ping.ready else { return nil }
             self.endpoint = endpoint
             isWarmReady = true

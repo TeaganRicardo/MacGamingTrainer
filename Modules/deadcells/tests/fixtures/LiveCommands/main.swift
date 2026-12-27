@@ -286,7 +286,10 @@ while let line = readLine() {
         }
         emit(["ok": true, "result": reply.payload, "target": reply.target, "desired": preferences.desired])
     } catch let failure as WorkerFailure {
-        var payload: [String: Any] = ["ok": false, "error": failure.fields, "desired": preferences.desired]
+        var payload: [String: Any] = ["ok": false, "error": failure.fields, "desired": preferences.desired,
+                                       "completedUnconfirmed": failure.completedUnconfirmed,
+                                       "earlierAction": failure.earlierAction]
+        payload["earlierRequestID"] = failure.earlierRequestID
         let state = controller.stateForError()
         if command.hasPrefix("pack_"), let projected = pack.errorState(state, prefs: preferences) {
             let reply = WorkerReply(projected.fields.mapValues(\.foundation), scope: projected.target)

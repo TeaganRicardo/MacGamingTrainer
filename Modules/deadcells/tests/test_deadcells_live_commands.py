@@ -1092,6 +1092,7 @@ def check_pack_preference_refusal(binary, work):
         failed = h.fail("pack_connect", "outcome_unknown")
         assert [call["call"] for call in failed["calls"]] == ["observe", "perform"]
         assert failed["calls"][1]["operation"] == 142
+        assert failed["completedUnconfirmed"] and not failed["earlierAction"]
         assert not failed["state"]["workbench"]["connected"] and h.overlay.fields["lifeLock"] is False
         # A fresh same-target read does not require a game restart or replay.
         check = h.ok("pack_status")
@@ -1108,6 +1109,46 @@ def check_pack_preference_refusal(binary, work):
         disconnected = h.ok("pack_local_disconnect")
         assert not disconnected["calls"] and not disconnected["result"]["workbench"]["connected"]
         assert not h.ok("pack_status")["calls"]
+    finally:
+        h.close()
+    broken = work / "physical-unknown"
+    broken.mkdir()
+    h = Harness(binary, broken)
+    try:
+        connected = h.ok("pack_connect")["result"]["workbench"]
+        native = h.overlay.handle
+        def abort_write(call):
+            if call["call"] == "perform":
+                return {"failure": {"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"}}
+            return native(call)
+        h.overlay.handle = abort_write
+        failed = h.fail("pack_action", "outcome_unknown", control="gold", value=615,
+                        **connected["controls"]["gold"]["binding"])
+        assert not failed["completedUnconfirmed"] and not failed["earlierAction"]
+        earlier = h.fail("pack_connect", "outcome_unknown")
+        assert earlier["earlierAction"] and earlier["earlierRequestID"] == "host-request"
+        assert not earlier["calls"]
+        reset = h.ok("pack_local_disable_all")
+        assert not reset["calls"] and reset["result"]["workbench"]["shortcutFeedback"] == "unconfirmed"
+        detached = h.ok("pack_local_disconnect")
+        assert not detached["calls"] and not detached["result"]["workbench"]["connected"]
+    finally:
+        h.close()
+
+    observation = work / "observation-unavailable"
+    observation.mkdir()
+    h = Harness(binary, observation)
+    try:
+        h.ok("pack_connect")
+        native = h.overlay.handle
+        h.overlay.handle = lambda call: {"receipt": "bad"} if call["call"] == "observe" else native(call)
+        failed = h.fail("pack_status", "observation_unavailable")
+        assert not failed["completedUnconfirmed"] and not failed["earlierAction"]
+        assert not failed["state"]["workbench"]["connected"]
+        h.overlay.handle = native
+        fresh = h.ok("pack_status")
+        assert fresh["result"]["workbench"]["connected"] and not fresh["result"]["workbench"].get("currentIssues")
+        assert [call["call"] for call in fresh["calls"]] == ["observe"]
     finally:
         h.close()
     print("deadcells_pack_preference_refusal_receipts_ok")

@@ -121,6 +121,8 @@ enum DeadCellsLiveRefusal: Int32 {
     case notInRun = -1100, malformed = -1102, layoutMismatch = -1104
     /// The game was drawing frames but not running its update, as while it loads.
     case notStarted = -1106
+    // A terminal bridge response without readable effect evidence; never a definite refusal.
+    static let completedUnreadableStatus: Int32 = -1107
 
     var failure: WorkerFailure {
         switch self {

@@ -184,6 +184,7 @@ final class TrainerPackModel: TrainerHostModel {
         return (state?.currentIssues ?? []).compactMap {
             // Core already owns this admission blocker.
             if status.requiresTargetRestart && $0.text.key == "host.status.restartRequired" { return nil }
+            if status.unresolvedOutcome != nil && $0.text.key == "host.status.outcomeUnresolved" { return nil }
             return .init(id: $0.id, text: $0.text.token, title: $0.title?.token)
         }
     }

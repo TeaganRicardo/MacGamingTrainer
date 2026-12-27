@@ -883,7 +883,8 @@ final class Hades2Worker: WorkerAdapter {
     /// a native reset from an unsafe or earlier-unknown route.
     private func localCleanup(reset: Bool) throws -> WorkerReply {
         var persistenceFailure: Error?
-        if reset, let profiles {
+        if reset {
+            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             do {
                 try profiles.commit(Hades2Preferences.applying(.resetDesired, [:], to: profiles.values))
                 profiles.runtimeDirty = true

@@ -1,5 +1,10 @@
 import Foundation
 
+/// Exact terminal receipt released, but the business result was not proved.
+/// WorkerRouter reports this separately from a settled operation.
+struct RecoveredUnconfirmedOutcome: Error {}
+
+
 /// One optional game-owned observer per Worker process. Its only output is a
 /// finite lifecycle signal; log contents and paths never enter the JSONL wire.
 protocol WorkerLifecycleObserver: AnyObject {

@@ -40,10 +40,27 @@ extension RuntimeRecoveryJournal {
         guard let row = try ownedMailboxRow(owner, requestID: requestID), let key = row.ownedMailbox,
               let lease = try Self.unsettled({ try acquire(deadline) }) else { return false }
         defer { try? lease.close() }
-        guard lease.receiptPending else { return false }
+        // The old producer may have recorded its terminal proof and ACKed
+        // before its JSONL response was lost. A verified new lease with no
+        // retained receipt proves that the transport is released, not that
+        // an unconfirmed game effect has succeeded.
+        if !lease.receiptPending {
+            if row.outcome == .unconfirmed { throw RecoveredUnconfirmedOutcome() }
+            if row.outcome == .confirmed, let receipt = row.receipt {
+                return try settleOwnedMailbox(owner, key: key, receipt: receipt, release: {})
+            }
+            return false
+        }
         let receipt: MailboxRetainedReceipt
         do { receipt = try Self.unsettled { try lease.readRetained(key.retained) } }
         catch MailboxFailure.receiptMismatch { return false }
+        let complete = receipt.key == key.retained &&
+            (receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue && receipt.status == 0 ||
+             receipt.outcome == MGT_MAILBOX_ERROR.rawValue && receipt.status != 0)
+        if complete, row.outcome == .confirmed, let recorded = row.receipt,
+           try settleOwnedMailbox(owner, key: key, receipt: recorded, release: {
+               try Self.accept(key.retained, on: lease, until: deadline, now: now)
+           }) { return true }
         if receipt.key == key.retained, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
            let proven = prove(row, receipt),
            try settleOwnedMailbox(owner, key: key, receipt: proven, release: {
@@ -55,10 +72,7 @@ extension RuntimeRecoveryJournal {
         // The authenticated retained envelope is terminal, even when the
         // module cannot prove the requested effect. Keep the original row;
         // never acknowledge it as a confirmed game mutation.
-        let complete = receipt.key == key.retained &&
-            (receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue && receipt.status == 0 ||
-             receipt.outcome == MGT_MAILBOX_ERROR.rawValue && receipt.status != 0)
-        if complete, mayReleaseUnconfirmed(row, receipt),
+        if complete, (row.outcome == .unconfirmed || mayReleaseUnconfirmed(row, receipt)),
            try releaseUnconfirmedOwnedMailbox(owner, key: key, release: {
             try Self.accept(key.retained, on: lease, until: deadline, now: now)
         }) {

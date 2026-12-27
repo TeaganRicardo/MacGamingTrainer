@@ -160,9 +160,13 @@ package final class TrainerBackendSession {
         // stay out: they can quote paths, save values or system-language text.
         func logOutcome(id: String, command: String, failure: BackendFailure?, scoped: Bool) {
             guard descriptor.swiftWorker else { return }
-            let outcome = failure.map { $0.outcomeUnknown ? "unknown" : "error" } ?? "success"
+            // A refusal reporting an earlier record did not run this request.
+            let outcome = failure.map { $0.outcomeUnknown && !$0.earlierAction ? "unknown" : "error" } ?? "success"
             var record = ["request_id": id, "command": Self.logIdentifier(command), "outcome": outcome]
-            if let failure { record["code"] = Self.logIdentifier(failure.code) }
+            if let failure {
+                record["code"] = Self.logIdentifier(failure.code)
+                if failure.earlierAction { record["earlier_action"] = "true" }
+            }
             guard let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
                   let text = String(data: data, encoding: .utf8) else { return }
             let write = scoped ? backendLog : (unscopedBackendLog ?? backendLog)
@@ -901,8 +905,7 @@ package final class TrainerBackendSession {
     /// game's retained receipt. It resends nothing. The gate lifts only when the
     /// worker settles that exact request ID on the same target lifetime, with
     /// no other unknown outcome since; any other answer leaves the restart required.
-    /// A worker lost while answering is not asked again: the next worker would
-    /// meet the same receipt, and asking would only restart it in a loop.
+    /// A refusal does not trigger another query in the same worker lifetime.
     private func recoverUnknownOutcome(attempt: Int = 0) {
         guard !terminationRequested, configuration?.recoversLostOutcomes == true,
               let requestID = unknownOutcomeRequestID,
@@ -938,6 +941,10 @@ package final class TrainerBackendSession {
                      self.untrustedTargetLifetimeID = nil
                      self.unknownOutcomeRequestID = nil
                      self.uncertainFailure = nil
+                     if releasedUnconfirmed {
+                         self.outcomeRevision &+= 1
+                         self.invalidateTargetObservation()
+                     }
                      self.updateStatus {
                          $0.errorCode = nil
                          $0.error = ""
@@ -946,7 +953,7 @@ package final class TrainerBackendSession {
                      self.configuration?.log(proven
                          ? "Outcome recovery proved request \(requestID); the route is available."
                          : "Outcome recovery released the completed request \(requestID); its effect remains unconfirmed.")
-                     self.configuration?.outcomeRecovered?()
+                     if proven { self.configuration?.outcomeRecovered?() }
                      return
                  }
                  self.configuration?.log("Outcome recovery did not prove request \(requestID); the target still requires a restart.")
@@ -1071,8 +1078,11 @@ package final class TrainerBackendSession {
                     $0.protocolCompatible = true
                     $0.busy = false
                 }
+                let observationBeforeOutcome = self.targetObservationID
+                let wasCurrent = reply.admittedObservation == observationBeforeOutcome
                 if let failure = reply.failure { self.preserveUnknownOutcome(failure) }
                 let epochMatches = reply.admittedObservation == self.targetObservationID
+                let retiredByOutcome = wasCurrent && !epochMatches
                 let presence = configuration.targetPresence?()
                 switch reply.targetScope {
                 case .independent: reply.targetAccepted = true
@@ -1083,15 +1093,23 @@ package final class TrainerBackendSession {
                     } ?? true)
                 }
                 let accepted = reply.targetAccepted
+                let scopedProcess: Bool
+                if case .process(let pid) = reply.targetScope {
+                    scopedProcess = presence.map { $0.running && ($0.pid == nil || pid == $0.pid) } ?? true
+                } else { scopedProcess = true }
                 configuration.logOutcome(id: reply.requestID, command: reply.command, failure: reply.failure,
-                    scoped: epochMatches && accepted)
+                    scoped: wasCurrent && scopedProcess)
                 let isProcess = reply.targetScope.isProcess
                 let requestID = reply.requestID
                 let command = reply.command
                 func apply(_ payload: [String: Any]) {
                     let started = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
                     if !accepted, let applyStale = configuration.applyStalePayload {
-                        applyStale(payload, isProcess)
+                        // The just-retired current operation already has one
+                        // fresh read scheduled. Do not re-run a stale-report
+                        // follow-up that may implicitly reconnect. Independent
+                        // acknowledged settings/local teardown still apply.
+                        if !retiredByOutcome { applyStale(payload, isProcess) }
                     } else {
                         configuration.applyPayload(payload)
                     }

@@ -1312,19 +1312,6 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
         || status == DC_NOT_STARTED;
 }
 
-/* Only a clean, nonempty UTF-8 SUCCESS receipt without unknown/abort/restart
- * markers is definite for reconnect proof. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length) {
-    return outcome == MGT_MAILBOX_SUCCESS && status == 0
-        && result != NULL && length > 0 && mgtMailboxIsStrictUtf8(result, length)
-        && !mgtMailboxContainsMarker(result, length, "MGT_OUTCOME_UNKNOWN:")
-        && !mgtMailboxContainsMarker(result, length, "MGT_RESIDENT_RESTART_REQUIRED:")
-        && !mgtMailboxContainsMarker(result, length, "outcome_unknown")
-        && !mgtMailboxContainsMarker(result, length, "restart_required")
-        && !mgtMailboxContainsMarker(result, length, "aborted");
-}
-
 static void dcRefuse(MailboxLease *lease, const MGTMailboxRequest *request, int status, const char *message,
                      uint64_t started) {
     finishRequest(lease, request, MGT_MAILBOX_ERROR, status, message, strlen(message), started);
@@ -1445,9 +1432,9 @@ static void dcBridgePollInFlight(void) {
                 // The exact response is terminal even if its text cannot
                 // prove the effect. Allow the Worker to preserve that
                 // uncertainty before acknowledging the transport ticket.
-                dcRefuse(&in_flight.lease, &req, DC_COMPLETED_UNREADABLE,
-                         "Dead Cells Boot.update produced an unreadable completed receipt",
-                         in_flight.started_ns);
+                const char *message = "Dead Cells Boot.update produced an unreadable completed receipt";
+                finishRequest(&in_flight.lease, &req, MGT_MAILBOX_ERROR, DC_COMPLETED_UNREADABLE,
+                              message, strlen(message), in_flight.started_ns);
                 return;
             }
             run_ready_probe.waiting_for_run = 0;

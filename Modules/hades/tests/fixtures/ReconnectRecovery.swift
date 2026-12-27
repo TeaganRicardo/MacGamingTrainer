@@ -10,7 +10,7 @@ enum ReconnectRecovery {
 
     static func main() throws {
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-        try checkJournalFormat(HadesRecoveryJournal.format, version: 3, in: directory)
+        try checkJournalFormat(HadesRecoveryJournal.format, version: 4, previous: .ownedMailboxRequest(version: 3, migratesRequest: 2), in: directory)
         let input = try BackendFiles.json(Data(contentsOf: directory.appendingPathComponent("cases.json")))
         var proven = Row()
         for (name, value) in input["receipts"] as! Row {

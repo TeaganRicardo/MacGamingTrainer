@@ -36,10 +36,6 @@ struct ProcessLifetime: Equatable {
     }
 }
 
-/// Exact terminal receipt released, but the business result was not proved.
-/// WorkerRouter reports this separately from a settled operation.
-struct RecoveredUnconfirmedOutcome: Error {}
-
 enum RecoveryFailure: Error, Equatable {
     case lifetime, unknown, confirmed
 }
@@ -343,13 +339,13 @@ final class RuntimeRecoveryJournal {
         guard unknown.count <= 1 else { return nil }
         let matching = document.requests.indices.filter {
             let row = document.requests[$0]
-            return (row.outcome == .unknown || row.outcome == .unconfirmed)
-                && row.requestID?.utf8.elementsEqual(requestID.utf8) == true
+            return row.requestID?.utf8.elementsEqual(requestID.utf8) == true
         }
         guard matching.count == 1, let index = matching.first,
               unknown.isEmpty || unknown.first == index else { return nil }
         let row = document.requests[index]
         guard row.outcome != .unknown || row.receipt == nil,
+              row.outcome != .confirmed || row.receipt != nil,
               let key = row.ownedMailbox,
               row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
               key.requestID.utf8.elementsEqual(requestID.utf8) else { return nil }
@@ -387,7 +383,8 @@ final class RuntimeRecoveryJournal {
         let preserved: Bool = try locked {
             guard codec.supportsOwnedMailbox, !codec.exclusive, var document = try read(),
                   let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
-                  document.requests[index].ownedMailbox == key else { return false }
+                  document.requests[index].ownedMailbox == key,
+                  document.requests[index].outcome != .confirmed else { return false }
             document.requests[index].outcome = .unconfirmed
             try write(document)
             return true
@@ -491,8 +488,12 @@ final class RuntimeRecoveryJournal {
     /// The last completed unconfirmed action may have been persisted just
     /// before a worker died without acknowledging it.
     func recoveryRequestID(for lifetime: ProcessLifetime) throws -> String? {
-        if let active = try unresolvedRequestID(for: lifetime) { return active }
-        return try unconfirmed(in: lifetime).last(where: { $0.ownedMailbox != nil })?.requestID
+        guard let document = try read(), lifetime.same(document.lifetime) else { return nil }
+        let pending = document.requests.filter { $0.outcome == .unknown }
+        if !pending.isEmpty { return pending.count == 1 ? pending[0].requestID : nil }
+        // A newer unkeyed completion cannot use an older record's key.
+        guard let latest = document.requests.last, latest.ownedMailbox != nil else { return nil }
+        return latest.requestID
     }
 
     /// An active reservation is also encoded as unknown. Exclude only the

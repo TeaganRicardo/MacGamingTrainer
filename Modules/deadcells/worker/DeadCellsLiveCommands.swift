@@ -96,9 +96,13 @@ final class DeadCellsLiveController {
 
     func close() {
         route.close()
-        observed = nil
+        invalidateObservation()
         pid = nil
         lastAttachingPID = nil
+    }
+
+    func invalidateObservation() {
+        observed = nil
         presenter.reset()
     }
 
@@ -158,7 +162,8 @@ final class DeadCellsLiveController {
                            publishApplyReadback: command == "live_apply_preferences" && !mismatch.failure.outcomeUnknown)
             throw mismatch.failure
         } catch let failure as WorkerFailure where failure.outcomeUnknown || failure.earlierAction
-                || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code) {
+                || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code)
+                || (["live_state", "live_observe"].contains(command) && failure.code == "incompatible") {
             // No fresh receipt authorizes the old run. Preserve the durable
             // settings, retire live controls, and let a later pure observation
             // independently establish the current run.

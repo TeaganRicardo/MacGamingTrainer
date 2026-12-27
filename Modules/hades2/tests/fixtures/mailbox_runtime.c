@@ -536,8 +536,8 @@ static void testProducerRewritesCompletedSlot(void) {
     assert(active_lease.slot->outcome == MGT_MAILBOX_ERROR);
     active_lease.slot->outcome = MGT_MAILBOX_SUCCESS;
     active_lease.slot->status = 0;
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
-    assert(!receipt_pending);
+    assert(canRetireLease(output, sizeof(output)) == 0 && receipt_pending && !process_tainted);
+    assert(retained_receipt.outcome == MGT_MAILBOX_ERROR && retained_receipt.status == LUA_ERRRUN);
 
     /* A receipt moved to another sequence is not the one the game completed. */
     freshProcess();
@@ -547,7 +547,8 @@ static void testProducerRewritesCompletedSlot(void) {
     assert(!receipt_pending);
 }
 
-/* Receipts that are not a clean SUCCESS still require a restart. */
+/* Only nonterminal or malformed transport is quarantined. Business proof is
+ * a separate decision after the replacement worker reads the terminal bytes. */
 static void testIndefiniteReceiptsTaint(void) {
     static const char *sources[] = {
         "error('MGT_OUTCOME_UNKNOWN: prefixed by Lua with its chunk position')",
@@ -564,8 +565,13 @@ static void testIndefiniteReceiptsTaint(void) {
     for (size_t index = 0; index < sizeof(sources) / sizeof(sources[0]); ++index) {
         freshProcess();
         completeAndLoseProducer(sources[index]);
-        assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
-        assert(process_tainted && !receipt_pending && retained_receipt.length == 0);
+        if (index < 6) {
+            assert(canRetireLease(output, sizeof(output)) == 0 && receipt_pending && !process_tainted);
+            assert(retained_receipt.length > 0);
+        } else {
+            assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED);
+            assert(process_tainted && !receipt_pending && retained_receipt.length == 0);
+        }
     }
     /* Lua's position prefix is really there, so a prefix-only check would miss it. */
     freshProcess();
@@ -588,16 +594,16 @@ static void testIndefiniteReceiptsTaint(void) {
     assert(!receipt_pending);
 
     const unsigned char clean[] = "ok";
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, clean, 2) == 1);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, clean, 2) == 1);
     /* An empty or unreadable receipt cannot name what happened. */
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, NULL, 0) == 0);
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, clean, 0) == 0);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, NULL, 0) == 0);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, clean, 0) == 0);
     static const char *valid_utf8[] = {
         "a\xc3\xa9", "\xe2\x82\xac", "\xed\x9f\xbf", "\xee\x80\x80",
         "\xf0\x9f\x98\x80", "\xf4\x8f\xbf\xbf", "\xc2\x80",
     };
     for (size_t index = 0; index < sizeof(valid_utf8) / sizeof(valid_utf8[0]); ++index)
-        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)valid_utf8[index],
+        assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)valid_utf8[index],
                                            strlen(valid_utf8[index])) == 1);
     static const char *invalid_utf8[] = {
         "\xff", "\x80", "ok\xc3", "\xe2\x82", "\xc0\x80", "\xc1\xbf", "\xe0\x80\x80",
@@ -605,17 +611,17 @@ static void testIndefiniteReceiptsTaint(void) {
         "\xed\xbf\xbf", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2\x28\xa1", "\xc3\x28",
     };
     for (size_t index = 0; index < sizeof(invalid_utf8) / sizeof(invalid_utf8[0]); ++index)
-        assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)invalid_utf8[index],
+        assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, (const unsigned char *)invalid_utf8[index],
                                            strlen(invalid_utf8[index])) == 0);
-    /* The marker search still covers the whole length-bounded buffer. */
+    /* A length-bounded UTF-8 marker is retained but does not prove an effect. */
     const unsigned char hidden[] = "ok\0MGT_RESIDENT_RESTART_REQUIRED:";
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, hidden, sizeof(hidden) - 1) == 0);
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 1, clean, 2) == 0);
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_UNKNOWN, 0, clean, 2) == 0);
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_ERROR, 2, clean, 2) == 0);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, hidden, sizeof(hidden) - 1) == 1);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 1, clean, 2) == 0);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_UNKNOWN, 0, clean, 2) == 0);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_ERROR, 2, clean, 2) == 1);
     const unsigned char tail[] = "xxMGT_OUTCOME_UNKNOWN:";
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, tail, sizeof(tail) - 1) == 0);
-    assert(mgtMailboxReceiptIsDefinite(MGT_MAILBOX_SUCCESS, 0, tail, sizeof(tail) - 2) == 1);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, tail, sizeof(tail) - 1) == 1);
+    assert(mgtMailboxReceiptIsTerminal(MGT_MAILBOX_SUCCESS, 0, tail, sizeof(tail) - 2) == 1);
 }
 
 static void testProtectedRegistryAllocation(void) {

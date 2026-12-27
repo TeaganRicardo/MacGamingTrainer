@@ -36,6 +36,9 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         do {
             guard let peer = try endpoint.ping() else { return false }
             guard !peer.tainted else { throw MailboxFailure.restartRequired }
+            if peer.receiptPending {
+                throw WorkerFailure("retained_receipt_pending", "host.backend.error.targetOutcomeUnknown")
+            }
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady") }
             guard .now < deadline, lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
             lease = try CommandMailbox(endpoint)

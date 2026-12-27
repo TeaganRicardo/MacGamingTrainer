@@ -362,6 +362,13 @@ final class FixtureContracts: XCTestCase {
                 words[words.count - 1] = Float.nan.bitPattern
                 for command in kind { let record = try prove(command); XCTAssertTrue(record == nil) }
             }
+            // Native transport now retains terminal bytes regardless of
+            // business meaning. The production typed proof still rejects
+            // malformed arrays, booleans and diagnostic text.
+            for bytes in ["", "[]", "{}", "[1,-2]", "[1,a]", "[1", "MGT_OUTCOME_UNKNOWN: lost"] {
+                XCTAssertNil(DaveLive.Snapshot.provenRetainedReceipt(Data(bytes.utf8),
+                    method: SelectedWorkerCommand.waterCrops.rawValue, requestID: "lost", sequence: 4))
+            }
             XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.ripenCrops], [.breedFish],
                                                 [.disableAll], [.disconnect]]))
             XCTAssertTrue(Set(frames.map(\.region)) == [0, 1, 2, 3])

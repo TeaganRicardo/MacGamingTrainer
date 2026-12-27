@@ -250,7 +250,14 @@ final class DaveLive {
             close()
             throw (error as? WorkerFailure) ?? Self.unavailable
         }
-        guard direct.state != .restart else { close(); throw Self.restartRequired }
+        guard direct.state != .restart else {
+            close()
+            if direct.retainedReceiptPending,
+               let id = try journal.recoveryRequestID(for: target.lifetime) {
+                throw Self.unknown.aboutEarlierAction(requestID: id)
+            }
+            throw Self.restartRequired
+        }
         do {
             if session.binding?.lifetime.same(target.lifetime) != true {
                 close()
@@ -306,7 +313,7 @@ final class DaveLive {
             return reply(pid: target.lifetime.pid)
         } catch RecoveryFailure.unknown {
             close()
-            throw Self.earlierUnknown
+            throw Self.unknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: target.lifetime))
         } catch RecoveryFailure.confirmed {
             close()
             throw Self.earlierUnknown
@@ -555,6 +562,15 @@ final class DaveLive {
         guard session.binding == nil, let target = try direct.running() else { return false }
         return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try direct.recoveryLease(target)
+        }, mayReleaseUnconfirmed: { row, receipt in
+            guard receipt.status == 0,
+                  let command = SelectedWorkerCommand(rawValue: row.method),
+                  let words = try? JSONDecoder().decode([UInt32].self, from: receipt.bytes),
+                  words.count == 27 + Self.fields.count,
+                  let packet = Packet(echo: words), packet.carries(command) else { return false }
+            // Exact native sequence and compatible packet echo, but not
+            // sufficient to prove the requested effect.
+            return true
         }, prove: { row, receipt in
             Snapshot.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
                                            sequence: receipt.key.sequence)

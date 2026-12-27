@@ -148,6 +148,10 @@ final class HadesWorker: WorkerAdapter {
             guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected local cleanup parameters") }
             return try localCleanup(reset: action != .localDisconnect)
         }
+        if blockingRecovery() != nil {
+            if action == .disableAll || action == .finishSession { return try localCleanup(reset: true) }
+            if action == .disconnect { return try localCleanup(reset: false) }
+        }
         if let session, action.supportsOfflineIntent && action != .finishSession {
             if blockingRecovery() == nil { return try change(session, action: action, params: params, id: requestID) }
             // A blocked route cannot own another live write. Independent durable
@@ -506,6 +510,12 @@ final class HadesWorker: WorkerAdapter {
               let game = (current.build?.uuid).flatMap(UUID.init(uuidString:)) else { return false }
         return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
+        }, mayReleaseUnconfirmed: { row, receipt in
+            guard receipt.status == 0 else { return false }
+            // Require the exact resident envelope, never an arbitrary Lua
+            // diagnostic or another command's response.
+            return (try? HadesColdConnect.Observation(receipt.bytes, id: requestID,
+                read: .command(row.method), pid: target.lifetime.pid)) != nil
         }, prove: { row, receipt in
             HadesColdConnect.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
                                                    pid: target.lifetime.pid)

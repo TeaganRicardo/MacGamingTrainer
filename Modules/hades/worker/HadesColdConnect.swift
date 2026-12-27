@@ -178,6 +178,11 @@ final class HadesColdConnect {
                 let present = try verifiedPing(socketPath, owner.lifetime)
                 guard valid() else { throw disconnected }
                 return present
+            } catch let failure as WorkerFailure where failure.code == "retained_receipt_pending" {
+                if let id = try journal.recoveryRequestID(for: owner.lifetime) {
+                    throw unknown.aboutEarlierAction(requestID: id)
+                }
+                throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
             } catch let failure as WorkerFailure { throw failure }
             catch { throw disconnected }
         }
@@ -312,7 +317,7 @@ final class HadesColdConnect {
             var evidence: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": sequence]
             if let requestID { evidence["requestId"] = requestID }
             guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else { throw unknown }
-            try acknowledge()
+            do { try acknowledge() } catch { throw unknown }
             throw unknown.asCompletedUnconfirmed
         }
         let receipt: Receipt
@@ -338,6 +343,11 @@ final class HadesColdConnect {
             throw refusal
         } catch { throw unknown }
         guard valid(), receipt.sequence > 0 else { throw unknown }
+        // A contradictory request/method identity is not a valid business
+        // completion. A valid exact envelope may still have failed readback.
+        guard let envelope = try? BackendFiles.json(receipt.bytes),
+              let header = envelope["__mgtReceipt"] as? [String: String],
+              header["id"]?.utf8.elementsEqual(id.utf8) == true, header["method"] == read.wireMethod else { throw unknown }
         guard let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid),
               validate(observation) else {
             try completeUnconfirmed(sequence: receipt.sequence, acknowledge: receipt.acknowledge)

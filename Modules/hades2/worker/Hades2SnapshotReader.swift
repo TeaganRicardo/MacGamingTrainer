@@ -220,7 +220,7 @@ final class Hades2SnapshotReader {
         switch failure.code {
         case "waiting": state["status"] = "waiting"
         case "outcome_unknown":
-            if failure.completedUnconfirmed {
+            if failure.completedUnconfirmed || (failure.earlierAction && !source.tainted) {
                 state = Hades2Presence.waiting(source.lifetime)
             } else {
                 state["status"] = "restart_required"
@@ -325,6 +325,23 @@ final class Hades2SnapshotReader {
         let spec = ReceiptSpec(command: method, requestID: requestID, generation: "", strict: true,
                                allowedOutcomes: ["completed", "opened", "accepted", "failed"])
         return try? spec.extract(from: state)
+    }
+
+    // A malformed effect witness may still identify an intact, terminal
+    // resident response. Never release contradictory or runtime-unsafe bytes.
+    static func mayReleaseRetainedReceipt(_ bytes: Data, method: String, requestID: String) -> Bool {
+        for marker in ["MGT_OUTCOME_UNKNOWN", "MGT_RESIDENT_RESTART_REQUIRED", "outcome_unknown"]
+        where bytes.range(of: Data(marker.utf8)) != nil { return false }
+        guard let state = (try? TrainerJSON.request(with: bytes)) as? Object,
+              state["__trainerStatusPage"] == nil, state["__trainerTraitTrayHandoff"] == nil,
+              state["runtimeOutcomeUnknown"] == nil || (state["runtimeOutcomeUnknown"] as? NSNumber) === kCFBooleanFalse,
+              let action = state["lastAction"] as? Object,
+              (state["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+              (action["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true,
+              action["command"] as? String == method,
+              let outcome = action["outcome"] as? String, ["completed", "opened", "failed"].contains(outcome),
+              state["actionOutcome"] as? String == outcome else { return false }
+        return true
     }
 
     func setResource(_ resource: String, amount: Int, requestID: String) throws -> WorkerReply {

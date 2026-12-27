@@ -75,10 +75,9 @@ final class DeadCellsPackSession {
                 state["shortcutFeedback"] = "deferred"
             }
         }
-        var issues = unresolved.enumerated().map { index, effect -> Fields in
-            ["id": "runtime.unconfirmed." + (effect.requestID ?? String(index)),
-             "text": ["key": "host.status.outcomeUnresolved"]]
-        }
+        var issues: [Fields] = unresolved.isEmpty ? [] : [
+            ["id": "runtime.unconfirmed", "text": ["key": "host.status.outcomeUnresolved"]]
+        ]
         if let refusal {
             issues.append(["id": "runtime", "text": ["key": refusal.failure.presentation]])
         }
@@ -118,7 +117,8 @@ final class DeadCellsPackSession {
             observe(reply)
             return reply
         } catch let failure as WorkerFailure where failure.outcomeUnknown || failure.earlierAction
-                || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code) {
+                || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code)
+                || (["live_state", "live_observe"].contains(command) && failure.code == "incompatible") {
             // stateForError carries a retired (never live) snapshot for the
             // failed operation. Do not leave a previously ready page active.
             endedWait = failure
@@ -245,6 +245,13 @@ final class DeadCellsPackSession {
         case "pack_local_disable_all":
             try ensureEmpty(params)
             prefs.resetDesired()
+            controller?.invalidateObservation()
+            if let old = live {
+                var retired: Fields = ["phase": "unavailable", "rows": []]
+                retired["pid"] = old["pid"]
+                live = retired
+                selectedSlot = nil
+            }
             endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
             return report(prefs, scope: .independent)
         case "pack_reset_desired":
