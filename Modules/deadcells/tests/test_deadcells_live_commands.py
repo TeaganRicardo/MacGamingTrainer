@@ -687,7 +687,14 @@ def check_lost_command_proofs(binary, work):
     assert proven("live_make_legendary", "ok", loadout=legendary, proof_context=proof)
     assert not proven("live_make_legendary", "ok", loadout=legendary)  # legacy keyed row
     assert not proven("live_make_legendary", "ok", loadout=legendary, proof_context="bm90LWpzb24=")
-    assert proven("live_make_legendary", "stale_item", proof_context=proof)
+    # A keyed legacy receipt can still settle a definite, non-executing
+    # refusal without reconstructing any successful conversion's readback.
+    for refusal in ("blocked", "stale_item"):
+        assert proven("live_make_legendary", refusal)
+        assert proven("live_make_legendary", refusal, proof_context=proof)
+        assert not proven("live_make_legendary", refusal, run_id=13, proof_context=proof)
+    assert not proven("live_make_legendary", "outcome_unknown", proof_context=proof)
+    assert not proven("live_make_legendary", "outcome_unknown")
     assert not proven("live_make_legendary", "ok", loadout=legendary, run_id=13, proof_context=proof)
     other_legendary = original.copy()
     other_legendary[2] = dict(original[2], affixes=["Legendary", "Colorless"])

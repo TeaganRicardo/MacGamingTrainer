@@ -415,10 +415,10 @@ extension DeadCellsLiveObservation {
               let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
               let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: sequence) else { return nil }
         var legendaryProof: LegendaryProof?
-        if method == "live_make_legendary" {
-            // Old keyed rows lack the target and the before-loadout and cannot
-            // prove the requested conversion.
-            guard let proofContext, let proof = try? JSONDecoder().decode(LegendaryProof.self, from: proofContext),
+        // A legacy keyed row can still prove a definite refusal. A positive
+        // conversion must have the proof; when present it also fixes the run.
+        if method == "live_make_legendary", let proofContext {
+            guard let proof = try? JSONDecoder().decode(LegendaryProof.self, from: proofContext),
                   observation.runID == proof.runID else { return nil }
             legendaryProof = proof
         }
