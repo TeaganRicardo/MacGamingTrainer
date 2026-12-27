@@ -1,0 +1,57 @@
+name: Layout probe (temporary, never merge)
+
+on:
+  push:
+    branches: [claude/2281-layout-probe]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: layout-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: mgt-bitrise-mac
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
+      MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
+      PACKS_JSON: '["hades","hades2"]'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/macos-python
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/ci-prerequisites
+          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
+      - run: bash Tools/ci_prerequisites/lua52.sh
+      - name: Build the packs and mount them
+        shell: bash
+        run: |
+          export MGT_LAYOUT_PICTURES="$RUNNER_TEMP/layout/pictures"
+          mkdir -p "$MGT_LAYOUT_PICTURES"
+          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
+          trap 'rm -f "$verifier"' EXIT
+          bash Tools/BuildSupport/compile.sh "$verifier"
+          receipts="$RUNNER_TEMP/pack-candidates.receipts"
+          : > "$receipts"
+          for module in $(jq -er '.[]' <<< "$PACKS_JSON"); do
+            log="$RUNNER_TEMP/pack-$module.log"
+            MGT_BUILD_TOOL="$verifier" bash Tools/prepare_release_artifact.sh pack "Modules/$module" "$RUNNER_TEMP/pack-candidates" | tee "$log"
+            grep '^MGT_ARTIFACT_RESULT ' "$log" >> "$receipts"
+          done
+          python3 tests/stage5_pack_parity.py --receipts "$receipts" --candidate-dir "$RUNNER_TEMP/pack-candidates" \
+            --selected "$PACKS_JSON" --verifier "$verifier" 2>&1 | tee "$RUNNER_TEMP/layout/pack-parity.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: layout-probe
+          path: ${{ runner.temp }}/layout/
+          retention-days: 14
