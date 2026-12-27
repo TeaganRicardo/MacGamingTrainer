@@ -75,6 +75,38 @@ struct DeclaredPackJourney {
               context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The independent pack has no real Worker or offline workbench")
         }
+        // This is a declared durable, unbound offline command. Withhold its
+        // reading at the model receipt seam and witness the real independent
+        // Worker setting it immediately, not an eventual native-owner write.
+        var received: BackendReply?
+        context.session.send(commandName: "status", connected: false, operation: "host.refreshStatus",
+                             announceSuccess: false, reply: { received = $0 })
+        wait("offline pre-entry baseline") { received?.success == true && context.session.hasNothingPending }
+        let base = received!
+        var payload = base.result!, report = payload[WorkbenchState.payloadKey] as! [String: Any]
+        var fields = report["controls"] as! [String: [String: Any]]
+        fields["health"]?.removeValue(forKey: "value")
+        report["controls"] = fields
+        payload[WorkbenchState.payloadKey] = report
+        var unobserved = BackendReply(requestID: UUID().uuidString, command: base.command,
+            hostProtocolVersion: base.hostProtocolVersion, moduleProtocolVersion: base.moduleProtocolVersion,
+            gameID: base.gameID, operation: base.operation, announceSuccess: false, success: true,
+            projectedResult: payload, projectedState: nil, deferredBody: nil, failure: nil,
+            targetScope: base.targetScope, hello: nil, save: nil, managementPayload: nil)
+        unobserved.targetAccepted = base.targetAccepted
+        unobserved.admittedObservation = base.admittedObservation
+        let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let cards, _, _) = group { return cards }; return []
+        }.first { $0.id == "health" }!
+        guard model.applyDecodedBackendReply(unobserved), model.reading(health) == nil, model.metricEditIssue(health) == nil else {
+            fail("explicitly admitted offline value cannot be entered without a reading")
+        }
+        model.set(health, to: 75, generation: model.controlGeneration(health.id))
+        wait("real durable unobserved offline value receipt") { model.number(health.id) == 75 && context.session.hasNothingPending }
+        guard model.pendingMetricTarget(health.id) == nil, !model.connected else {
+            fail("offline preference was converted into a future native write")
+        }
+
         // A real offline Worker saves the first speed tap. It must sound
         // deferred, report no effective step to the hold driver, and not show
         // a successful speed-target notice.

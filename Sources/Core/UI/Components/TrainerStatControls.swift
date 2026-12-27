@@ -28,7 +28,8 @@ package struct TrainerMetricFeatureLock: View {
 
 /// Primary header-slot contract for every shared metric card.
 /// Writable cards expose a unified lock (`.lock` or `.feature`); read-only
-/// telemetry cards explicitly opt into `.readOnly`. Reset-to-default actions
+/// telemetry and editable cards without a declared real lock reserve `.readOnly`.
+/// This describes the accessory, not the numeric field. Reset-to-default actions
 /// are intentionally excluded from the primary slot and belong in secondary
 /// context menus (`TrainerMetricResetAction`).
 package enum TrainerMetricAccessory {
@@ -282,6 +283,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let focus: Binding<Field?>
     let focusValue: Field
     let accessory: TrainerMetricAccessory
+    let detail: String?
     let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
@@ -294,6 +296,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         focus: Binding<Field?>,
         focusValue: Field,
         accessory: TrainerMetricAccessory,
+        detail: String? = nil,
         resetAction: TrainerMetricResetAction? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
         editable: Bool
@@ -305,6 +308,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         self.focus = focus
         self.focusValue = focusValue
         self.accessory = accessory
+        self.detail = detail
         self.resetAction = resetAction
         self.onCommit = onCommit
         self.editable = editable
@@ -314,7 +318,8 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
-            TrainerTextField(
+            HStack(spacing: 4) {
+                TrainerTextField(
                 title: "—",
                 text: $text,
                 accessibilityIdentifier: title,
@@ -325,7 +330,13 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 font: TrainerTextField.metricFont(size: 20)
             )
             .frame(maxWidth: .infinity, alignment: .center)
-            .disabled(!editable)
+                .disabled(!editable)
+                if let detail {
+                    Text(detail).font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.75).truncationMode(.tail)
+                        .help(detail)
+                }
+            }
         }
         .trainerMetricResetContextMenu(resetAction)
     }

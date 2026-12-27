@@ -122,6 +122,9 @@ private struct TrainerPackMetrics: View {
         let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
         let draft = $drafts.binding(metric.id, default: text(metric))
         let cardAccessory = accessory(metric)
+        let lockedDetail: String? = if case .feature = cardAccessory, metric.style == .count {
+            control?.detail.map { localization.string($0.token) }
+        } else { nil }
         let commit = { commit($0, metric, generation: generation) }
         switch metric.style {
         case .vital:
@@ -208,7 +211,7 @@ private struct TrainerPackMetrics: View {
             } else {
                 TrainerCounterMetricCard(
                     title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
-                    accessory: cardAccessory, onCommit: commit, editable: editable
+                    accessory: cardAccessory, detail: lockedDetail, onCommit: commit, editable: editable
                 )
             }
         }
@@ -246,25 +249,24 @@ private struct TrainerPackMetrics: View {
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
-        if metric.style == .clock, let seconds = model.number(metric.id) ?? model.pendingMetricTarget(metric.id),
+        if metric.style == .clock, let seconds = model.pendingMetricTarget(metric.id) ?? model.number(metric.id),
            seconds.isFinite, abs(seconds) <= 999_999 {
             let whole = Int(seconds.rounded(.down)), magnitude = abs(whole)
             return String(format: "%@%02d:%02d", whole < 0 ? "-" : "", magnitude / 60, magnitude % 60)
         }
         if case .percent(let percent)? = metric.edit?.bounds {
-            if let live = model.reading(metric) {
-                return percent.field.reading(live)?.text ?? ""
-            }
             if let staged = model.pendingMetricTarget(metric.id) {
                 return percent.field.editable(staged)
             }
+            if let live = model.reading(metric) {
+                return percent.field.reading(live)?.text ?? ""
+            }
             return ""
         }
-        if let live = model.readingText(metric) { return live }
         if let staged = model.pendingMetricTarget(metric.id) {
             return BackendValue(number: staged).numberText ?? ""
         }
-        return ""
+        return model.readingText(metric) ?? ""
     }
 
     private func commit(_ input: TrainerTextField.Completion, _ metric: GamePackWorkbench.Metric, generation: UInt64) -> String {
