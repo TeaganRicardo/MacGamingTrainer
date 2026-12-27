@@ -3,6 +3,11 @@ import Foundation
 import SwiftUI
 import TrainerCore
 
+/// What the linked `HadesCatalog.swift` throws for a request that this journey never makes.
+struct WorkerFailure: Error {
+    init(_ code: String, _ presentation: String) {}
+}
+
 /// The installed Hades Worker is the only source of values in this journey.
 /// A disconnected fixture never invents a live Hero or writes the game.
 @MainActor
@@ -186,6 +191,46 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.wait("released save workspace") { model.disableAllIssue == nil && settled() }
         model.performShortcut("disableAll", play: { _ in })
         journey.wait("detached settings reset") { value("boonRarityEnabled") == .bool(false) && value("forceLegendary") == .bool(false) && settled() }
+        try editorLayouts(journey, context: context, model: model)
+    }
+
+    /// The compound editors without a game, then for two effects of a run. Nothing here attaches to a game:
+    /// the Worker's own projection (`HadesCatalog.swift`, linked beside this file) adds the effects to what the
+    /// installed Worker has just reported.
+    private static func editorLayouts(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
+        func check(_ state: String, uses: Bool = false) {
+            var effects = [["title", "currentTrait", "search"],
+                           ["currentLevel", "setTraitLevel", "currentRarity", "setTraitRarity", "removeTrait"]]
+            if uses { effects.append(["currentUses", "setTraitUses", "expireTrait"]) }
+            journey.checkEditorLayouts(model, state: state, lines: [
+                "currentEffects": effects,
+                "chaosAcquisition": [["title", "chaosEncounters", "chaosRarity"], ["chaosBlessing", "chaosCurse", "acquireChaos"]],
+                "exactAcquisition": [["title", "exactLevel", "exactRarity", "search"], ["exactSource", "exactTrait", "acquireExact"]]
+            ])
+        }
+        check("detached")
+        let detached = try JSONSerialization.jsonObject(with: JSONEncoder().encode(model.state!)) as! [String: Any]
+        let pack = journey.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/Modules/hades.pack")
+        let projection = try HadesCatalog(directory: pack.appendingPathComponent("data")).packTraits(in: pack)
+        // Its level makes the first removal name the boon, the longest button of the row.
+        let effects: [[String: Any]] = [
+            ["instanceId": "boon", "name": "AphroditeSecondaryTrait", "rarity": "Rare", "level": 3, "canEdit": true, "canRemove": true],
+            ["instanceId": "temporary", "name": "TemporaryBlockExplodingChariotsTrait", "rarity": "Common", "level": 1,
+             "canEdit": false, "canRemove": true, "canExpire": true, "remainingUses": 2, "canSetUses": true]
+        ]
+        for (state, effect) in [("effect", "boon"), ("effect-uses", "temporary")] {
+            var report = detached
+            report["connected"] = true
+            projection.add(to: &report, receipt: ["connected": true, "heroReady": true, "target": ["heroId": "fixture"], "traits": effects],
+                           selectedTraitID: effect)
+            model.applyBackendPayload([WorkbenchState.payloadKey: report])
+            journey.require(model.connected && model.state?.controls["currentTrait"]?.selected == .string(effect), "the projected effects were refused")
+            check(state, uses: effect == "temporary")
+        }
+        model.refreshFromHost()
+        journey.wait("the installed Worker's own detached report") {
+            !context.session.currentStatus.busy && !model.connected && model.state?.choices("currentTrait").isEmpty == true
+        }
     }
 
     private static func nativeShortcutLanes(_ journey: MountedPackParity, model: TrainerPackModel) {
