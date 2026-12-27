@@ -14,9 +14,12 @@ import TrainerCore
     }
 }
 
-private func requestCount(_ log: URL, _ command: String) throws -> Int {
-    try String(contentsOf: log, encoding: .utf8).split(separator: "\n").filter {
-        $0.contains("request " + command + " ·")
+private func requestCount(_ log: URL, _ command: String, sink: TrainerLogSink) throws -> Int {
+    // Receipt delivery and file-backed diagnostics use different queues.
+    // Flush this fixture's real sink before observing dispatched requests.
+    sink.flush()
+    return try String(contentsOf: log, encoding: .utf8).split(separator: "\n").filter {
+        $0.contains(" HOST request " + command + " ·")
     }.count
 }
 
@@ -117,8 +120,9 @@ private struct DavePackHost {
             let monitor = TrainerTargetProcessMonitor(snapshot: {
                 TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: getpid())
             })
+            let logSink = TrainerLogSink(url: log)
             let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
-                logSink: TrainerLogSink(url: log), targetMonitor: monitor, localization: localization,
+                logSink: logSink, targetMonitor: monitor, localization: localization,
                 makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
             defer { session.stop() }
             let model = DavePackProbe(context: context)
@@ -408,29 +412,32 @@ private struct DavePackHost {
             // A game that is loading starts nothing before the worker's deadline.
             // An unstarted read keeps the healthy lease, but its stale owner
             // readings can no longer authorize a numeric or item edit.
-            waitForPack("items before loading") { model.itemCount(ore) == 0 && model.ready }
+            waitForPack("items before loading") {
+                model.itemCount(ore) == 0 && model.itemReason(ore) == nil && model.ready && context.session.hasNothingPending
+            }
             let quiet = step(7)
-            let itemRequests = try requestCount(log, "observe_items")
+            let itemRequests = try requestCount(log, "observe_items", sink: logSink)
             context.feedback.clearNotice()
             _ = step(31)
             _ = step(33)
             model.refreshFromHost()
             waitForPack("read while loading") {
-                !model.backendStatus.busy && model.canRefreshFromHost && model.values[.oxygenLevel] == nil
+                !model.backendStatus.busy && model.canRefreshFromHost && model.values[.oxygenLevel] == nil &&
+                    context.session.hasNothingPending
             }
             precondition(model.connected && !model.backendStatus.requiresTargetRestart &&
                          model.valueReason(.oxygenLevel) != nil && model.itemCount(ore) == nil &&
                          model.itemReason(ore) != nil && context.feedback.notice == nil)
             // Without fresh owner evidence there is no follow-up item read.
-            let requestsBeforeIdle = try requestCount(log, "status")
+            let requestsBeforeIdle = try requestCount(log, "status", sink: logSink)
             _ = step(32)
             // Loading is not a new Host observation. No idle poll may discover
             // the changed count or restore old numeric authority.
             RunLoop.current.run(until: Date().addingTimeInterval(1.8))
             precondition(model.itemCount(ore) == nil && model.connected && context.feedback.notice == nil)
-            let requestsAfterIdle = try requestCount(log, "status")
+            let requestsAfterIdle = try requestCount(log, "status", sink: logSink)
             precondition(requestsAfterIdle == requestsBeforeIdle)
-            let itemRequestsAfterIdle = try requestCount(log, "observe_items")
+            let itemRequestsAfterIdle = try requestCount(log, "observe_items", sink: logSink)
             precondition(itemRequestsAfterIdle == itemRequests)
             model.hostDidBecomeActive()
             waitForPack("items after activation") {
@@ -453,21 +460,29 @@ private struct DavePackHost {
             waitForPack("edit after loading") { model.active == ["oxygen"] && model.ready }
             precondition(step(7) == quiet + 1 && step(8) == 1)
             model.disableAll()
-            waitForPack("release after loading") { model.active.isEmpty && model.ready }
+            waitForPack("release after loading") {
+                model.active.isEmpty && model.itemCount(ore) == 9 && model.itemReason(ore) == nil &&
+                    model.ready && context.session.hasNothingPending
+            }
             // The engine changes scale but returns after the worker deadline.
             precondition(step(5) == 200110)
-            let readsBeforeUnknown = try requestCount(log, "status")
+            let readsBeforeUnknown = try requestCount(log, "status", sink: logSink)
+            let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
             model.setValue(.gameSpeed, 0.5)
             // The new outcome first retires old native readings. Wait for
             // the single passive reconciliation to restore independent intent,
             // not just the earlier disconnected/fenced status transition.
             waitForPack("unknown blocks writes and reconciles independent intent") {
-                model.backendStatus.requiresTargetRestart && !model.connected && model.canRefreshFromHost &&
-                    model.actual.unavailableReason(oxygen) == nil && !model.desired("oxygen")
+                guard model.backendStatus.requiresTargetRestart && !model.connected && model.canRefreshFromHost &&
+                    model.actual.unavailableReason(oxygen) == nil && !model.desired("oxygen") &&
+                    context.session.hasNothingPending,
+                    context.feedback.currentIssues.contains(where: { $0.id == "target-restart" && $0.text == restartToken }),
+                    let reads = try? requestCount(log, "status", sink: logSink) else { return false }
+                return reads > readsBeforeUnknown
             }
-            let readsAfterUnknown = try requestCount(log, "status")
-            precondition(readsAfterUnknown == readsBeforeUnknown + 1)
-            let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
+            let readsAfterUnknown = try requestCount(log, "status", sink: logSink)
+            precondition(readsAfterUnknown == readsBeforeUnknown + 1,
+                         "\(readsAfterUnknown - readsBeforeUnknown) passive status requests after the unknown write")
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken])
             precondition(model.actual.sessionIssue(.connect, afterBarrier: true) != nil && model.backendStatus.requiresTargetRestart)
             let warningText = localization
@@ -486,17 +501,26 @@ private struct DavePackHost {
             precondition(model.actual.unavailableReason(oxygen) == nil && model.canRefreshFromHost)
             let protectedBefore = step(8), switchesBefore = step(7)
             model.toggle(oxygen)
-            waitForPack("offline intent after unknown") { model.desired("oxygen") && !model.backendStatus.busy }
+            waitForPack("offline intent after unknown") {
+                model.desired("oxygen") && !model.backendStatus.busy && context.session.hasNothingPending
+            }
             precondition(!model.connected && model.active.isEmpty && step(8) == protectedBefore && step(7) == switchesBefore)
             precondition(context.backendRestartAllowed)
+            let previousWorker = context.session.lifecycleID
             context.restartBackend()
-            waitForPack("backend restart after unknown") { model.backendStatus.backendAvailable && !model.backendStatus.busy }
+            waitForPack("backend restart after unknown") {
+                context.session.lifecycleID != previousWorker &&
+                    model.backendStatus.backendAvailable && !model.backendStatus.busy && context.session.hasNothingPending &&
+                    !model.connected && model.desired("oxygen") && model.actual.unavailableReason(oxygen) == nil
+            }
             model.actual.runDiagnostics()
-            waitForPack("inventory after unknown") { model.actual.management.checks.count == 2 }
+            waitForPack("inventory after unknown") {
+                model.actual.management.checks.count == 2 && context.session.hasNothingPending
+            }
             waitForPack("persisted restart block") {
                 model.actual.canRefreshFromHost && model.actual.management.checks.count == 2 &&
                     model.backendStatus.requiresTargetRestart && !model.connected &&
-                    model.desired("oxygen") && model.actual.unavailableReason(oxygen) == nil
+                    model.desired("oxygen") && model.actual.unavailableReason(oxygen) == nil && context.session.hasNothingPending
             }
             precondition(model.backendStatus.requiresTargetRestart)
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken],
@@ -568,6 +592,7 @@ private struct DavePackHost {
         NSApplication.shared.setActivationPolicy(.prohibited)
         enableNativeAccessibility()
         let model = probe.actual
+        let logSink = probe.context.services.logSink
         waitForPack("actual native Pack page connected") { probe.connected && probe.ready }
         let theme = TrainerTheme.standard
         let width = theme.contentMinWidth - 2 * theme.pagePadding
@@ -673,7 +698,7 @@ private struct DavePackHost {
         press("trainer.lock.goldLock")
         waitForPack("gold unlocked") { probe.locked.isEmpty && probe.ready }
         let writesBefore = step(41)
-        let requestsBeforeInvalid = try requestCount(log, "set_value")
+        let requestsBeforeInvalid = try requestCount(log, "set_value", sink: logSink)
         for invalid in ["598.5", "598.0", "598.00000000000000001", "1e2", "10000000", "inf", "150%"] {
             enter(invalid, in: fieldID(.gold))
             precondition(step(41) == writesBefore && step(20) == 100)
@@ -681,7 +706,7 @@ private struct DavePackHost {
         enter("150%", in: fieldID(.battery))
         enter("2×", in: fieldID(.swimSpeed))
         precondition(step(41) == writesBefore)
-        let requestsAfterInvalid = try requestCount(log, "set_value")
+        let requestsAfterInvalid = try requestCount(log, "set_value", sink: logSink)
         precondition(requestsAfterInvalid == requestsBeforeInvalid, "invalid numeric input sent a Worker request")
         enter(" ５９８ ", in: fieldID(.gold))
         waitForPack("actual whole value entered") { probe.values[.gold] == 598 && probe.ready }
@@ -691,11 +716,11 @@ private struct DavePackHost {
         enter("50%", in: fieldID(.battery))
         waitForPack("actual battery percentage entered") { probe.values[.battery] == 50 && probe.ready }
         let writes = step(41)
-        let requestsBeforeNoop = try requestCount(log, "set_value")
+        let requestsBeforeNoop = try requestCount(log, "set_value", sink: logSink)
         precondition(writes == writesBefore + 3)
         enter("50", in: fieldID(.battery))
         enter("175", in: fieldID(.damageMultiplier))
-        let requestsAfterNoop = try requestCount(log, "set_value")
+        let requestsAfterNoop = try requestCount(log, "set_value", sink: logSink)
         precondition(step(41) == writes && requestsAfterNoop == requestsBeforeNoop,
                      "equivalent native values dispatched a second mutation")
         press("trainer.lock.infiniteItems")
@@ -708,7 +733,7 @@ private struct DavePackHost {
         waitForPack("tool released") { !probe.active.contains("infiniteItems") && probe.ready }
 
         // A focused input belongs to one actual tool and one observed field.
-        let requestsBeforeDrafts = try requestCount(log, "set_value")
+        let requestsBeforeDrafts = try requestCount(log, "set_value", sink: logSink)
         _ = draft("88", in: fieldID(.battery))
         _ = step(37)
         model.refreshFromHost()
@@ -728,13 +753,17 @@ private struct DavePackHost {
         model.refreshFromHost()
         waitForPack("new observed swim speed") { probe.values[.swimSpeed] == 1.3 && field(fieldID(.swimSpeed))?.stringValue == "130" }
         precondition(window.makeFirstResponder(nil) && step(41) == writes)
-        let requestsAfterDrafts = try requestCount(log, "set_value")
+        let requestsAfterDrafts = try requestCount(log, "set_value", sink: logSink)
         precondition(requestsAfterDrafts == requestsBeforeDrafts, "retired numeric draft dispatched")
 
         let kept = draft("250", in: fieldID(.swimSpeed))
-        let readsBeforeReturn = try requestCount(log, "status")
+        waitForPack("previous observation settles before reactivation") { probe.ready && probe.context.session.hasNothingPending }
+        let readsBeforeReturn = try requestCount(log, "status", sink: logSink)
         model.hostDidBecomeActive()
-        waitForPack("a reading after returning to the trainer") { (try? requestCount(log, "status")) != readsBeforeReturn && probe.ready }
+        waitForPack("a reading after returning to the trainer") {
+            probe.ready && probe.context.session.hasNothingPending &&
+                (try? requestCount(log, "status", sink: logSink)) == readsBeforeReturn + 1
+        }
         precondition(kept.string == "250" && field(fieldID(.swimSpeed))?.currentEditor() === kept, "returning to the trainer dropped a typed value")
         // Focusing the field again would end this edit and submit it. Type the observed value back instead.
         kept.insertText("130", replacementRange: NSRange(location: 0, length: kept.string.utf16.count))
@@ -749,16 +778,17 @@ private struct DavePackHost {
         let ore = popup.itemArray.first { $0.representedObject as? String == "inventory/1015001" }!
         precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
         waitForPack("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
-        let itemRequestsBefore = try requestCount(log, "set_item_count")
+        let itemRequestsBefore = try requestCount(log, "set_item_count", sink: logSink)
         // Returning to the trainer reads the same save again. A typed amount stays, whatever the new count is.
         _ = draft("99", in: prefix + ".amount")
         // An activation asks nothing while an earlier answer still settles.
-        waitForPack("the first item reading settles") { probe.ready }
-        let itemReads = try requestCount(log, "observe_items")
+        waitForPack("the first item reading settles") { probe.ready && probe.context.session.hasNothingPending }
+        let itemReads = try requestCount(log, "observe_items", sink: logSink)
         _ = step(33)
         model.hostDidBecomeActive()
         waitForPack("the same save's items again") {
-            (try? requestCount(log, "observe_items")) == itemReads + 1 && probe.ready && field(prefix + ".amount")?.isEnabled == true
+            probe.ready && probe.context.session.hasNothingPending && field(prefix + ".amount")?.isEnabled == true &&
+                (try? requestCount(log, "observe_items", sink: logSink)) == itemReads + 1
         }
         precondition(probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && field(prefix + ".amount")?.stringValue == "99", "a new reading dropped the typed amount")
         _ = draft("99", in: prefix + ".amount")
@@ -769,23 +799,23 @@ private struct DavePackHost {
         }
         let released = window.makeFirstResponder(nil), held = step(29), written = step(41) - writes
         precondition(released && held == 9 && written == 0, "an item draft of the last save: focus left \(released), \(held) ore, \(written) value edits")
-        let itemRequestsAfter = try requestCount(log, "set_item_count")
+        let itemRequestsAfter = try requestCount(log, "set_item_count", sink: logSink)
         precondition(itemRequestsAfter == itemRequestsBefore, "retired item draft dispatched")
 
         // A save that opens while the items are read gets one read of its own, without another command.
         _ = step(28)
         model.refreshFromHost()
-        waitForPack("no ore left") { field(prefix + ".amount")?.stringValue == "0" && probe.ready }
+        waitForPack("no ore left") { field(prefix + ".amount")?.stringValue == "0" && probe.ready && probe.context.session.hasNothingPending }
         let replaced = log.deletingLastPathComponent().appendingPathComponent("save.replaced")
         setenv("MGT_DAVE_FIXTURE_REPLACED", replaced.path, 1)
         precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
-        let readsBeforeReplacement = try requestCount(log, "observe_items")
+        let readsBeforeReplacement = try requestCount(log, "observe_items", sink: logSink)
         model.refreshFromHost()
         waitForPack("the new save's own items") {
             field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.isEnabled == true && probe.ready
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        let readsAfterReplacement = try requestCount(log, "observe_items")
+        let readsAfterReplacement = try requestCount(log, "observe_items", sink: logSink)
         precondition(!FileManager.default.fileExists(atPath: replaced.path) && readsAfterReplacement == readsBeforeReplacement + 2,
                      "\(readsAfterReplacement - readsBeforeReplacement) item reads for a replaced save")
 
@@ -802,9 +832,9 @@ private struct DavePackHost {
         _ = step(45)
         model.refreshFromHost()
         waitForPack("game releases its clock") { probe.values[.gameSpeed] == 1.25 && probe.ready }
-        let speedRequests = try requestCount(log, "set_game_speed")
+        let speedRequests = try requestCount(log, "set_game_speed", sink: logSink)
         enter("125%", in: "trainer.speed.gameSpeed.field")
-        let unchanged = try requestCount(log, "set_game_speed")
+        let unchanged = try requestCount(log, "set_game_speed", sink: logSink)
         precondition(unchanged == speedRequests)
         enter("", in: "trainer.speed.gameSpeed.field")
         waitForPack("empty speed restores game time") { probe.values[.gameSpeed] == 1 && probe.ready }
@@ -825,10 +855,12 @@ private struct DavePackHost {
         waitForPack("disable all native features") { probe.active.isEmpty && probe.ready }
         var sounds: [TrainerHotkeyFeedback] = []
         model.performShortcut("oxygen", play: { sounds.append($0) })
-        waitForPack("native shortcut receipt") { sounds == [.completed] && probe.active.contains("oxygen") && probe.ready }
-        let statusReads = try requestCount(log, "status")
+        waitForPack("native shortcut receipt") {
+            sounds == [.completed] && probe.active.contains("oxygen") && probe.ready && probe.context.session.hasNothingPending
+        }
+        let statusReads = try requestCount(log, "status", sink: logSink)
         RunLoop.current.run(until: Date().addingTimeInterval(1.8))
-        let idleReads = try requestCount(log, "status")
+        let idleReads = try requestCount(log, "status", sink: logSink)
         precondition(idleReads == statusReads, "connected-idle Host polling returned")
         probe.disableAll()
         waitForPack("clear before restaurant") { probe.active.isEmpty && probe.ready }
@@ -888,7 +920,7 @@ private struct DavePackHost {
             precondition(model.pendingMetricTarget(stagedMetric.id) == 1.5
                          && model.lockPresentation(stagedLock).phase == .waiting)
         }
-        let oldWrites = try requestCount(log, "set_value"), oldLocks = try requestCount(log, "set_lock")
+        let oldWrites = try requestCount(log, "set_value", sink: logSink), oldLocks = try requestCount(log, "set_lock", sink: logSink)
         let first = observeForStaging()
         withhold(first)
         let replacement = first.fixtureMetricReport { controls in
@@ -899,7 +931,7 @@ private struct DavePackHost {
         precondition(model.pendingMetricTarget(stagedMetric.id) == nil && !model.lockPresentation(stagedLock).enabled)
         model.refreshFromHost()
         waitForPack("replacement owner never inherits pending metric") { probe.values[.swimSpeed] == originalSpeed && context.session.hasNothingPending }
-        let replacementCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        let replacementCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(replacementCounts == (oldWrites, oldLocks))
 
         let invalid = observeForStaging()
@@ -909,18 +941,18 @@ private struct DavePackHost {
         waitForPack("new native floor rejects target without arming its lock") {
             model.pendingMetricTarget(stagedMetric.id) == nil && !model.lockPresentation(stagedLock).enabled
         }
-        let refusedCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        let refusedCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(refusedCounts == (oldWrites, oldLocks))
 
         let stable = observeForStaging()
         withhold(stable)
-        let stagedCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        let stagedCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(stagedCounts == (oldWrites, oldLocks))
         model.refreshFromHost()
         waitForPack("same-owner staged target then confirmed target lock") {
             probe.values[.swimSpeed] == 1.5 && probe.locked.contains(.swimSpeed) && context.session.hasNothingPending
         }
-        let confirmedCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        let confirmedCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(confirmedCounts == (oldWrites + 1, oldLocks + 1))
         probe.toggleLock(.swimSpeed)
         waitForPack("release staged lock") { !probe.locked.contains(.swimSpeed) && context.session.hasNothingPending }
@@ -931,9 +963,9 @@ private struct DavePackHost {
         // report supplies its same owner and reading. The existing blocked items
         // receipt supplies that last report.
         withhold(observeForStaging())
-        let writesBeforeQuit = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        let writesBeforeQuit = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
-        let readsBeforeQuit = try requestCount(log, "observe_items")
+        let readsBeforeQuit = try requestCount(log, "observe_items", sink: logSink)
         var requests = 0
         let quitting = context.session.observeStatus { previous, current in
             guard !previous.busy, current.busy else { return }
@@ -947,8 +979,8 @@ private struct DavePackHost {
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         context.session.removeStatusObserver(quitting)
-        let readsAfterQuit = try requestCount(log, "observe_items")
-        let writesAfterQuit = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        let readsAfterQuit = try requestCount(log, "observe_items", sink: logSink)
+        let writesAfterQuit = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(readsAfterQuit == readsBeforeQuit + 1, "\(readsAfterQuit - readsBeforeQuit) item reads while quitting")
         precondition(writesAfterQuit == writesBeforeQuit && model.pendingMetricTarget(stagedMetric.id) == nil,
                      "termination released a deferred native mutation")
