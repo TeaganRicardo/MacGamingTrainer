@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      VARIANTS: "a b c c2"
+      VARIANTS: "a b c d blate c2"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build
@@ -29,8 +29,19 @@ jobs:
           for v in $VARIANTS; do
             echo "=== variant $v"
             Probe.app/Contents/MacOS/Probe --variant $v 2>&1 | tee "out/$v.log" || true
+            if ! grep -q HOVER "out/$v.log"; then
+              PROBE_NOSWIZZLE=1 Probe.app/Contents/MacOS/Probe --variant $v 2>&1 | tee "out/$v-noswizzle.log" || true
+            fi
           done
           screencapture -x out/desktop.png || true
+      - name: Shots
+        if: always()
+        run: |
+          cd out
+          for p in *.png; do
+            sips -Z 1000 -s format jpeg -s formatOptions 45 "$p" --out "$p.jpg" >/dev/null 2>&1 || continue
+            echo "JPG-BEGIN $p"; base64 -b 120 < "$p.jpg" ; echo "JPG-END $p"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

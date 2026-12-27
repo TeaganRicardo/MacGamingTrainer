@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import ObjectiveC
+import MachO
 
 let variant: String = {
     let args = CommandLine.arguments
@@ -263,6 +264,11 @@ struct RootView: View {
 
 // MARK: driver
 
+func rootIsNSObject(_ c: AnyClass) -> Bool {
+    var x: AnyClass? = c
+    while let y = x { if y == NSObject.self { return true }; x = class_getSuperclass(y) }
+    return false
+}
 @MainActor var asked: [String] = []
 
 @MainActor final class Driver {
@@ -418,10 +424,18 @@ struct RootView: View {
         }
         // Classes that answer tooltip strings themselves; log each question.
         let sel = NSSelectorFromString("view:stringForToolTip:point:userData:")
-        var n: UInt32 = 0
-        guard let list = objc_copyClassList(&n) else { return }
-        for i in 0..<Int(n) {
-            let c: AnyClass = list[i]
+        if ProcessInfo.processInfo.environment["PROBE_NOSWIZZLE"] != nil { return }
+        var classes: [AnyClass] = []
+        for i in 0..<_dyld_image_count() {
+            guard let ip = _dyld_get_image_name(i) else { continue }
+            guard ["AppKit", "SwiftUI", "SwiftUICore"].contains((String(cString: ip) as NSString).lastPathComponent) else { continue }
+            var n: UInt32 = 0
+            guard let names = objc_copyClassNamesForImage(ip, &n) else { continue }
+            for j in 0..<Int(n) { if let c = NSClassFromString(String(cString: names[j])), rootIsNSObject(c) { classes.append(c) } }
+            free(UnsafeMutableRawPointer(mutating: names))
+        }
+        log("scanned \(classes.count) classes")
+        for c in classes {
             var mc: UInt32 = 0
             guard let ms = class_copyMethodList(c, &mc) else { continue }
             defer { free(ms) }
@@ -438,7 +452,6 @@ struct RootView: View {
                 method_setImplementation(ms[j], imp_implementationWithBlock(block))
             }
         }
-        free(UnsafeMutableRawPointer(list))
     }
 
     func find(_ id: String) -> NSView? { all(win.contentView!).first { $0.identifier?.rawValue == id } }
@@ -470,7 +483,7 @@ struct RootView: View {
         await sleep(1)
         guard let w = NSApp.windows.first(where: { $0.contentView != nil && $0.title == "Probe" }) else { log("no window"); exit(2) }
         win = w
-        DispatchQueue.global().asyncAfter(deadline: .now() + 170) { log("WATCHDOG"); exit(3) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 140) { log("WATCHDOG"); exit(3) }
         runtimeInfo()
         log("screen \(NSScreen.screens.map { f($0.frame) }) scale=\(NSScreen.main?.backingScaleFactor ?? 0)")
         let sf = NSScreen.screens[0].visibleFrame
