@@ -37,6 +37,7 @@ def scene(run: str) -> dict:
         catalog=dict(boons=[], occurrenceTargets=[], nativeRarityOrder=["Common", "Rare", "Epic", "Heroic"], rewards=[
             reward("Boon1", "BoonNative1", "ordinaryNative", rarities=["Common", "Rare"], supportsLevel=True, sourceId="God"),
             reward("Boon2", "BoonNative2", "ordinaryNative", rarities=["Common", "Rare", "Epic"], supportsLevel=True, sourceId="God"),
+            reward("Keepsake1", "KeepsakeNative1", "keepsake", rarities=["Common", "Rare", "Epic"], supportsLevel=False),
             reward("Blessing1", "BlessingNative1", "chaosBlessing", rarities=["Common"], supportsLevel=False),
             reward("Blessing2", "BlessingNative2", "chaosBlessing", rarities=["Common", "Epic"], supportsLevel=False),
             reward("Curse1", "CurseNative1", "chaosCurse"), reward("Curse2", "CurseNative2", "chaosCurse")]))

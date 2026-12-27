@@ -40,6 +40,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
 | Toggle a feature, edit a multiplier, or run a one-shot action | Typed cheat catalog and [Core cheat rows](../../Sources/Core/Cheats/TrainerCheatRenderer.swift) |
 | Change game speed | [`TrainerTimeWarpRow`](../../Sources/Core/UI/Components/TrainerTimeWarpRow.swift) |
 | Find and acquire an item or reward | [`TrainerAcquisitionPanel`](../../Sources/Core/UI/Components/TrainerAcquisitionPanel.swift) |
+| Combine several inputs and actions on one card | The declared [`layout`](game-pack-workbench.md#choice-editors) of an editor, drawn by `TrainerPackChoiceEditor` |
 | Browse grouped resources and edit quantities | [`TrainerResourceEditor`](../../Sources/Core/UI/Components/TrainerResourceControls.swift) |
 | Choose and act, choose a pair, or override a percentage | `TrainerLabeledControlRow(..., layout: .pickerAction)`, `TrainerDualPickerActionRow`, or `TrainerPercentageSettingRow` (§6) |
 | Supply management actions | `TrainerManagementCatalog`; mount the Host-supplied groups with `TrainerManagementGroups` (§10) |
@@ -190,7 +191,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
    | Action Widths | `TrainerActionWidthRole` | `connectionActionWidth: 160`, `compactActionWidth: 88`, `shortcutBadgeMinimumWidth: 52`, `shortcutCaptureWidth: 180` |
    | Picker Widths | `TrainerPickerWidthRole` | `pickerCompactWidth: 152`, `pickerStandardWidth: 216`, `pickerWideWidth: 288`, `pickerActionMaxWidth: 420`, `pickerActionLabelWidth: 200` |
    | Numeric Inputs | `TrainerTheme`, `TrainerNumberField`, metric cards | `compactFieldWidth: 58` (metric cards), `inlineFieldWidth: 64` (short inline numeric fields and multiplier rows), `occurrenceFieldWidth: 82` (percentage/native rows), `resourceFieldWidth: 100` (resource/gain amounts, typed percentage cards/gains, and save retention limits), vital card fields `54pt`; `TrainerNumberField` keeps default `.center` alignment (never override to `.leading`) |
-   | Panel Search | `TrainerTheme` & `TrainerSearchField` | `panelSearchWidth: 260` (`TrainerResourceEditor`, `TrainerManagedRowLayout.searchWidth`; `TrainerAcquisitionPanel` uses `minWidth: 128`, `idealWidth`/`maxWidth: 260`) |
+   | Panel Search | `TrainerTheme` & `TrainerSearchField` | `panelSearchWidth: 260` (`TrainerResourceEditor`; `TrainerAcquisitionPanel` uses `minWidth: 128`, `idealWidth`/`maxWidth: 260`) |
    | Cards & Notices | `TrainerListCard`, `TrainerInlineNotice` | `listCardPadding: 12`, `noticePadding: 12`, `noticeFillOpacity: 0.08`, `emptyStatePadding: 24` |
    | Overlays & Tool Windows | Sheets, Popover, Toast, Save Editor | `sheetPadding: 28`, `sheetSpacing: 16`, `popoverDetailsWidth: 360`, `toastMaxWidth: 560`; `.trainerSaveEditorWindow()` = `width: 980`, `minHeight: 700`, `idealHeight: 850`; `TrainerSaveEditorWorkspace` results `minHeight: 300`, ideal `445` (review open) / `610` (closed), review height `240` |
 
@@ -304,7 +305,7 @@ Use the shared component that matches the player's task. Its layout and tokens f
 
 1. **No View-Branch Switching for Responsive Layout** `[Hard review rule]`
    - **Never** switch structural containers by width, e.g. `if isNarrow { VStack { ... } } else { HStack { ... } }`. Rebuilding the view tree drops AppKit first-responder focus, cancels active IME composition, and loses unsaved drafts on window resize or `en` ↔ `zh-CN` switching.
-   - Instead, rearrange subviews with custom SwiftUI `Layout` implementations (`TrainerSheetHeaderLayout` in [`TrainerSheetScaffold.swift`](../../Sources/Core/UI/Components/TrainerSheetScaffold.swift#L55-L106), [`TrainerPickerActionLayout`](../../Sources/Core/UI/TrainerPickerActionLayout.swift), [`TrainerDualInlinePickerLayout`](../../Sources/Core/UI/Components/TrainerDualInlinePickerLayout.swift), `TrainerDualPickerActionLayout`).
+   - Instead, rearrange subviews with custom SwiftUI `Layout` implementations (`TrainerSheetHeaderLayout` in [`TrainerSheetScaffold.swift`](../../Sources/Core/UI/Components/TrainerSheetScaffold.swift#L55-L106), [`TrainerPickerActionLayout`](../../Sources/Core/UI/TrainerPickerActionLayout.swift), [`TrainerDualInlinePickerLayout`](../../Sources/Core/UI/Components/TrainerDualInlinePickerLayout.swift), [`TrainerInlineWrapLayout`](../../Sources/Core/UI/Components/TrainerInlineWrapLayout.swift), `TrainerDualPickerActionLayout`).
 
 2. **`TrainerPickerActionLayout` Direct-Children Rule** `[Hard review rule]`
    - When using `TrainerLabeledControlRow(..., layout: .pickerAction)`, pass the Picker and trailing controls (e.g., `TrainerShortcutBadgeSlot`, `TrainerSecondaryActionButton`) as direct siblings — **never wrap trailing controls in an intermediate `HStack`**. Nested `HStack`s under-report intrinsic badge (`52pt` minimum) and compact action (`88pt` minimum) widths to [`TrainerPickerActionSizing`](../../Sources/Core/UI/TrainerPickerActionSizing.swift), causing clipping next to a flexible `Picker`. Also note that nil/empty `TrainerShortcutBadgeSlot` views report `< 0.5pt` width and collapse with zero phantom gap.

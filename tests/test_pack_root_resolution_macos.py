@@ -209,10 +209,30 @@ class PackRootResolutionTests(unittest.TestCase):
             modules = home / "Library/Application Support/MacGamingTrainer/Modules"
             pack = modules / "reference"
 
-            # A genuine, unregistered pack is built from the public starter
-            # without any fixture-only Workbench or Worker modifications.
+            # A genuine, unregistered pack is built from a temporary copy of
+            # the public starter. Add the shared editor fixture to exercise
+            # a valid layout that has a required subject and owner on later rows.
             source = tmp / "reference_pack"
             shutil.copytree(ROOT / "ContractFixtures/reference_pack", source)
+            from fixtures.pack_choice_editor import declaration, worker_instrument
+            editor = declaration()
+            editor["editor"]["layout"]["rows"] = [
+                ["editMode"], ["editSource"], ["editSubject", "editorAcquire", "editorRemove"],
+            ]
+            for action, command in zip(editor["editor"]["actions"], ["editor_acquire", "editor_remove"]):
+                action["action"]["command"] = command
+            workbench = source / "workbench.json"
+            workbench_plan = json.loads(workbench.read_text())
+            workbench_plan["sections"][1]["groups"].append(editor)
+            workbench.write_text(json.dumps(workbench_plan))
+            commands = source / "commands.json"
+            command_plan = json.loads(commands.read_text())
+            action_command = next(entry for entry in command_plan if entry["name"] == "set_value")
+            command_plan.extend(dict(action_command, name=name) for name in
+                                ["editor_acquire", "editor_remove", "editor_advance", "editor_narrow"])
+            commands.write_text(json.dumps(command_plan))
+            worker = source / "worker/ReferencePackWorker.swift"
+            worker.write_text(worker_instrument(worker.read_text()))
             # Exercise the actual independently built and extracted candidate
             # rather than a second compilation just to verify delivery.
             candidates = tmp / "candidates"

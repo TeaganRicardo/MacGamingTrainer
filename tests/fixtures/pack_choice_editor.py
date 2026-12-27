@@ -22,6 +22,8 @@ def declaration():
              "action": {"command": "set_value"}, "inputIDs": ["editSource", "editSubject"],
              "subject": "editSubject", "destructive": True},
         ],
+        "layout": {"header": ["editGrade", "editLevel"],
+                   "rows": [["editSource", "editSubject", "editorAcquire"], ["editMode", "editorRemove"]]},
     }}
 
 
