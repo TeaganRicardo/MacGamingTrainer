@@ -900,33 +900,58 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["result"]["activeFeatures"]["gameSpeed"] is False, row
             assert row["result"]["runtimeDiagnostics"]["gameSpeedAppliedValue"] == 1.0, row
 
-            # True unknown outcome persists durable unknown recovery, reports restart_required
-            # on connected scan, reports outcome_unknown (not generic operation_failed) on
-            # subsequent status, and blocks reconnect on the same process lifetime.
-            run1.set_scene("unknown-once")
+            # A complete native SUCCESS envelope whose body cannot prove
+            # the effect can be followed by a fresh status. Raw unsafe Lua
+            # markers instead lack the typed owner evidence (tested below).
+            run1.set_scene("terminal-invalid-once")
             row, _ = client.call("status")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert row["error"]["completedUnconfirmed"] is True, row
+            assert "earlierAction" not in row["error"], row
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            row, _ = client.call("scan")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["result"]["recovery"]["outcome"] == "unconfirmed", row
+
+            # A genuinely invalid native receipt is still a broken route.
+            # Status and local detach remain meaningful; no new mutation
+            # can be sent over this lease or erase the original unknown.
+            run1.set_scene("physical-unknown-once")
+            row, _ = client.call("status")
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert not row["error"].get("completedUnconfirmed", False), row
             assert "earlierAction" not in row["error"], row
 
             row, _ = client.call("scan")
             assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            assert not row["result"]["connected"] and not row["result"]["hasCurrentRuntimeObservations"], row
 
             row, _ = client.call("status")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
             assert row["error"]["earlierAction"] is True, row
 
-            row, _ = client.call("disconnect")
-            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            sent = run1.eval_lines()
+            row, _ = client.call("local_disconnect")
+            assert row["ok"] is True and not row["result"]["connected"], row
+            assert row["targetScope"] == {"kind": "independent"}, row
+            assert row["result"]["recovery"]["outcome"] == "unknown", row
             row, _ = client.call("connect", {"probeRuntime": True})
-            assert row["ok"] is False and row["error"]["code"] == "restart_required", row
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert row["error"]["earlierAction"] is True, row
             assert row["state"]["recovery"]["outcome"] == "unknown", row
+            assert run1.eval_lines() == sent
 
             eval_log = run1.eval_lines()
             assert any("bootstrap=1" in line for line in eval_log), eval_log
             assert any("bootstrap=0" in line for line in eval_log), eval_log
             assert any("mode=reset-gen-once" in line for line in eval_log), eval_log
 
-        # 6. Process replacement non-overlap & cold vs warm reconnect timings
+        # 6. Process replacement non-overlap & cold vs warm reconnect timings.
+        # Both detached observations scope recovery to the verified lifetime.
+        # They must neither fence the replacement nor erase run1's journal.
+        (prior_journal,) = home.rglob("runtime-recovery.json")
+        prior_bytes = prior_journal.read_bytes()
         with TargetAppRun(exe_path, root / "run-2", initial_scene="ready") as run2:
             row, _ = client.call("observe_status")
             assert row["ok"] is True and row["result"]["status"] == "disconnected", row
@@ -934,9 +959,10 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
             row, _ = client.call("scan")
             assert row["ok"] is True and row["result"]["pid"] == run2.pid, row
-            assert row["result"]["status"] == "restart_required", row
-            assert row["result"]["recovery"]["outcome"] == "unknown", row
-            assert row["result"]["recovery"]["pid"] != run2.pid, row
+            assert row["result"]["status"] == "disconnected" and not row["result"]["connected"], row
+            assert row["result"]["recovery"] is None, row
+            assert prior_journal.read_bytes() == prior_bytes
+            assert run2.eval_lines() == []
 
             row, cold_ms = client.call("connect", {"probeRuntime": True})
             assert row["ok"] is True and row["result"]["status"] == "ready", row
@@ -967,13 +993,31 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["ok"] is True and row["result"]["status"] == "disconnected", row
             assert row["result"]["recovery"] is None, row
 
-            # The game may know of an unknown action that this worker never sent.
+            # The game may know of an earlier action this worker never sent.
+            # Its exact pre-dispatch refusal is acknowledged; do not invent
+            # a new action ID, journal reservation or process restart.
+            before = run2.eval_lines()
             run2.set_scene("refused-by-earlier-once")
             row, _ = client.call("connect", {"probeRuntime": True})
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
-            assert row["error"]["earlierAction"] is True, row
+            assert row["error"]["earlierAction"] is True and row["error"]["completedUnconfirmed"] is True, row
+            assert "earlierRequestID" not in row["error"], row
+            assert not row["state"]["connected"] and row["state"]["recovery"] is None, row
+            assert not prior_journal.exists()
+            refused = run2.eval_lines()[len(before):]
+            assert len(refused) == 1 and "mode=refused-by-earlier-once" in refused[0], refused
+            row, _ = client.call("connect", {"probeRuntime": True})
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["targetScope"] == {"kind": "process", "pid": run2.pid}, row
+            assert [line for line in run2.eval_lines()[len(before):]
+                    if "mode=refused-by-earlier-once" in line] == refused
+            assert not any(line.startswith("mutation=") for line in run2.eval_lines()[len(before):])
+            assert not prior_journal.exists()
+            row, _ = client.call("disconnect")
+            assert row["ok"] is True, row
 
-        # An action whose own receipt says unknown keeps its name; what follows it does not.
+        # A terminal action whose own receipt is unconfirmed keeps its name,
+        # and requires a fresh observation instead of restarting the game.
         with TargetAppRun(exe_path, root / "run-3", initial_scene="ready") as run3:
             row, _ = client.call("connect", {"probeRuntime": True})
             assert row["ok"] is True and row["result"]["status"] == "ready", row
@@ -981,8 +1025,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("open_sell_traits")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
             assert "earlierAction" not in row["error"], row
-            row, _ = client.call("open_sell_traits")
-            assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
+            assert row["error"]["completedUnconfirmed"] is True, row
+            mutations = [line for line in run3.eval_lines() if line.startswith("mutation=open_sell_traits ")]
+            row, _ = client.call("status")
+            assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert [line for line in run3.eval_lines() if line.startswith("mutation=open_sell_traits ")] == mutations
+            assert len(mutations) == 1
             row, _ = client.call("disconnect")
             assert row["ok"] is True, row
 
@@ -995,17 +1043,21 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
             assert row["ok"] is True and row["result"]["preferenceApplyError"], row
             assert row["result"].get("status", "ready") == "ready", row
-            run4.set_scene("unknown-once")
+            run4.set_scene("unknown-once")  # Raw unsafe marker has no typed runtime-owner proof.
             row, _ = client.call("set_desired", {"feature": "invincibility", "value": False})
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert not row["error"].get("completedUnconfirmed", False), row
             assert "earlierAction" not in row["error"] and row["state"]["status"] == "restart_required", row
             assert row["state"]["recovery"]["method"] == "set_feature", row
             sent = run4.eval_lines()
             row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
             assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
             assert run4.eval_lines() == sent
-            row, _ = client.call("disconnect")
-            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            row, _ = client.call("local_disable_all")
+            assert row["ok"] is True and not row["result"]["connected"], row
+            assert row["result"]["recovery"]["outcome"] == "unknown", row
+            assert row["result"]["desiredFeatures"]["invincibility"] is False, row
+            assert run4.eval_lines() == sent
 
         # The journal cannot be written after the game has changed its speed.
         with TargetAppRun(exe_path, root / "run-5", initial_scene="ready") as run5:
@@ -1035,10 +1087,11 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             before = journal.read_bytes()
             row, _ = client.call("set_desired", {"feature": "gameSpeed", "value": 1.0})
             assert row["error"]["code"] == "outcome_unknown" and row["error"]["earlierAction"] is True, row
-            row, _ = client.call("disconnect")
-            assert row["ok"] is True and row["result"]["status"] == "restart_required", row
+            row, _ = client.call("local_disconnect")
+            assert row["ok"] is True and not row["result"]["connected"], row
             row, _ = client.call("connect", {"probeRuntime": True})
-            assert row["ok"] is False and row["error"]["code"] == "restart_required", row
+            assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert row["error"]["earlierAction"] is True, row
             assert journal.read_bytes() == before
 
         # Connect answers before the Host stops waiting for it.

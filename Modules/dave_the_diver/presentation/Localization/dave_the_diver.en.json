@@ -165,7 +165,7 @@
     "daveTheDiver.status.profile": "Load a save and refresh.",
     "daveTheDiver.status.quitFirst": "Quit the game first.",
     "daveTheDiver.status.ready": "Ready to connect",
-    "daveTheDiver.status.restart": "Result unknown. Restart the game before making further changes.",
+    "daveTheDiver.status.restart": "The game connection cannot be safely reused. Restart the game before reconnecting.",
     "daveTheDiver.status.restaurant": "Refresh during restaurant service.",
     "daveTheDiver.status.settings": "Settings are unavailable. Check the settings file or use a newer version.",
     "daveTheDiver.status.storage": "The game has not loaded this storage yet. Visit that area first.",

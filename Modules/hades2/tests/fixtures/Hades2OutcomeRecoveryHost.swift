@@ -93,6 +93,8 @@ let summary: [String: Any] = [
     "recoveryLogs": recoveryLogs,
     "requiresTargetRestart": afterRecovery.requiresTargetRestart,
     "errorCode": afterRecovery.errorCode ?? "none",
+    "unresolvedOutcome": afterRecovery.unresolvedOutcome?.key ?? "none",
+    "unresolvedAction": afterRecovery.unresolvedOutcome?.action?.key ?? "none",
     "followConnect": followConnect.row,
     "followStatus": followStatus.row,
     "scan": scan.row,

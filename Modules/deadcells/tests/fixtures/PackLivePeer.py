@@ -70,6 +70,11 @@ def serve(fixture, stdin=sys.stdin, stdout=sys.stdout):
                     packet["targetScope"] = reply["target"]
                 else:
                     packet["error"] = reply["error"]
+                    # The Swift fixture exposes provenance beside its
+                    # diagnostic fields; carry it into the real Host wire.
+                    for key in ("completedUnconfirmed", "earlierAction", "earlierRequestID"):
+                        if reply.get(key):
+                            packet["error"][key] = reply[key]
                     if "state" in reply:
                         packet["state"] = reply["state"]
                         packet["targetScope"] = reply["stateTarget"]

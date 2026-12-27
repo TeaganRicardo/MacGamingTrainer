@@ -560,7 +560,7 @@ enum HadesPackReadings {
                (receipt["pid"] as? NSNumber)?.intValue == (recovery["pid"] as? NSNumber)?.intValue {
             let key: String
             switch recovery["outcome"] as? String {
-            case "unknown": key = "host.backend.error.targetOutcomeUnknown"
+            case "unknown", "unconfirmed": key = "host.backend.error.targetOutcomeUnknown"
             case "confirmed": key = "hades.error.commandResultConnectionLost"
             default: key = "hades.error.recoveryFailed"
             }

@@ -255,10 +255,12 @@ def run(binary):
                         assert reply["state"]["resourceLocks"] == {"LockKeys": 2, "MetaPoints": 5}
                     else:
                         confirmed = name == "pending-ack"
-                        assert not reply["ok"] and row["acks"] == int(confirmed)
+                        unconfirmed = name in ("pending-sibling", "pending-balance")
+                        assert not reply["ok"] and row["acks"] == int(confirmed or unconfirmed)
+                        assert reply["error"].get("completedUnconfirmed", False) is unconfirmed
                         assert row["stored"]["features"] == pending
                         assert reply["error"]["code"] == ("restart_required" if confirmed else "outcome_unknown")
-                        assert row["recovery"]["outcome"] == ("confirmed" if confirmed else "unknown")
+                        assert row["recovery"]["outcome"] == ("confirmed" if confirmed else "unconfirmed" if unconfirmed else "unknown")
                 continue
             if name.startswith("save-"):
                 _, _, row = outputs[name]
@@ -282,8 +284,11 @@ def run(binary):
                 else:
                     assert len(row["trace"]) == 1 and "state" not in row["reply"]
                     assert row["reply"]["error"]["code"] == ("restart_required" if fault == "ack" else "outcome_unknown")
-                    assert row["recovery"]["outcome"] == ("confirmed" if fault == "ack" else "unknown")
-                    assert row["acks"] == int(fault == "ack"), name
+                    unconfirmed = fault in ("notReady", "balance", "missingLock", "wrongLock", "menuAfter")
+                    assert row["reply"]["error"].get("completedUnconfirmed", False) is unconfirmed
+                    assert row["recovery"]["outcome"] == ("confirmed" if fault == "ack" else
+                                                           "unconfirmed" if unconfirmed else "unknown")
+                    assert row["acks"] == int(fault == "ack" or unconfirmed), name
                 continue
             _, row = outputs[name]
             if name in ("storage", "rollbackLost"):
@@ -310,7 +315,9 @@ def run(binary):
             else:
                 assert len(row["trace"]) == 1 and "state" not in row["reply"], name
                 confirmed = name in ("ack", "lockedAck")
+                unconfirmed = name not in ("lost", "ack", "lockedAck")
                 assert row["reply"]["error"]["code"] == ("restart_required" if confirmed else "outcome_unknown"), name
-                assert row["recovery"]["outcome"] == ("confirmed" if confirmed else "unknown")
-                assert row["acks"] == int(confirmed), name
+                assert row["reply"]["error"].get("completedUnconfirmed", False) is unconfirmed
+                assert row["recovery"]["outcome"] == ("confirmed" if confirmed else "unconfirmed" if unconfirmed else "unknown")
+                assert row["acks"] == int(confirmed or unconfirmed), name
         print("hades_hero_values_ok", sum(map(len, outputs.values())))

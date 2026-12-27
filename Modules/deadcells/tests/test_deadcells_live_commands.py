@@ -811,13 +811,13 @@ def check_workbench_percent_writes(binary, work):
         packet(unknown, 142, (2 << 24) | (1 << 17), target=25 | (175 << 9) | (225 << 18),
                payload=struct.pack("<i", (1 << 7) | (101 << 14)).hex())
         assert unknown["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown", unknown
-        for command, params in (
-            ("live_state", {}),
-            ("live_apply_preferences", {"pid": 1234, "runId": 12}),
-            ("live_set", {"field": "damageMultiplier", "value": 1.5}),
-        ):
-            fenced = harness.fail(command, "outcome_unknown", **params)
-            assert fenced["calls"] == [], fenced
+        # Retire the old authorization, then allow a fresh pure read.
+        refused = harness.fail("live_set", "runtime_not_ready", field="damageMultiplier", value=1.5)
+        assert not refused["calls"]
+        assert [c["call"] for c in harness.ok("live_state")["calls"]] == ["observe"]
+        assert unknown["state"]["live"]["phase"] == "unavailable"
+        overlay.post.clear()
+        packet(harness.ok("live_set", field="money", value=615), 1, 615)
     finally:
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
@@ -1092,12 +1092,103 @@ def check_pack_preference_refusal(binary, work):
         failed = h.fail("pack_connect", "outcome_unknown")
         assert [call["call"] for call in failed["calls"]] == ["observe", "perform"]
         assert failed["calls"][1]["operation"] == 142
-        assert "state" not in failed and h.overlay.fields["lifeLock"] is False
-        # A same-target read after contradictory native evidence is not a
-        # surviving attach receipt and cannot retry the journaled mutation.
-        check = h.fail("pack_status", "outcome_unknown")
-        assert not check["calls"] and "state" not in check
+        assert failed["completedUnconfirmed"] and not failed["earlierAction"]
+        assert not failed["state"]["workbench"]["connected"] and h.overlay.fields["lifeLock"] is False
+        # A fresh same-target read does not require a game restart or replay.
+        check = h.ok("pack_status")
+        assert [call["call"] for call in check["calls"]] == ["observe"]
+        page = check["result"]["workbench"]
+        assert page["connected"] and page["currentIssues"] and not page.get("waiting", False)
         assert h.overlay.fields["lifeLock"] is False
+        assert [call["call"] for call in h.ok("pack_connect")["calls"]] == ["observe"]
+        gold = page["controls"]["gold"]["binding"]
+        packet(h.ok("pack_action", control="gold", value=615, **gold), 1, 615)
+        reset = h.ok("pack_local_disable_all")
+        assert not reset["calls"] and not reset["desired"]["infiniteHealth"]
+        assert reset["result"]["workbench"]["shortcutFeedback"] == "unconfirmed"
+        disconnected = h.ok("pack_local_disconnect")
+        assert not disconnected["calls"] and not disconnected["result"]["workbench"]["connected"]
+        assert not h.ok("pack_status")["calls"]
+    finally:
+        h.close()
+    broken = work / "physical-unknown"
+    broken.mkdir()
+    h = Harness(binary, broken)
+    try:
+        connected = h.ok("pack_connect")["result"]["workbench"]
+        native = h.overlay.handle
+        def abort_write(call):
+            if call["call"] == "perform":
+                return {"failure": {"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"}}
+            return native(call)
+        h.overlay.handle = abort_write
+        failed = h.fail("pack_action", "outcome_unknown", control="gold", value=615,
+                        **connected["controls"]["gold"]["binding"])
+        assert not failed["completedUnconfirmed"] and not failed["earlierAction"]
+        earlier = h.fail("pack_connect", "outcome_unknown")
+        assert earlier["earlierAction"] and earlier["earlierRequestID"] == "host-request"
+        assert not earlier["calls"]
+        reset = h.ok("pack_local_disable_all")
+        assert not reset["calls"] and reset["result"]["workbench"]["shortcutFeedback"] == "unconfirmed"
+        detached = h.ok("pack_local_disconnect")
+        assert not detached["calls"] and not detached["result"]["workbench"]["connected"]
+    finally:
+        h.close()
+
+    observation = work / "observation-unavailable"
+    observation.mkdir()
+    h = Harness(binary, observation)
+    try:
+        h.ok("pack_connect")
+        native = h.overlay.handle
+        h.overlay.handle = lambda call: {"receipt": "bad"} if call["call"] == "observe" else native(call)
+        failed = h.fail("pack_status", "observation_unavailable")
+        assert not failed["completedUnconfirmed"] and not failed["earlierAction"]
+        assert not failed["state"]["workbench"]["connected"]
+        h.overlay.handle = native
+        fresh = h.ok("pack_status")
+        assert fresh["result"]["workbench"]["connected"] and not fresh["result"]["workbench"].get("currentIssues")
+        assert [call["call"] for call in fresh["calls"]] == ["observe"]
+    finally:
+        h.close()
+    unavailable = work / "known-unavailable-route"
+    unavailable.mkdir()
+    h = Harness(binary, unavailable)
+    try:
+        h.overlay.waiting_for_profile = True
+        assert h.ok("pack_connect")["result"]["workbench"]["waiting"]
+        h.overlay.refusal = {"code": "restart_required", "presentation": "host.backend.error.sessionRestartRequired"}
+        rejected = h.fail("pack_status", "restart_required")
+        page = rejected["state"]["workbench"]
+        assert not page["connected"] and not page.get("waiting", False)
+        assert not rejected["completedUnconfirmed"] and not rejected["earlierAction"]
+        assert page["currentIssues"] == [{"id": "runtime", "text": {"key": "host.backend.error.sessionRestartRequired"}}]
+        passive = h.ok("pack_status")
+        assert [call["call"] for call in passive["calls"]] == ["runs"], passive
+        assert passive["result"]["workbench"]["currentIssues"] == page["currentIssues"]
+        saved = h.ok("pack_set_desired", control="infiniteAmmo", value=True)
+        assert not saved["calls"]
+        assert saved["desired"]["infiniteAmmo"] and saved["result"]["workbench"]["currentIssues"] == page["currentIssues"]
+        h.overlay.no_game = True
+        gone = h.ok("pack_status")["result"]["workbench"]
+        assert not gone.get("currentIssues") and not gone["connected"]
+    finally:
+        h.close()
+    unknown_wait = work / "unknown-ended-wait"
+    unknown_wait.mkdir()
+    h = Harness(binary, unknown_wait)
+    try:
+        h.overlay.waiting_for_profile = True
+        assert h.ok("pack_connect")["result"]["workbench"]["waiting"]
+        h.overlay.refusal = {"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"}
+        lost = h.fail("pack_connect", "outcome_unknown")
+        assert [call["call"] for call in lost["calls"]] == ["observe"]
+        assert not lost["completedUnconfirmed"]
+        assert not lost["state"]["workbench"].get("waiting", False)
+        pure = h.ok("pack_status")
+        assert not pure["calls"] and not pure["result"]["workbench"]["connected"]
+        saved = h.ok("pack_set_desired", control="infiniteAmmo", value=True)
+        assert not saved["calls"] and saved["desired"]["infiniteAmmo"]
     finally:
         h.close()
     print("deadcells_pack_preference_refusal_receipts_ok")
@@ -1467,7 +1558,7 @@ def check_commands(binary, work):
     assert values(applied["result"]["live"])["noMalaise"] is True
     assert "preferencesPending" not in harness.ok("live_state")["result"]["live"]
     harness.fail("live_apply_preferences", "invalid_value", pid=1234, runId=12)
-    # A contradictory preference readback is an unknown outcome and fences the game.
+    # A contradictory preference readback retires the observed run, not a completed transport.
     harness.ok("set_desired", feature="gameSpeed", value=1.5)
     harness.ok("set_desired", feature="movementSpeed", value=1.5)
     harness.ok("set_desired", feature="stopGameTime", value=True)
@@ -1478,7 +1569,7 @@ def check_commands(binary, work):
     unknown = harness.fail("live_apply_preferences", "outcome_unknown", pid=1234, runId=12)
     assert unknown["error"]["presentation"] == "host.backend.error.targetOutcomeUnknown"
     overlay.post.clear()
-    harness.fail("live_state", "outcome_unknown")
+    assert [call["call"] for call in harness.ok("live_state")["calls"]] == ["observe"]
     harness.close()
 
     # --- live_disable, encounter, mutations and shop ------------------------
@@ -1572,7 +1663,7 @@ def check_commands(binary, work):
     overlay.detail_override[140] = "0"
     harness.fail("live_restock_shop", "outcome_unknown", runId=12, sceneId=35)
     overlay.detail_override.clear()
-    harness.fail("live_state", "outcome_unknown")
+    assert [call["call"] for call in harness.ok("live_state")["calls"]] == ["observe"]
     harness.close()
 
     harness = Harness(binary, work)
@@ -1581,7 +1672,7 @@ def check_commands(binary, work):
     overlay.detail_override[113] = "bad"
     harness.fail("live_refresh_shop", "outcome_unknown", runId=12, sceneId=35)
     overlay.detail_override.clear()
-    harness.fail("live_state", "outcome_unknown")
+    assert [call["call"] for call in harness.ok("live_state")["calls"]] == ["observe"]
     harness.close()
 
     # --- Runes, collector and blueprint discovery ---------------------------

@@ -311,7 +311,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     func connectionStatusCard(onLaunch: (@MainActor () -> Void)?) -> TrainerConnectionStatusCard {
         let perform: @MainActor () -> Void = { [weak self] in self?.performCardPrimaryAction(onLaunch: onLaunch) }
         var hostOverride: TrainerHostPrimaryActionState?
-        if let issue = session.targetOwnershipIssue {
+        if let issue = session.targetOwnershipIssue, !model.localDisconnectAvailable {
             hostOverride = .unavailable(title: TrainerTextToken(key: "host.liveSession.unavailable"), reason: issue)
         } else if launchPending {
             hostOverride = .action(title: TrainerTextToken(key: "host.launchingGame"), enabled: false)
@@ -328,6 +328,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             targetRunning: services.targetObservation.isRunning,
             onLaunch: onLaunch == nil ? nil : perform,
             connectionMode: model.connectionMode,
+            localDisconnect: model.localDisconnectAvailable,
             primaryActionOverride: hostOverride ?? model.primaryConnectionAction,
             onPrimaryOverride: perform
         )
@@ -336,6 +337,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     private var launchPending: Bool { services.launch.isPending && !services.targetObservation.isRunning }
 
     private func performCardPrimaryAction(onLaunch: (@MainActor () -> Void)?) {
+        if model.localDisconnectAvailable {
+            performConnectionAction()
+            return
+        }
         guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled, !launchPending,
               session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
         if let override = model.primaryConnectionAction {
@@ -366,7 +371,13 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     }
 
     func performConnectionAction() {
-        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled,
+        guard !terminationRequested, model.hostActionsEnabled else { return }
+        if model.localDisconnectAvailable {
+            connectionPolicy.userWillDisconnect()
+            model.disconnectFromHost()
+            return
+        }
+        guard backendStatus.backendAvailable,
               session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
         if model.connected {
             connectionPolicy.userWillDisconnect()
@@ -522,7 +533,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         withObservationTracking {
             _ = (model.connected, model.connectionStatus, model.connectionDetailText, model.hostActionsEnabled,
                  model.canRefreshFromHost, model.canAcceptManagementActionsFromHost, model.connectionMode,
-                 model.primaryConnectionAction, model.hostCurrentIssues, model.launchActionFromHost, services.launch.isPending)
+                 model.primaryConnectionAction, model.localDisconnectAvailable, model.hostCurrentIssues, model.launchActionFromHost, services.launch.isPending)
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

@@ -82,10 +82,11 @@ def check_runtime_reset(root):
     again = observe("runtime_reset")
     # Even the same generation token cannot resurrect the retired collection baseline.
     row = dict(scene="run", status="ready", __trainerObservation=dict(generation="B", revision=2, retained=["resources"]))
-    frames.append(["status:0", json.dumps(row)])
+    frames.extend([["status:0", "terminal:" + json.dumps(row)], ["ack", ""]])
     invalid = send("status")
-    tainted = observe("runtime_reset")
-    locked = observe()
+    reset_again = observe("runtime_reset")
+    waiting_again = observe()
+    restored = status("C", 55)
 
     transcript = dict(pid=4242, identity="birth-A", resultLimit=8192, seconds=2, frames=frames)
     (root / "transcript.json").write_text(json.dumps(transcript))
@@ -104,7 +105,13 @@ def check_runtime_reset(root):
     assert actual[replaced]["result"]["status"] == "disconnected"
     assert actual[fresh]["result"]["health"] == 42 and actual[current]["result"]["catalogGeneration"] == "B"
     assert actual[invalid]["error"]["code"] == "outcome_unknown"
-    assert actual[tainted]["result"]["status"] == actual[locked]["result"]["status"] == "restart_required"
+    assert actual[invalid]["error"]["completedUnconfirmed"]
+    for index in (reset_again, waiting_again):
+        state = actual[index]["result"]
+        assert state["connected"] and state["status"] == "waiting"
+        assert not state["hasCurrentRuntimeObservations"] and state["catalogGeneration"] is None
+    assert actual[restored]["result"]["health"] == 55
+    assert actual[restored]["result"]["catalogGeneration"] == "C"
 
 
 def check_resource_readback(root, journal):

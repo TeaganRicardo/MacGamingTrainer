@@ -34,10 +34,6 @@ static int mgtMailboxIsReady(void) { return installed; }
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return status == NOT_IN_RUN || status == MALFORMED || status == LAYOUT_MISMATCH || status == NOT_STARTED;
 }
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status, const unsigned char *result, size_t length) {
-    return outcome == MGT_MAILBOX_SUCCESS && status == 0 && result != NULL && length > 0;
-}
-
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                            uint32_t pid, char *output, size_t size) {
     int rc = mgtMailboxBeginInstall(output, size);

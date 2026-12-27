@@ -1,14 +1,12 @@
 # mgt-test: both
-"""The journal format and native filter behind a lost Dave worker's command.
+"""The journal format behind a lost Dave worker's command.
 
 test_dave_the_diver_settings.py checks which retained receipts settle it.
 """
 
-import ctypes
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,27 +26,6 @@ def check_journal(root: Path) -> None:
     subprocess.run([binary, root], check=True, timeout=30)
 
 
-def check_native_filter(root: Path) -> None:
-    source, library = root / "filter.c", root / "filter.dylib"
-    shutil.copyfile(FIXTURES / "DaveReceiptFilter.c", source)
-    subprocess.run([
-        "/usr/bin/cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-dynamiclib",
-        "-I", ROOT / "Modules/dave_the_diver/native", "-I", ROOT / "Native/CommandMailbox", source, "-o", library,
-    ], check=True, timeout=60)
-    native = ctypes.CDLL(str(library))
-    native.definite.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t]
-    success, error = (ctypes.c_uint32.in_dll(native, name).value for name in ("success", "error"))
-    for reply in (b"[218,1,0]", b"[0]"):
-        assert native.definite(success, 0, reply, len(reply)) == 1, reply
-        assert native.definite(error, 0, reply, len(reply)) == 0
-        assert native.definite(success, 1, reply, len(reply)) == 0
-    for reply in (b"", b"[]", b"{}", b"[1,-2]", b"[1,a]", b"[1", b"MGT_OUTCOME_UNKNOWN: lost"):
-        assert native.definite(success, 0, reply, len(reply)) == 0, reply
-
-
 with tempfile.TemporaryDirectory(prefix="mgt-dave-reconnect-") as tmp:
     check_journal(Path(tmp))
-    # The consumer needs Darwin headers.
-    if sys.platform == "darwin":
-        check_native_filter(Path(tmp))
 print("dave_reconnect_recovery_ok")

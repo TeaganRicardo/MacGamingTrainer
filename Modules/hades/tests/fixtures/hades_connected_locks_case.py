@@ -89,13 +89,16 @@ def run(binary):
             elif row["error"] in ("not_connected", "invalid_value"):
                 assert not row["sent"] and not row["ack"] and row["state"]["moneyLock"] is None
             else:
-                assert not row["ack"] and row["state"] is None and len(row["sent"]) == 1
-                assert marker["method"] == "configure_locks"
-                assert marker.get("outcome", "unknown") == ("confirmed" if name == "lostAck" else "unknown")
-                if name == "lostAck":
-                    assert marker["schemaVersion"] == 2 and marker["receipt"]["ackId"]
+                unconfirmed = name in ("wrongHero", "malformed", "equivalent", "badReadback", "staleResources")
+                assert row["ack"] is unconfirmed and row["state"] is None and len(row["sent"]) == 1
+                assert marker["schemaVersion"] == 4 and len(marker["requests"]) == 1
+                record = marker["requests"][0]
+                assert record["method"] == "configure_locks" and record["requestId"] is None and record["id"]
+                assert record["outcome"] == ("confirmed" if name == "lostAck" else "unconfirmed" if unconfirmed else "unknown")
+                if name == "lostAck" or unconfirmed:
+                    assert record["receipt"]["ackId"] and record["receipt"]["ackSequence"] == 23
                 else:
-                    assert set(marker) == {"pid", "identity", "method"}
+                    assert record["receipt"] is None
                 continue
             assert marker is None
         print("hades_connected_locks_ok", len(outputs))

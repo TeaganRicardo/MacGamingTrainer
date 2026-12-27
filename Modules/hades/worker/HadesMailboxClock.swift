@@ -74,7 +74,21 @@ final class HadesMailboxClock {
     }
 
     func currentSpeed() throws -> Double {
-        try perform(.current, method: "time_warp.current_speed")
+        do {
+            let (reply, _) = try box.control(.init(Operation.current.rawValue, payload: Data()), mutating: false) {
+                classify($0, operation: .current, value: 1)
+            }
+            return HadesPreferences.speedCoefficient(reply.number)
+        } catch {
+            let failure = Self.transportFailure(error)
+            // Read failure can invalidate the route, but cannot create an
+            // unknown speed mutation.
+            if failure.code == "outcome_unknown" {
+                throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable",
+                                    diagnostic: failure.diagnostic)
+            }
+            throw failure
+        }
     }
 
     func setSpeed(_ value: Double) throws -> Double {
@@ -104,7 +118,10 @@ final class HadesMailboxClock {
         // the OK payload as well as the OK envelope. Never mask quarantine.
         if reply.status != MGT_RDV_OK || reply.tainted || (operation == .current && reply.value != 0) {
             switch ClockStatus(rawValue: reply.value) {
-            case .unknown: return .failed(.unknown(reply.diagnostic))
+            case .unknown:
+                return operation == .current
+                    ? refuse("observation_unavailable", "host.backend.error.observationUnavailable")
+                    : .failed(.unknown(reply.diagnostic))
             case .tainted: return .failed(.refusal(MailboxFailure.restartRequired))
             case _ where operation == .current && reply.status == MGT_RDV_OK:
                 return refuse("debugger_protocol", "hades.error.connectionReplyInvalid")
@@ -128,14 +145,18 @@ final class HadesMailboxClock {
         switch operation {
         case .current: return .accepted
         case .reset:
-            return reply.number == 1 ? .accepted : .failed(.unknown("Hades App clock did not verify the 1× reset"))
+            // Reset has no ownership token. The finite readback is the
+            // actual effect; its caller still verifies 1× before claiming
+            // cleanup. Unexpected ownership metadata is not a valid receipt.
+            return reply.value == 0 ? .accepted : .failed(.unknown("Unexpected Hades reset receipt"))
         case .set:
-            guard Float(reply.number) == value else {
-                return .failed(.unknown("Hades App clock readback mismatch"))
+            // A non-1× submission carries an ownership token even if the
+            // reported finite coefficient differs. Never drop that ACK.
+            if reply.value != 0 {
+                return .acknowledgeWith(.init(Operation.acknowledge, payload: withUnsafeBytes(of: reply.value) { Data($0) }))
             }
-            if reply.number == 1 { return .accepted }
-            guard reply.value != 0 else { return .failed(.unknown("Hades speed receipt is missing")) }
-            return .acknowledgeWith(.init(Operation.acknowledge, payload: withUnsafeBytes(of: reply.value) { Data($0) }))
+            guard value == 1, reply.number == 1 else { return .failed(.unknown("Hades speed receipt is missing")) }
+            return .accepted
         }
     }
 

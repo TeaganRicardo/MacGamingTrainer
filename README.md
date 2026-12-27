@@ -13,23 +13,25 @@ Download the App ZIP and its SHA-256 file from [GitHub Releases](https://github.
 
 The published v0.6.1 ZIP is the earlier bundle; the module notes below describe the independent-pack source build. Core and packs ship Swift/native Workers only, with no Python runtime or LLDB client. Python remains in test and maintenance tooling. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
+An unconfirmed game change is never blindly repeated. The trainer retains its original evidence and keeps independently available operations usable. Disconnect and Disable All remain available for local release or clearing enable settings, even if game-side cleanup cannot be confirmed. Restart a game when its actual connection or affected operation requires it, not merely because a previous change is uncertain.
+
 ## Hades II
 
 Build and install the Hades II pack from `Modules/hades2`. It uses the Swift Worker and Direct.
 
-On Apple silicon, run Prepare once on the supported Hades II build so the game executable permits local Direct attachment, then launch from Steam or the trainer and connect. A new game process needs a first connection; a healthy session reconnects to the existing mailbox. Restart Hades II after an unknown outcome. See the [runtime checks and limitations](Modules/hades2/evidence/direct-runtime.md) for what has been verified on disposable targets.
+On Apple silicon, run Prepare once on the supported Hades II build so the game executable permits local Direct attachment, then launch from Steam or the trainer and connect. A new game process needs a first connection; a healthy session reconnects to the existing mailbox. See the [runtime checks and limitations](Modules/hades2/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Hades I
 
 Build and install the Hades pack from `Modules/hades`. It uses the Swift Worker and Direct.
 
-On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the trainer and connect to the supported build. A new game process needs a first connection. A healthy session can reconnect to the existing mailbox. Restart Hades after an unknown outcome. See the [runtime checks and limitations](Modules/hades/evidence/direct-runtime.md) for what has been verified on disposable targets.
+On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the trainer and connect to the supported build. A new game process needs a first connection. A healthy session can reconnect to the existing mailbox. See the [runtime checks and limitations](Modules/hades/evidence/direct-runtime.md) for what has been verified on disposable targets.
 
 ## Dead Cells
 
 Build and install the Dead Cells pack from `Modules/deadcells`. It uses the Swift Worker and Direct.
 
-On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Restart Dead Cells after an unknown outcome. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
+On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
 
 ## DAVE THE DIVER
 

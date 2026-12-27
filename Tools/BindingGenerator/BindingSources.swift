@@ -167,7 +167,7 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
     var names: [String] = [], seen = Set<String>()
     for row in rows {
         let required: Set<String> = ["name", "timeoutSeconds", "requiresTrustedTarget", "requiresTargetOwnership", "supportsOfflineIntent"]
-        guard Set(row.keys).isSuperset(of: required), Set(row.keys).isSubset(of: required.union(["controls"])) else { throw GenerationError("Invalid command fields") }
+        guard Set(row.keys).isSuperset(of: required), Set(row.keys).isSubset(of: required.union(["controls", "pureObservation"])) else { throw GenerationError("Invalid command fields") }
         let name = try text(row["name"], "name"), key = swiftCase(name)
         guard matches(name, #"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z"#), seen.insert(key).inserted,
               try MGTModuleManifestContract.isValidCommandTimeout(number(row["timeoutSeconds"], "timeoutSeconds").doubleValue) else { throw GenerationError("Invalid command: \(name)") }
@@ -177,6 +177,9 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
         }
         if try bool(row["supportsOfflineIntent"], "supportsOfflineIntent") && !bool(row["requiresTargetOwnership"], "requiresTargetOwnership") {
             throw GenerationError("Offline intent requires target ownership")
+        }
+        if let pure = row["pureObservation"], try bool(pure, "pureObservation") && bool(row["supportsOfflineIntent"], "supportsOfflineIntent") {
+            throw GenerationError("Pure observation cannot support offline intent")
         }
         names.append(key)
     }
@@ -194,8 +197,8 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
         lines.append("        }")
     }
     lines.append("    }")
-    for (signature, flag, value) in [("var supportsOfflineIntent: Bool", "supportsOfflineIntent", true), ("var requiresTargetOwnership: Bool", "requiresTargetOwnership", true), ("private var baseRequiresTrustedTarget: Bool", "requiresTrustedTarget", false)] {
-        let selected = try rows.enumerated().filter { try bool($0.element[flag], flag) == value }.map { "." + names[$0.offset] }
+    for (signature, flag, value) in [("var supportsOfflineIntent: Bool", "supportsOfflineIntent", true), ("var pureObservation: Bool", "pureObservation", true), ("var requiresTargetOwnership: Bool", "requiresTargetOwnership", true), ("private var baseRequiresTrustedTarget: Bool", "requiresTrustedTarget", false)] {
+        let selected = try rows.enumerated().filter { try ($0.element[flag].map { try bool($0, flag) } ?? false) == value }.map { "." + names[$0.offset] }
         lines += flagProperty(signature, selected, total: rows.count, value: value)
     }
     lines += ["", "    func offlineIntent(connected: Bool) -> Bool {", "        !connected && supportsOfflineIntent", "    }", "", "    func requiresTrustedTarget(connected: Bool) -> Bool {", "        baseRequiresTrustedTarget && !offlineIntent(connected: connected)", "    }"]

@@ -42,7 +42,7 @@ INDEX = {field.name: index for index, field in enumerate(FIELDS)}
 TRAILING = ("item", "level", "outcome", "detail", "biome", "scene", "remaining", "total", "revealed", "dlc",
             "mutations", *EQUIPMENT_SLOTS, "shop", "collector", "wardrobe")
 TRAIL = {name: index for index, name in enumerate(TRAILING)}
-NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED = range(5)
+NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED, COMPLETED_UNREADABLE = range(6)
 
 
 class DeadCellsDirectConsumerTests(unittest.TestCase):
@@ -82,8 +82,8 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         api.fixtureGameTime.restype = ctypes.c_double
         api.fixtureRunReadyPoll.argtypes = [ctypes.c_uint64]
         api.fixtureReceiptPending.restype = ctypes.c_int
-        api.fixtureReceiptIsDefinite.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t]
-        api.fixtureReceiptIsDefinite.restype = ctypes.c_int
+        api.fixtureReceiptIsTerminal.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t]
+        api.fixtureReceiptIsTerminal.restype = ctypes.c_int
         api.fixtureSetup()
         self.diagnostic = ctypes.create_string_buffer(256)
         self.sequence = 0
@@ -533,15 +533,34 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
         self.assertEqual(self.connect(2), INSTALL_RESTART_REQUIRED)
 
-    def test_hard_rule_2_fences_unknown_on_invalid_receipt(self):
+    def test_completed_unreadable_mutation_preserves_transport_without_replay(self):
         self.ready()
         self.api.fixtureBadReceiptNext(1)
         sequence = self.submit(MONEY, 777)
         outcome, status, text = self.read(sequence)
-        self.assertEqual((outcome, status), (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)), text)
-        self.assertTrue(self.api.fixtureTainted())
+        self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(COMPLETED_UNREADABLE)), text)
+        self.assertFalse(self.api.fixtureTainted())
+        executions = self.api.fixtureBootExecutions()
         self.api.fixtureTickBootUpdate()
+        self.assertEqual(self.api.fixtureBootExecutions(), executions)
         self.assertEqual(self.api.fixtureMoney(), 777)
+        self.assertEqual(self.field(self.observe(), "money"), "777")
+
+    def test_completion_without_matching_start_remains_poisoned(self):
+        self.ready()
+        self.api.fixtureBadReceiptNext(2)
+        sequence = self.submit(MONEY, 777)
+        self.assertEqual(self.read(sequence)[:2], (UNKNOWN, self.api.fixtureRefusal(EXECUTION_ABORTED)))
+        self.assertTrue(self.api.fixtureTainted())
+
+    def test_completed_unreadable_status_preserves_transport(self):
+        self.ready()
+        self.api.fixtureBadReceiptNext(1)
+        sequence = self.submit()
+        outcome, status, text = self.read(sequence)
+        self.assertEqual((outcome, status), (ERROR, self.api.fixtureRefusal(COMPLETED_UNREADABLE)), text)
+        self.assertFalse(self.api.fixtureTainted())
+        self.assertEqual(self.field(self.observe(), "money"), "606")
 
     def test_request_that_boot_update_never_started_is_refused_and_never_runs_late(self):
         self.ready()
@@ -601,21 +620,20 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertFalse(self.api.fixtureTainted())
         self.assertFalse(self.api.fixtureOverlayPatched())
 
-    def test_retained_receipt_definite_filter(self):
+    def test_retained_receipt_structural_completion_is_not_business_proof(self):
         good = b"1 2 3 4"
-        self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 0, good, len(good)), 1)
-        self.assertEqual(self.api.fixtureReceiptIsDefinite(ERROR, 0, good, len(good)), 0)
-        self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 1, good, len(good)), 0)
-        self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 0, b"", 0), 0)
-        for bad in (
-            b"MGT_OUTCOME_UNKNOWN: lost",
-            b"MGT_RESIDENT_RESTART_REQUIRED: reload",
-            b"status outcome_unknown here",
-            b"status restart_required here",
-            b"command aborted mid-frame",
-            b"\xff\xfe invalid utf8",
-        ):
-            self.assertEqual(self.api.fixtureReceiptIsDefinite(SUCCESS, 0, bad, len(bad)), 0, bad)
+        terminal = self.api.fixtureReceiptIsTerminal
+        self.assertEqual(terminal(SUCCESS, 0, good, len(good)), 1)
+        self.assertEqual(terminal(ERROR, -1107, good, len(good)), 1)
+        self.assertEqual(terminal(ERROR, 0, good, len(good)), 0)
+        self.assertEqual(terminal(SUCCESS, 1, good, len(good)), 0)
+        self.assertEqual(terminal(UNKNOWN, -1105, good, len(good)), 0)
+        self.assertEqual(terminal(SUCCESS, 0, b"", 0), 0)
+        # Valid text is transport data, not successful mutation proof.
+        uncertain = b"status outcome_unknown here"
+        self.assertEqual(terminal(SUCCESS, 0, uncertain, len(uncertain)), 1)
+        bad = b"\xff\xfe invalid utf8"
+        self.assertEqual(terminal(SUCCESS, 0, bad, len(bad)), 0)
 
 
 if __name__ == "__main__":

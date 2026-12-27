@@ -1,16 +1,17 @@
 import Foundation
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-try checkJournalFormat(DeadCellsRecoveryJournal.format, version: 3, in: directory)
+try checkJournalFormat(DeadCellsRecoveryJournal.format, version: 4, in: directory)
 
 let owner = ProcessLifetime(pid: 1234, identity: "birth-A")
 let oldKey = OwnedMailboxReceiptKey(generationHigh: 7, generationLow: 8, sequence: 33, requestID: "lost")!
 
-// Both prior formats remain readable. The v2 key survives, but neither has
+// Prior formats remain readable. The retained keys survive, but neither has
 // the before-loadout needed to prove a Legendary conversion.
 let previousFormats: [JournalFormat] = [
     .singleRequest(version: 1),
     .ownedMailboxRequest(version: 2, migratesRequest: 1),
+    .ownedMailboxRequest(version: 3, migratesRequest: 1, migratesOwnedRequest: 2),
 ]
 for (index, format) in previousFormats.enumerated() {
     let url = directory.appendingPathComponent("previous-\(index).json")

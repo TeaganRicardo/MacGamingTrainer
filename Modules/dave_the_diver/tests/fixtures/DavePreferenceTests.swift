@@ -339,6 +339,9 @@ final class FixtureContracts: XCTestCase {
                     DaveLive.Snapshot.provenRetainedReceipt(try JSONEncoder().encode(words), method: command.rawValue,
                                                             requestID: "lost", sequence: 4)
                 }
+                func carries(_ command: SelectedWorkerCommand) throws -> Bool {
+                    DaveLive.Snapshot.carriesRetainedReceipt(try JSONEncoder().encode(words), method: command.rawValue)
+                }
                 let kind: Set<SelectedWorkerCommand>
                 switch request.action {
                 case 16: kind = request.enabled ? [.disableAll] : [.disconnect]
@@ -355,12 +358,28 @@ final class FixtureContracts: XCTestCase {
                 for command in SelectedWorkerCommand.allCases {
                     let record = try prove(command)
                     XCTAssertTrue((record != nil) == kind.contains(command), "\(command) \(request)")
+                    XCTAssertEqual(try carries(command), kind.contains(command), "\(command) \(request)")
                     guard let record else { continue }
                     XCTAssertTrue(record["accepted"] is Bool && record["generation"] as? Int == Int(frame.generation))
                     XCTAssertTrue(record["requestId"] as? String == "lost" && record["method"] as? String == command.rawValue)
                 }
                 words[words.count - 1] = Float.nan.bitPattern
-                for command in kind { let record = try prove(command); XCTAssertTrue(record == nil) }
+                for command in kind {
+                    XCTAssertNil(try prove(command))
+                    XCTAssertTrue(try carries(command)) // Authentic terminal envelope, but unconfirmed effect.
+                }
+                words[0] ^= 1
+                for command in kind { XCTAssertFalse(try carries(command)) } // Foreign packet tag is not an envelope.
+                words[0] ^= 1
+                words.removeLast()
+                for command in kind { XCTAssertFalse(try carries(command)) } // Truncated shape is not an envelope.
+            }
+            // Native transport now retains terminal bytes regardless of
+            // business meaning. The production typed proof still rejects
+            // malformed arrays, booleans and diagnostic text.
+            for bytes in ["", "[]", "{}", "[1,-2]", "[1,a]", "[1", "MGT_OUTCOME_UNKNOWN: lost"] {
+                XCTAssertNil(DaveLive.Snapshot.provenRetainedReceipt(Data(bytes.utf8),
+                    method: SelectedWorkerCommand.waterCrops.rawValue, requestID: "lost", sequence: 4))
             }
             XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.ripenCrops], [.breedFish],
                                                 [.disableAll], [.disconnect]]))

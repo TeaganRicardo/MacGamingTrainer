@@ -18,6 +18,7 @@ enum BuildPackManifest {
         let requiresTrustedTarget: Bool
         let requiresTargetOwnership: Bool
         let supportsOfflineIntent: Bool
+        let pureObservation: Bool?
     }
 
     static func emit(
@@ -77,7 +78,8 @@ enum BuildPackManifest {
                 timeoutSeconds: parsed.timeoutSeconds,
                 requiresTrustedTarget: parsed.requiresTrustedTarget,
                 requiresTargetOwnership: parsed.requiresTargetOwnership,
-                supportsOfflineIntent: parsed.supportsOfflineIntent
+                supportsOfflineIntent: parsed.supportsOfflineIntent,
+                pureObservation: parsed.pureObservation ?? false
             )
         }
         // Validate command rules before writing pack.json.

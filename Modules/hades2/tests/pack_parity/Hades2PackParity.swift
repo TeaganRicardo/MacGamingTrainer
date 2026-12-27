@@ -105,11 +105,42 @@ enum Hades2PackParity: MountedPackParityOwner {
         settled("offline reset") { value("invincibility") == .bool(false) && value("gameSpeed")?.number == 1 }
         model.loadProfile("Mounted Hades II")
         settled("actual profile replay") { value("invincibility") == .bool(true) && value("gameSpeed")?.number == 1.125 && value("forceEnableRerolls") == .bool(true) }
-        let generation = model.generation
-        context.restartBackend()
-        settled("durable preferences after Worker replacement") {
-            model.generation != generation && value("invincibility") == .bool(true) && value("gameSpeed")?.number == 1.125
+        // The profile reply proves the values were committed. Before killing
+        // the Worker, drain its actual requests and verify the durable bytes.
+        // A no-op restart or an in-flight edit cannot satisfy this witness.
+        journey.wait("Worker restart admission after committed profile") {
+            context.backendRestartAllowed && context.session.hasNothingPending
         }
+        let desired = BackendDataLayout.directory(gameID: "hades2", home: journey.home)
+            .appendingPathComponent("desired-state.json")
+        let bytes = try Data(contentsOf: desired)
+        let stored = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        journey.require(stored["invincibility"] as? Bool == true &&
+                        stored["gameSpeed"] as? Double == 1.125 &&
+                        stored["forceEnableRerolls"] as? Bool == true,
+                        "profile readback did not match committed Hades II preferences")
+        let generation = model.generation, worker = context.session.lifecycleID
+        context.restartBackend()
+        journey.require(model.generation != generation, "explicit Worker restart was not admitted")
+        journey.wait("old Hades II Worker retired and replacement started") {
+            context.session.lifecycleID != worker && context.session.isStarted &&
+                context.session.currentStatus.backendAvailable
+        }
+        // Startup's private hello has its own six-second protocol budget.
+        // The following native scan may take up to its declared command
+        // timeout. The generic 10s UI wait cannot cover this entire exchange
+        // on a host with all four mounted pages and Workers.
+        let scanTimeout = model.commands.rule(for: "scan")!.timeoutSeconds
+        journey.wait("durable preferences after replacement hello and scan", timeout: 6 + scanTimeout) {
+            context.session.hasNothingPending && !context.session.currentStatus.busy &&
+                context.session.currentStatus.backendProtocolVersion != nil &&
+                context.session.lifecycleID != worker && model.generation != generation &&
+                value("invincibility") == .bool(true) && value("gameSpeed")?.number == 1.125 &&
+                value("forceEnableRerolls") == .bool(true)
+        }
+        let replacementBytes = try Data(contentsOf: desired)
+        journey.require(replacementBytes == bytes,
+                        "replacement Worker rewrote committed Hades II preferences")
         try save(journey, model: model)
         // The closed save workspace is released first; until then the page refuses Disable All.
         settled("released save workspace") { model.disableAllIssue == nil }

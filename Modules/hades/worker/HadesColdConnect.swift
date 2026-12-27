@@ -89,6 +89,14 @@ final class HadesColdConnect {
         var generationChanged = false
     }
 
+    /// The native sequence completed, but the requested effect is not proved.
+    /// The caller must keep its exact reservation before acknowledging.
+    struct CompletedFailure: Error {
+        let id: String
+        let sequence: UInt64
+        let acknowledge: () throws -> Void
+    }
+
     struct Receipt {
         let bytes: Data
         let sequence: UInt64
@@ -116,8 +124,9 @@ final class HadesColdConnect {
 
     func detach() { session.detach() }
 
-    /// Refuses a request because an earlier one is still unknown. The Host fences
-    /// the game on this answer, also when that one is from before the App restarted.
+    /// The earlier unresolved request prevents this route's admission.
+    /// Its identity is retained across worker/App replacement; independent
+    /// operations and local teardown remain available.
     static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
 
     /// Why `journal` did not admit or settle a request.
@@ -129,15 +138,24 @@ final class HadesColdConnect {
             do { try journal.requireClear(lifetime) } catch { reason = error }
         }
         switch reason {
-        case RecoveryFailure.unknown: return earlierUnknown
+        case RecoveryFailure.unknown:
+            return earlierUnknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
         case RecoveryFailure.confirmed: return WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         case RecoveryFailure.lifetime: return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
         default: return WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: reason))
         }
     }
 
-    private func checkingRecovery<T>(_ lifetime: ProcessLifetime, _ action: () throws -> T) throws -> T {
-        do { return try action() } catch { throw Self.refusal(error, by: journal, for: lifetime) }
+    private func checkingRecovery<T>(_ lifetime: ProcessLifetime, requestID: String? = nil,
+                                     _ action: () throws -> T) throws -> T {
+        do { return try action() }
+        catch RecoveryFailure.unknown {
+            if (try? journal.requireClear(lifetime)) != nil,
+               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
+                throw Self.earlierUnknown.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
+            }
+            throw Self.refusal(RecoveryFailure.unknown, by: journal, for: lifetime)
+        } catch { throw Self.refusal(error, by: journal, for: lifetime) }
     }
 
     func requireClear() throws {
@@ -169,6 +187,11 @@ final class HadesColdConnect {
                 let present = try verifiedPing(socketPath, owner.lifetime)
                 guard valid() else { throw disconnected }
                 return present
+            } catch let failure as WorkerFailure where failure.code == "retained_receipt_pending" {
+                if let id = try journal.recoveryRequestID(for: owner.lifetime) {
+                    throw unknown.aboutEarlierAction(requestID: id)
+                }
+                throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
             } catch let failure as WorkerFailure { throw failure }
             catch { throw disconnected }
         }
@@ -289,8 +312,8 @@ final class HadesColdConnect {
         let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
-        let pending = try checkingRecovery(owner.lifetime) {
-            try journal.begin(owner.lifetime, method: read.method, receiptKey: receiptKey)
+        let pending = try checkingRecovery(owner.lifetime, requestID: requestID) {
+            try journal.begin(owner.lifetime, method: read.method, requestID: requestID, receiptKey: receiptKey)
         }
         guard valid() else {
             guard (try? journal.finish(pending)) == true else { throw unknown }
@@ -298,8 +321,23 @@ final class HadesColdConnect {
         }
         // A keyed request carries the Host's own ID, so that its receipt names it.
         let id = receiptKey?.requestID ?? pending.dispatchID.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        func completeUnconfirmed(sequence: UInt64, acknowledge: () throws -> Void) throws -> Never {
+            guard valid(), sequence > 0 else { throw unknown }
+            var evidence: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": sequence]
+            if let requestID { evidence["requestId"] = requestID }
+            guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else { throw unknown }
+            // The old snapshot cannot authorize a subsequent command, even
+            // while the native terminal ticket is being released.
+            detach()
+            do { try acknowledge() } catch { throw unknown }
+            throw unknown.asCompletedUnconfirmed
+        }
         let receipt: Receipt
         do { receipt = try dispatch(id) }
+        catch let failure as CompletedFailure {
+            guard failure.id.utf8.elementsEqual(id.utf8) else { throw unknown }
+            try completeUnconfirmed(sequence: failure.sequence, acknowledge: failure.acknowledge)
+        }
         catch let refusal as NotStarted {
             guard refusal.id == id, session.binding == owner, (try? journal.finish(pending)) == true else { throw unknown }
             // Only a native, acknowledged generation change proves the old
@@ -316,9 +354,16 @@ final class HadesColdConnect {
                   (try? journal.finish(pending)) == true else { throw unknown }
             throw refusal
         } catch { throw unknown }
-        guard valid(), receipt.sequence > 0,
-              let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid),
-              validate(observation) else { throw unknown }
+        guard valid(), receipt.sequence > 0 else { throw unknown }
+        // A contradictory request/method identity is not a valid business
+        // completion. A valid exact envelope may still have failed readback.
+        guard let envelope = try? BackendFiles.json(receipt.bytes),
+              let header = envelope["__mgtReceipt"] as? [String: String],
+              header["id"]?.utf8.elementsEqual(id.utf8) == true, header["method"] == read.wireMethod else { throw unknown }
+        guard let observation = try? Observation(receipt.bytes, id: id, read: read, pid: owner.lifetime.pid),
+              validate(observation) else {
+            try completeUnconfirmed(sequence: receipt.sequence, acknowledge: receipt.acknowledge)
+        }
         var confirmation: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": receipt.sequence,
                                            "connected": true, "heroId": observation.heroID]
         if let requestID { confirmation["requestId"] = requestID }

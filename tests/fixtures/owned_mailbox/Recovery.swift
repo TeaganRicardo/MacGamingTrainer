@@ -8,6 +8,72 @@ struct Probe {
         precondition(passed)
     }
 
+    /// An unresolved *terminal* operation is evidence, not the active reservation
+    /// of a native write. The same durable journal must allow a new operation
+    /// without erasing or repeating the earlier one. Old unresolved rows do not
+    /// get that privilege simply because the Worker was restarted.
+    private static func checkUnconfirmedRecoveryRows(_ root: URL, owner: ProcessLifetime,
+                                              other: ProcessLifetime, uncertain: ProcessLifetime) throws {
+        let previousFormats: [JournalFormat] = [
+            .ownedMailboxRequest(version: 2, migratesRequest: 1),
+            .ownedMailboxReceipts(version: 2, migratesReceipts: 1),
+        ]
+        for previous in previousFormats {
+            let format = JournalFormat.availableReceipts(version: 3, previous: previous)
+            let oldPath = root.appendingPathComponent(UUID().uuidString)
+            let key = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 1, requestID: "old-live-write")!
+            let old = RuntimeRecoveryJournal(path: oldPath, codec: previous)
+            _ = try old.begin(owner, method: "edit", receiptKey: key)
+            let oldBytes = try Data(contentsOf: oldPath)
+            let migrating = RuntimeRecoveryJournal(path: oldPath, codec: format)
+            try expect(try migrating.ownedMailboxRow(owner, requestID: key.requestID)?.ownedMailbox == key)
+            try expect(try migrating.unresolvedRequestID(for: owner) == key.requestID)
+            do {
+                try migrating.prepare(owner)
+                fatalError("an old unresolved live reservation was downgraded on Worker replacement")
+            } catch RecoveryFailure.unknown {}
+            try expect(try Data(contentsOf: oldPath) == oldBytes)
+            try expect(try migrating.unconfirmed(in: owner).isEmpty)
+
+            let path = root.appendingPathComponent(UUID().uuidString)
+            let journal = RuntimeRecoveryJournal(path: path, codec: format)
+            let original = try journal.begin(owner, method: "item edit", receiptKey: key)
+            try expect(try journal.finish(original, outcome: .unconfirmed, receipt: ["requestId": key.requestID]))
+            let terminalBytes = try Data(contentsOf: path)
+            // The app and Worker restarted, but the game did not.
+            let reopened = RuntimeRecoveryJournal(path: path, codec: format)
+            try expect(try reopened.unconfirmed(in: owner).map(\.requestID) == [key.requestID])
+            try expect(try reopened.ownedMailboxRow(owner, requestID: key.requestID)?.ownedMailbox == key)
+            try expect(try reopened.unresolvedRequestID(for: owner) == nil)
+            try reopened.prepare(owner)
+            try expect(try reopened.lifecycle(bound: owner, verifiedReady: true, inFlight: nil).phase == .ready)
+            try expect(try Data(contentsOf: path) == terminalBytes)
+
+            // A new write has a new action identity; the old action is not a replay queue.
+            do {
+                _ = try reopened.begin(owner, method: "item edit", receiptKey: key)
+                fatalError("the original action ID can be submitted twice")
+            } catch RecoveryFailure.unknown {}
+            let independent = try reopened.begin(owner, method: "unaffected edit", requestID: "new-write")
+            try expect(try reopened.current(independent, lifetime: owner))
+            try expect(try reopened.unresolvedRequestID(for: owner) == "new-write")
+            try expect(try reopened.ownedMailboxRow(owner, requestID: key.requestID) == nil)
+            try expect(try reopened.finish(independent))
+            try expect(try reopened.unconfirmed(in: owner).map(\.requestID) == [key.requestID])
+            try expect(try reopened.unconfirmed(in: uncertain).isEmpty)
+            do {
+                try reopened.prepare(uncertain)
+                fatalError("an unverifiable owner retired the original action")
+            } catch RecoveryFailure.lifetime {}
+            try expect(try reopened.unconfirmed(in: owner).map(\.requestID) == [key.requestID])
+            try reopened.prepare(other)
+            try reopened.requireClear(other)
+            let fresh = try reopened.begin(other, method: "edit", requestID: "new-owner")
+            try expect(try reopened.current(fresh, lifetime: other))
+            try expect(try reopened.finish(fresh))
+        }
+    }
+
     static func withIdentity<T>(_ key: OwnedMailboxReceiptKey,
                                 _ body: (MGTOwnedMailboxIdentity) -> T) -> T {
         Array(key.requestID.utf8).withUnsafeBytes {
@@ -19,6 +85,9 @@ struct Probe {
     static func main() throws {
         let path = URL(fileURLWithPath: CommandLine.arguments[1])
         let lifetime = ProcessLifetime(pid: 42, identity: "owned-e\u{301}")
+        try checkUnconfirmedRecoveryRows(path.deletingLastPathComponent(), owner: lifetime,
+                                         other: .init(pid: lifetime.pid, identity: "fresh"),
+                                         uncertain: .init(pid: lifetime.pid, identity: nil))
         let codec = JournalFormat.ownedMailboxReceipts(version: 1)
         func create(_ target: ProcessLifetime) -> OpaquePointer {
             Array(target.nativeReceiptStartToken!.utf8).withUnsafeBytes {

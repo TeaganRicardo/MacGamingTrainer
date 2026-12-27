@@ -1,8 +1,8 @@
 import Foundation
 
-/// Hades's runtime recovery journal. A version 3 row may carry the mailbox
-/// key that a lost worker's retained receipt must match. Version 2 rows load
-/// without a key, so they stay unknown and can never be proven.
+/// V4 retains completed-but-unconfirmed receipts alongside new requests;
+/// v2/v3 evidence remains readable and is never upgraded into stronger proof.
 enum HadesRecoveryJournal {
-    static let format = JournalFormat.ownedMailboxRequest(version: 3, migratesRequest: 2)
+    static let format = JournalFormat.availableReceipts(version: 4,
+        previous: .ownedMailboxRequest(version: 3, migratesRequest: 2))
 }

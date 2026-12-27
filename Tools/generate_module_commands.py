@@ -207,9 +207,10 @@ def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool
         )
 
     def cases(flag: str, value: bool) -> list[str]:
-        return [f".{swift_case(row['name'])}" for row in rows if row[flag] is value]
+        return [f".{swift_case(row['name'])}" for row in rows if row.get(flag, False) is value]
 
     lines += _flag_property("var supportsOfflineIntent: Bool", cases("supportsOfflineIntent", True), len(rows), True)
+    lines += _flag_property("var pureObservation: Bool", cases("pureObservation", True), len(rows), True)
     lines += _flag_property(
         "var requiresTargetOwnership: Bool", cases("requiresTargetOwnership", True), len(rows), True
     )

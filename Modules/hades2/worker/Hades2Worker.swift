@@ -205,7 +205,7 @@ final class Hades2Worker: WorkerAdapter {
             }
         }
         let capabilities = observed["capabilities"] as? Object
-        guard (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else {
+        guard !reader.residentMutationUnavailable, (capabilities?["setFeature"] as? NSNumber) === kCFBooleanTrue else {
             profiles.runtimeDirty = true
             return projectConnected(WorkerReply(observed, target: ["kind": "process", "pid": reader.latest.owner.pid]))
         }
@@ -234,7 +234,7 @@ final class Hades2Worker: WorkerAdapter {
         if reader.lastGenerationReset {
             invalidateTimeWarpObservation(markDirty: true)
         }
-        if !profiles.initialized && !profiles.isWriteBlocked {
+        if !profiles.initialized && !profiles.isWriteBlocked && !reader.residentMutationUnavailable {
             try profiles.adoptFromRuntime(reply.payload)
         }
         try observeGameSpeed(reader: reader)
@@ -280,7 +280,7 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
-    private func retire(disableEffects: Bool = false) throws {
+    private func retire(disableEffects: Bool = false, localOnly: Bool = false) throws {
         workbenchCatalog = nil
         previous = nil
         invalidateTimeWarpObservation(markDirty: false)
@@ -292,9 +292,13 @@ final class Hades2Worker: WorkerAdapter {
                 try candidate.discard()
             case .observed(let reader):
                 owner = reader.latest.owner
-                if disableEffects { try reader.disconnect() }
+                if localOnly { try reader.closeLocally() }
+                else if disableEffects { try reader.disconnect() }
                 else { try reader.close() }
-            case .restartRequired, nil: return
+            case .restartRequired:
+                session = nil
+                return
+            case nil: return
             }
             session = nil
         } catch {
@@ -347,7 +351,12 @@ final class Hades2Worker: WorkerAdapter {
                                    forceCatalog: Bool) throws -> Hades2PackWorkbench.Response {
         let input = try Hades2PackWorkbench.inputFields(observation.payload)
         let materials = workbenchMaterials.observe(input, ownerToken: workbenchMaterialOwner, forceCatalog: forceCatalog)
-        let notice = Hades2PackWorkbench.actionNotice(input["lastAction"], previous: &workbenchLastNotice)
+        let notice: WorkbenchState.ReceiptNotice?
+        if let key = Hades2PackWorkbench.string(input["localCleanup"]) {
+            notice = .init(text: .init(key), tone: .warning)
+        } else {
+            notice = Hades2PackWorkbench.actionNotice(input["lastAction"], previous: &workbenchLastNotice)
+        }
         return .init(reply: observation, input: input, materials: materials, request: request, notice: notice)
     }
 
@@ -414,6 +423,10 @@ final class Hades2Worker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure("invalid_request", "hades2.error.invalidCommand", diagnostic: "Unknown command.")
         }
+        if [.localDisconnect, .localDisableAll, .localQuit].contains(action) {
+            guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected local cleanup parameters") }
+            return try localCleanup(reset: action != .localDisconnect)
+        }
         if action == .connect, connection != nil || provider != nil {
             for key in ["probeRuntime", "recoverLostAttach"] {
                 if let value = params[key], (value as? NSNumber) !== kCFBooleanTrue, (value as? NSNumber) !== kCFBooleanFalse {
@@ -425,12 +438,14 @@ final class Hades2Worker: WorkerAdapter {
             if let connection {
                 target = connection.peer.target
                 switch session {
-                case .waiting, .observed: throw WorkerFailure.invalid("Already connected")
-                case .restartRequired(let owner):
-                    guard target.lifetime.replaces(owner) else {
-                        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+                case .waiting: throw WorkerFailure.invalid("Already connected")
+                case .observed(let currentReader):
+                    guard currentReader.hasConnectionError || currentReader.isTainted || !currentReader.allowsTimeWarp else {
+                        throw WorkerFailure.invalid("Already connected")
                     }
-                    session = nil
+                    try retire(localOnly: true)
+                case .restartRequired:
+                    session = nil // prepare() revalidates the actual route and journal.
                 case nil: break
                 }
                 activeConnection = connection
@@ -446,9 +461,11 @@ final class Hades2Worker: WorkerAdapter {
                     try retire()
                 case .observed(let currentReader):
                     if try presence.observedApplication()?.lifetime.same(currentReader.latest.owner) == true {
-                        throw WorkerFailure.invalid("Already connected")
+                        if !currentReader.hasConnectionError && !currentReader.isTainted && currentReader.allowsTimeWarp {
+                            throw WorkerFailure.invalid("Already connected")
+                        }
                     }
-                    try retire()
+                    try retire(localOnly: true)
                 case .restartRequired, nil: break
                 }
                 do {
@@ -458,13 +475,8 @@ final class Hades2Worker: WorkerAdapter {
                     errorState = profiles.observation()
                     throw error
                 }
-                if case .restartRequired(let owner) = session {
-                    guard target.lifetime.replaces(owner) else {
-                        previous = nil
-                        errorState = profiles.observation()
-                        throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
-                    }
-                    session = nil
+                if case .restartRequired = session {
+                    session = nil // Only the new verified route can admit a connection.
                 }
             }
             previous = nil
@@ -488,6 +500,8 @@ final class Hades2Worker: WorkerAdapter {
             return try admit(candidate, deferred: params["probeRuntime"] as? Bool == false)
         }
         switch action {
+        case .localDisconnect, .localDisableAll, .localQuit:
+            preconditionFailure("Handled local cleanup")
         case .finishSession:
             guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected finish session parameters") }
             return try finishSession(requestID: requestID)
@@ -573,7 +587,8 @@ final class Hades2Worker: WorkerAdapter {
                     for key in ["version", "warnings", "warningArguments", "steamBuild", "runtimeImageRequired", "recovery"] {
                         if let value = refreshed.payload[key] { live[key] = value }
                     }
-                    if snapshot.connectionLost || snapshot.tainted || presence.recovery(observing: boundOwner) != nil {
+                    if snapshot.connectionLost || snapshot.tainted ||
+                        presence.recovery(observing: boundOwner).map({ $0["outcome"] as? String != "unconfirmed" }) == true {
                         live["status"] = "restart_required"
                     }
                     let reply = WorkerReply(live, target: ["kind": "process", "pid": boundOwner.pid])
@@ -679,7 +694,8 @@ final class Hades2Worker: WorkerAdapter {
                 return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]),
                                                 owner: reader.latest.owner), full: false, retainsSpeedReceipt: retainsSpeedReceipt)
             }
-            guard (reader.latestCapabilities["setFeature"] as? NSNumber) === kCFBooleanTrue else {
+            guard !reader.residentMutationUnavailable,
+                  (reader.latestCapabilities["setFeature"] as? NSNumber) === kCFBooleanTrue else {
                 let base = reader.lastRawState ?? Hades2Presence.waiting(reader.latest.owner)
                 return publish(projectConnected(WorkerReply(base, target: ["kind": "process", "pid": pid]), owner: reader.latest.owner), full: false)
             }
@@ -863,6 +879,28 @@ final class Hades2Worker: WorkerAdapter {
         }
     }
 
+    /// Local cleanup owns only this worker's lease/durable intent. Never send
+    /// a native reset from an unsafe or earlier-unknown route.
+    private func localCleanup(reset: Bool) throws -> WorkerReply {
+        var persistenceFailure: Error?
+        if reset {
+            guard let profiles else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
+            do {
+                try profiles.commit(Hades2Preferences.applying(.resetDesired, [:], to: profiles.values))
+                profiles.runtimeDirty = true
+            } catch { persistenceFailure = error }
+        }
+        try retire(localOnly: true)
+        if let persistenceFailure { throw persistenceFailure }
+        let observed = try presence.observeSnapshot(nil).reply
+        var payload = projectConnected(observed, includeApplyError: false).payload
+        if observed.payload["pid"] as? Int32 != nil || observed.payload["pid"] as? NSNumber != nil {
+            payload["localCleanup"] = reset ? "host.backend.error.intentClearedEffectsUnconfirmed"
+                                               : "host.backend.error.effectsUnconfirmed"
+        }
+        return publish(WorkerReply(payload), full: true)
+    }
+
     /// Quit clears durable desired settings even without the game. Native cleanup
     /// belongs only to the lease the Worker held when quit began, never a new process.
     private func finishSession(requestID: String) throws -> WorkerReply {
@@ -906,6 +944,12 @@ final class Hades2Worker: WorkerAdapter {
     }
 
     private func dispatchDisableAll(_ params: Object) throws -> WorkerReply {
+        if params["attachedPid"] == nil {
+            let blocked = presence.recovery().map { $0["outcome"] as? String != "unconfirmed" } == true
+            if reader?.hasConnectionError == true || reader?.isTainted == true || (reader == nil && blocked) {
+                return try localCleanup(reset: true)
+            }
+        }
         var teardownPersistenceError: Error?
         if let profiles {
             do {
@@ -1094,7 +1138,10 @@ final class Hades2Worker: WorkerAdapter {
         var teardownSpeedError: WorkerFailure?
         if activeReader.supportsTimeWarp && activeReader.allowsTimeWarp {
             do {
-                _ = try applyGameSpeed(reader: activeReader, value: 1.0)
+                let actual = try applyGameSpeed(reader: activeReader, value: 1.0)
+                if abs(actual - 1) > 1e-6 {
+                    teardownSpeedError = WorkerFailure("effects_unconfirmed", "host.backend.error.intentClearedEffectsUnconfirmed")
+                }
             } catch let failure as WorkerFailure {
                 teardownSpeedError = failure
             }

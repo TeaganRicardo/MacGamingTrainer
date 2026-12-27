@@ -20,20 +20,6 @@ typedef struct {
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == INVALID_PACKET; }
 static int mgtMailboxIsReady(void) { return runtime.read != NULL; }
 
-/* Only a clean, nonempty JSON uint32 array receipt is definite for reconnect proof. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length) {
-    if (outcome != MGT_MAILBOX_SUCCESS || status != 0 || result == NULL || length < 3
-        || result[0] != '[' || result[length - 1] != ']') return 0;
-    int has_digit = 0;
-    for (size_t index = 1; index + 1 < length; ++index) {
-        unsigned char byte = result[index];
-        if (byte >= '0' && byte <= '9') { has_digit = 1; continue; }
-        if (byte != ',' && byte != ' ') return 0;
-    }
-    return has_digit;
-}
-
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     static char reply[DAVE_COUNTS_BYTES > DAVE_REPLY_BYTES ? DAVE_COUNTS_BYTES : DAVE_REPLY_BYTES];
     const uint8_t *packet = (const uint8_t *)request->source;
