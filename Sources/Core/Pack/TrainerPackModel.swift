@@ -189,7 +189,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// An unavailable native route may project disconnected readings while
     /// the player still needs to end the local session/automatic following.
     var localDisconnectAvailable: Bool {
-        (readsWithoutLiveTarget || hadWorker && (!status.backendAvailable || !status.protocolCompatible))
+        (readsWithoutLiveTarget || reportedConnectRefusal != nil
+            || hadWorker && (!status.backendAvailable || !status.protocolCompatible))
             && workbench.session.localDisconnect != nil && services.targetObservation.isRunning && !isHeld
     }
 
@@ -218,9 +219,30 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
-    /// Only these two trust barriers select a declared passive read. Being
-    /// detached alone is not evidence that the ordinary Worker route is unsafe.
-    var readsWithoutLiveTarget: Bool { status.targetOwnershipIssue != nil || status.requiresTargetRestart }
+    private var reportedConnectRefusal: WorkbenchState.Text? {
+        guard state?.connected == false else { return nil }
+        return state?.sessionIssues?[WorkbenchState.SessionRole.connect.rawValue]
+    }
+
+    /// A successfully read unavailable-route report can precede a failing
+    /// command in a fresh Host. Shared restart advisories are route evidence,
+    /// not a new unknown write. A module that explicitly permits Connect to
+    /// recover a retained receipt must keep that route available.
+    private var reportsUnavailableRoute: Bool {
+        guard state?.connected == false else { return false }
+        let keys: Set<String> = ["host.status.restartRequired", "host.backend.error.sessionRestartRequired",
+                                 "host.backend.error.targetRestartRequired"]
+        if let refusal = reportedConnectRefusal { return keys.contains(refusal.key) }
+        if workbench.session.observedReadiness { return false }
+        return state?.status.map { keys.contains($0.key) } == true
+            || state?.detail.map { keys.contains($0.key) } == true
+            || state?.currentIssues?.contains { keys.contains($0.text.key) } == true
+    }
+
+    /// Being detached alone is not evidence that the ordinary Worker route is unsafe.
+    var readsWithoutLiveTarget: Bool {
+        status.targetOwnershipIssue != nil || status.requiresTargetRestart || reportsUnavailableRoute
+    }
 
     private var refreshAction: Action {
         if readsWithoutLiveTarget || pendingLocalDisableAll, let passive = workbench.session.passiveRefresh { return passive }
@@ -233,7 +255,8 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     private func localSessionAction(_ role: WorkbenchState.SessionRole) -> Action? {
-        guard readsWithoutLiveTarget || role == .disableAll && pendingLocalDisableAll else { return nil }
+        guard readsWithoutLiveTarget || role == .disconnect && localDisconnectAvailable
+                || role == .disableAll && pendingLocalDisableAll else { return nil }
         switch role {
         case .disconnect: return workbench.session.localDisconnect
         case .disableAll: return workbench.session.localDisableAll

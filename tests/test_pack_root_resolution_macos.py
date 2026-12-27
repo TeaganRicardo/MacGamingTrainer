@@ -182,6 +182,10 @@ class PackRootResolutionTests(unittest.TestCase):
                 throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
             }
 """
+            desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'
+            observed[desired] = desired + """,
+            sessionIssues: FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
+                ? ["connect": .init("host.status.restartRequired")] : nil"""
             observed['controls["health"]?.maximum'] = """
         if FileManager.default.fileExists(atPath: blocked.path) { controls["gold"]?.value = nil }
         controls["health"]?.maximum"""

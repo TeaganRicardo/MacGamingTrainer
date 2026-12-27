@@ -759,11 +759,31 @@ private func changes(_ app: Journey, game: String) throws {
 
     // App replacement is local teardown, not a claim of game reset.
     let quits = count("fixture_local_quit")
+    let declaredRefusal = app.settings.deletingLastPathComponent().appendingPathComponent("fixture-declarative-refusal")
+    try Data().write(to: declaredRefusal)
     guard app.restart() == "6.0.0." else { fail("relaunch lost the active pack") }
     app.wait("fresh app, same lifetime") { app.context() != nil && !app.context()!.backendStatus.busy }
     guard count("fixture_local_quit") == quits + 1, count("fixture_disconnect") == nativeDisconnect,
           count("set_gold") == writes + 4 else { fail("App replacement reran a live mutation or skipped local quit") }
     let reopenedContext = app.context()!
+    // A fresh Host has not seen a failed command. The successfully projected
+    // route refusal itself must expose the real sidebar local-release action.
+    app.wait("local detach from a declaratively refused route") {
+        reopenedContext.model.localDisconnectAvailable && reopenedContext.model.hostActionsEnabled
+            && !reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy
+    }
+    let freshLocalDetach = count("fixture_local_disconnect"), nativeBeforeFreshDetach = count("fixture_disconnect")
+    reopenedContext.performConnectionAction()
+    app.wait("fresh local detach settled") {
+        count("fixture_local_disconnect") == freshLocalDetach + 1 && !reopenedContext.backendStatus.busy
+    }
+    guard count("fixture_disconnect") == nativeBeforeFreshDetach,
+          !reopenedContext.backendStatus.requiresTargetRestart else {
+        fail("declarative local detach issued native work or invented a new mutation fence")
+    }
+    try FileManager.default.removeItem(at: declaredRefusal)
+    reopenedContext.model.refresh()
+    app.wait("the declaration withdrew its connect refusal") { !reopenedContext.backendStatus.busy }
     if !reopenedContext.backendStatus.requiresTargetRestart {
         reopenedContext.model.connectFromHost(reason: .manual)
     }
