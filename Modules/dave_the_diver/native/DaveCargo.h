@@ -190,6 +190,10 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
     if (changedOwner || !(mask & DAVE_MENU)) released &= setRule(DAVE_MENU, false);
     if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
+    if (changedOwner || !(mask & DAVE_AMMO)) released &= setRule(DAVE_AMMO, false);
+    if (changedOwner || !(mask & DAVE_DRONES)) released &= setRule(DAVE_DRONES, false);
+    if (changedOwner || !(mask & DAVE_TRAPS)) released &= setRule(DAVE_TRAPS, false);
+    if (changedOwner || !(mask & DAVE_STAMINA)) released &= setRule(DAVE_STAMINA, false);
     if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) released &= setPerfectService(false);
     if (changedOwner || !(mask & DAVE_WEIGHT)) {
         bool restored = setRule(DAVE_WEIGHT, false);
@@ -244,6 +248,10 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;
     if ((changed & mask & DAVE_MENU) && !setRule(DAVE_MENU, true)) return false;
     if ((changed & mask & DAVE_WASABI) && !setRule(DAVE_WASABI, true)) return false;
+    if ((changed & mask & DAVE_AMMO) && !setRule(DAVE_AMMO, true)) return false;
+    if ((changed & mask & DAVE_DRONES) && !setRule(DAVE_DRONES, true)) return false;
+    if ((changed & mask & DAVE_TRAPS) && !setRule(DAVE_TRAPS, true)) return false;
+    if ((changed & mask & DAVE_STAMINA) && !setRule(DAVE_STAMINA, true)) return false;
     if ((changed & mask & DAVE_PERFECT_SERVICE) && !setPerfectService(true)) return false;
     if ((mask & DAVE_HARPOON) && f.harpoonFight && !finishHarpoon(s->player)) {
         if (changed & mask & DAVE_CATCH) (void)setRule(DAVE_CATCH, false);

@@ -77,7 +77,7 @@ def test_per_module_app_resource_namespacing() -> None:
         )
         assert result.returncode == 0, result.stdout + result.stderr
         normalized = json.loads(result.stdout)
-        assert normalized["swiftWorkerIDs"] == ["alpha", "beta"] and normalized["pythonModuleIDs"] == []
+        assert normalized["swiftWorkerIDs"] == ["alpha", "beta"] and "pythonModuleIDs" not in normalized
         destinations = [item["destination"] for item in normalized["appResources"]]
         assert destinations == [
             "Modules/alpha/Shared.json", "Modules/alpha/commands.json",

@@ -46,7 +46,7 @@ def test_native_library_requires_every_declared_architecture():
 def test_swift_worker_requires_selected_helper_and_never_falls_back():
     module = SimpleNamespace(id="fixture", requirements=SimpleNamespace(entitlements="", process_time_warp=False),
                              app=SimpleNamespace(bundle_identifier="org.example.game"))
-    selection = SimpleNamespace(modules=(module,), swift_ids=(module.id,), python_ids=(),
+    selection = SimpleNamespace(modules=(module,), swift_ids=(module.id,),
                                 app=SimpleNamespace(bundle_identifier="org.example"), architectures=("arm64",))
     with tempfile.TemporaryDirectory(prefix="mgt-worker-verifier-") as temporary:
         app = Path(temporary) / "Moved App.app"
@@ -129,7 +129,7 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
 def test_swift_only_layout_rejects_python_outside_resources():
     identity = SimpleNamespace(display_name="Fixture", bundle_identifier="org.example.fixture", executable="Fixture")
     selection = SimpleNamespace(app=identity, selection_id="fixture", product=None, modules=(),
-                                swift_ids=(), python_ids=())
+                                swift_ids=())
     with tempfile.TemporaryDirectory(prefix="mgt-swift-bundle-") as temporary:
         dist = Path(temporary)
         app = dist / "Fixture.app"
@@ -371,11 +371,11 @@ def test_archive_cli_only_publishes_verified_bytes():
             pack.assert_not_called()
             check.assert_not_called()
 
-        legacy = SimpleNamespace(python_ids=("legacy",))
+        legacy = SimpleNamespace(ids=("legacy",), swift_ids=())
         with patch.object(verify_module_build, "load_selection", return_value=legacy), \
              patch.object(verify_module_build, "write_archive") as pack, redirect_stderr(io.StringIO()) as diagnostic:
             assert verify_module_build.main(command) == 2
-            assert "still requires Python for: legacy" in diagnostic.getvalue()
+            assert "every selected module requires a Swift worker" in diagnostic.getvalue()
             pack.assert_not_called()
 
 

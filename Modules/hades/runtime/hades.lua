@@ -37,7 +37,7 @@ local rarityLootNames = {
 local runtime = {
   version = 1, revision = residentRevision,
   features = {}, hooks = {}, instanceIds = setmetatable({}, { __mode = "k" }),
-  nextInstanceId = 0, propertyDepth = 0, rerollLeases = setmetatable({}, { __mode = "k" }),
+  nextInstanceId = 0, propertyDepth = 0,
   movementOwners = setmetatable({}, { __mode = "k" }),
   rerollDoors = setmetatable({}, { __mode = "k" }),
   boonRarityTarget = "Heroic",
@@ -48,7 +48,6 @@ local runtime = {
 runtime.generationId = tostring(runtime)
 for name, value in pairs(defaults) do runtime.features[name] = value end
 local arrayType = {}
-local mainThread = {}
 local function array() return setmetatable({}, arrayType) end
 local function finite(value)
   return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
@@ -224,18 +223,39 @@ local function mountIncomingDamage(unit)
       GlobalMultiplier = runtime.features.incomingDamageMultiplier, Multiplicative = true })
   end
 end
-local function refillAmmo(unit)
-  if not runtime.features.infiniteAmmo or not playable(unit) then return end
-  for _, name in ipairs({ "RangedWeapon", "GunWeapon" }) do
-    if unit.Weapons and unit.Weapons[name] then
-      RunWeaponMethod({ Id = unit.ObjectId, Weapon = name, Method = "RefillAmmo" })
-    end
-  end
-end
 local suspendProperties
 local function nativeChange(unit, change)
   assert(type(ApplyUnitPropertyChanges) == "function", "hades.error.outcomeUnknown")
   ApplyUnitPropertyChanges(unit, { change }, false)
+end
+-- GunWeapon natively supports non-consuming ammo via MaxAmmo = -1 (matching
+-- GunInfiniteAmmoTrait). RangedWeapon (Cast) ammo debit is engine-internal
+-- and coupled to bloodstone drop/recovery (#230), so infiniteAmmo scopes to
+-- GunWeapon rather than refilling Cast ammo after discharge.
+local function mountInfiniteAmmo(unit, mounted, enabled)
+  if mounted.ammoMap ~= MapState then
+    mounted.ammoMap, mounted.gunMaxAmmo = MapState, nil
+  end
+  local hasGun = enabled and playable(unit) and type(unit.Weapons) == "table" and unit.Weapons.GunWeapon == true
+  if hasGun then
+    local nativeMax = GetWeaponDataValue({ Id = unit.ObjectId, WeaponName = "GunWeapon", Property = "MaxAmmo" })
+    if not finite(nativeMax) then return end
+    if mounted.gunMaxAmmo == nil or nativeMax ~= -1 then
+      mounted.gunMaxAmmo = nativeMax
+      if nativeMax ~= -1 then
+        nativeChange(unit, { WeaponName = "GunWeapon", WeaponProperty = "MaxAmmo",
+          ChangeValue = -1, ChangeType = "Absolute" })
+      end
+    end
+  elseif mounted.gunMaxAmmo ~= nil then
+    local restore = mounted.gunMaxAmmo
+    mounted.gunMaxAmmo = nil
+    if restore ~= -1 and type(unit.Weapons) == "table" and unit.Weapons.GunWeapon
+        and GetWeaponDataValue({ Id = unit.ObjectId, WeaponName = "GunWeapon", Property = "MaxAmmo" }) == -1 then
+      nativeChange(unit, { WeaponName = "GunWeapon", WeaponProperty = "MaxAmmo",
+        ChangeValue = restore, ChangeType = "Absolute" })
+    end
+  end
 end
 local function attackChanges(factor)
   assert(type(TraitData) == "table" and type(TraitData.HermesWeaponTrait) == "table",
@@ -255,15 +275,6 @@ local function applyAttack(unit, factor)
   if factor == 1 then return end
   assert(type(ApplyUnitPropertyChanges) == "function", "hades.error.outcomeUnknown")
   ApplyUnitPropertyChanges(unit, attackChanges(factor), false)
-end
-local function fillGauge(unit)
-  if runtime.features.fullGodGauge and not runtime.fillingGauge and playable(unit) and not unit.SuperActive
-      and type(IsSuperValid) == "function" and IsSuperValid()
-      and finite(unit.SuperMeterLimit) and type(BuildSuperMeter) == "function" then
-    runtime.fillingGauge = true
-    BuildSuperMeter(CurrentRun, math.max(0, unit.SuperMeterLimit - (unit.SuperMeter or 0)))
-    runtime.fillingGauge = false
-  end
 end
 local function immuneToForce(unit)
   return GetThingDataValue({ Id = unit.ObjectId, Property = "ImmuneToForce" }) == true
@@ -396,7 +407,8 @@ local function mount(unit, rebuilt)
   local mounted = runtime.mounted
   if rebuilt or not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then
     mounted = { unit = unit, objectId = unit.ObjectId, move = 1, attack = 1, dash = 0,
-      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1, projectileMap = MapState, projectiles = {} }
+      combatMap = MapState, dodge = 0, crit = 0, dashInterval = 1, projectileMap = MapState, projectiles = {},
+      ammoMap = MapState, gunMaxAmmo = nil }
     runtime.mounted = mounted
   end
   local desired = runtime.features
@@ -411,8 +423,7 @@ local function mount(unit, rebuilt)
   end
   mountForceImmunity(unit, desired.invincibility)
   mountIncomingDamage(unit)
-  refillAmmo(unit)
-  if desired.fullHealth and playable(unit) then unit.Health = unit.MaxHealth; UpdateHealthUI() end
+  mountInfiniteAmmo(unit, mounted, desired.infiniteAmmo)
   if healthLockValid(runtime.healthLock) and playable(unit) then
     enforceHealthLock(unit)
     UpdateHealthUI()
@@ -459,13 +470,13 @@ local function mount(unit, rebuilt)
     if type(UpdateRerollUI) == "function" then UpdateRerollUI(runtime.rerollsLock) end
   end
   enforceResourceLocks()
-  fillGauge(unit)
 end
 suspendProperties = function(unit)
   local mounted = runtime.mounted
   if not mounted or mounted.unit ~= unit or mounted.objectId ~= unit.ObjectId then return end
   setCombatProperties(unit, mounted, 0, 0, 1)
   mountProjectileTuning(unit, mounted)
+  mountInfiniteAmmo(unit, mounted, false)
   if mounted.move ~= 1 then
     nativeChange(unit, { UnitProperty = "Speed", ChangeValue = 1 / mounted.move, ChangeType = "Multiply" })
     mounted.move = 1
@@ -743,6 +754,7 @@ local function installHooks()
         if mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId then
           setCombatProperties(unit, mounted, 0, 0, 1)
           mountProjectileTuning(unit, mounted)
+          mountInfiniteAmmo(unit, mounted, false)
         end
       end
       runtime.propertyDepth = runtime.propertyDepth + 1
@@ -871,7 +883,8 @@ local function installHooks()
         local parameters = {}
         for key, value in pairs(args) do parameters[key] = value end
         parameters.MinHealth = healthLockValid(runtime.healthLock)
-          and runtime.healthLock.current or unit.MaxHealth
+          and runtime.healthLock.current
+          or math.max(tonumber(args and args.MinHealth) or 0, tonumber(unit.Health) or 0)
         local result = table.pack(original(victim, parameters, ...))
         if sameOwner(run, unit) and healthLockValid(runtime.healthLock) then
           enforceHealthLock(unit)
@@ -907,21 +920,6 @@ local function installHooks()
       return original(...)
     end
   end)
-  for _, name in ipairs({ "UpdateAmmoUI", "UpdateGunUI" }) do
-    hook(name, function(original)
-      return function(args, ...)
-        local unit = hero()
-        if unit and runtime.features.infiniteAmmo then
-          refillAmmo(unit)
-          local observed = {}
-          for key, value in pairs(args or {}) do observed[key] = value end
-          observed.Ammo = nil
-          return original(observed, ...)
-        end
-        return original(args, ...)
-      end
-    end)
-  end
   hook("IsMetaUpgradeSelected", function(original)
     runtime.nativeMetaSelected = original
     return function(name, ...)
@@ -1094,17 +1092,21 @@ local function installHooks()
       return original(value, ...)
     end
   end)
+  -- RoomManager.lua: spending history, presentation and HUD are separate from
+  -- the balance debit. The protected branch records the original cost once.
   hook("SpendMoney", function(original)
-    return function(amount, ...)
+    return function(amount, source, ...)
       local run, unit = CurrentRun, hero()
-      local protect = runtime.features.moneyNoDecrease and activeRunRoom() ~= nil
-        and unit and finite(amount) and amount > 0
-      local result = table.pack(original(amount, ...))
-      if protect and sameOwner(run, unit) then
-        run.Money = run.Money + amount
-        UpdateMoneyUI(run.Money)
+      if not (runtime.features.moneyNoDecrease and activeRunRoom() and playable(unit)
+          and finite(amount) and amount > 0) then
+        return original(amount, source, ...)
       end
-      return table.unpack(result, 1, result.n)
+      run.MoneySpent = run.MoneySpent + amount
+      run.MoneyRecord[source] = (run.MoneyRecord[source] or 0) - amount
+      local lifetime = GameState.LifetimeResourcesSpent
+      lifetime.Money = (lifetime.Money or 0) + amount
+      CreateAnimation({ DestinationId = unit.ObjectId, Name = "SpendMoneyFx" })
+      thread(UpdateMoneyUI, run.Money)
     end
   end)
   hook("AddResource", function(original)
@@ -1141,38 +1143,80 @@ local function installHooks()
       return original(name, value, ...)
     end
   end)
-  local function rerollHook(name, getRun, getCost)
-    hook(name, function(original)
-      return function(...)
-        local args = table.pack(...)
-        if not runtime.features.forceRerolls
-            and (name == "AttemptBoonLootReroll" or name == "AttemptPanelReroll")
-            and not runtime.nativeMetaSelected("RerollPanelMetaUpgrade") then return end
-        local run, unit = getRun(args), hero()
-        local key = coroutine.running() or mainThread
-        local previous = runtime.rerollLeases[key]
-        local cost = getCost(args)
-        if runtime.features.rerollsNoDecrease and activeRunRoom() and run and unit and finite(cost) and cost > 0 then
-          runtime.rerollLeases[key] = { run = run, unit = unit, before = run.NumRerolls or 0, cost = cost }
-        end
-        local result = table.pack(original(table.unpack(args, 1, args.n)))
-        runtime.rerollLeases[key] = previous
-        return table.unpack(result, 1, result.n)
-      end
-    end)
+  local function panelRerollsAllowed()
+    return runtime.features.forceRerolls or runtime.nativeMetaSelected("RerollPanelMetaUpgrade")
   end
-  rerollHook("AttemptBoonLootReroll", function() return CurrentRun end, function() return 1 end)
-  rerollHook("AttemptPanelReroll", function() return CurrentRun end, function(args) return args[2] and args[2].Cost end)
-  rerollHook("AttemptReroll", function(args) return args[1] end, function() return 1 end)
+  local function ownedReroll(run, unit)
+    return runtime.features.rerollsNoDecrease and playable(unit) and sameOwner(run, unit)
+      and activeRunRoom() ~= nil
+  end
+  -- UpgradeChoice.lua and Interactables.lua each debit at admission. Keep the
+  -- protected route's actual balance unchanged, but synchronize native RNG at
+  -- the logical post-cost value; retain each route's presentation and costs.
+  hook("AttemptBoonLootReroll", function(original)
+    return function(...)
+      if not panelRerollsAllowed() then return end
+      local run, unit = CurrentRun, hero()
+      if not ownedReroll(run, unit) then return original(...) end
+      if run.NumRerolls <= 0 then return end
+      local afterCost = run.NumRerolls - 1
+      UpdateRerollUI(run.NumRerolls)
+      RandomSynchronize(afterCost)
+      InvalidateCheckpoint()
+      RerollBoonLoot()
+    end
+  end)
+  hook("AttemptPanelReroll", function(original)
+    return function(screen, button, ...)
+      if not panelRerollsAllowed() then return end
+      local run, unit = CurrentRun, hero()
+      if not ownedReroll(run, unit) then return original(screen, button, ...) end
+      local cost, room, map = button.Cost, run.CurrentRoom, MapState
+      if cost < 0 or run.NumRerolls < cost then
+        CannotRerollPanelPresentation(button)
+        return
+      end
+      local block = { Name = "AttemptPanelReroll" }
+      AddInputBlock(block)
+      HideTopMenuScreenTooltips({ Id = button.Id })
+      local afterCost = run.NumRerolls - cost
+      room.SpentRerolls = room.SpentRerolls or {}
+      IncrementTableValue(room.SpentRerolls, button.RerollId, RerollCosts.ReuseIncrement)
+      UpdateRerollUI(run.NumRerolls)
+      RandomSynchronize(afterCost)
+      InvalidateCheckpoint()
+      local callback = button.RerollFunctionName and _G[button.RerollFunctionName]
+      if callback then
+        RerollPanelPresentation(screen, button)
+        if sameOwner(run, unit) and activeRunRoom() == room and MapState == map then callback() end
+      end
+      RemoveInputBlock(block)
+    end
+  end)
+  hook("AttemptReroll", function(original)
+    return function(run, target, ...)
+      local unit = hero()
+      if not ownedReroll(run, unit) then return original(run, target, ...) end
+      if run.NumRerolls <= 0 or not target or not target.CanBeRerolled then return end
+      local callback = _G[target.RerollFunctionName]
+      if not callback then return end
+      local room, map = run.CurrentRoom, MapState
+      local afterCost = run.NumRerolls - 1
+      UpdateRerollUI(run.NumRerolls)
+      RandomSynchronize(afterCost)
+      local block = { Name = "AttemptReroll" }
+      AddInputBlock(block)
+      PreRerollPresentation(run, target)
+      if sameOwner(run, unit) and activeRunRoom() == room and MapState == map then
+        callback(run, target)
+        PostRerollPresentation(run, target)
+        InvalidateCheckpoint()
+      end
+      RemoveInputBlock(block)
+    end
+  end)
   hook("UpdateRerollUI", function(original)
     return function(value, ...)
-      local lease = runtime.rerollLeases[coroutine.running() or mainThread]
-      if lease and not lease.restored and sameOwner(lease.run, lease.unit)
-          and lease.run.NumRerolls == lease.before - lease.cost then
-        lease.run.NumRerolls = lease.run.NumRerolls + lease.cost
-        value = lease.run.NumRerolls
-        lease.restored = true
-      end
       local unit = hero()
       if unit and finite(runtime.rerollsLock) and type(CurrentRun) == "table" then
         CurrentRun.NumRerolls = runtime.rerollsLock
@@ -1181,33 +1225,72 @@ local function installHooks()
       return original(value, ...)
     end
   end)
-  hook("BuildSuperMeter", function(original)
-    return function(run, amount, ...)
+  -- ShoutScripts.lua: a Call and encounter drain may span many RoomThread
+  -- waits. Own only those native debit steps (including when the toggle changes
+  -- midway); leave no proxy or cleanup obligation on a canceled coroutine.
+  hook("DecrementSuperMeter", function(original)
+    return function(run, decrement, duration, full, ...)
       local unit = hero()
-      if runtime.features.fullGodGauge and unit and run == CurrentRun and not unit.SuperActive
-          and finite(unit.SuperMeterLimit) then amount = math.max(amount or 0, unit.SuperMeterLimit - (unit.SuperMeter or 0)) end
-      return original(run, amount, ...)
-    end
-  end)
-  hook("UpdateSuperMeterUI", function(original)
-    return function(...)
-      local unit = hero()
-      if unit then fillGauge(unit) end
-      return original(...)
-    end
-  end)
-  hook("StopSuper", function(original)
-    return function(...)
-      local run, unit = CurrentRun, hero()
-      local result = table.pack(original(...))
-      if unit and sameOwner(run, unit) then fillGauge(unit) end
-      return table.unpack(result, 1, result.n)
+      if not (playable(unit) and sameOwner(run, unit)) then
+        return original(run, decrement, duration, full, ...)
+      end
+      local room, map, objectId = run.CurrentRoom, MapState, unit.ObjectId
+      local function current()
+        return sameOwner(run, unit) and run.CurrentRoom == room and MapState == map and unit.ObjectId == objectId
+      end
+      unit.CurrentSuperMeterDecrement, unit.SuperMeterDecrement = 0, decrement
+      local interval = duration / decrement
+      local soundInterval = SuperUI.ExpiringSoundInterval
+      local soundCount = full and SuperUI.ExpiringSoundCount or SuperUI.ExpiringShortCount
+      local warningStart = duration - soundInterval * (soundCount + 1)
+      local elapsed = 0
+      SuperMeterFull = nil
+      while current() and unit.CurrentSuperMeterDecrement < unit.SuperMeterDecrement do
+        unit.CurrentSuperMeterDecrement = unit.CurrentSuperMeterDecrement + 1
+        if not runtime.features.fullGodGauge then unit.SuperMeter = math.max(0, unit.SuperMeter - 1) end
+        UpdateSuperMeterUI()
+        elapsed = elapsed + interval
+        wait(interval, RoomThreadName)
+        if not current() then return end
+        local warningElapsed = elapsed - warningStart
+        if warningStart > 0 and warningElapsed > 0
+            and unit.CurrentSuperMeterDecrement + 1 < unit.SuperMeterDecrement
+            and warningElapsed % soundInterval > (warningElapsed + interval) % soundInterval then
+          SuperWarnPresentation(unit, full)
+        end
+      end
     end
   end)
   hook("PostEncounterDrainSuper", function(original)
     return function(...)
       if runtime.features.fullGodGauge then return end
-      return original(...)
+      local run, unit = CurrentRun, hero()
+      local room = activeRunRoom()
+      if not (room and playable(unit)) then return original(...) end
+      local map, objectId = MapState, unit.ObjectId
+      local function current()
+        return sameOwner(run, unit) and activeRunRoom() == room and MapState == map and unit.ObjectId == objectId
+      end
+      local elapsed, rates = 0, SuperUI.PostEncounterDrainRates
+      thread(PostEncounterDrainSuperPresentation, IsSuperAvailable(unit))
+      while current() and not runtime.features.fullGodGauge and unit.SuperMeter > 0
+          and not (room.ChallengeEncounter and room.ChallengeEncounter.InProgress) do
+        local interval = 1
+        for i, rate in ipairs(rates) do
+          if elapsed >= rate.Threshold and (not rates[i + 1] or elapsed < rates[i + 1].Threshold) then
+            interval = 1 / rate.Rate
+            break
+          end
+        end
+        unit.SuperMeter = unit.SuperMeter - 1
+        UpdateSuperMeterUI()
+        elapsed = elapsed + interval
+        wait(interval, RoomThreadName)
+      end
+      if current() and unit.SuperMeter < 0 then
+        unit.SuperMeter = 0
+        UpdateSuperMeterUI()
+      end
     end
   end)
   adoptScheduledMovement()
@@ -1261,13 +1344,17 @@ function runtime.status()
   local invincible = ready and type(unit.InvulnerableFlags) == "table"
     and unit.InvulnerableFlags[trainerFlag] == true and forceImmunityOwner(unit.ObjectId) ~= nil and immuneToForce(unit)
   activeFeatures.invincibility = activeFeatures.invincibility and invincible
-  activeFeatures.fullHealth = activeFeatures.fullHealth and unit.Health == unit.MaxHealth or false
+  activeFeatures.fullHealth = activeFeatures.fullHealth and runtime.hooks.Damage ~= nil or false
+  local mounted = ready and runtime.mounted
   activeFeatures.infiniteAmmo = activeFeatures.infiniteAmmo and type(unit.Weapons) == "table"
-    and (unit.Weapons.RangedWeapon or unit.Weapons.GunWeapon) and true or false
-  activeFeatures.fullGodGauge = activeFeatures.fullGodGauge and not unit.SuperActive and type(IsSuperValid) == "function" and IsSuperValid() or false
+    and unit.Weapons.GunWeapon == true and mounted and mounted.unit == unit
+    and mounted.objectId == unit.ObjectId and mounted.ammoMap == MapState
+    and mounted.gunMaxAmmo ~= nil
+    and GetWeaponDataValue({ Id = unit.ObjectId, WeaponName = "GunWeapon", Property = "MaxAmmo" }) == -1 or false
+  activeFeatures.fullGodGauge = activeFeatures.fullGodGauge and runtime.hooks.DecrementSuperMeter ~= nil and runtime.hooks.DecrementSuperMeter == DecrementSuperMeter
+    and runtime.hooks.PostEncounterDrainSuper ~= nil and runtime.hooks.PostEncounterDrainSuper == PostEncounterDrainSuper and type(IsSuperValid) == "function" and IsSuperValid() or false
   activeFeatures.moneyMultiplierEnabled = activeFeatures.moneyMultiplierEnabled and runtime.hooks.AddMoney ~= nil or false
   activeFeatures.resourceMultiplierEnabled = activeFeatures.resourceMultiplierEnabled and runtime.hooks.AddResource ~= nil or false
-  local mounted = ready and runtime.mounted
   for feature, field in pairs({ damageMultiplier = "OutgoingDamageModifiers", incomingDamageMultiplier = "IncomingDamageModifiers" }) do
     local modifier = ready and damageModifier(unit, field)
     activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
@@ -1305,11 +1392,9 @@ function runtime.status()
   end
   if alive then
     -- These intents also wait for their native environment: an available Aid
-    -- that is not in use, and a ranged weapon to refill.
-    dormantFeatures.fullGodGauge = runtime.features.fullGodGauge and (unit.SuperActive
-      or not (type(IsSuperValid) == "function" and IsSuperValid())) or false
-    dormantFeatures.infiniteAmmo = runtime.features.infiniteAmmo and not (type(unit.Weapons) == "table"
-      and (unit.Weapons.RangedWeapon or unit.Weapons.GunWeapon)) or false
+    -- and an equipped GunWeapon for native MaxAmmo = -1.
+    dormantFeatures.fullGodGauge = runtime.features.fullGodGauge and not activeFeatures.fullGodGauge or false
+    dormantFeatures.infiniteAmmo = runtime.features.infiniteAmmo and not activeFeatures.infiniteAmmo or false
   end
   for _, name in ipairs(resourceNames) do
     resources[name] = type(GameState) == "table" and type(GameState.Resources) == "table" and tonumber(GameState.Resources[name]) or 0

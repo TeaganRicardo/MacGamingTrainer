@@ -298,6 +298,7 @@
     "hades2.feature.forceEnableRerolls": "Force Enable Rerolls",
     "hades2.feature.forceLegendary": "Force Legendary",
     "hades2.feature.hexAlwaysReady": "Unlimited Hex",
+    "hades2.feature.hexAlwaysReady.help": "Prevents supported Hex use from consuming existing charge or potion uses. Does not charge an empty Hex; Lunar Ray, Sky Fall, and native timed or scene resets remain unchanged.",
     "hades2.feature.infiniteAmmo": "Infinite Ammo",
     "hades2.feature.infiniteHealth": "Infinite Life",
     "hades2.feature.infiniteMana": "Infinite Magick",

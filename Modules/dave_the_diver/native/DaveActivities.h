@@ -2,7 +2,7 @@
 // to the sample. Only immutable metadata and numeric identities can outlive it.
 typedef struct {
     Class *integer, *boolean, *single, *empty, *object, *type;
-    Class *loader, *loot, *signal, *manager, *customer, *staff, *staffData, *rank, *tutorialManager;
+    Class *loader, *loot, *signal, *manager, *customer, *staff, *staffData, *rank;
     Class *tool, *toolSlot, *goldPanel, *saveSystem;
     const Method *zoneGold, *refreshGold, *gameInfo, *isJungle, *gameLoaded, *findPanel;
     int32_t includeInactive;
@@ -12,7 +12,7 @@ typedef struct {
     unsigned consumableCount;
     Class *balance, *place, *analytics, *today;
     const Method *room, *changing, *save, *playerInfo, *sns, *sushi, *hash, *toInt, *fromInt;
-    const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions, *tutorialDone;
+    const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions;
     const Method *limitOffset, *setOffset, *refresh, *threshold, *overweight, *player;
     const Method *findAll, *length, *at, *waitFood, *waitDrink, *waitSpeed, *setWaitSpeed, *customerPlace, *staffPlace;
     const Method *get[METRIC_COUNT], *set[METRIC_COUNT];

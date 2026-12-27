@@ -31,13 +31,20 @@ func saveWorkspace() throws {
     }
     func stage(_ session: SaveObject, _ amount: Double, entry: String = "resource:MetaPoints") throws -> SaveObject {
         try request("stage", session, ["entryId": entry, "operation": "set",
-                                      "value": HadesLuaValue.number(bits: amount.bitPattern).typed])
+                                      "value": amount])
     }
 
-    // Exercise the declared pack against the real WorkerSave workspace, not a synthetic row.
+    // Exercise the versioned pack contract against the real WorkerSave workspace, not a synthetic row.
     do {
+        do {
+            _ = try worker.hades("save_editor_open", params: ["source": source, "target": target,
+                "contract": TrainerSaveEditorContract.version + 1])
+            preconditionFailure("An unsupported Save Editor contract opened a workspace")
+        } catch let failure as WorkerFailure {
+            precondition(failure.code == "save_editor_contract_unsupported" && failure.presentation == "host.saveEditor.unsupportedContract")
+        }
         let opened = try worker.hades("save_editor_open", params: ["source": source, "target": target,
-            "language": "en"], declaredPack: true)
+            "language": "en", "contract": TrainerSaveEditorContract.version])
         let domains = opened["domains"] as! [SaveObject]
         precondition(domains.contains { $0["id"] as? String == "resources" && $0["title"] as? String == "Permanent Resources" })
         func pack(_ command: String, _ extra: SaveObject = [:]) throws -> SaveObject {
@@ -45,7 +52,7 @@ func saveWorkspace() throws {
             args["workspaceId"] = opened["workspaceId"]
             args["baselineGeneration"] = opened["baselineGeneration"]
             args["language"] = "en"
-            return try worker.hades("save_editor_" + command, params: args, declaredPack: true)
+            return try worker.hades("save_editor_" + command, params: args)
         }
         let page = try pack("query", ["domain": "resources", "offset": 0, "limit": 100])
         let first = (page["rows"] as! [SaveObject]).first { $0["id"] as? String == resource }!
@@ -61,13 +68,13 @@ func saveWorkspace() throws {
         let crumbs = nested["breadcrumbs"] as! [[String: String]]
         precondition(crumbs.first?["navigation"] == nil && crumbs.last?["navigation"] == navigation)
         precondition(nested["navigation"] as? String == navigation && (nested["rows"] as! [SaveObject]).count > 0)
-        let independent = try worker.hades("save_editor_open", params: ["source": source, "target": target], declaredPack: true)
+        let independent = try worker.hades("save_editor_open", params: ["source": source, "target": target])
         let other = ["workspaceId": independent["workspaceId"]!, "baselineGeneration": independent["baselineGeneration"]!]
         do {
-            _ = try worker.hades("save_editor_query", params: other.merging(["domain": "advanced", "navigation": navigation]) { _, v in v }, declaredPack: true)
+            _ = try worker.hades("save_editor_query", params: other.merging(["domain": "advanced", "navigation": navigation]) { _, v in v })
             preconditionFailure("Physical navigation escaped the workspace that produced it")
         } catch let error as WorkerFailure { precondition(error.presentation == "hades.saveEditor.error.invalidTypedValue") }
-        _ = try worker.hades("save_editor_close", params: other, declaredPack: true)
+        _ = try worker.hades("save_editor_close", params: other)
         let rawBytes = HadesLuaValue.string(Data([0x80, 0xff]))
         let appended = try pack("stage", ["entryId": navigation, "operation": "append",
             "value": ["key": 98765, "value": rawBytes.typed] as SaveObject])
@@ -94,15 +101,15 @@ func saveWorkspace() throws {
         try original.write(to: copyURL, options: .withoutOverwriting)
         let separate = try WorkerSave(dataDirectory: base.appendingPathComponent("trainer-declared"),
                                       codec: HadesSaveResources(catalog: catalog), provider: HadesSaveProvider(), running: { false })
-        let writable = try separate.hades("save_editor_open", params: ["source": source, "target": copy.identity], declaredPack: true)
+        let writable = try separate.hades("save_editor_open", params: ["source": source, "target": copy.identity])
         let owner = ["workspaceId": writable["workspaceId"]!, "baselineGeneration": writable["baselineGeneration"]!]
-        _ = try separate.hades("save_editor_stage", params: owner.merging(["entryId": resource, "operation": "set", "value": 123]) { _, v in v }, declaredPack: true)
-        let installed = try separate.hades("save_editor_apply", params: owner, declaredPack: true)
+        _ = try separate.hades("save_editor_stage", params: owner.merging(["entryId": resource, "operation": "set", "value": 123]) { _, v in v })
+        let installed = try separate.hades("save_editor_apply", params: owner)
         let bytes = try Data(contentsOf: copyURL)
         precondition(installed["verified"] as? Bool == true && installed["installedSHA256"] as? String == saveHash(bytes))
-        let reopened = try separate.hades("save_editor_open", params: ["source": copy.identity, "target": copy.identity], declaredPack: true)
+        let reopened = try separate.hades("save_editor_open", params: ["source": copy.identity, "target": copy.identity])
         let detail = try separate.hades("save_editor_detail", params: ["workspaceId": reopened["workspaceId"]!,
-            "baselineGeneration": reopened["baselineGeneration"]!, "entryId": resource], declaredPack: true)
+            "baselineGeneration": reopened["baselineGeneration"]!, "entryId": resource])
         precondition(((detail["row"] as! SaveObject)["value"] as? NSNumber)?.intValue == 123)
         try FileManager.default.removeItem(at: copyURL)
         let unchanged = try Data(contentsOf: sourceURL)
@@ -245,11 +252,11 @@ func saveWorkspace() throws {
     precondition(oldB["baselineGeneration"] as? String == authority["baselineGeneration"] as? String)
     precondition(oldB["displayValue"] as? String == "2")
     let oldEdit: SaveObject = ["entryId": oldB["id"]!, "operation": "set",
-                               "value": HadesLuaValue.number(bits: Double(99).bitPattern).typed]
+                               "value": 99]
     _ = try request("stage", authority, ["entryId": physical(authority, "/1"), "operation": "unset"])
     let advanced = try request("apply", authority)
     precondition(advanced["baselineGeneration"] as? String != authority["baselineGeneration"] as? String)
-    let page = try request("query", advanced, ["domain": "advanced", "parentId": physical(advanced)])
+    let page = try request("query", advanced, ["domain": "advanced", "navigation": physical(advanced)])
     precondition(page["baselineGeneration"] as? String == advanced["baselineGeneration"] as? String)
     let freshB = try request("detail", advanced, ["entryId": physical(advanced, "/1")])["row"] as! SaveObject
     precondition(freshB["displayValue"] as? String == "2")
@@ -267,7 +274,7 @@ func saveWorkspace() throws {
     try refuse(stale, "stage", ["workspaceId": authority["workspaceId"]!], oldEdit)
     try refuse(invalidOccurrence, "stage", advanced, oldEdit)
     try refuse(invalidOccurrence, "detail", advanced, ["entryId": oldB["id"]!])
-    try refuse(invalidOccurrence, "query", advanced, ["domain": "advanced", "parentId": physical(authority)])
+    try refuse(invalidOccurrence, "query", advanced, ["domain": "advanced", "navigation": physical(authority)])
     try refuse(invalidOccurrence, "stage", independent, oldEdit)
 
     let replacement = HadesLuaValue.table(arrayCount: 0, entries: [
@@ -311,7 +318,7 @@ func saveWorkspaceConflicts() throws {
     }
     func edit(_ entry: String, _ operation: String, _ value: HadesLuaValue? = nil) -> SaveObject {
         var fields: SaveObject = ["entryId": entry, "operation": operation]
-        fields["value"] = value?.typed
+        fields["value"] = value.map { HadesSavePack.toEditor($0.typed) }
         return fields
     }
     func assertOverlap(_ session: SaveObject, _ left: SaveObject, _ right: SaveObject) throws {
@@ -407,7 +414,7 @@ func saveWorkspaceConflicts() throws {
         as [(Int, String, String?)] {
         let input = SaveKey(rootID: "main", relativePath: "Profile\(slot).sav")
         let session = try open(input)
-        let page = try request("query", session, ["domain": "advanced", "parentId": physical(session, "0/1"), "query": completed])
+        let page = try request("query", session, ["domain": "advanced", "navigation": physical(session, "0/1"), "query": completed])
         let rows = page["rows"] as! [SaveObject]
         func occurrence(_ digits: String) -> String {
             rows.first { $0["valueType"] as? String == "number" && $0["displayValue"] as? String == digits }!["id"] as! String
@@ -483,7 +490,7 @@ func saveWorkspaceCaptureRace() throws {
     let opened = try worker.hades("save_editor_open", params: ["source": source.identity, "target": target.identity])
     let owner: SaveObject = ["workspaceId": opened["workspaceId"]!, "baselineGeneration": opened["baselineGeneration"]!]
     let edit: SaveObject = ["entryId": "resource:MetaPoints", "operation": "set",
-                            "value": HadesLuaValue.number(bits: Double(55).bitPattern).typed]
+                            "value": 55]
     let draft = try worker.hades("save_editor_stage", params: owner.merging(edit) { _, edit in edit })
     do {
         _ = try worker.hades("save_editor_apply", params: owner)

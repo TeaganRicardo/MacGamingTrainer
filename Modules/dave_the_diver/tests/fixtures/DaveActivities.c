@@ -448,6 +448,23 @@ static void catches(Scene *scene) {
     assert(!setRule(DAVE_CATCH, false) && !ruleReady(DAVE_CATCH));
     assert(simulated[3] == 0 && simulated[0] == rules[0].original && simulated[1] == rules[1].original);
     assert(ruleReady(DAVE_WASABI));
+    // Verify native debit-interception rule groups for ammo, drones, traps, and stamina.
+    unsigned ammo = ruleIndex(0x1bd82a0);
+    unsigned drone0 = ruleIndex(0x1e6e0c0), drone3 = ruleIndex(0x216f480);
+    unsigned trap = ruleIndex(0x1d87844);
+    unsigned stamFirst = ruleIndex(0x1025d04), stamLast = ruleIndex(0x1025d18);
+    assert(drone3 == drone0 + 3 && stamLast == stamFirst + 5);
+    assert(ruleReady(DAVE_AMMO) && ruleReady(DAVE_DRONES) && ruleReady(DAVE_TRAPS) && ruleReady(DAVE_STAMINA));
+    f.region = DIVING; f.actor++;
+    assert(applyEffects(scene, f, DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS));
+    assert(simulated[ammo] == 0xd503201f && simulated[trap] == 0xd503201f);
+    for (unsigned i = drone0; i <= drone3; ++i) assert(simulated[i] == 0xd503201f && ruleOwned[i]);
+    f.region = RESTAURANT; f.actor++;
+    assert(applyEffects(scene, f, DAVE_STAMINA));
+    assert(simulated[ammo] == rules[ammo].original && simulated[trap] == rules[trap].original);
+    for (unsigned i = stamFirst; i <= stamLast; ++i) assert(simulated[i] == rules[i].enabled && ruleOwned[i]);
+    assert(applyEffects(scene, (DaveFrame){0}, 0));
+    for (unsigned i = stamFirst; i <= stamLast; ++i) assert(simulated[i] == rules[i].original && !ruleOwned[i]);
 }
 
 #include "DaveFishing.h"

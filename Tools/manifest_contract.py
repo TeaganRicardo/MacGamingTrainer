@@ -299,7 +299,7 @@ class GameModuleManifest:
 
         game_id = data.get('id')
         if not isinstance(game_id, str) or not _ID_RE.fullmatch(game_id):
-            raise ManifestError('id must be a lowercase Python-package-safe identifier.')
+            raise ManifestError('id must be a lowercase safe identifier.')
         display_name = data.get('displayName')
         if not isinstance(display_name, str) or not display_name.strip() or len(display_name) > 120:
             raise ManifestError('displayName must be a non-empty string.')

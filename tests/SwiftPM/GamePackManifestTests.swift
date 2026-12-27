@@ -323,18 +323,21 @@ final class GamePackManifestTests: XCTestCase {
         XCTAssertTrue(offlineRule.requiresTrustedTarget(connected: true))
 
         // Load all 5 real commands.json files into TrainerCommandAdmissionTable.
-        let commandFiles: [(id: String, url: URL)] = [
-            ("reference_fixture", repoRoot().appendingPathComponent("ContractFixtures/reference_module/commands.json")),
-            ("deadcells", repoRoot().appendingPathComponent("Modules/deadcells/commands.json")),
-            ("dave_the_diver", repoRoot().appendingPathComponent("Modules/dave_the_diver/commands.json")),
-            ("hades", repoRoot().appendingPathComponent("Modules/hades/commands.json")),
-            ("hades2", repoRoot().appendingPathComponent("Modules/hades2/commands.json")),
+        let commandFiles: [(id: String, url: URL, status: String)] = [
+            ("reference_fixture", repoRoot().appendingPathComponent("ContractFixtures/reference_module/commands.json"), "status"),
+            ("deadcells", repoRoot().appendingPathComponent("Modules/deadcells/commands.json"), "pack_status"),
+            ("dave_the_diver", repoRoot().appendingPathComponent("Modules/dave_the_diver/commands.json"), "status"),
+            ("hades", repoRoot().appendingPathComponent("Modules/hades/commands.json"), "status"),
+            ("hades2", repoRoot().appendingPathComponent("Modules/hades2/commands.json"), "status"),
         ]
-        for (id, url) in commandFiles {
+        for (id, url, status) in commandFiles {
             let rules = try loadCommands(from: url)
             XCTAssertFalse(rules.isEmpty, id)
             let table = try TrainerCommandAdmissionTable(packCommands: rules)
-            XCTAssertNotNil(table.rule(for: "status"), id)
+            XCTAssertNotNil(table.rule(for: status), id)
+            if id == "deadcells" {
+                XCTAssertNil(table.rule(for: "status"), id)
+            }
             XCTAssertNotNil(table.rule(for: "hello"), id)
             XCTAssertNil(table.rule(for: "not_a_declared_command"), id)
         }

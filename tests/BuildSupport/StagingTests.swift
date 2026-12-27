@@ -77,7 +77,7 @@ final class FixtureContracts: XCTestCase {
         _ = try write("Resources/Localization/zh-CN.lproj/Host.strings", "中文")
         _ = try write("Modules/reference/module.json", "{}")
         _ = try write("Modules/reference/data.txt", "resource")
-        let selection: [String: Any] = ["pythonModuleIDs": [String](), "moduleIDs": ["reference"], "modules": [["id": "reference", "moduleDirectory": "Modules/reference", "manifestPath": "Modules/reference/module.json"]], "appResources": [["source": "Modules/reference/data.txt", "destination": "Modules/reference/data.txt"]]]
+        let selection: [String: Any] = ["swiftWorkerIDs": ["reference"], "moduleIDs": ["reference"], "modules": [["id": "reference", "moduleDirectory": "Modules/reference", "manifestPath": "Modules/reference/module.json"]], "appResources": [["source": "Modules/reference/data.txt", "destination": "Modules/reference/data.txt"]]]
         let target = root.appendingPathComponent("Example.app/Contents/Resources")
         try BuildStaging.stageRuntime(selection, root: root, resources: target)
         XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("Modules/reference/data.txt"), encoding: .utf8), "resource")

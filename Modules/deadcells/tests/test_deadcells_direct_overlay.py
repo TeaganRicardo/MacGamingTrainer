@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import platform
 import re
@@ -58,6 +60,9 @@ from hl_bytecode import (  # noqa: E402
     RegList,
     Type,
     VarInt,
+    _Reader,
+    _read_opcode,
+    _skip_debug_bytes,
     decode_debug_bytes,
     encode_debug_pairs,
     sIndex,
@@ -300,10 +305,11 @@ class _MiniVM:
             self.globals[idx] = False if kind == HBOOL else (0 if kind == HI32 else None)
         self.calls: list[tuple[int, tuple[object, ...]]] = []
         self.raise_on_call = raise_on_call
+        self.callbacks = []
 
-    def run(self, ops: list[Opcode], reg_types: list[tIndex]) -> None:
-        regs: dict[int, object] = {}
-        pc = 0
+    def run(self, ops: list[Opcode], reg_types: list[tIndex], *, start=0, args=None) -> None:
+        regs = dict(args or {})
+        pc = start
         while pc < len(ops):
             op = ops[pc]
             pc += 1
@@ -315,6 +321,10 @@ class _MiniVM:
                 self.globals[df["global"]] = regs[df["src"]]
             elif name == "Incr":
                 regs[df["dst"]] = int(regs[df["dst"]]) + 1
+            elif name == "Decr":
+                regs[df["dst"]] -= 1
+            elif name == "NullCheck":
+                assert regs[df["reg"]] is not None
             elif name == "Null":
                 regs[df["dst"]] = None
             elif name == "Bool":
@@ -331,6 +341,8 @@ class _MiniVM:
                 regs[df["dst"]] = {}
             elif name == "Field":
                 regs[df["dst"]] = regs[df["obj"]][df["field"]]
+            elif name == "GetThis":
+                regs[df["dst"]] = regs[0][df["field"]]
             elif name == "SetField":
                 regs[df["obj"]][df["field"]] = regs[df["src"]]
             elif name == "Sub":
@@ -355,11 +367,10 @@ class _MiniVM:
             elif name == "JTrue":
                 if regs[df["cond"]]:
                     pc += df["offset"]
-            elif name == "JEq":
-                if regs[df["a"]] == regs[df["b"]]:
-                    pc += df["offset"]
-            elif name == "JNotEq":
-                if regs[df["a"]] != regs[df["b"]]:
+            elif name in ("JEq", "JNotEq"):
+                a, b = regs[df["a"]], regs[df["b"]]
+                equal = a is b if isinstance(a, dict) else a == b
+                if equal == (name == "JEq"):
                     pc += df["offset"]
             elif name == "JSLt":
                 if regs[df["a"]] < regs[df["b"]]:
@@ -380,6 +391,9 @@ class _MiniVM:
                 pc += df["offset"]
             elif name == "Ret":
                 return
+            elif name == "CallThis":
+                self.callbacks.append(df["field"])
+                regs[df["dst"]] = False
             elif name in ("Call0", "Call1", "Call2", "Call3", "Call4", "CallN"):
                 fid = df["fun"]
                 if name == "CallN":
@@ -406,7 +420,83 @@ class _MiniVM:
                 raise AssertionError(f"Unhandled opcode in MiniVM: {name}")
 
 
+def _shipped_overlay_functions():
+    """Read the pinned recipe's real function records, without stock game assets."""
+    recipe = json.loads((TOOLS.parent / "data/direct_overlay_patch.json").read_text())
+    # The generator replaces the entire function section in one span.
+    _, _, encoded = max(recipe["patches"], key=lambda patch: patch[1] - patch[0])
+    reader = _Reader(base64.b64decode(encoded))
+    functions = {}
+    for _ in range(recipe["stockCounts"]["nfunctions"]):
+        kind, findex, nregs, nops = (reader.index() for _ in range(4))
+        regs = [tIndex(reader.index()) for _ in range(nregs)]
+        ops = [_read_opcode(reader) for _ in range(nops)]
+        debug = DebugInfo(_skip_debug_bytes(reader, nops), nops)
+        assigns = [(VarInt(reader.index()), VarInt(reader.index())) for _ in range(reader.index())]
+        if findex in (852, 6130):
+            functions[findex] = Function(tIndex(kind), VarInt(findex), regs, ops, debug, assigns)
+    assert reader.pos == reader.length and functions.keys() == {852, 6130}
+    return functions, next(item["globalIndex"] for item in recipe["appendedGlobals"] if item["name"] == "lifeLock")
+
+
 class DirectOverlayTests(unittest.TestCase):
+    def test_shipped_health_debit_guards(self):
+        # Execute the actual shipped recipe's two life debit sites, rather
+        # than reimplementing trainer logic or checking an existing patch index.
+        functions, health_global = _shipped_overlay_functions()
+        function = functions[852]
+        entries = [index for index, op in enumerate(function.ops)
+                   if op.op == "GetGlobal" and op.df["global"].value == health_global]
+        self.assertEqual(len(entries), 2, "both native life debit sites must consult the toggle")
+        # Start before the native damage accounting on all three actual
+        # paths. The capped path jumps to the common guard; the uncapped
+        # path falls through to it after calculating applied damage.
+        single, common = entries
+        single -= 2
+        first = function.ops[single]
+        self.assertEqual((first.op, first.df["field"].value), ("Field", 51))
+        capped_jumps = [index for index, op in enumerate(function.ops)
+                        if op.op == "JAlways" and index + 1 + op.df["offset"].value == common]
+        self.assertEqual(len(capped_jumps), 1)
+        entries = [single, capped_jumps[0] - 11, common - 7]
+        for entry in entries[1:]:
+            step = function.ops[entry]
+            self.assertEqual((step.op, step.df["field"].value), ("GetThis", 51))
+        # No frame heal; retain the one explicit numeric life edit.
+        life_calls = [op for op in functions[6130].ops if op.df.get("fun") is not None
+                      and op.df["fun"].value == 1991]
+        self.assertEqual(len(life_calls), 1)
+
+        code = _make_synthetic_bytecode()
+        # Existing stock constant indices used in the native settlement body.
+        code.ints = [Int32(0) for _ in range(14)]
+        code.ints[13] = Int32(1)
+        update = LiveUpdate(code)
+        for branch, entry in zip(("one-life", "capped", "uncapped"), entries):
+            for enabled, owner, life, decrement in (
+                (True, "local", 37, 9), (True, "local", 1, 100),
+                (False, "local", 37, 9), (False, "local", 1, 1),
+                (True, "other", 37, 9), (True, "missing", 37, 9),
+                (True, "sceneMissing", 37, 9),
+            ):
+                with self.subTest(branch=branch, enabled=enabled, owner=owner, life=life, debit=decrement):
+                    vm = _MiniVM(code, update)
+                    target = {51: life, 122: False}
+                    # A distinct same-valued entity is not the current Hero.
+                    hero = target if owner == "local" else dict(target) if owner == "other" else None
+                    vm.globals[429] = {5: None if owner == "sceneMissing" else {20: hero}}
+                    vm.globals[health_global] = enabled
+                    attack = {20: -1}
+                    native_debit = 1 if branch == "one-life" else decrement
+                    # Preserve the native shield and original-hit accounting.
+                    accounted = 1 if branch == "one-life" else 2 + min(life, decrement)
+                    vm.run(function.ops, function.regs, start=entry,
+                           args={0: target, 1: attack, 2: None, 3: life, 4: 2, 11: decrement})
+                    actual_debit = 0 if enabled and owner == "local" else native_debit
+                    self.assertEqual(target[51], life - actual_debit)
+                    self.assertEqual(attack[20], accounted)
+                    self.assertEqual(vm.callbacks, [58, 64] if target[51] > 0 else [58, 59, 64, 66])
+
     def test_hl_bytecode_roundtrip_and_unchanged_function_stubbing(self):
         code = _make_synthetic_bytecode()
         raw = code.serialise()
@@ -548,11 +638,12 @@ class DirectOverlayTests(unittest.TestCase):
         game_data = {0: 1000, 1: 7}  # money=1000, curRunId=7
         vm.game_data = game_data
         hero_obj = {
-            0: 100, 1: 100, 2: 0.0, 3: {0: 0},
+            0: 37, 1: 100, 2: 0.0, 3: {0: 0},
             4: {0: {0: "PrisonStart"}},  # _level -> map
             5: {},  # inventory
         }
         vm.globals[429] = {0: {0: hero_obj, 1: game_data, 2: {0: profile_obj}}}
+        vm.globals[update.health_lock] = True
         pkt_add = REQUEST_HEADER.pack(1, 1, 54321, 7, 0)
         vm.globals[update.req_bytes] = pkt_add
         vm.globals[update.req_len] = len(pkt_add)
@@ -564,6 +655,8 @@ class DirectOverlayTests(unittest.TestCase):
         self.assertEqual(vm.globals[update.resp_text], {0: "ok-receipt", 1: len("ok-receipt")})
         self.assertEqual(game_data[0], 54321)
         self.assertIn(1976, [fid for fid, _ in vm.calls])
+        self.assertNotIn(1991, [fid for fid, _ in vm.calls])
+        self.assertEqual(hero_obj[0], 37)
         self.assertEqual(vm.globals[update.profile_generation], 3)
 
         # 5. Reconnect with reset packet.sequence = 1 and money decrease -> calls Hero.removeMoney (1977).

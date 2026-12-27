@@ -88,7 +88,7 @@ struct ProfileStore {
     }
 
     func path(_ name: String) -> URL {
-        // Python hashes the original UTF-8 bytes; canonical equivalents are distinct profiles.
+        // Hash the original UTF-8 bytes; canonical equivalents are distinct profiles.
         let hex = SHA256.hash(data: Data(name.utf8)).map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(String(hex.prefix(slugLength)) + ".json")
     }

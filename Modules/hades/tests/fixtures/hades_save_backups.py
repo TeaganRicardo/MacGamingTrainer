@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from hades_save import build_save, check_edited_save, root_state, roots, sized
-from hades_save_evidence import captured_results, verified_checkpoint
+from hades_save_evidence import captured_results, check_receipt, verified_checkpoint
 
 
 def substitute(value, replacements):
@@ -287,7 +287,7 @@ def check_restored_selection(request, run, previous, expected):
                 # on workspace summaries. Assert it separately, retaining the
                 # exact historical receipt comparison for every other field.
                 assert stable.pop("retainsDrafts") is True, (label, reply)
-            assert stable == recorded, (label, reply)
+            check_receipt(stable, recorded, label=label)
         else:
             assert not reply["ok"] and {key: reply["error"][key] for key in recorded} == recorded, (label, reply)
     assert actual["confirmed"]["result"]["review"] == actual["staged"]["result"]

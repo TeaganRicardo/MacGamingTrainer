@@ -23,7 +23,14 @@ enum HadesSavePack {
             return HadesLuaValue.number(bits: exact.bitPattern).typed
         }
         // Validate the authored pair tree, raw bytes or IEEE-754 bits with the game's codec.
-        return try HadesLuaValue.tree(value, requireSizes: true).typed
+        let decoded = try HadesLuaValue.tree(value, requireSizes: true)
+        let authored = value as! SaveObject // successful decoding requires a typed object
+        if let encoding = authored["encoding"] as? String, encoding == "ieee754" || encoding == "base64" {
+            // An explicitly authored scalar is not an ordinary re-selection of a displayed
+            // default. Keep its validated encoding for the planner and the draft readback.
+            return ["luaType": decoded.kind, "encoding": encoding, "value": authored["value"]!]
+        }
+        return decoded.typed
     }
 
     static func request(_ command: String, _ params: SaveObject) throws -> SaveObject {

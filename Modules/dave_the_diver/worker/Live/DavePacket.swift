@@ -227,7 +227,7 @@ extension DaveLive {
             let wasabi = DaveLive.features["infiniteWasabi"]!
             if let count = values["wasabi"] {
                 guard (1...999).contains(maxWasabi), count >= 0, count.rounded() == count,
-                      count <= Float(maxWasabi), active & wasabi == 0 || count > 0 else { throw DaveLive.unavailable }
+                      count <= Float(maxWasabi) else { throw DaveLive.unavailable }
             } else if maxWasabi != 0 || available & wasabi != 0 { throw DaveLive.unavailable }
             if let stamina = values["stamina"], !(0...1).contains(stamina) { throw DaveLive.unavailable }
             if let battery = values["battery"], !(0...100).contains(battery) { throw DaveLive.unavailable }
@@ -243,8 +243,7 @@ extension DaveLive {
                                    ("stamina", "infiniteStamina")] {
                 let bit = DaveLive.features[toggle]!
                 if let count = values[name] {
-                    guard count >= 0, !DaveLive.integerFields.contains(name) || count.rounded() == count,
-                          (count > 0) == (available & bit != 0)
+                    guard count >= 0, !DaveLive.integerFields.contains(name) || count.rounded() == count
                     else { throw DaveLive.unavailable }
                 } else if available & bit != 0 { throw DaveLive.unavailable }
             }

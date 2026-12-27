@@ -1,15 +1,12 @@
-#!/usr/bin/env python3
-"""Publish a signed app without following a replaced dist directory."""
-import argparse
+"""Independent filesystem publication model used only by fault-injection tests."""
 import os
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-from clean_signing_metadata import clean_signing_metadata
+from .signing_metadata_model import clean_signing_metadata
 
 
 def _verify_signature(app):
@@ -107,21 +104,3 @@ def publish_app(source, dist, name):
         os.close(previous_fd)
         os.close(directory_fd)
     return dist / f'{name}.app'
-
-
-def main(argv=None):
-    parser = argparse.ArgumentParser(description='Publish a verified selected module app.')
-    parser.add_argument('source', type=Path)
-    parser.add_argument('dist', type=Path)
-    parser.add_argument('name')
-    args = parser.parse_args(argv)
-    try:
-        publish_app(args.source, args.dist, args.name)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f'Unable to publish signed app: {error}', file=sys.stderr)
-        return 2
-    return 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

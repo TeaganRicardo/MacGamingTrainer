@@ -229,7 +229,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         plan_path = checkout / "core-selection.json"
         stage_worker_runtime(checkout, selected, resources, plan=plan_path)
         plan = json.loads(plan_path.read_bytes())
-        assert plan["swiftWorkerIDs"] == plan["moduleIDs"] == plan["pythonModuleIDs"] == []
+        assert plan["swiftWorkerIDs"] == plan["moduleIDs"] == [] and "pythonModuleIDs" not in plan
         assert not (resources / "Backend").exists() and not list(resources.glob("Modules/**/*"))
     path = declarations[module_id]
     app = checkout / "app.json"

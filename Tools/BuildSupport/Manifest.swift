@@ -351,6 +351,6 @@ extension MGTModuleManifestContract {
             if !ent.isEmpty && !entitlements.contains(ent) { entitlements.append(ent) }
             for r in m["appResources"] as! [Object] { resources.append(["source": r["source"]!, "destination": "Modules/\(m["id"]!)/\(r["destination"]!)"]) }
         }
-        return ["id": ids.isEmpty ? "core-only" : product ? "all" : ids[0], "moduleIDs": ids, "pythonModuleIDs": [String](), "swiftWorkerIDs": ids, "modules": modules, "app": application, "frontend": ["architectures": architectures, "minimumMacOS": minimum, "swift": ["packageName": "MacGamingTrainer", "modules": layout]], "buildRequirements": ["processTimeWarp": timewarp, "debuggerEntitlement": debug, "entitlements": entitlements], "appResources": resources]
+        return ["id": ids.isEmpty ? "core-only" : product ? "all" : ids[0], "moduleIDs": ids, "swiftWorkerIDs": ids, "modules": modules, "app": application, "frontend": ["architectures": architectures, "minimumMacOS": minimum, "swift": ["packageName": "MacGamingTrainer", "modules": layout]], "buildRequirements": ["processTimeWarp": timewarp, "debuggerEntitlement": debug, "entitlements": entitlements], "appResources": resources]
     }
 }

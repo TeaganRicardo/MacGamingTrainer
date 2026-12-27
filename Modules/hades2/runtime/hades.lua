@@ -714,9 +714,8 @@ if __MacGamingTrainerV1 == nil then
   end
   local function releaseMana()
     M.infiniteMana = false
-    restoreFlag(M.manaFlag)
-    M.manaFlag = nil
     releaseHook("ManaDelta")
+    releaseHook("EmptyWeaponCharge")
   end
   local function releaseDamage()
     releaseHook("CalculateDamageMultipliers")
@@ -1136,8 +1135,8 @@ if __MacGamingTrainerV1 == nil then
   end)()
   local function releaseHex()
     M.hexAlwaysReady = false
-    M.hexRuntime = nil
     releaseHook("SpellFire")
+    releaseHook("SpellPotion")
   end
   local function releaseAmmo()
     M.infiniteAmmo = false
@@ -2447,7 +2446,7 @@ if __MacGamingTrainerV1 == nil then
       or M.statRuntime.moveSpeed ~= nil or M.statRuntime.sprintSpeed ~= nil or M.statRuntime.dashSpeed ~= nil or M.statRuntime.attackSpeed ~= nil or M.statRuntime.manaRegen ~= nil or M.statRuntime.enemyDamage or M.statRuntime.enemyHealth ~= nil
   end
   local reconcileDesired
-  local forceCastAvailable, refillHex, currentSpellRuntime, actionLedger, integer
+  local forceCastAvailable, currentSpellRuntime, actionLedger, integer
   -- Native calls can yield, commit, then fail during presentation/cleanup.
   -- Own that distinction once for callbacks and asynchronous modal receipts.
   local nativeOperations = (function()
@@ -2668,17 +2667,19 @@ if __MacGamingTrainerV1 == nil then
       end
       if M.invincibility and (not owns("Damage") or not invincibilityProtection.active(hero)) then releaseInvincibility() end
       if M.infiniteHealth and (not owns("Damage") or not owns("SacrificeHealth")) then releaseHealth() end
-      if M.infiniteMana and not owns("ManaDelta") then releaseMana() end
+      if M.infiniteMana and (not owns("ManaDelta") or not owns("EmptyWeaponCharge")) then releaseMana() end
       if M.hooks.CalculateDamageMultipliers ~= nil and not owns("CalculateDamageMultipliers") then releaseDamage() end
       if M.instantCastCooldown and (not owns("SetEffectProperty") or not owns("SetWeaponProperty")) then M.castControl.release() end
-      if M.hexAlwaysReady and not owns("SpellFire") then releaseHex() end
+      if M.hexAlwaysReady and (not owns("SpellFire")
+          or (M.hooks.SpellPotion and not owns("SpellPotion"))) then releaseHex() end
       if M.infiniteAmmo and not owns("UpdateWeaponAmmo") then releaseAmmo() end
       if M.autoMiniGames and type(WaitForFishingInput) == "function" and not owns("WaitForFishingInput")
           and type(ExorcismSequence) == "function" and not owns("ExorcismSequence") then releaseMiniGames() end
       if M.boonRarityEnabled and not owns("SetTraitsOnLoot") then releaseBoonRarity() end
       if (M.infiniteMoney or M.moneyMultiplierEnabled or M.resourceMultiplierEnabled or next(M.resourceLocks))
           and (not owns("AddResource") or not owns("SpendResource")) then releaseEconomyRuntime() end
-      if (M.infiniteRerolls or M.rerollsLock ~= nil) and not owns("UpdateRerollUI") then releaseRerollsRuntime() end
+      if (M.infiniteRerolls and (not owns("AttemptPanelReroll") or not owns("AttemptReroll")))
+          or (M.rerollsLock ~= nil and not owns("UpdateRerollUI")) then releaseRerollsRuntime() end
       if M.statTargets.grasp ~= nil and M.statRuntime.grasp and not owns("GetMaxMetaUpgradeCost") then releaseGraspLock() end
       if M.statTargets.crit ~= nil and M.statRuntime.crit
           and (not owns("CalculateCritChance") or not owns("GetTotalHeroTraitValue")) then releaseCritLock() end
@@ -2808,9 +2809,6 @@ if __MacGamingTrainerV1 == nil then
         if not forceCastAvailable() then
           M.featureErrors.instantCastCooldown = "Unable to keep the cast delivery weapon available"
         end
-      end
-      if M.hexAlwaysReady then
-        if refillHex() then M.featureErrors.hexAlwaysReady = nil end
       end
       if M.rerollsLock ~= nil and M.runtimeOwners.rerollsAvailable()
           and CurrentRun.NumRerolls ~= M.rerollsLock and type(UpdateRerollUI) == "function" then
@@ -9207,7 +9205,7 @@ if __MacGamingTrainerV1 == nil then
         return false
       end
       if retainedCurrency then
-        -- The native UI publication already retained this operation's spend.
+        -- The protected native entry point omitted this operation's debit.
         -- Its captured mode matters even if presentation yielded and the user
         -- has since disabled Infinite Rerolls.
       elseif M.rerollsLock ~= nil then
@@ -9921,11 +9919,11 @@ if __MacGamingTrainerV1 == nil then
     local economySupported = type(AddResource) == "function" and type(SpendResource) == "function" and resourceCatalogReady()
     local activeMoney = not not (M.moneyMultiplierEnabled and owns("AddResource") and owns("SpendResource"))
     local activeResources = not not (M.resourceMultiplierEnabled and owns("AddResource") and owns("SpendResource"))
-    featureSupportMap.infiniteMoney = economySupported
+    featureSupportMap.infiniteMoney = economySupported and M.nativeFunctionsAvailable(M.moneySpendFunctions)
     activeFeatureMap.infiniteMoney = not not (M.infiniteMoney and owns("SpendResource"))
     if M.desiredFeatures.infiniteMoney and not activeFeatureMap.infiniteMoney then dormantFeatureMap.infiniteMoney = true end
     featureSupportMap.infiniteRerolls = M.rerollCurrency.supported()
-    activeFeatureMap.infiniteRerolls = not not (M.infiniteRerolls and owns("UpdateRerollUI") and M.runtimeOwners.rerollsAvailable())
+    activeFeatureMap.infiniteRerolls = not not (M.infiniteRerolls and owns("AttemptPanelReroll") and owns("AttemptReroll") and M.runtimeOwners.rerollsAvailable())
     if M.desiredFeatures.infiniteRerolls and not activeFeatureMap.infiniteRerolls then dormantFeatureMap.infiniteRerolls = true end
     featureSupportMap.moneyMultiplierEnabled = economySupported
     featureSupportMap.resourceMultiplierEnabled = economySupported
@@ -10094,7 +10092,7 @@ if __MacGamingTrainerV1 == nil then
         revision = M.revision, heroObjectId = hero.ObjectId or jsonNull, runCount = runCount,
         guardInstalled = not not (M.guardWrapper and UpdateTimers == M.guardWrapper),
         castHook = owns("SetEffectProperty") and owns("SetWeaponProperty"), castRuntime = M.castControl.diagnostics(),
-        hexRuntime = M.hexRuntime or jsonNull,
+        hexRuntime = M.hexSpend.observation(),
         miniGameHooks = { fishing = owns("WaitForFishingInput"), exorcism = owns("ExorcismSequence") },
         boonRarityHooks = { options = owns("SetTraitsOnLoot") },
         nextOccurrenceHooks = {
@@ -10486,58 +10484,98 @@ if __MacGamingTrainerV1 == nil then
     end
     return nil
   end
-  refillHex = function()
-    if not M.hexAlwaysReady then return false end
-    local trait, weaponName, _, cost = currentSpellRuntime()
-    if trait == nil then M.hexRuntime = { ready = false, reason = "noSpell" }; return false end
-    if finite(trait.RemainingUses) and trait.RemainingUses <= 0 then
-      runtimeState.markMutation()
-      trait.RemainingUses = 1
-      if type(UpdateTraitNumber) == "function" then runtimeState.nativeMutation(UpdateTraitNumber, trait) end
+  -- SpellLogic.lua: do not replace the general reset paths. LaserHoldClear
+  -- also owns polymorph, grab and encounter teardown; SpellMultiuseExpire
+  -- intentionally expires a temporary leap charge. Moon Beam cleanup also
+  -- disables its weapon and starts cooldown after a long native coroutine.
+  -- No proven debit-only owner for those mixed paths; leave them native.
+  M.hexSpend = (function()
+    local common = { "SpellFire", "GetWeaponData", "GetManaSpendCost", "OnSpellFired",
+      "notifyExistingWaiters", "UpdateSpellActiveStatus" }
+    local potion = { "SpellPotion", "ClearEffect", "GetHeroTrait", "UpdateTraitNumber",
+      "SpellReloadStarted", "GetTotalHeroTraitValue", "ManaDelta", "HasHeroTraitValue",
+      "thread", "PotionExCast", "PotionRetaliate", "wait", "SpellPotionUsedPresentation",
+      "round", "CalculateHealingMultiplier", "Heal", "GushMoney", "HeroHasTrait" }
+    local function supported()
+      return M.nativeFunctionsAvailable(common)
     end
-    local charge = finite(CurrentRun.SpellCharge) and CurrentRun.SpellCharge or 0
-    if charge < cost and type(ChargeSpell) == "function" then
-      -- Prefer the game's own charging path so the Hex HUD/cooldown overlay is
-      -- refreshed naturally. Force bypasses encounter proximity restrictions.
-      runtimeState.nativeMutation(ChargeSpell, -(cost - charge), { Force = true })
-      charge = finite(CurrentRun.SpellCharge) and CurrentRun.SpellCharge or charge
+    local function variantSupported(weaponName)
+      if weaponName == "WeaponSpellPotion" then return M.nativeFunctionsAvailable(potion) end
+      return weaponName == "WeaponSpellTransform" or weaponName == "WeaponSpellMeteor"
+        or weaponName == "WeaponSpellSummon" or weaponName == "WeaponSpellPolymorph"
+        or weaponName == "WeaponSpellTimeSlow" or weaponName == "WeaponSpellLeap"
     end
-    if charge < cost then runtimeState.markMutation(); CurrentRun.SpellCharge = cost end
-    runtimeState.nativeMutation(SetWeaponProperty, {
-      WeaponName = weaponName, DestinationId = CurrentRun.Hero.ObjectId, Property = "Enabled", Value = true,
-    })
-    M.hexRuntime = { ready = number(CurrentRun.SpellCharge) >= cost, weapon = weaponName, cost = cost, charge = number(CurrentRun.SpellCharge) }
-    return M.hexRuntime.ready
-  end
-  local function installHex()
-    requireFunctions("hex always ready", { "SpellFire", "GetWeaponData", "GetManaSpendCost", "SetWeaponProperty" })
-    if not owns("SpellFire") then
-      installHook("SpellFire", function(original, ...)
-        local result = original(...)
-        if M.hexAlwaysReady then refillHex() end
-        return result
-      end)
+    local function eligible(weaponData)
+      local trait, weaponName, _, cost = currentSpellRuntime()
+      if not M.hexAlwaysReady or trait == nil or weaponData.Name ~= weaponName
+          or not variantSupported(weaponName) or not finite(CurrentRun.SpellCharge) or CurrentRun.SpellCharge < cost
+          or (trait.RemainingUses ~= nil and trait.RemainingUses <= 0) then return nil end
+      return trait
     end
-    M.hexAlwaysReady = true
-    -- A run transition can temporarily expose Hero before the Spell trait is
-    -- mounted. Keep the desired hook resident and let the frame guard arm it
-    -- as soon as a usable hex appears instead of turning the user's toggle off.
-    refillHex()
-  end
-  local function refillAmmo()
-    local hero = M.runtimeOwners.hero()
-    if hero == nil or type(hero.Ammo) ~= "table" then return end
-    for weaponName, current in pairs(hero.Ammo) do
-      if type(weaponName) == "string" and finite(current) then
-        local ok, maximum = pcall(GetMaxAmmo, weaponName)
-        if ok and finite(maximum) and maximum > current then
-          runtimeState.nativeMutation(UpdateWeaponAmmo, weaponName, maximum - current)
-        end
+    local function observation()
+      local trait, weaponName, _, cost = currentSpellRuntime()
+      if trait == nil then return { ready = false, reason = "noSpell" } end
+      return { ready = finite(CurrentRun.SpellCharge) and CurrentRun.SpellCharge >= cost, weapon = weaponName, cost = cost,
+        charge = CurrentRun.SpellCharge,
+        reason = not variantSupported(weaponName) and "unprovenDebitOwner" or nil }
+    end
+    local function active()
+      local _, weaponName = currentSpellRuntime()
+      return M.hexAlwaysReady and weaponName ~= nil and finite(CurrentRun.SpellCharge) and variantSupported(weaponName)
+        and owns("SpellFire")
+        and (weaponName ~= "WeaponSpellPotion" or owns("SpellPotion"))
+    end
+    local function install()
+      requireFunctions("non-consuming Hex", common)
+      if not owns("SpellFire") then
+        installHook("SpellFire", function(original, owner, weaponData, ...)
+          if not eligible(weaponData) then return original(owner, weaponData, ...) end
+          -- Keep the successful fire reactions and waiter notification. There
+          -- is no cooldown transition, so neither disable the weapon nor
+          -- activate unready UI/cooldown buffs.
+          OnSpellFired()
+          notifyExistingWaiters(weaponData.Name .. "Fire")
+          UpdateSpellActiveStatus()
+        end)
       end
+      if M.nativeFunctionsAvailable(potion) and not owns("SpellPotion") then
+        installHook("SpellPotion", function(original, owner, weaponData, args, ...)
+          local trait = eligible(weaponData)
+          if trait == nil or trait.Name ~= "SpellPotionTrait" then
+            return original(owner, weaponData, args, ...)
+          end
+          ClearEffect({ Name = "MedeaPoison", Id = CurrentRun.Hero.ObjectId })
+          -- Native potion use consumes one room-limited use, then performs
+          -- healing, bonuses and reactions. Omit only the use/charge debit.
+          UpdateTraitNumber(trait)
+          SpellReloadStarted(user, weaponData)
+          local manaRestore = GetTotalHeroTraitValue("PotionManaRestored")
+          if manaRestore > 0 then ManaDelta(manaRestore) end
+          if HasHeroTraitValue("PotionExCast") then thread(PotionExCast) end
+          local retaliate = GetHeroTrait("HealRetaliateTalent")
+          if retaliate then thread(PotionRetaliate, retaliate.HealRetaliateCount or 3) end
+          if args.HealDelay then wait(args.HealDelay) end
+          thread(SpellPotionUsedPresentation, owner, weaponData)
+          local healAmount = round((args.Amount + GetTotalHeroTraitValue("BonusSpellHeal")
+            + SessionMapState.SpellHealWindow) * CalculateHealingMultiplier())
+          Heal(CurrentRun.Hero, { HealAmount = healAmount, SourceName = "SpellPotion", Silent = false })
+          SessionMapState.SpellHealWindow = 0
+          UpdateTraitNumber(trait)
+          local gold = GetTotalHeroTraitValue("MoneyOnSpell")
+            * GetTotalHeroTraitValue("MoneyMultiplier", { IsMultiplier = true })
+          if gold > 0 then
+            thread(GushMoney, { Amount = gold, LocationId = CurrentRun.Hero.ObjectId,
+              Radius = 100, Source = "Spell Gold Trait" })
+          end
+          if HeroHasTrait("ClearCastTalent") then SessionMapState.QueuedClearCast = true end
+        end)
+      end
+      M.hexAlwaysReady = true
     end
-  end
+    return { install = install, active = active, supported = supported, observation = observation }
+  end)()
   local function installAmmo()
-    requireFunctions("infinite ammo", { "UpdateWeaponAmmo", "GetMaxAmmo" })
+    requireFunctions("infinite ammo", { "UpdateWeaponAmmo" })
     if not owns("UpdateWeaponAmmo") then
       installHook("UpdateWeaponAmmo", function(original, weaponName, delta, args)
         if M.infiniteAmmo and finite(delta) and delta < 0 then delta = 0 end
@@ -10545,7 +10583,6 @@ if __MacGamingTrainerV1 == nil then
       end)
     end
     M.infiniteAmmo = true
-    refillAmmo()
   end
   local function installMiniGames()
     if type(WaitForFishingInput) ~= "function" and type(ExorcismSequence) ~= "function" then
@@ -13536,18 +13573,133 @@ if __MacGamingTrainerV1 == nil then
     }
   end)()
 
+  -- ManaLogic.lua (supported build): ManaDelta owns the direct Mana write.
+  -- Keep its spend-only work, including mana-spend powers/Hex charge, recovery
+  -- eligibility and reservation, but omit the balance debit. Positive deltas,
+  -- zero and non-trainer-owned calls still take the native entry point.
+  M.manaSpendFunctions = { "ManaDelta", "GetHeroMaxAvailableMana", "HeraManaRestoreEligible",
+    "ClearCastRestoreEligible", "GetHeroTrait", "CallFunctionName", "thread",
+    "CheckOnManaSpendPowers", "killTaggedThreads", "ManaRegen", "HeroHasTrait",
+    "ReserveMana", "ChaosManaDrainPresentation", "UpdateWeaponMana", "UpdateManaMeterUI",
+    "EmptyWeaponCharge", "GetManaCost", "GetHeroTraitValues", "ShallowCopyTable", "MergeTables",
+    "ApplyEffect", "ChargeSpell", "IsEmpty", "CreateAnimation" }
+  M.manaStage = setmetatable({}, { __mode = "k" })
+  -- Protected counterpart of ManaLogic.CheckOnManaSpendPowers. The two
+  -- explicitly named repayment owners must not pay back a debit that never
+  -- happened. Keep the native effect/callback dispatch and charge reaction.
+  -- This captured operation owns its choice across a native callback yield,
+  -- even if the user disables Infinite Magick before it finishes.
+  function M.protectedManaSpendPowers(delta, args)
+    local applied = {}
+    for _, action in pairs(GetHeroTraitValues("OnManaSpendAction")) do
+      if action.EffectName ~= nil or action.EffectNames ~= nil then
+        local names = ShallowCopyTable(action.EffectNames) or {}
+        local effectArgs = ShallowCopyTable(action.Args) or {}
+        if action.EffectName then
+          table.insert(names, action.EffectName)
+          table.insert(effectArgs, action.Args)
+        end
+        for index, name in pairs(names) do
+          local properties = MergeTables(EffectData[name].EffectData, effectArgs[index])
+          ApplyEffect({ DestinationId = CurrentRun.Hero.ObjectId, Id = CurrentRun.Hero.ObjectId,
+            EffectName = name, DataProperties = properties })
+        end
+      end
+      local name = action.FunctionName
+      if name and not applied[name] and (not args.ManaDrain or action.ManaDrainTriggers) then
+        if name == "CheckClearCastManaRefund" then
+          -- PowersLogic:3968–3982. Preserve the native eligibility and
+          -- animation, but omit ManaOverTimeRefund for this unpaid cost.
+          local source = args.Source
+          local invalid = source == "WeaponStaffSwing" or source == "WeaponStaffSwing2"
+            or source == "WeaponStaffSwing3" or source == "WeaponStaffDash" or source == "WeaponAxe3"
+          if (not IsEmpty(MapState.ClearCastWeapons) or ClearCastRestoreEligible(delta))
+              and (not invalid or CurrentRun.Hero.ActiveEffects.ClearCastPoseidon
+                or CurrentRun.Hero.ActiveEffects.ClearCast) then
+            CreateAnimation({ Name = action.FunctionArgs.AnimationName, DestinationId = CurrentRun.Hero.ObjectId })
+          end
+        elseif name ~= "CheckOverTimeManaRefund" then
+          -- KeepsakeLogic:491–512. Without a paid debit, neither the refund
+          -- nor the native refund-budget consumption is due.
+          CallFunctionName(name, action.FunctionArgs, delta, args)
+        end
+        applied[name] = true
+      end
+    end
+    if not args.ManaDrain then ChargeSpell(delta, args) end
+  end
   local function installMana()
-    requireFunctions("infinite mana", { "ManaDelta", "GetHeroMaxAvailableMana", "UpdateWeaponMana", "UpdateManaMeterUI" })
+    requireFunctions("infinite mana", M.manaSpendFunctions)
     if M.infiniteMana then return end
-    installHook("ManaDelta", function(original, delta, args)
-      local result = original(delta, args)
-      if M.infiniteMana then CurrentRun.Hero.Mana = GetHeroMaxAvailableMana(); refreshMana() end
-      return result
+    installHook("EmptyWeaponCharge", function(original, weaponData, stageReached, stageData, ...)
+      local pending = SessionMapState.PendingStageManaRefund
+      local name = weaponData.Name
+      if not M.infiniteMana or stageReached < 1 or not stageData.ManaCost
+          or stageData.SkipManaSpendOnFire or (weaponData.CheckPostFireFail and FrameState[name .. "PostFireFail"])
+          or not pending[name] then return original(weaponData, stageReached, stageData, ...) end
+      local threadID = coroutine.running()
+      local previous = M.manaStage[threadID]
+      local record = { run = CurrentRun, pending = pending, name = name,
+        delta = -GetManaCost(weaponData, false, { ManaCostOverride = stageData.ManaCost }) }
+      M.manaStage[threadID] = record
+      local results = table.pack(original(weaponData, stageReached, stageData, ...))
+      if M.manaStage[threadID] == record then M.manaStage[threadID] = previous end
+      return table.unpack(results, 1, results.n)
     end)
-    M.manaFlag = acquireFlag("UnlimitedMana")
+    installHook("ManaDelta", function(original, delta, args)
+      if not M.infiniteMana or not finite(delta) or delta >= 0 then return original(delta, args) end
+      args = args or {}
+      -- ReserveMana deliberately clamps current Mana to the newly reserved
+      -- capacity; that is not an ordinary spend.
+      if args.ReserveMana then return original(delta, args) end
+      local hero = CurrentRun.Hero
+      if hero.Mana + delta < 0 then
+        if HeraManaRestoreEligible(delta) then
+          local trait = GetHeroTrait("HeraManaBoon")
+          CallFunctionName("CheckHeraManaRestore", trait.LastMomentManaRechargeArgs, delta)
+          delta = 0
+        elseif ClearCastRestoreEligible(delta) then
+          local trait = GetHeroTrait("PoseidonManaBoon")
+          local actions = trait.OnWeaponFiredFunctions
+          if actions and actions.FunctionName then
+            CallFunctionName(actions.FunctionName, nil, actions.FunctionArgs, { Force = true })
+          end
+          thread(CheckOnManaSpendPowers, delta, args)
+          return
+        end
+      end
+      if hero.Mana <= 0 and delta < 0 then return end
+      if delta < 0 then
+        local threadID = coroutine.running()
+        local stage = M.manaStage[threadID]
+        if stage and not stage.consumed and stage.run == CurrentRun and stage.pending == SessionMapState.PendingStageManaRefund
+            and delta == stage.delta then
+          -- Native EmptyWeaponCharge immediately refunds this same staged
+          -- cost when PendingStageManaRefund is set. It was never paid.
+          local omitted = hero.Mana - math.max(0, math.ceil(hero.Mana + delta))
+          local remainder = stage.pending[stage.name] - omitted
+          stage.pending[stage.name] = remainder > 0 and remainder or nil
+          stage.consumed = true
+        end
+      end
+      if math.ceil(hero.Mana + delta) >= 0 and delta < 0 then
+        if not args.IgnoreSpend or args.ManaDrain then
+          thread(M.protectedManaSpendPowers, delta, args)
+        end
+        killTaggedThreads("ManaRegenInterval")
+        thread(ManaRegen)
+      end
+      if HeroHasTrait("ChaosManaFocusCurse") and delta < 0 and not args.ReserveMana and not args.IgnoreSpend then
+        ReserveMana(math.abs(delta), "ManaFocusCurse")
+        thread(ChaosManaDrainPresentation)
+      end
+      -- No Mana threshold was crossed by the protected debit; a zero delta
+      -- would force a native eligibility recheck and replay out-of-mana
+      -- reactions. Actual recovery/reservation already owns its updates.
+      if delta == 0 then UpdateWeaponMana(0) end
+      UpdateManaMeterUI()
+    end)
     M.infiniteMana = true
-    CurrentRun.Hero.Mana = GetHeroMaxAvailableMana()
-    refreshMana()
   end
   local function installDamage()
     requireFunctions("damage multiplier", { "CalculateDamageMultipliers" })
@@ -13559,9 +13711,11 @@ if __MacGamingTrainerV1 == nil then
       return result
     end)
   end
+  M.moneySpendFunctions = { "round", "thread", "CheckQuestStatus", "CallFunctionName", "ResourceSpendPresentation" }
   local function installEconomy()
     requireResources()
     requireFunctions("resource modifiers", { "AddResource", "SpendResource" })
+    if M.desiredFeatures.infiniteMoney then requireFunctions("non-consuming gold", M.moneySpendFunctions) end
     installHook("AddResource", function(original, id, amount, source, args)
       if finite(amount) and amount > 0 and source ~= trainerSource then
         if id == "Money" and M.moneyMultiplierEnabled then amount = amount * M.moneyMultiplier
@@ -13575,15 +13729,29 @@ if __MacGamingTrainerV1 == nil then
       return result
     end)
     installHook("SpendResource", function(original, id, amount, source, args)
-      if M.infiniteMoney and id == "Money" and source ~= trainerSource
+      if M.infiniteMoney and id == "Money" and source ~= trainerSource and source ~= "DionysusBank"
           and finite(amount) and amount > 0 then
-        local balance = type(GameState.Resources) == "table" and GameState.Resources.Money
-        if finite(balance) and balance >= amount then
-          -- Fund only the native rounded debit. The original still owns
-          -- accounting, quests, callbacks and presentation with the actual
-          -- cost. Never restore an old balance over gains made by a callback.
-          GameState.Resources.Money = balance + round(amount)
+        -- ResourceLogic.lua: affordability, rounded spend accounting, quests.
+        -- BankGold transfers principal, which is later returned by the boon;
+        -- it is not a purchase and must still transfer the actual balance.
+        -- Native callbacks/presentation are independent of the balance write.
+        local balance = GameState.Resources[id]
+        if balance == nil or balance < amount then return false end
+        args = args or {}
+        local rounded = round(amount)
+        if not args.NoLifetimeEffect then
+          GameState.LifetimeResourcesSpent[id] = (GameState.LifetimeResourcesSpent[id] or 0) + rounded
         end
+        CurrentRun.ResourcesSpent[id] = (CurrentRun.ResourcesSpent[id] or 0) + rounded
+        if not args.SkipQuestStatusCheck then thread(CheckQuestStatus) end
+        local data = ResourceData[id]
+        if data.OnSpentFunctionName ~= nil then
+          CallFunctionName(data.OnSpentFunctionName, id, amount, source, args)
+        end
+        if not data.SkipResourceSpendPresentation and not args.SkipResourceSpendPresentation then
+          thread(ResourceSpendPresentation, id, amount, args)
+        end
+        return true
       end
       if M.resourceLocks[id] ~= nil and finite(amount) and amount > 0 then
         -- Preserve the game's spend path/presentations without consuming the
@@ -13600,50 +13768,67 @@ if __MacGamingTrainerV1 == nil then
   end
   M.rerollCurrency = (function()
     local pending = setmetatable({}, { __mode = "k" })
+    local functions = { "UpdateRerollUI", "AttemptPanelReroll", "AttemptReroll", "AddInputBlock",
+      "HideTopMenuScreenTooltips", "IncrementTableValue", "RandomSynchronize", "InvalidateCheckpoint",
+      "PreRerollPanelPresentation", "PostRerollPanelPresentation", "CallFunctionName", "wait",
+      "RemoveInputBlock", "thread", "RerollSpendPresentation", "RandomInt",
+      "PreRerollPresentation", "PostRerollPresentation" }
     local function supported()
-      return M.nativeFunctionsAvailable({ "UpdateRerollUI", "AttemptPanelReroll", "AttemptReroll" })
+      return M.nativeFunctionsAvailable(functions)
     end
     local function pendingSpend()
       return pending[coroutine.running()]
     end
-    local function withSpend(work, run, cost, ...)
-      if not M.infiniteRerolls or run ~= CurrentRun or not M.runtimeOwners.rerollsAvailable()
-          or not finite(cost) or cost <= 0 or run.NumRerolls < cost then return work(...) end
-      local thread = coroutine.running()
-      local previous = pending[thread]
-      local spend = { session = SessionState, run = run, hero = M.runtimeOwners.hero(),
-        balance = run.NumRerolls, expected = run.NumRerolls - cost, retained = false }
-      pending[thread] = spend
-      -- Native eligibility may return early; presentations may yield. Keep
-      -- the original game coroutine outside protected Trainer calls.
-      local results = table.pack(work(...))
-      if pending[thread] == spend then pending[thread] = previous end
-      return table.unpack(results, 1, results.n)
-    end
-    local function retainSpend(value)
-      local thread = coroutine.running()
-      local spend = pending[thread]
-      pending[thread] = nil
-      if spend ~= nil and M.infiniteRerolls and spend.session == SessionState
-          and spend.run == CurrentRun and spend.hero == M.runtimeOwners.hero()
-          and value == spend.expected and CurrentRun.NumRerolls == spend.expected then
-        -- Consume this one native debit before its UI/presentation can yield.
-        -- Gains and native Arcana/pre-run resets outside the spend owner pass
-        -- through; there is no retained balance spanning separate actions.
-        CurrentRun.NumRerolls, value, spend.retained = spend.balance, spend.balance, true
+    -- InteractLogic.lua: the two native entry points own direct NumRerolls
+    -- writes. These branches preserve the accepted action, cost history,
+    -- input blocks, RNG/checkpoint and yielding native presentations without
+    -- executing the debit. No counter restoration is attached to the HUD.
+    local function panelWithoutDebit(screen, button)
+      local afterCost = CurrentRun.NumRerolls - button.Cost
+      AddInputBlock({ Name = "AttemptPanelReroll" })
+      HideTopMenuScreenTooltips({})
+      CurrentRun.CurrentRoom.SpentRerolls = CurrentRun.CurrentRoom.SpentRerolls or {}
+      if button.RerollId then
+        IncrementTableValue(CurrentRun.CurrentRoom.SpentRerolls, button.RerollId, RerollCosts.ReuseIncrement)
       end
-      return value
+      UpdateRerollUI(CurrentRun.NumRerolls)
+      RandomSynchronize(afterCost)
+      InvalidateCheckpoint()
+      if button.RerollFunctionName ~= nil then
+        ScreenState.InTransition = true
+        PreRerollPanelPresentation(screen, button)
+        CallFunctionName(button.RerollFunctionName, screen, button)
+        PostRerollPanelPresentation(screen, button)
+      end
+      wait(0.1)
+      RemoveInputBlock({ Name = "AttemptPanelReroll" })
+      wait(0.95)
+      ScreenState.InTransition = false
+    end
+    local function doorWithoutDebit(run, target)
+      local afterCost = run.NumRerolls - 1
+      UpdateRerollUI(run.NumRerolls)
+      thread(RerollSpendPresentation, 1)
+      RandomSynchronize(afterCost)
+      local room = target.Room
+      if room.CageRewards ~= nil then
+        target.RerollIndex = RandomInt(1, #room.CageRewards)
+        target.RerollFunctionName = "AttemptRerollFieldsDoor"
+      end
+      AddInputBlock({ Name = "AttemptReroll" })
+      PreRerollPresentation(run, target)
+      CallFunctionName(target.RerollFunctionName, run, target)
+      PostRerollPresentation(run, target)
+      InvalidateCheckpoint()
+      RemoveInputBlock({ Name = "AttemptReroll" })
     end
     local function install()
       M.infiniteRerolls = M.desiredFeatures.infiniteRerolls
-      if M.infiniteRerolls then
-        requireFunctions("non-consuming rerolls", { "UpdateRerollUI", "AttemptPanelReroll", "AttemptReroll" })
-      end
-      if M.infiniteRerolls or M.rerollsLock ~= nil then
+      if M.infiniteRerolls then requireFunctions("non-consuming rerolls", functions) end
+      if M.rerollsLock ~= nil then
         requireFunctions("reroll lock", { "UpdateRerollUI" })
         installHook("UpdateRerollUI", function(original, value)
-          if M.infiniteRerolls then value = retainSpend(value)
-          elseif M.rerollsLock ~= nil and M.runtimeOwners.rerollsAvailable() then
+          if M.rerollsLock ~= nil and M.runtimeOwners.rerollsAvailable() then
             CurrentRun.NumRerolls, value = M.rerollsLock, M.rerollsLock
           end
           return original(value)
@@ -13653,13 +13838,28 @@ if __MacGamingTrainerV1 == nil then
         requireFunctions("panel reroll owner", { "AttemptPanelReroll" })
         installHook("AttemptPanelReroll", function(original, screen, button, ...)
           local cost = type(button) == "table" and button.Cost or nil
-          return withSpend(runtimeState.forceRerolls.attemptPanelReroll, CurrentRun, cost,
-            original, screen, button, ...)
+          if M.infiniteRerolls and M.runtimeOwners.rerollsAvailable() and finite(cost)
+              and cost > 0 and CurrentRun.NumRerolls >= cost and not ScreenState.InTransition then
+            local threadID = coroutine.running()
+            local previous = pending[threadID]
+            local spend = { retained = true }
+            pending[threadID] = spend
+            local results = table.pack(runtimeState.forceRerolls.attemptPanelReroll(
+              panelWithoutDebit, screen, button, ...))
+            if pending[threadID] == spend then pending[threadID] = previous end
+            return table.unpack(results, 1, results.n)
+          end
+          return runtimeState.forceRerolls.attemptPanelReroll(original, screen, button, ...)
         end, "session")
       else releaseHook("AttemptPanelReroll") end
       if M.infiniteRerolls then
         installHook("AttemptReroll", function(original, run, target, ...)
-          return withSpend(original, run, 1, run, target, ...)
+          if run == CurrentRun and M.runtimeOwners.rerollsAvailable() and run.NumRerolls > 0
+              and target ~= nil and target.CanBeRerolled and target.RerollFunctionName ~= nil
+              and M.infiniteRerolls then
+            return doorWithoutDebit(run, target)
+          end
+          return original(run, target, ...)
         end, "session")
       else releaseHook("AttemptReroll") end
     end
@@ -13771,8 +13971,8 @@ if __MacGamingTrainerV1 == nil then
     },
     infiniteMana = {
       install = installMana, release = releaseMana, available = M.runtimeOwners.manaAvailable,
-      support = function() return type(ManaDelta) == "function" end,
-      active = function() return M.infiniteMana and owns("ManaDelta") and SessionState.UnlimitedMana end,
+      support = function() return M.nativeFunctionsAvailable(M.manaSpendFunctions) end,
+      active = function() return M.infiniteMana and owns("ManaDelta") and owns("EmptyWeaponCharge") end,
     },
     damageMultiplier = {
       desired = function() return M.damageMultiplier ~= 1 end,
@@ -13786,14 +13986,13 @@ if __MacGamingTrainerV1 == nil then
       active = M.castControl.active,
     },
     hexAlwaysReady = {
-      install = installHex, release = releaseHex, available = function() return true end,
-      support = function() return type(SpellFire) == "function" and type(GetWeaponData) == "function" and type(GetManaSpendCost) == "function" and type(SetWeaponProperty) == "function" end,
-      active = function() return M.hexAlwaysReady and owns("SpellFire") and type(M.hexRuntime) == "table" and M.hexRuntime.ready end,
-      dormant = function() return M.desiredFeatures.hexAlwaysReady and owns("SpellFire") and type(M.hexRuntime) == "table" and M.hexRuntime.reason == "noSpell" end,
+      install = M.hexSpend.install, release = releaseHex, available = function() return true end,
+      support = M.hexSpend.supported, active = M.hexSpend.active,
+      dormant = function() return M.desiredFeatures.hexAlwaysReady and not M.hexSpend.active() end,
     },
     infiniteAmmo = {
       install = installAmmo, release = releaseAmmo, available = function() return true end,
-      support = function() return type(UpdateWeaponAmmo) == "function" and type(GetMaxAmmo) == "function" end,
+      support = function() return type(UpdateWeaponAmmo) == "function" end,
       active = function() return M.infiniteAmmo and owns("UpdateWeaponAmmo") end,
     },
     autoMiniGames = {
@@ -15852,7 +16051,6 @@ if __MacGamingTrainerV1 == nil then
         elseif feature == "infiniteRerolls" then M.infiniteRerolls = false
         elseif feature == "moneyMultiplierEnabled" then M.moneyMultiplierEnabled = false
         elseif feature == "resourceMultiplierEnabled" then M.resourceMultiplierEnabled = false end
-        if feature == "infiniteMana" and M.runtimeOwners.manaAvailable() then refreshMana() end
       end
       local ok, message = pcall(function() reconcileDesired(true, feature) end)
       if not ok then

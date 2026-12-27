@@ -163,9 +163,13 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         (tools / name).symlink_to("/bin/false")
     for name, body in {
         "xcrun": 'if [ "$1" = --sdk ]; then echo /test/MacOS.sdk; '
-                 'elif [ "$2" = swiftc ]; then echo "$FIXTURE_TOOLS/swiftc"; else echo /bin/false; fi',
+                 'elif [ "$2" = swiftc ]; then echo "$FIXTURE_TOOLS/swiftc"; '
+                 'elif [ "$2" = actool ]; then exit 1; else echo /bin/false; fi',
         "sysctl": "echo 2",
-        "swiftc": 'echo "$@" >>"$FIXTURE_TOOLS/invocations"',
+        "swiftc": 'echo "$@" >>"$FIXTURE_TOOLS/invocations"; '
+                  'if [ "$#" -eq 4 ] && [ "$1" = -typecheck ] && [ "$4" = - ]; then '
+                  'source=$(cat); case "$source" in *"@State"*) ;; *) exit 9;; esac; '
+                  '[ -z "${FIXTURE_SWIFTUI_FAIL:-}" ]; fi',
     }.items():
         script = tools / name
         script.write_text("#!/bin/sh\n" + body + "\n")
@@ -180,12 +184,24 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
                              capture_output=True, text=True, check=True)
         assert f"MGT_BUILD_TIMING mode=typecheck selection={selected} phase=swift-typecheck" in run.stdout
         calls = (tools / "invocations").read_text().splitlines()
-        assert len(calls) == 2 and "-emit-module" in calls[0] and "-module-name TrainerCore" in calls[0]
-        assert "-typecheck" in calls[1] and "-module-name TrainerApp" in calls[1]
+        assert len(calls) == 3 and calls[0] == "-typecheck -sdk /test/MacOS.sdk -"
+        assert "-emit-module" in calls[1] and "-module-name TrainerCore" in calls[1]
+        assert "-typecheck" in calls[2] and "-module-name TrainerApp" in calls[2]
         assert not output.exists()
         (tools / "invocations").unlink()
-    for retired in ("--swiftpm", "--direct"):
-        assert subprocess.run(["bash", ROOT / "build.sh", retired], env=env, capture_output=True).returncode == 2
+    failed = subprocess.run(["bash", ROOT / "build.sh", "--typecheck", "--core-only"],
+                            env={**env, "FIXTURE_SWIFTUI_FAIL": "1"}, capture_output=True)
+    assert failed.returncode == 2 and b"cannot typecheck SwiftUI @State" in failed.stderr, failed
+    assert (tools / "invocations").read_text().splitlines() == ["-typecheck -sdk /test/MacOS.sdk -"]
+    (tools / "invocations").unlink()
+    failed = subprocess.run(["bash", ROOT / "build.sh", "--core-only"], env=env, capture_output=True)
+    assert failed.returncode == 2 and b"requires actool" in failed.stderr, failed
+    assert not (tools / "invocations").exists() and not output.exists()
+    ids = discover_module_ids(ROOT)
+    for retired in (("--swiftpm",), ("--direct",), ("--swift-worker", ids[0]), *((id,) for id in ids)):
+        rejected = subprocess.run(["bash", ROOT / "build.sh", *retired], env=env, capture_output=True)
+        assert rejected.returncode == 2 and b"Usage: ./build.sh" in rejected.stderr, rejected
+        assert not (tools / "invocations").exists() and not output.exists()
 
 
 def test_app_asset_catalog_reuse():
@@ -611,6 +627,20 @@ def test_native_direct_inputs_and_worker_routes():
         case.mkdir()
         manifest = case / "plan.json"
         selected = plan(ROOT, ":core", manifest)
+        assert selected["moduleIDs"] == selected["swiftWorkerIDs"] == [] and "pythonModuleIDs" not in selected
+        # Real Core staging must reject retired runtime metadata and a nonmatching
+        # Worker inventory before it writes output or tries invoking Python.
+        rejected_plan = work / "invalid-core-worker-plan.json"
+        rejected_resources = work / "Rejected.app/Contents/Resources"
+        for invalid in ({"swiftWorkerIDs": [MODULE_ID]}, {"pythonModuleIDs": []}, {"pythonModuleIDs": [MODULE_ID]}):
+            rejected_plan.write_text(json.dumps({**selected, **invalid}))
+            refused = subprocess.run(
+                [native, "stage-runtime", rejected_plan, ROOT, rejected_resources],
+                cwd=ROOT, env={**native_env, "MGT_BUILD_ROOT": str(ROOT)},
+                capture_output=True, text=True, timeout=120,
+            )
+            assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
+            assert not denial.exists() and not rejected_resources.exists()
         old_gen, old_lists = case / "old-generated", case / "old-lists"
         generated, source_lists = case / "generated", case / "source-lists"
         oracle(ROOT, "generate_game_binding.py", ",".join(selected["moduleIDs"]), "--module-sources", old_gen)

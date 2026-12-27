@@ -7,16 +7,15 @@ struct HadesCatalog {
     private let traitsByID: [String: Row]
     let resources: [Row]
     let gainResourceChoices: [Row]
-    let chamberObjects: [Row]
-    let packRewards: [String: [Row]]
+    private let rewardEntries: [String: Row]
+    private let rewardOrder: [String]
     let rewardIDs: Set<Data>
     let resourceNames: [Data: [String: String]]
     private let common: Row
     private let descriptions: [String: Row]
-    private let packTraits: HadesPackTraitCatalog?
     private static let kinds = ["all", "boon", "hammer", "chaos", "curse", "temporary", "special", "keepsake", "companion"]
 
-    init(directory: URL, declaredPack: Bool = false) throws {
+    init(directory: URL) throws {
         func load<T>(_ name: String) throws -> T {
             let data = try Data(contentsOf: directory.appendingPathComponent(name))
             guard let value = try JSONSerialization.jsonObject(with: data) as? T else {
@@ -34,26 +33,8 @@ struct HadesCatalog {
               let terms = world["terms"] as? [String: [String: String]], let descriptions = world["descriptions"] as? [String: [String: String]] else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        if declaredPack {
-            packRewards = try order.reduce(into: [String: [Row]]()) { groups, id in
-                let reward = rewards[id]!
-                guard let group = reward["group"] as? String, let names = reward["names"] as? [String: String] else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                var item: Row = ["id": id, "names": names]
-                if let help = descriptions[id] { item["help"] = help }
-                groups[group, default: []].append(item)
-            }
-            chamberObjects = try ["trove", "well", "purge"].map { id in
-                guard let names = terms[id] else { throw CocoaError(.fileReadCorruptFile) }
-                var choice: Row = ["id": id, "names": names]
-                if let help = descriptions[id] { choice["help"] = help }
-                return choice
-            }
-        } else {
-            packRewards = [:]
-            chamberObjects = []
-        }
+        rewardEntries = rewards
+        rewardOrder = order
         self.entries = entries
         rewardIDs = Set(rewards.keys.map { Data($0.utf8) })
         var indexed = [String: Row]()
@@ -69,7 +50,6 @@ struct HadesCatalog {
         self.descriptions = lookup
         let resourceCatalog: Row = try load("resource_catalog.json")
         guard let items = resourceCatalog["items"] as? [Row] else { throw CocoaError(.fileReadCorruptFile) }
-        // Preserve the old Host's reply shape while both frontends coexist.
         resources = items.map { item in
             let id = item["id"] as! String
             return ["id": id, "textId": String(id.dropLast()), "names": item["names"]!, "descriptions": item["descriptions"]!]
@@ -89,20 +69,37 @@ struct HadesCatalog {
             return choice
         }
         resourceNames = names
-        packTraits = declaredPack
-            ? try HadesPackTraitCatalog(entries: entries, names: traitNames as! [String: [String: String]],
-                                        descriptions: lookup, packDirectory: directory.deletingLastPathComponent())
-            : nil
         common = ["traitNames": traitNames, "traitDescriptions": traitDescriptions,
                   "worldRewards": order.map { rewards[$0]! }, "worldTerms": terms, "worldDescriptions": descriptions]
     }
 
-    func addPackTraits(to report: inout Row, receipt: Row, selectedTraitID: String? = nil) {
-        guard let packTraits else { return }
-        report["lists"] = packTraits.lists
-        var controls = report["controls"] as! [String: Row]
-        controls.merge(packTraits.controls(receipt, selectedTraitID: selectedTraitID)) { _, new in new }
-        report["controls"] = controls
+    /// Build the workbench choices only for consumers that need them. Native
+    /// scene and Save probes may intentionally supply a reduced catalog.
+    func packChoices() throws -> (rewards: [String: [Row]], chamberObjects: [Row]) {
+        let terms = common["worldTerms"] as! [String: [String: String]]
+        let descriptions = common["worldDescriptions"] as! [String: [String: String]]
+        let packRewards = try rewardOrder.reduce(into: [String: [Row]]()) { groups, id in
+            let reward = rewardEntries[id]!
+            guard let group = reward["group"] as? String, let names = reward["names"] as? [String: String] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            var item: Row = ["id": id, "names": names]
+            if let help = descriptions[id] { item["help"] = help }
+            groups[group, default: []].append(item)
+        }
+        let chamberObjects = try ["trove", "well", "purge"].map { id in
+            guard let names = terms[id] else { throw CocoaError(.fileReadCorruptFile) }
+            var choice: Row = ["id": id, "names": names]
+            if let help = descriptions[id] { choice["help"] = help }
+            return choice
+        }
+        return (packRewards, chamberObjects)
+    }
+
+    /// Only the workbench needs the localized trait projection; Save and native catalog probes do not.
+    func packTraits(in packDirectory: URL) throws -> HadesPackTraitCatalog {
+        try HadesPackTraitCatalog(entries: entries, names: common["traitNames"] as! [String: [String: String]],
+                                  descriptions: descriptions, packDirectory: packDirectory)
     }
 
     func traitEntry(_ id: String) -> Row? {
@@ -156,7 +153,7 @@ struct HadesCatalog {
 
 /// The declared page projects the shipped catalog once and groups runtime
 /// effect controls by physical instance, never by a display name.
-private struct HadesPackTraitCatalog {
+struct HadesPackTraitCatalog {
     typealias Row = HadesCatalog.Row
     typealias Names = [String: String]
     let lists: [String: [Row]]
@@ -165,6 +162,13 @@ private struct HadesPackTraitCatalog {
     private let entries: [String: Row]
     private let acquisition: [String: Row]
     private let strings: [String: Names]
+
+    func add(to report: inout Row, receipt: Row, selectedTraitID: String? = nil) {
+        report["lists"] = lists
+        var fields = report["controls"] as! [String: Row]
+        fields.merge(controls(receipt, selectedTraitID: selectedTraitID)) { _, new in new }
+        report["controls"] = fields
+    }
 
     private static func text(_ key: String, _ args: [String]? = nil) -> Row {
         var result: Row = ["key": key]

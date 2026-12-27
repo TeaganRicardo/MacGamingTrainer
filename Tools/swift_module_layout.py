@@ -1,12 +1,8 @@
-"""Swift module identities of the product.
+"""Swift module identities used by independent build-layout fixture checks.
 
-Core, each game frontend and the App compile as separate Swift modules of one
-package (`Tools/product_support.py` owns their order and dependencies). Games
-and the App import TrainerCore, the App also imports each selected game, and
-nothing imports the App or another game. Core API that games use is `package`.
-
-This file has no imports so Swift test harnesses can share the names without
-loading the module manifest tooling.
+The shipped App imports only TrainerCore, while each installed game has
+its own separately compiled Worker. These names are shared with the
+retained synthetic selection and binding oracles.
 """
 SWIFT_PACKAGE_NAME = 'MacGamingTrainer'
 SWIFT_CORE_MODULE = 'TrainerCore'
