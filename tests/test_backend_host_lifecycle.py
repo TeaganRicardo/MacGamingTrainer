@@ -67,6 +67,47 @@ for raw in sys.stdin:
             'moduleProtocolVersion':5, 'gameID':args.game, 'ok':True, 'result':result}), flush=True)
         continue
     record(command)
+    if command.startswith('terminal-') or command == 'core.runtime.recover_outcome':
+        with (scratch / 'terminal-trace.jsonl').open('a', encoding='utf-8') as trace:
+            trace.write(json.dumps(req) + '\n')
+    terminal = scratch / 'terminal-request.json'
+    if command == 'terminal-write':
+        if terminal.exists():
+            sys.exit('terminal mutation was replayed')
+        terminal.write_text(json.dumps({'id': req['id'], 'effectCount': 1}), encoding='utf-8')
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+            'error':{'code':'outcome_unknown','presentation':'host.backend.error.outcomeUnknown',
+                     'completedUnconfirmed': True},
+            'state':{'lastAction':{'requestId':req['id'],'command':command,'outcome':'outcome_unknown'}},
+            'targetScope':{'kind':'process','pid':4242}}), flush=True)
+        continue
+    if command == 'terminal-earlier-refusal':
+        earlier=json.loads(terminal.read_text(encoding='utf-8'))['id']
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+            'error':{'code':'outcome_unknown','presentation':'host.backend.error.outcomeUnknown',
+                     'earlierAction':True,'earlierRequestID':earlier,'completedUnconfirmed':True},
+            'targetScope':{'kind':'process','pid':4242}}), flush=True)
+        continue
+    if command == 'terminal-read':
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
+            'result':{'connected':True,'observation':req['id'],'pid':4242},
+            'targetScope':{'kind':'process','pid':4242}}), flush=True)
+        continue
+    if command == 'terminal-unavailable-read':
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+            'error':{'code':'waiting','presentation':'fixture.waiting'},
+            'targetScope':{'kind':'observation'}}), flush=True)
+        continue
+    if command == 'core.runtime.recover_outcome' and terminal.exists():
+        print(json.dumps({'type':'result','id':req['id'],'protocolVersion':6,
+            'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
+            'result':{'requestId':req['params']['requestId'],'settled':False},
+            'targetScope':{'kind':'independent'}}), flush=True)
+        continue
     if command == 'held-sibling-read':
         (scratch / 'sibling-reading').touch()
         deadline = time.monotonic() + 10
@@ -314,6 +355,29 @@ class BackendHostLifecycle(unittest.TestCase):
             for required in ('ping-after-crash', 'ping-after-timeout', 'ping-after-manual', 'independent-across-target', 'fresh-target-ping'):
                 if commands.count(required) != 1:
                     raise AssertionError(f'missing/duplicate post-recovery request {required}: {commands!r}')
+
+    def test_terminal_unknown_availability(self):
+        with tempfile.TemporaryDirectory(prefix="mgt-terminal-unknown-") as root:
+            scratch = Path(root)
+            worker = scratch / "worker.py"
+            worker.write_text(SESSION_WORKER, encoding="utf-8")
+            env = dict(os.environ, MGT_DEV8_WORKER_LOG=str(scratch / "commands.log"), MGT_DEV8_PYTHON=self.python)
+            self.run_case(["terminal-unknown", worker, scratch], "backend_terminal_unknown_availability_ok",
+                          env=env, timeout=60)
+            rows = [json.loads(line) for line in (scratch / "terminal-trace.jsonl").read_text().splitlines()]
+            mutation = [row for row in rows if row["command"] == "terminal-write"]
+            self.assertEqual(len(mutation), 1, rows)
+            original = mutation[0]["id"]
+            self.assertEqual(json.loads((scratch / "terminal-request.json").read_text()),
+                             {"id": original, "effectCount": 1})
+            self.assertEqual(sum(row["command"] == "terminal-read" for row in rows), 5, rows)
+            self.assertEqual(sum(row["command"] == "terminal-live-edit" for row in rows), 3, rows)
+            self.assertEqual(sum(row["command"] == "terminal-earlier-refusal" for row in rows), 2, rows)
+            for row in rows:
+                if row["command"] == "core.runtime.recover_outcome":
+                    self.assertEqual(row["params"]["requestId"], original, rows)
+                else:
+                    self.assertEqual(row["id"] == original, row["command"] == "terminal-write", rows)
 
     def test_outcome_recovery(self):
         with tempfile.TemporaryDirectory(prefix="mgt-outcome-recovery-") as root:

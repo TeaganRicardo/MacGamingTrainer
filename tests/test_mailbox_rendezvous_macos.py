@@ -119,6 +119,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         memmove(source, source + 5, len - 4);
     }}
     static int mutations;
+    if (strcmp(source, "terminal-effect") == 0) {{
+        ++mutations;
+        const char *msg = "TERMINAL: effect not confirmed";
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, 42, msg, strlen(msg), started);
+        return;
+    }}
     if (strcmp(source, "mutation") == 0 || strcmp(source, "count") == 0) {{
         if (strcmp(source, "mutation") == 0) mutations++;
         char count[16];
@@ -210,12 +216,6 @@ static int mgtMailboxRendezvousControl(uint32_t op, uint32_t flags, const uint8_
 #endif
     *number = speed;
     return 0;
-}}
-
-/* Only a "retain:" command's receipt is definite; "mutation" stays unknown. */
-static int mgtMailboxReceiptIsDefinite(uint32_t outcome, int32_t status,
-                                       const unsigned char *result, size_t length) {{
-    return outcome == MGT_MAILBOX_SUCCESS && status == 0 && length > 12 && memcmp(result, "echo:retain:", 12) == 0;
 }}
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {{

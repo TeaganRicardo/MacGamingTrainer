@@ -249,7 +249,7 @@
     "deadcells.live.generate": "Generate",
     "deadcells.live.spawned": "{0} (level {1}) appeared next to the player.",
     "deadcells.live.spawnUnavailable": "The game did not create the pickup in the current area.",
-    "deadcells.live.unknownOutcome": "The game did not confirm the change. Restart Dead Cells before making another live change.",
+    "deadcells.live.unknownOutcome": "The game did not confirm the change. Do not repeat it until its outcome is established.",
     "deadcells.field.deathMoney": "Gold carried after death",
     "deadcells.field.deathCells": "Cells carried after death",
     "deadcells.field.bossRuneActivated": "Activated Boss Stem Cells",

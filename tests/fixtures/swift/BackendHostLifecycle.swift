@@ -932,6 +932,108 @@ private func checkSessionRecovery(args: [String]) throws {
 
 // A trusted request lost with its worker fences its target. The restarted
 // worker is asked once to prove that request's outcome; it is never resent.
+// A completed transport with an unconfirmed business effect is not a broken
+// target route. A real session and worker process can continue unrelated work;
+// even a replacement Host must recognize the earlier action, not adopt a
+// subsequent refusal's request ID.
+@MainActor
+private func checkTerminalUnknownAvailability(args: [String]) throws {
+    if args.count != 3 { fail("expected worker and scratch paths") }
+    let scratch = URL(fileURLWithPath: args[2], isDirectory: true)
+    let descriptor = GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
+                                          expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
+                                          supportsSaveManagement: false)
+    var observations: [String] = []
+    func makeSession() throws -> TrainerBackendSession {
+        let client = BackendClient(process: BackendProcess(
+            executableURL: URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_DEV8_PYTHON"]!),
+            argumentsPrefix: ["-u"], forceKillDelay: 0.10))
+        let session = TrainerBackendSession(client: client)
+        try session.start(descriptor: descriptor, recoversLostOutcomes: true,
+                          backendScriptURL: URL(fileURLWithPath: args[1]), applyPayload: { payload in
+                              if let observation = payload["observation"] as? String,
+                                 payload["connected"] as? Bool == true, payload["pid"] as? Int == 4242 {
+                                  observations.append(observation)
+                              }
+                          }, resetGameState: {}, log: { _ in }, targetPresence: { (true, 4242) })
+        return session
+    }
+    func stop(_ session: TrainerBackendSession) {
+        session.stop()
+        if !waitUntil(waitBudget, { !session.isStarted }) { fail("terminal fixture Worker did not stop") }
+    }
+    func run(_ session: TrainerBackendSession, _ command: String, interaction: TrainerRequestInteraction = .barrier,
+             trusted: Bool = true, success: Bool = true) -> BackendReply? {
+        var done: Bool?
+        var reply: BackendReply?
+        var started = false
+        session.send(command, operation: command, requiresTrustedTarget: trusted, interaction: interaction,
+                     started: { started = true }, reply: { reply = $0 },
+                     completion: { done = $0 })
+        if !waitUntil(waitBudget, { done != nil }) || done != success || !started {
+            fail("(command): forwarding or disposition changed: (session.currentStatus)")
+        }
+        return reply
+    }
+    var session = try makeSession()
+    let terminal = run(session, "terminal-write", success: false)
+    guard terminal?.failure?.outcomeUnknown == true, terminal?.failure?.completedUnconfirmed == true,
+          !session.currentStatus.requiresTargetRestart else {
+        fail("a valid terminal receipt was not retained as unresolved business effect")
+    }
+    let recorded = try JSONSerialization.jsonObject(with: Data(contentsOf:
+        scratch.appendingPathComponent("terminal-request.json"))) as! [String: Any]
+    let original = recorded["id"] as! String
+
+    func readAndEdit(_ session: TrainerBackendSession, reads: Int) {
+        for _ in 0..<reads {
+            let before = observations.count
+            _ = run(session, "terminal-read", interaction: .observation)
+            if observations.count != before + 1 || Set(observations).count != observations.count {
+                fail("a read was answered without projecting a fresh target observation")
+            }
+        }
+        _ = run(session, "terminal-independent", trusted: false)
+        _ = run(session, "terminal-live-edit")
+        if session.currentStatus.requiresTargetRestart {
+            fail("fresh observations and unrelated live operations did not restore availability")
+        }
+    }
+    readAndEdit(session, reads: 3)
+    let unavailable = run(session, "terminal-unavailable-read", interaction: .observation, success: false)
+    guard unavailable?.failure?.outcomeUnknown != true, !session.currentStatus.requiresTargetRestart else {
+        fail("an ordinary failed observation was converted into an unknown write")
+    }
+
+    // Explicit Worker replacement within the still-running same-game App.
+    let generation = session.lifecycleID
+    session.restart()
+    if !waitUntil(waitBudget * 2, { !session.currentStatus.busy && session.lifecycleID != generation
+                                     && session.currentStatus.backendAvailable }) {
+        fail("replacement Worker never became available")
+    }
+    func earlier(_ session: TrainerBackendSession) {
+        let refusal = run(session, "terminal-earlier-refusal", success: false)
+        guard refusal?.failure?.earlierAction == true,
+              refusal?.failure?.earlierRequestID == original,
+              !session.currentStatus.requiresTargetRestart else {
+            fail("an earlier refusal became a new unknown write")
+        }
+        readAndEdit(session, reads: 1)
+    }
+    earlier(session)
+    stop(session)
+    // A new Core session has no in-memory request ID for the old operation.
+    session = try makeSession()
+    earlier(session)
+    session.targetLifetimeChanged()
+    guard !session.currentStatus.requiresTargetRestart, session.currentStatus.errorText.action == nil else {
+        fail("verified target replacement kept the old operation's admission constraint")
+    }
+    stop(session)
+    print("backend_terminal_unknown_availability_ok")
+}
+
 // Only a settled reply that echoes the same request ID, on the same target
 // lifetime, lifts the fence.
 @MainActor
@@ -1403,6 +1505,8 @@ struct BackendHostLifecycle {
             try checkLifecycleEvents(args: args)
         case "session":
             try checkSessionRecovery(args: args)
+        case "terminal-unknown":
+            try checkTerminalUnknownAvailability(args: args)
         case "outcome":
             try checkOutcomeRecovery(args: args)
         case "outcome-unsupported":

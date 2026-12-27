@@ -2,7 +2,7 @@ import Foundation
 
 /// The contract a game's journal format must keep once its rows can carry a
 /// mailbox key. Files of the previous version are written by its own format.
-func checkJournalFormat(_ format: JournalFormat, version: Int, in directory: URL) throws {
+func checkJournalFormat(_ format: JournalFormat, version: Int, previous declaredPrevious: JournalFormat? = nil, in directory: URL) throws {
     func check(_ condition: @autoclosure () throws -> Bool, _ line: Int = #line) rethrows {
         guard try condition() else {
             FileHandle.standardError.write(Data("Journal format check failed at line \(line)\n".utf8))
@@ -26,7 +26,10 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, in directory: URL
     func key(sequence: UInt64 = 3, _ requestID: String = "caf\u{e9}") -> OwnedMailboxReceiptKey {
         OwnedMailboxReceiptKey(generationHigh: .max, generationLow: 7, sequence: sequence, requestID: requestID)!
     }
-    let previous: JournalFormat = format.exclusive ? .singleRequest(version: version - 1) : .receipts(version: version - 1)
+    let previous: JournalFormat
+    if let declaredPrevious { previous = declaredPrevious }
+    else if case .availableReceipts(_, let migrated) = format { previous = migrated }
+    else { previous = format.exclusive ? .singleRequest(version: version - 1) : .receipts(version: version - 1) }
 
     // The previous version loads, but its unknown request proves nothing.
     for finished in [false, true] {
