@@ -162,13 +162,19 @@ enum DeadCellsPackLiveJourney {
         try install(["running": false])
         monitor.refresh()
         wait("the refusal ends with its process") { !session.currentStatus.busy && issues().isEmpty }
-        try install(["running": true, "waiting": true, "run": 12])
+        // The synthetic process monitor has no launch notification. Distinct
+        // PIDs are its evidence of a replacement lifetime; keep this PID
+        // throughout the following same-process run changes.
+        try install(["running": true, "pid": 2345, "waiting": true, "run": 12])
         monitor.refresh()
-        wait("the next process is discovered") { monitor.isRunning && !session.currentStatus.busy }
+        wait("the next verified process releases the prior route refusal") {
+            monitor.targetObservation.processIdentifier == 2345 && !session.currentStatus.busy
+                && !session.currentStatus.requiresTargetRestart
+        }
         model.connectFromHost(reason: .manual)
         wait("the next process waits for a run") { !session.currentStatus.busy && model.state?.waiting == true }
 
-        try install(["running": true, "run": 12, "refusePreferences": true])
+        try install(["running": true, "pid": 2345, "run": 12, "refusePreferences": true])
         model.connectFromHost(reason: .manual)
         wait("definite preference refusal still installs the confirmed owned run") {
             !session.currentStatus.busy && model.connected && model.state?.waiting == true
@@ -189,7 +195,7 @@ enum DeadCellsPackLiveJourney {
                 && shows(ammoField, "7") && number("malaise") == 12.5
         }
         let sameRun = model.controlGeneration(gold.id)
-        try install(["running": true, "run": 12, "refusePreferences": true,
+        try install(["running": true, "pid": 2345, "run": 12, "refusePreferences": true,
                      "readings": ["life": 95, "cells": 46, "money": 0],
                      "omitInfection": true, "ammo": NSNull()])
         model.refreshFromHost()
@@ -198,14 +204,14 @@ enum DeadCellsPackLiveJourney {
                 && blank(ammoField) && blank(malaiseField) && number("ammo") == nil && number("malaise") == nil
         }
         precondition(model.controlGeneration(gold.id) == sameRun && operations(142) == 1 && operations(1) == 0)
-        try install(["running": true, "run": 12, "refusePreferences": true,
+        try install(["running": true, "pid": 2345, "run": 12, "refusePreferences": true,
                      "readings": ["life": 100, "cells": 42, "money": 606], "ammo": [7, 12]])
         model.refreshFromHost()
         wait("restored current readback, still no native mutation") {
             !session.currentStatus.busy && shows(healthField, "100") && shows(goldField, "606") && shows(ammoField, "7")
         }
         precondition(operations(142) == 1 && operations(1) == 0)
-        try install(["running": true, "run": 12, "refusePreferences": true])
+        try install(["running": true, "pid": 2345, "run": 12, "refusePreferences": true])
         model.set(gold, to: 607, generation: model.controlGeneration(gold.id))
         wait("current owned edit still works while preferences await explicit retry") {
             !session.currentStatus.busy && number("gold") == 607 && model.state?.waiting == true && operations(1) == 1
@@ -222,7 +228,7 @@ enum DeadCellsPackLiveJourney {
                 && session.currentStatus.busy
         }
         model.set(gold, to: 608, generation: old)
-        try install(["running": true, "run": 13, "refusePreferences": true])
+        try install(["running": true, "pid": 2345, "run": 13, "refusePreferences": true])
         try Data().write(to: fixture.appendingPathComponent("release-read"))
         wait("replacement run rejects stale native ownership") {
             !session.currentStatus.busy && number("gold") == 607 && owner("gold") == 13
@@ -239,7 +245,7 @@ enum DeadCellsPackLiveJourney {
             !session.currentStatus.busy && number("gold") == 609 && owner("gold") == 13
         }
 
-        try install(["running": true, "run": 13])
+        try install(["running": true, "pid": 2345, "run": 13])
         model.connectFromHost(reason: .manual)
         wait("explicit retry applies preferences exactly once to the actual current run") {
             !session.currentStatus.busy && model.connected && model.state?.waiting != true
@@ -339,11 +345,17 @@ enum DeadCellsPackLiveJourney {
         // Exercise the actual mutating Connect route, not a pure read
         // whose missing result cannot constitute another unknown write.
         let attemptsBeforeUnknown = commands("pack_connect").count
+        let readsBeforeUnknown = commands("pack_status").count
         model.connectFromHost(reason: .manual)
-        wait("an unknown connection outcome ends the wait") {
+        // The one scheduled passive reconciliation must settle before we
+        // prove that subsequent readiness/activation events send nothing.
+        wait("the unknown connection outcome retires the wait and reconciles locally") {
             !session.currentStatus.busy && session.currentStatus.requiresTargetRestart && model.state?.waiting != true
                 && commands("pack_connect").count == attemptsBeforeUnknown + 1
+                && commands("pack_status").count == readsBeforeUnknown + 1
         }
+        let reconciledCalls = commands("pack_status").last!["calls"] as! [[String: Any]]
+        precondition(reconciledCalls.isEmpty, "A physically unavailable native route was observed again")
         precondition(!model.connected && issues().isEmpty
                      && context.feedback.currentIssues.contains { $0.id == "target-restart" })
         signalIsNotAnswered("a process with an unknown outcome was asked again")

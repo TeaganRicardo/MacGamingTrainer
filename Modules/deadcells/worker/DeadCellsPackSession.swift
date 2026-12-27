@@ -114,6 +114,12 @@ final class DeadCellsPackSession {
                 return report(prefs, scope: .process(Int(pid))).errorObservation
             }
         }
+        if live == nil, let failure = endedWait, failure.outcomeUnknown, !failure.completedUnconfirmed {
+            // A genuine unresolved execution ended the wait without an
+            // observable route. Retain that retirement; only completed
+            // uncertainty can keep an unavailable live report for rereading.
+            return report(prefs, scope: .init(evidence: reply.target)).errorObservation
+        }
         observe(reply)
         return report(prefs, scope: .init(evidence: reply.target)).errorObservation
     }

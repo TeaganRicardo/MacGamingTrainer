@@ -993,13 +993,26 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["ok"] is True and row["result"]["status"] == "disconnected", row
             assert row["result"]["recovery"] is None, row
 
-            # The game may know of an unknown action that this worker never sent.
+            # The game may know of an earlier action this worker never sent.
+            # Its exact pre-dispatch refusal is acknowledged; do not invent
+            # a new action ID, journal reservation or process restart.
+            before = run2.eval_lines()
             run2.set_scene("refused-by-earlier-once")
             row, _ = client.call("connect", {"probeRuntime": True})
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
-            assert row["error"]["earlierAction"] is True, row
+            assert row["error"]["earlierAction"] is True and row["error"]["completedUnconfirmed"] is True, row
+            assert "earlierRequestID" not in row["error"], row
+            assert not row["state"]["connected"] and row["state"]["recovery"] is None, row
+            assert not prior_journal.exists()
+            refused = run2.eval_lines()[len(before):]
+            assert len(refused) == 1 and "mode=refused-by-earlier-once" in refused[0], refused
             row, _ = client.call("connect", {"probeRuntime": True})
             assert row["ok"] is True and row["result"]["status"] == "ready", row
+            assert row["targetScope"] == {"kind": "process", "pid": run2.pid}, row
+            assert [line for line in run2.eval_lines()[len(before):]
+                    if "mode=refused-by-earlier-once" in line] == refused
+            assert not any(line.startswith("mutation=") for line in run2.eval_lines()[len(before):])
+            assert not prior_journal.exists()
             row, _ = client.call("disconnect")
             assert row["ok"] is True, row
 

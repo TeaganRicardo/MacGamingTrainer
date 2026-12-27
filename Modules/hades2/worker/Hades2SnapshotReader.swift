@@ -201,9 +201,11 @@ final class Hades2SnapshotReader {
             // Only a proved pre-reply refusal can withdraw the reservation.
             try finishStatus(pending)
             if failure.earlierAction {
-                // Bootstrap of an older resident may actually be unable to
-                // establish a compatible baseline. Do not advertise that route.
-                if initial != nil {
+                // An older, incompatible resident may fail its initial
+                // baseline. But an authenticated earlier-action refusal
+                // has already released its own complete receipt: do not
+                // manufacture a process restart requirement for this route.
+                if initial != nil && !failure.completedUnconfirmed {
                     throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
                 }
                 throw failure

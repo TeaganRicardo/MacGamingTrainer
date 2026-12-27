@@ -1174,6 +1174,23 @@ def check_pack_preference_refusal(binary, work):
         assert not gone.get("currentIssues") and not gone["connected"]
     finally:
         h.close()
+    unknown_wait = work / "unknown-ended-wait"
+    unknown_wait.mkdir()
+    h = Harness(binary, unknown_wait)
+    try:
+        h.overlay.waiting_for_profile = True
+        assert h.ok("pack_connect")["result"]["workbench"]["waiting"]
+        h.overlay.refusal = {"code": "outcome_unknown", "presentation": "host.backend.error.targetOutcomeUnknown"}
+        lost = h.fail("pack_connect", "outcome_unknown")
+        assert [call["call"] for call in lost["calls"]] == ["observe"]
+        assert not lost["completedUnconfirmed"]
+        assert not lost["state"]["workbench"].get("waiting", False)
+        pure = h.ok("pack_status")
+        assert not pure["calls"] and not pure["result"]["workbench"]["connected"]
+        saved = h.ok("pack_set_desired", control="infiniteAmmo", value=True)
+        assert not saved["calls"] and saved["desired"]["infiniteAmmo"]
+    finally:
+        h.close()
     print("deadcells_pack_preference_refusal_receipts_ok")
 
 
