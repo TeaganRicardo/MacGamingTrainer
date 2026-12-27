@@ -1,0 +1,92 @@
+{
+  "baseCommit": "dd8df106a5cec9d0bfbd12e82c5c0bdd8d7731cf",
+  "baseNote": "Dirty RC4 Lab exact 14 before-file bytes; does not apply to the clean commit alone.",
+  "scope": "Only LoP module availability; no registration or shared Core files.",
+  "sharedDependency": "Integrate the final #2289 shared contract before compiling this RC4 delta; preserve the LoP-only wakeConsumer path in shared CommandMailbox from 0f6f415.",
+  "patchSHA256": "249ec04a48067681a953035ca8804bdf6ef4eb0ee80ef584fe1ba58220dcf7fd",
+  "files": [
+    {
+      "path": "Modules/lies_of_p/commands.json",
+      "beforeSHA256": "32a8e94fa7711d914d15728f61953d84701153a2e60928d345a15a61654f4fbe",
+      "afterSHA256": "3e679fb9986427e055273f9b885244e5efedfb57d186bddb66d1b7db28e377f2"
+    },
+    {
+      "path": "Modules/lies_of_p/presentation/Localization/lies_of_p.en.json",
+      "beforeSHA256": "2b3f110fda1bfdce5b30c42270280c23d5ef1e7643bfe8aa1df73fccdf419623",
+      "afterSHA256": "6342886d4353c8b19cabd89a310b9f99eb5edaa140bd45033c65b8d5cb76e094"
+    },
+    {
+      "path": "Modules/lies_of_p/presentation/Localization/lies_of_p.zh-CN.json",
+      "beforeSHA256": "4fb1bb884379fcee70c6888d0de02c27fdf85f3e1cf6efa638267eb15a13f68b",
+      "afterSHA256": "68ad798b0251bd9b91ddbd5b311f5827902e32983529829056c793cca49a8fa6"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/fixtures/ReceiptFixture.swift",
+      "beforeSHA256": "def3d1e5866688d9d54e9f398361c38d1625175cfe496aa86c81718eada5af45",
+      "afterSHA256": "7b20901bfde589936e85331400c9555feeb60f3b561d7d41657629f64502e39b"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/fixtures/ReceiptPeer.c",
+      "beforeSHA256": "6d4677a78f5c92f94a029a28675f9b147606959bbd0e1069fc3c395ad3fc4258",
+      "afterSHA256": "da687d362bd9086a306a58d93d837348c0d1fe46eb04c64696ef3f2894118fcc"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/fixtures/WorkerTransport.swift",
+      "beforeSHA256": "41250b3a7d2366c87c26a45f9e805065026fb0144772f422d5d02d510f850806",
+      "afterSHA256": "898c8668d55cce6023e4f29eb930a91b2b1d5773f26565d7c982f8398a5279db"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/test_lies_of_p_receipt_channel.py",
+      "beforeSHA256": "d8f6a3ced885f5d97885eb6cb214710bb5a4612103448320bdeffd10e15f44af",
+      "afterSHA256": "0df1546b64766ad5a8b3c18bc0891083d563a17eedb366f1fc51475035cade0c"
+    },
+    {
+      "path": "Modules/lies_of_p/tests/test_lies_of_p_workbench.py",
+      "beforeSHA256": "015b27186a20c91c4816359069155e887026444a2eb5838e6fab8729ead7c1d4",
+      "afterSHA256": "3473532e1578dfe7aeeef147451b9bb974f7df3f6b6b2b40c2fe0907dbcf3130"
+    },
+    {
+      "path": "Modules/lies_of_p/workbench.json",
+      "beforeSHA256": "69bd37586e56b1ca02486b0a6eb7f41456e6ea68b4c03f0908a76aaa8abac50d",
+      "afterSHA256": "e5f2ff9aa3293f52ee1f1300a643d225dd15ff0a691d3e9629baff8ecffd278c"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/LiesOfPSession.swift",
+      "beforeSHA256": "97c7cddb17cbcb12ea7e96af62a483022f550fcac155c69f9194d2d6808262da",
+      "afterSHA256": "9baa55fd075401e01960a6947abea548ec065ae6250a3caa0b5da4d5cabb49fb"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/LiesOfPWorkbench.swift",
+      "beforeSHA256": "6c8d62739edf373679862ff8876871cc60948a428e1eb210147e42adfaef7646",
+      "afterSHA256": "8e8837acb73add2f102de3412c8cfda4157a518787188e35c3656cd6a8724561"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/LiesOfPWorker.swift",
+      "beforeSHA256": "47566ccbab5dc99cff6f17cdcc3fda921e694b028700853a037ba65de381b831",
+      "afterSHA256": "f1d9f92983a8182cf3907cbf0c58438240132f17894c066c06e93a4f96e8454d"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/Transport/LiesOfPReceiptChannel.swift",
+      "beforeSHA256": "f0e1a44462a569f8b5472f146ca87e61bcbb38243befcb6adbe05df3437e0500",
+      "afterSHA256": "9f61cef2519c5e89711478764a109763d800180497718dc19236eaf1f605fc44"
+    },
+    {
+      "path": "Modules/lies_of_p/worker/Transport/LiesOfPTransport.swift",
+      "beforeSHA256": "00010ccba8d604163671ad60dedd44f07434be6a9857469b1d71f5293800840d",
+      "afterSHA256": "fabfd7216b2c3cf75a85d1494bf93a07f73f699f8d05236d6a331931c316a357"
+    }
+  ],
+  "validation": [
+    "14 original files matched exact saved bytes",
+    "git apply --check --whitespace=error against untouched RC4 Lab",
+    "Swift frontend parse only (7 files)",
+    "C ReceiptPeer strict syntax only",
+    "Python AST and JSON parser"
+  ],
+  "notValidated": [
+    "Shared final contract integrated build",
+    "Native receipt fixture execution",
+    "Portable worker fixture execution",
+    "Real game"
+  ]
+}

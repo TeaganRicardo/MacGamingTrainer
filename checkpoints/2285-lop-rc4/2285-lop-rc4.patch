@@ -1,0 +1,1839 @@
+diff --git a/Modules/lies_of_p/commands.json b/Modules/lies_of_p/commands.json
+index 6f4a474f143a2fdc6efb080fc9f9b71f8c81c34a..04f3de73fd0965536c1bdc8439d2194ffa9fba2c 100644
+--- a/Modules/lies_of_p/commands.json
++++ b/Modules/lies_of_p/commands.json
+@@ -1,11 +1,14 @@
+ [
+-  {"name": "status", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+-  {"name": "passive_status", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
++  {"name": "status", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true, "pureObservation": true},
++  {"name": "passive_status", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
+   {"name": "launch", "timeoutSeconds": 15.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "connect", "timeoutSeconds": 15.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "prepare", "timeoutSeconds": 560.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "restore", "timeoutSeconds": 240.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "disconnect", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
++  {"name": "disconnect_local", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
++  {"name": "disable_all_local", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
++  {"name": "quit_local", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "restore_settings", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+   {"name": "disable_all", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+   {"name": "quit", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+@@ -22,12 +25,12 @@
+   {"name": "set_critical_rate", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+   {"name": "set_weight_penalty", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "set_enemy_animation_multiplier", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+-  {"name": "query_selected_item", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
++  {"name": "query_selected_item", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true, "pureObservation": true},
+   {"name": "set_selected_item_count", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+-  {"name": "query_humanity", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
++  {"name": "query_humanity", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true, "pureObservation": true},
+   {"name": "stage_humanity_increase", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "increase_humanity", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+-  {"name": "query_wheel", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
++  {"name": "query_wheel", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true, "pureObservation": true},
+   {"name": "stage_wheel_grant", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "grant_wheel", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+   {"name": "list_profiles", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+@@ -35,7 +38,7 @@
+   {"name": "load_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
+   {"name": "delete_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+   {"name": "manage_newer_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+-  {"name": "diagnostics", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
++  {"name": "diagnostics", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
+   {"name": "save_editor_inventory", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+   {"name": "save_editor_open", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+   {"name": "save_editor_target", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+diff --git a/Modules/lies_of_p/presentation/Localization/lies_of_p.en.json b/Modules/lies_of_p/presentation/Localization/lies_of_p.en.json
+index 762f522c05005e0bbe309e60e21d98cf70f3cf49..28e6c6e442d23c8b24c45c1fe663eee9ed0df691 100644
+--- a/Modules/lies_of_p/presentation/Localization/lies_of_p.en.json
++++ b/Modules/lies_of_p/presentation/Localization/lies_of_p.en.json
+@@ -65,9 +65,13 @@
+     "liesOfP.status.detail.signatureRequired": "Quit the game and use “Prepare Connection Signature”, or use an independently prepared compatible connection signature. Then launch normally through Steam.",
+     "liesOfP.status.detail.incompatible": "This game build cannot use live controls with this pack. Check Diagnostics for the supported version.",
+     "liesOfP.status.detail.available": "Connect to read the current character and apply your selected settings.",
+-    "liesOfP.status.detail.restartRequired": "The previous result is unknown. Restart the game before making more changes.",
++    "liesOfP.status.detail.restartRequired": "A previous native result is unknown. Local changes can still be cleared. Restart the game to recover the native route.",
+     "liesOfP.status.detail.connected": "Connected to the current character.",
+     "liesOfP.status.detail.waiting": "Load a character in the game. Your selected settings will take effect when the character is ready.",
++    "liesOfP.status.transportUnavailable": "Game Connection Unavailable",
++    "liesOfP.status.awaitingObservation": "Waiting for Game Reading",
++    "liesOfP.status.detail.transportUnavailable": "The game is running, but its native command route is unavailable. Local changes can still be cleared. Restart the game if the route cannot recover.",
++    "liesOfP.status.detail.awaitingObservation": "Waiting for a fresh game reading. No previous edit will be retried.",
+     "liesOfP.workbench.issue.unavailable": "The game has no reading for this value right now.",
+     "liesOfP.error.notInstalled": "Couldn’t find Lies of P in the Steam libraries.",
+     "liesOfP.error.notRunning": "Start Lies of P through Steam first.",
+diff --git a/Modules/lies_of_p/presentation/Localization/lies_of_p.zh-CN.json b/Modules/lies_of_p/presentation/Localization/lies_of_p.zh-CN.json
+index 69503b099f4f43b9716a013f50c2edff73a421aa..def5dbd919de0db177b4dc28d7f14648d0175cd7 100644
+--- a/Modules/lies_of_p/presentation/Localization/lies_of_p.zh-CN.json
++++ b/Modules/lies_of_p/presentation/Localization/lies_of_p.zh-CN.json
+@@ -65,9 +65,13 @@
+     "liesOfP.status.detail.signatureRequired": "请退出游戏，使用“准备连接签名”，或使用已自行准备的兼容连接签名，然后通过 Steam 正常启动。",
+     "liesOfP.status.detail.incompatible": "此游戏版本无法使用当前模块的实时修改功能。可在运行自检中查看支持的版本。",
+     "liesOfP.status.detail.available": "连接后读取当前角色并应用所选设置。",
+-    "liesOfP.status.detail.restartRequired": "上次操作结果未知，请重启游戏后再修改。",
++    "liesOfP.status.detail.restartRequired": "此前原生操作结果未知。仍可清除本地设置；重启游戏可恢复原生命令通道。",
+     "liesOfP.status.detail.connected": "已连接当前角色。",
+     "liesOfP.status.detail.waiting": "请在游戏中载入角色。角色就绪后将应用所选设置。",
++    "liesOfP.status.transportUnavailable": "游戏连接暂不可用",
++    "liesOfP.status.awaitingObservation": "等待游戏读数",
++    "liesOfP.status.detail.transportUnavailable": "游戏仍在运行，但原生命令通道不可用。仍可清除本地设置；通道无法恢复时需重启游戏。",
++    "liesOfP.status.detail.awaitingObservation": "等待最新游戏读数。不会重试此前的修改。",
+     "liesOfP.workbench.issue.unavailable": "游戏暂时无法提供此项数值。",
+     "liesOfP.error.notInstalled": "在 Steam 库中找不到《匹诺曹的谎言》。",
+     "liesOfP.error.notRunning": "请先通过 Steam 启动《匹诺曹的谎言》。",
+diff --git a/Modules/lies_of_p/tests/fixtures/ReceiptFixture.swift b/Modules/lies_of_p/tests/fixtures/ReceiptFixture.swift
+index fc4b3f582e19c4bf9571191a0b299a381854de55..7a1ea3203b162096d8a18a31722c3bf3133ae67d 100644
+--- a/Modules/lies_of_p/tests/fixtures/ReceiptFixture.swift
++++ b/Modules/lies_of_p/tests/fixtures/ReceiptFixture.swift
+@@ -14,11 +14,12 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+         }
+     }
+ 
+-    private func expect(_ code: String, earlier: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
++    private func expect(_ code: String, earlier: Bool? = nil, completed: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
+         do {
+             try body()
+         } catch let failure as WorkerFailure {
+-            try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier), line: line)
++            try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier) &&
++                        (completed == nil || failure.completedUnconfirmed == completed), line: line)
+             return
+         }
+         try require(false, line: line)
+@@ -341,7 +342,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+         }
+         let owner = ProcessLifetime(pid: pid, identity: params["birth"] as? String)
+         let journal = RuntimeRecoveryJournal(path: URL(fileURLWithPath: params["journal"] as! String),
+-                                            codec: JournalFormat.receipts(version: 1))
++                                            codec: JournalFormat.availableReceipts(version: 2, previous: .receipts(version: 1)))
+         if mode == "bootstrap-admission" {
+             try verifyBootstrapAdmission(journal: journal, owner: owner)
+             return WorkerReply(["admission": true, "reservation": true]).wireResponse
+@@ -357,6 +358,15 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             try require(saved?.requests.first?.requestID == (apply ? "options-both" : "write-1"))
+             try require(saved?.requests.first?.method == (apply ? "apply" : "ergo"))
+         }
++        if mode == "completed-same-lifetime" {
++            let before = try Data(contentsOf: journal.path)
++            let rows = try journal.unconfirmed(in: owner)
++            try require(rows.count == 1)
++            try journal.prepare(owner)
++            try journal.requireClear(owner)
++            try require(try journal.unresolvedRequestID(for: owner) == nil && Data(contentsOf: journal.path) == before)
++            return WorkerReply(["allowed": true]).wireResponse
++        }
+         if mode == "same-lifetime" || mode == "options-same-lifetime" {
+             try unknown()
+             do {
+@@ -398,7 +408,46 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+         defer { try? channel.close() }
+ 
+         func read() throws -> LiesOfPObservation { try channel.exchange(.read, current: current) }
++        func unconfirmedRow(_ id: String) throws {
++            let rows = try journal.unconfirmed(in: owner)
++            try require(rows.count == 1 && rows.first?.requestID == id)
++            try require(try journal.unresolvedRequestID(for: owner) == nil)
++            try require(channel.isUsable && channel.awaitingObservation)
++            let waiting = try channel.passive(for: owner, current: current)
++            try require(waiting?.awaitingObservation == true && waiting?.binding == nil)
++        }
+         let first = try read()
++        if ["loading-write", "loading-read", "read-lost", "read-malformed"].contains(mode) {
++            let write = mode == "loading-write"
++            let stalled = write || mode == "loading-read"
++            let code = stalled ? "runtime_not_ready" : "observation_unavailable"
++            try expect(code) {
++                if write {
++                    _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1",
++                                             timeout: 0.25, current: current)
++                } else {
++                    _ = try channel.exchange(.read, timeout: 0.25, current: current)
++                }
++            }
++            try require(try clear())
++            if mode == "read-lost" {
++                try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
++                return WorkerReply(["observationUnavailable": true, "routeUsable": false]).wireResponse
++            }
++            try require(channel.isUsable && channel.awaitingObservation)
++            let waiting = try channel.passive(for: owner, current: current)
++            try require(waiting?.awaitingObservation == true && waiting?.binding == nil && waiting?.ergo == nil)
++            // Neither a rejected old binding nor a stale cached value may
++            // become a replay when the native game thread starts again.
++            try expect("runtime_not_ready") {
++                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "blocked-while-loading", current: current)
++            }
++            let fresh = try read()
++            try require(fresh.ergo == first.ergo && fresh.binding == first.binding && !channel.awaitingObservation)
++            let changed = try channel.exchange(.ergo, value: 111, binding: "17", requestID: "new-after-reading", current: current)
++            try require(changed.ergo == 111 && clear())
++            return WorkerReply(["confirmed": true]).wireResponse
++        }
+         if mode.hasPrefix("options-") {
+             let features: LiesOfPEventCapabilities = [.dropRate100, .flight, .criticalRate]
+             let drop = LiesOfPEventCapabilities.dropRate100.rawValue
+@@ -423,9 +472,32 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+                 return WorkerReply(["notReady": true]).wireResponse
+             }
+             if !["options-confirmed", "options-retired", "options-menu", "options-close"].contains(mode) {
+-                // A missing, mismatched or lost evaluated receipt must stay fenced on
+-                // this owner's journal. Neither another Apply nor Disable All may run.
+-                try expect("outcome_unknown", earlier: false) { _ = try write() }
++                if mode != "options-lost" {
++                    // Authenticated terminal business mismatch is not a
++                    // reason to poison the next read or the entire process.
++                    try expect("outcome_unknown", earlier: false, completed: true) { _ = try write() }
++                    try unconfirmedRow("options-both")
++                    let saved = try Data(contentsOf: journal.path)
++                    try expect("runtime_not_ready") { _ = try write() }
++                    try require(try Data(contentsOf: journal.path) == saved)
++                    if mode == "options-wrong-rate" {
++                        let currentReading = try read()
++                        try require(currentReading.criticalRate == 99 && !channel.awaitingObservation && channel.isUsable)
++                        do {
++                            _ = try write()
++                            try require(false)
++                        } catch let failure as WorkerFailure {
++                            try require(failure.earlierAction && failure.completedUnconfirmed &&
++                                        failure.earlierRequestID == "options-both")
++                        }
++                        try require(try Data(contentsOf: journal.path) == saved)
++                        let stillCurrent = try channel.passive(for: owner, current: current)
++                        try require(channel.isUsable && !channel.awaitingObservation && stillCurrent?.criticalRate == 99)
++                    }
++                    return WorkerReply(["unconfirmed": true]).wireResponse
++                }
++                // The claimed command really lost its terminal receipt.
++                try expect("outcome_unknown", earlier: false, completed: false) { _ = try write() }
+                 let pending = try journal.read()
+                 try require(pending?.lifetime.same(owner) == true && pending?.requests.count == 1 &&
+                             pending?.requests.first?.requestID == "options-both" &&
+@@ -506,9 +578,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             let query={ try channel.exchange(queryOp,binding:"17",requestID:"acq-read",current:current) }
+             let set={ try channel.exchange(setOp,value:amount,binding:"17",acquisitionNonce:nonce,confirmed:true,requestID:"acq-write",current:current) }
+             if mode=="event-acq-humanity-conflict" {
+-                try expect("outcome_unknown") { _ = try query() }
+-                try require(try clear() && !channel.isUsable)
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("observation_unavailable", completed: false) { _ = try query() }
++                try require(try clear() && channel.isUsable && channel.awaitingObservation)
++                _ = try read()
++                try require(try clear() && channel.isUsable && !channel.awaitingObservation)
++                return WorkerReply(["observationUnavailable":true]).wireResponse
+             }
+             let captured=try query()
+             if human {
+@@ -528,11 +602,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+                 return WorkerReply(["stale":true]).wireResponse
+             }
+             if mode != "event-acq-humanity" && mode != "event-acq-wheel" {
+-                try expect("outcome_unknown") { _=try set() }
++                try expect("outcome_unknown", completed: true) { _=try set() }
+                 let saved=try journal.read()
+                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="acq-write" &&
+-                            saved?.requests.first?.method==String(describing:setOp) && saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+-                return WorkerReply(["unknown":true]).wireResponse
++                            saved?.requests.first?.method==String(describing:setOp) && saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let after=try set()
+             if human {
+@@ -560,9 +634,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             let nonce="4294967301"
+             let set = { try channel.exchange(.setSelectedItemCount,value:7,binding:"17",selectedNonce:nonce,requestID:"selected-write",current:current) }
+             if mode == "event-selected-query-malformed" {
+-                try expect("outcome_unknown") { _ = try query() }
+-                try require(try clear() && !channel.isUsable)
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("observation_unavailable", completed: false) { _ = try query() }
++                try require(try clear() && channel.isUsable && channel.awaitingObservation)
++                _ = try read()
++                try require(try clear() && channel.isUsable && !channel.awaitingObservation)
++                return WorkerReply(["observationUnavailable":true]).wireResponse
+             }
+             let captured=try query()
+             try require(captured.selectedItem == .init(rule:18,count:4,cap:12,stored:2,nonce:nonce,savePending:false) && clear())
+@@ -576,11 +652,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+                 return WorkerReply(["stale":true]).wireResponse
+             }
+             if mode != "event-selected" {
+-                try expect("outcome_unknown") { _ = try set() }
++                try expect("outcome_unknown", completed: true) { _ = try set() }
+                 let saved=try journal.read()
+                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="selected-write" &&
+-                            saved?.requests.first?.method=="setSelectedItemCount" && saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+-                return WorkerReply(["unknown":true]).wireResponse
++                            saved?.requests.first?.method=="setSelectedItemCount" && saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let after=try set()
+             try require(after.selectedItem == .init(rule:18,count:7,cap:12,stored:2,nonce:nil,savePending:true) &&
+@@ -597,11 +673,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.keepReinforcementMaterials=true
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"reinforcement-1",current:current)}
+             if mode=="event-reinforcement-malformed" {
+-                try expect("outcome_unknown") { _=try apply() }
++                try expect("outcome_unknown", completed: true) { _=try apply() }
+                 let saved=try journal.read()
+                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="reinforcement-1" &&
+-                            saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+-                return WorkerReply(["unknown":true]).wireResponse
++                            saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let armed=try apply()
+             try require(armed.activeMask==bit && armed.health?.current==20 && armed.ergo==90 && clear())
+@@ -618,11 +694,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.keepSpecialGrindstone=true
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"grindstone-1",current:current)}
+             if mode=="event-grindstone-malformed" {
+-                try expect("outcome_unknown") { _=try apply() }
++                try expect("outcome_unknown", completed: true) { _=try apply() }
+                 let saved=try journal.read()
+                 try require(saved?.requests.count==1 && saved?.requests.first?.requestID=="grindstone-1" &&
+-                            saved?.requests.first?.outcome == .unknown && !channel.isUsable)
+-                return WorkerReply(["unknown":true]).wireResponse
++                            saved?.requests.first?.outcome == .unconfirmed && channel.isUsable && channel.awaitingObservation)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let armed=try apply()
+             try require(armed.activeMask==bit && armed.health?.current==20 && armed.ergo==90 && clear())
+@@ -658,9 +734,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.preventEnvironmentalBuildup=true;desired.holdConsumableBuffs=true;desired.ordinaryStagger=true;desired.enemyAnimationFactor=0.5
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"p2-1",current:current)}
+             if mode=="event-p2-malformed" {
+-                try expect("outcome_unknown",earlier:false) {_=try apply()}
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p2-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="p2-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let armed=try apply();try require(armed.activeMask==14680064 && armed.enemyAnimationFactor==0.5 && clear())
+             let actual=try read();try require(actual.activeMask==14680064 && actual.enemyAnimationFactor==0.5)
+@@ -673,9 +749,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.oneHitOrdinary=true;desired.lightDash=true;desired.durability=true
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"ordinary-1",current:current)}
+             if mode=="event-ordinary-malformed" {
+-                try expect("outcome_unknown",earlier:false) {_=try apply()}
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="ordinary-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="ordinary-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let armed=try apply();try require(armed.activeMask==1572880 && armed.durabilityOrdinaryVerified && armed.lightDashObserved==false && clear())
+             let actual=try read();try require(actual.activeMask==1572880 && actual.lightDashObserved==true)
+@@ -688,9 +764,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.visualConcealment=true;desired.retainDeathErgo=true
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"vd-1",current:current)}
+             if mode=="event-sight-death-malformed" {
+-                try expect("outcome_unknown",earlier:false) {_=try apply()}
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="vd-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="vd-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let armed=try apply();try require(armed.activeMask==393216 && clear())
+             try require(try read().activeMask==393216)
+@@ -702,15 +778,15 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             try require(first.eventCapabilities.contains(.weightPenalty) && !first.weightArmed && first.weightActive==false && !first.weightPending)
+             let enable={try channel.exchange(.weight,value:1,binding:"17",requestID:"weight-on",current:current)}
+             if mode=="event-weight-malformed" {
+-                try expect("outcome_unknown",earlier:false) {_=try enable()}
+-                try require(!channel.isUsable && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-on")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try enable()}
++                try require(channel.isUsable && channel.awaitingObservation && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-on" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let on=try enable();try require(on.weightArmed && on.weightActive==true && !on.weightPending && channel.weightMayBeOwned && clear())
+             if mode=="event-weight-malformed-off" {
+-                try expect("outcome_unknown",earlier:false) {_=try channel.exchange(.weight,value:0,binding:"17",requestID:"weight-off",current:current)}
+-                try require(!channel.isUsable && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-off")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try channel.exchange(.weight,value:0,binding:"17",requestID:"weight-off",current:current)}
++                try require(channel.isUsable && channel.awaitingObservation && channel.weightMayBeOwned && (try journal.read())?.requests.first?.requestID=="weight-off" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let pending=try channel.exchange(.weight,value:0,binding:"17",requestID:"weight-off",current:current)
+             try require(!pending.weightArmed && pending.weightActive==nil && pending.weightPending && channel.weightMayBeOwned && channel.isUsable && clear())
+@@ -724,9 +800,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.movementFactor=1.5;desired.guardFactor=2;desired.attackSpeedFactor=0.5
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"p1-1",current:current)}
+             if mode=="event-p1-malformed" {
+-                try expect("outcome_unknown",earlier:false) {_=try apply()}
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p1-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="p1-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let applied=try apply();try require(applied.movementFactor==1.5 && applied.guardFactor==2 && applied.attackSpeedFactor==0.5 && clear())
+             let actual=try read();try require(actual.movementFactor==1.5 && actual.guardFactor==2 && actual.attackSpeedFactor==0.5)
+@@ -739,9 +815,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired=LiesOfPSettings();desired.damageFactor=2;desired.defenseFactor=0.5
+             let apply={try channel.exchange(.apply,settings:desired,requestID:"damage-1",current:current)}
+             if mode=="event-damage-malformed" {
+-                try expect("outcome_unknown",earlier:false) {_=try apply()}
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="damage-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) {_=try apply()}
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="damage-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let applied=try apply();try require(applied.damageFactor==2 && applied.defenseFactor==0.5 && clear())
+             let actual=try read();try require(actual.damageFactor==2 && actual.defenseFactor==0.5)
+@@ -755,9 +831,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
+             let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }
+             if mode=="event-p0-malformed" {
+-                try expect("outcome_unknown",earlier:false) { _=try apply() }
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p0-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) { _=try apply() }
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID=="p0-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let applied=try apply()
+             try require(applied.activeMask==1552 && applied.ergoGainFactor==2.5 && applied.durability?.current==25 && clear())
+@@ -772,10 +848,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             var desired = LiesOfPSettings();desired.speed=1.5
+             let apply = { try channel.exchange(.apply,settings:desired,requestID:"speed-1",current:current) }
+             if mode == "event-speed-malformed" {
+-                try expect("outcome_unknown",earlier:false) { _=try apply() }
+-                try require(!channel.isUsable && channel.speedMayBeOwned &&
+-                            (try journal.read())?.requests.first?.requestID=="speed-1")
+-                return WorkerReply(["unknown":true]).wireResponse
++                try expect("outcome_unknown",earlier:false,completed:true) { _=try apply() }
++                try require(channel.isUsable && channel.awaitingObservation && channel.speedMayBeOwned &&
++                            (try journal.read())?.requests.first?.requestID=="speed-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed":true]).wireResponse
+             }
+             let applied=try apply()
+             try require(applied.speedOwned && applied.speed==1.5 && channel.speedMayBeOwned && clear())
+@@ -791,9 +867,9 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+             desired.stamina = true
+             let apply = { try channel.exchange(.apply, settings: desired, requestID: "policy-1", current: current) }
+             if mode == "event-policy-malformed" {
+-                try expect("outcome_unknown", earlier: false) { _ = try apply() }
+-                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID == "policy-1")
+-                return WorkerReply(["unknown": true]).wireResponse
++                try expect("outcome_unknown", earlier: false, completed: true) { _ = try apply() }
++                try require(channel.isUsable && channel.awaitingObservation && (try journal.read())?.requests.first?.requestID == "policy-1" && (try journal.read())?.requests.first?.outcome == .unconfirmed)
++                return WorkerReply(["unconfirmed": true]).wireResponse
+             }
+             let applied = try apply()
+             try require(applied.activeMask == 3 && applied.binding == "17" && applied.health?.current == 100 && clear())
+@@ -891,7 +967,20 @@ final class SelectedWorkerAdapter: WorkerAdapter {
+                                                                  path: path, reidentified: owner) &&
+                 (diskProof?.isCurrent(at: executable.url) ?? true)
+         }
+-        try expect("outcome_unknown", earlier: false) {
++        if ["binding", "value", "badjson"].contains(mode) {
++            try expect("outcome_unknown", earlier: false, completed: true) {
++                _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1", current: checkOwner)
++            }
++            try unconfirmedRow("write-1")
++            try expect("runtime_not_ready") {
++                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "blocked-before-reading", current: current)
++            }
++            let fresh = try read()
++            try require(fresh.ergo == 101 && fresh.binding == (mode == "binding" ? "99" : "17"))
++            try require(try journal.unconfirmed(in: owner).count == 1 && channel.isUsable)
++            return WorkerReply(["unconfirmed": true]).wireResponse
++        }
++        try expect("outcome_unknown", earlier: false, completed: false) {
+             _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1",
+                                       timeout: mode == "lost" ? 0.25 : 2, current: checkOwner)
+         }
+diff --git a/Modules/lies_of_p/tests/fixtures/ReceiptPeer.c b/Modules/lies_of_p/tests/fixtures/ReceiptPeer.c
+index 35840a289c6ae4de59b03d022c7b709a0188808d..8295a1707092e0e638ce2bcc867d780b462476b1 100644
+--- a/Modules/lies_of_p/tests/fixtures/ReceiptPeer.c
++++ b/Modules/lies_of_p/tests/fixtures/ReceiptPeer.c
+@@ -37,6 +37,17 @@ static void reservation(const char *method, const char *request_id) {
+     mark("reserved");
+ }
+ 
++// A terminal uncertainty row is history, not an active native reservation.
++static bool hasActiveReservation(void) {
++    FILE *file = fopen(getenv("MGT_LOP_QA_JOURNAL"), "r");
++    if (!file) return false;
++    char bytes[8192] = {0};
++    size_t length = fread(bytes, 1, sizeof(bytes) - 1, file);
++    fclose(file);
++    if (!length) _exit(74);
++    return strstr(bytes, "\"outcome\":\"unknown\"") != NULL;
++}
++
+ // Independent game-side checks of the high toggle bits and the Apply-only
+ // percentage word. A neutral Apply and a 0% critical override must differ.
+ static void optionsReceipt(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started,
+@@ -52,7 +63,7 @@ static void optionsReceipt(MailboxLease *lease, const MGTMailboxRequest *request
+     for (unsigned i = 6; i < 12; ++i) if (words[i]) _exit(76);
+     for (unsigned i = 12; i < 19; ++i) if (words[i] != UINT32_C(1065353216)) _exit(76);
+     if (words[0] == 1) {
+-        if (words[1] || words[3] || words[4] || access(getenv("MGT_LOP_QA_JOURNAL"), F_OK) == 0) _exit(77);
++        if (words[1] || words[3] || words[4] || hasActiveReservation()) _exit(77);
+         mark("read");
+         if (step && !strcmp(mode,"options-retired")) {
+             available = false;
+@@ -110,6 +121,20 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+     if (request->length != sizeof(words)) _exit(75);
+     memcpy(words, request->source, sizeof(words));
+     const char *mode = getenv("MGT_LOP_QA_MODE");
++    static unsigned readCount;
++    if (words[0] == 1 && ++readCount == 2) {
++        if (!strcmp(mode, "read-lost")) {
++            mark("read-claimed");
++            usleep(900000);
++            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{}", 2, started);
++            return;
++        }
++        if (!strcmp(mode, "read-malformed")) {
++            mark("read-malformed");
++            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{bad", 4, started);
++            return;
++        }
++    }
+     if (!strncmp(mode, "options-", 8)) {
+         optionsReceipt(lease, request, started, mode, words);
+         return;
+@@ -124,10 +149,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+         for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
+         for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
+         if(words[0]==1) {
+-            if(words[3]||words[4]||words[19]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
++            if(words[3]||words[4]||words[19]||words[20]||words[21]||hasActiveReservation())_exit(77);
+             mark("read");nonce=0;
+         } else if(words[0]==(human?9u:11u)) {
+-            if(words[3]||words[4]!=17||words[19]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
++            if(words[3]||words[4]!=17||words[19]||words[20]||words[21]||hasActiveReservation())_exit(77);
+             mark(human?"humanity-query":"wheel-query");nonce=UINT64_C(8589934597)+queries++;
+             if(!strcmp(mode,"event-acq-humanity-conflict")) {
+                 snprintf(extra,sizeof extra,",\"acqHumanityPoints\":119,\"acqHumanityBand\":1,\"acqHumanityNonce\":\"8589934597\",\"acqHumanitySavePending\":false,\"wheelCount\":4,\"wheelCap\":12,\"wheelStored\":2,\"wheelNonce\":\"8589934597\",\"wheelSavePending\":false");
+@@ -176,10 +201,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+         for(unsigned i=6;i<12;i++)if(words[i])_exit(76);
+         for(unsigned i=12;i<19;i++)if(words[i]!=UINT32_C(1065353216))_exit(76);
+         if(words[0]==1) {
+-            if(words[3]||words[4]||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
++            if(words[3]||words[4]||words[20]||words[21]||hasActiveReservation())_exit(77);
+             mark("read");nonce=0;
+         } else if(words[0]==7) {
+-            if(words[3]||words[4]!=17||words[20]||words[21]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0)_exit(77);
++            if(words[3]||words[4]!=17||words[20]||words[21]||hasActiveReservation())_exit(77);
+             mark("query");nonce=UINT64_C(4294967301)+query_count++;
+             if(!strcmp(mode,"event-selected-query-malformed")) {
+                 snprintf(selected,sizeof selected,",\"selectedRule\":18,\"selectedCount\":4,\"selectedCap\":12,\"selectedStored\":2,\"selectedNonce\":\"01\",\"selectedSavePending\":false");
+@@ -223,7 +248,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+         static const char pending[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":0,\"capabilities\":15,\"intentCapabilities\":15,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":true}";
+         const char *reply=off;
+         if(words[0]==1) {
+-            if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
++            if(words[1]||words[3]||words[4]||words[5]||hasActiveReservation()) _exit(77);
+             mark("read");if(phase==1)reply=on;else if(phase==2)reply=pending;else if(phase==3)phase=0;
+         } else if(words[0]==5 && words[4]==17 && !words[5] && !words[1]) {
+             if(words[3]==1&&phase==0){reservation("weight","weight-on");mark("weight-on");phase=1;reply=!strcmp(mode,"event-weight-malformed")?pending:on;}
+@@ -242,7 +267,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+         static const char ready[]="{\"binding\":\"17\",\"vitals\":[[100,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
+         const char *reply=menu;
+         if(words[0]==1) {
+-            if(words[1]||words[3]||words[4]||words[5]||access(getenv("MGT_LOP_QA_JOURNAL"),F_OK)==0) _exit(77);
++            if(words[1]||words[3]||words[4]||words[5]||hasActiveReservation()) _exit(77);
+             mark("read");if(chosen)reply=ready;
+         } else if(words[0]==2 && !chosen) {
+             if(words[1]!=3 || words[2]!=UINT32_C(1065353216) || words[3] || words[4] || words[5] || words[12]!=UINT32_C(1075838976)) _exit(76);
+@@ -271,7 +296,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+     static int32_t health = 20, stamina = -2, fable = 0, legion = 35;
+     uint32_t binding = 17, returned = ergo, valid = 15;
+     if (words[0] == 1) {
+-        if (words[3] || words[4] || access(getenv("MGT_LOP_QA_JOURNAL"), F_OK) == 0) _exit(77);
++        if (words[3] || words[4] || hasActiveReservation()) _exit(77);
+         mark("read");
+         if(p0_mode&&p0_applied){sharpness=0;active&=~UINT32_C(16);}
+         if(ordinary_mode&&ordinary_applied&&active&UINT32_C(1048576))light_observed=true;
+@@ -298,7 +323,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
+         if(!strcmp(mode,"event-policy-malformed") && active) active=0;
+         if(!strcmp(mode,"event-speed-malformed")&&speed_owned)speed_owned=false;
+     } else if (words[0] == 4) {
+-        reservation("ergo", words[4] == binding ? "write-1" : "stale-1");
++        bool afterLoading = !strcmp(mode, "loading-write") || !strcmp(mode, "loading-read") ||
++                            !strcmp(mode, "read-malformed");
++        reservation("ergo", afterLoading ? "new-after-reading" : words[4] == binding ? "write-1" : "stale-1");
+         if (words[4] != binding) {
+             mark("refused");
+             finishRequest(lease, request, MGT_MAILBOX_ERROR, -42, "changed", 7, started);
+@@ -348,5 +375,13 @@ EXPORT void MGTTestRdvPump(void) {
+     if (active_wake_fd < 0) return;
+     uint8_t hint = 0;
+     ssize_t count = recv(active_wake_fd, &hint, sizeof hint, MSG_DONTWAIT);
+-    if (count == 1 && hint == 1) mgtCommandMailboxPump();
++    if (count == 1 && hint == 1) {
++        static unsigned wakes;
++        const char *mode = getenv("MGT_LOP_QA_MODE");
++        if (++wakes == 2 && (!strcmp(mode, "loading-write") || !strcmp(mode, "loading-read"))) {
++            mark("loading-unclaimed");
++            return;
++        }
++        mgtCommandMailboxPump();
++    }
+ }
+diff --git a/Modules/lies_of_p/tests/fixtures/WorkerTransport.swift b/Modules/lies_of_p/tests/fixtures/WorkerTransport.swift
+index fbba57271ebde88a309d740357092e585568abc9..422946ae1b1065f3f86687302b0eba718a5fcaff 100644
+--- a/Modules/lies_of_p/tests/fixtures/WorkerTransport.swift
++++ b/Modules/lies_of_p/tests/fixtures/WorkerTransport.swift
+@@ -140,11 +140,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
+ 
+     func status(passive: Bool) throws -> LiesOfPObservation {
+         record(passive ? "passive" : "status")
++        if session.awaitingObservation && passive {
++            return .init(state: .connected, pid: session.pid, awaitingObservation: true)
++        }
+         if !passive, let failure = nextStatusFailure {
+             nextStatusFailure = nil
+-            if failure.outcomeUnknown { session = .init(state: .restartRequired, pid: session.pid) }
++            if failure.code == "observation_unavailable" { session = .init(state: .transportUnavailable, pid: session.pid) }
++            else if failure.code == "not_ready" || failure.code == "runtime_not_ready" { session.awaitingObservation = true }
+             throw failure
+         }
++        session.awaitingObservation = false
+         // A passive probe returns the last confirmed same-lease observation.
+         // It does not enter a scene or dispatch a native read.
+         if passive, session.state == .connected { return reported() }
+@@ -209,7 +214,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+     func connect(until deadline: ContinuousClock.Instant) throws -> LiesOfPObservation {
+         record("connect")
+         if session.state == .restartRequired {
+-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
++            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction(requestID: session.earlierRequestID)
+         }
+         if session.state == .connected { return reported() }
+         if session.state == .signatureRequired { throw WorkerFailure("attach_denied", "liesOfP.error.signatureRequired") }
+@@ -247,7 +252,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         clearCaptures()
+         if requestID == "unknown" {
+             restartChecks = 0
+-            session = .init(state: .restartRequired, pid: session.pid)
++            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
+             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+         }
+         // Refusal injection is before any durable setting is applied. The
+@@ -256,18 +261,23 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         case "definite-invalid": throw WorkerFailure.invalid("Fixture rejected packet")
+         case "definite-value": throw WorkerFailure("invalid_value", "liesOfP.error.ergoGain")
+         case "definite-not-ready": throw WorkerFailure("not_ready", "liesOfP.error.notReady")
++        case "loading-write":
++            session.awaitingObservation = true
++            throw WorkerFailure("runtime_not_ready", "liesOfP.error.notReady")
++        case "refusal-read-loading":
++            nextStatusFailure = WorkerFailure("runtime_not_ready", "liesOfP.error.notReady")
++            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+         case "refusal-replaced":
+             session = .init(state: .available, pid: 43)
+             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+         case "refusal-poisoned":
+-            restartChecks = 0
+-            session = .init(state: .restartRequired, pid: session.pid)
++            session = .init(state: .transportUnavailable, pid: session.pid)
+             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+         case "refusal-read-unavailable":
+             nextStatusFailure = WorkerFailure("not_ready", "liesOfP.error.notReady")
+             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+         case "refusal-read-unknown":
+-            nextStatusFailure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
++            nextStatusFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+         case "target-changed":
+             session = .init(state: .available, pid: 43)
+@@ -311,7 +321,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         clearCaptures()
+         if requestID == "weight-lost" {
+             restartChecks = 0
+-            session = .init(state: .restartRequired, pid: session.pid)
++            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
+             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+         }
+         if enabled {
+@@ -360,12 +370,17 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         record("humanity-increase:\(requestID):\(binding):\(nonce):\(amount)")
+         humanityPoints += amount
+         if requestID=="acq-lost" {
+-            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid)
++            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid,earlierRequestID:requestID)
+             throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+         }
+         let band=LiesOfPHumanityCapture.band(for:humanityPoints)!
+         session.humanity=humanityPoints;session.humanityLevel=band
+-        session.humanityCapture = .init(points:humanityPoints,band:requestID=="acq-malformed" ? 1 : band,nonce:nil,savePending:true)
++        if requestID == "acq-malformed" {
++            clearCaptures()
++            session.awaitingObservation = true
++            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
++        }
++        session.humanityCapture = .init(points:humanityPoints,band:band,nonce:nil,savePending:true)
+         return reported()
+     }
+ 
+@@ -393,10 +408,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         record("wheel-grant:\(requestID):\(binding):\(nonce):\(amount)")
+         wheelCount += amount
+         if requestID=="acq-lost" {
+-            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid)
++            restartChecks=0;session = .init(state:.restartRequired,pid:session.pid,earlierRequestID:requestID)
+             throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
+         }
+-        session.wheelCapture = .init(count:wheelCount,cap:capture.cap,stored:requestID=="acq-malformed" ? 3 : capture.stored,nonce:nil,savePending:true)
++        if requestID == "acq-malformed" {
++            clearCaptures()
++            session.awaitingObservation = true
++            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
++        }
++        session.wheelCapture = .init(count:wheelCount,cap:capture.cap,stored:capture.stored,nonce:nil,savePending:true)
+         return reported()
+     }
+ 
+@@ -430,11 +450,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         selectedCount = value
+         if requestID == "selected-lost" {
+             restartChecks = 0
+-            session = .init(state: .restartRequired, pid: session.pid)
++            session = .init(state: .restartRequired, pid: session.pid, earlierRequestID: requestID)
+             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+         }
++        if requestID == "selected-malformed" {
++            clearCaptures()
++            session.awaitingObservation = true
++            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
++        }
+         session.selectedItem = .init(rule: captured.rule, count: value, cap: captured.cap,
+-                                     stored: requestID == "selected-malformed" ? captured.stored+1 : captured.stored,
++                                     stored: captured.stored,
+                                      nonce: nil, savePending: true)
+         return reported()
+     }
+diff --git a/Modules/lies_of_p/tests/test_lies_of_p_receipt_channel.py b/Modules/lies_of_p/tests/test_lies_of_p_receipt_channel.py
+index 2d7292fe9484e267e237cbb5ba8f900eb9ad4592..8549656735913a9093c21d02a0f528bf8b092d4d 100644
+--- a/Modules/lies_of_p/tests/test_lies_of_p_receipt_channel.py
++++ b/Modules/lies_of_p/tests/test_lies_of_p_receipt_channel.py
+@@ -151,7 +151,8 @@ class ReceiptTests(unittest.TestCase):
+             ("options-close", {"confirmed": True}, applied, False),
+         ]
+         for fault in ("lost", "missing", "wrong-rate", "wrong-flight", "wrong-drop", "out-of-range", "no-capability"):
+-            cases.append(("options-" + fault, {"unknown": True}, applied, True))
++            result = {"unknown": True} if fault == "lost" else {"unconfirmed": True}
++            cases.append(("options-" + fault, result, applied + (["read"] if fault == "wrong-rate" else []), True))
+         for mode, result, trace_rows, pending in cases:
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -163,10 +164,13 @@ class ReceiptTests(unittest.TestCase):
+                     self.assertEqual(journal.exists(), pending)
+                     if pending:
+                         saved = journal.read_bytes()
+-                        # A new Worker for the same process may not clear or send
+-                        # anything, even when the first launch lost its reply.
+-                        self.assertEqual(self.invoke(work, journal, pid, "birth-A", "options-same-lifetime"),
+-                                         {"denied": True})
++                        # Only a physically unknown route is fenced. An
++                        # authenticated terminal row persists without blocking
++                        # a fresh observation in the same process.
++                        physical = mode == "options-lost"
++                        retry = "options-same-lifetime" if physical else "completed-same-lifetime"
++                        self.assertEqual(self.invoke(work, journal, pid, "birth-A", retry),
++                                         {"denied": True} if physical else {"allowed": True})
+                         self.assertEqual(journal.read_bytes(), saved)
+                         self.assertEqual(trace.read_text().splitlines(), trace_rows)
+ 
+@@ -182,7 +186,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_event_policy_capabilities_and_exact_active_receipt(self):
+         for mode, result, rows, pending in (
+             ("event-policy", {"confirmed": True}, ["read", "reserved", "policy", "read", "reserved", "policy"], False),
+-            ("event-policy-malformed", {"unknown": True}, ["read", "reserved", "policy"], True),
++            ("event-policy-malformed", {"unconfirmed": True}, ["read", "reserved", "policy"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -198,12 +202,12 @@ class ReceiptTests(unittest.TestCase):
+             ("event-acq-humanity", {"confirmed": True}, ["read","humanity-query","reserved","humanity-increase","read","humanity-query"], False),
+             ("event-acq-wheel", {"confirmed": True}, ["read","wheel-query","reserved","wheel-grant","read","wheel-query"], False),
+             ("event-acq-wheel-stale", {"stale": True}, ["read","wheel-query","reserved","stale","read"], False),
+-            ("event-acq-humanity-conflict", {"unknown": True}, ["read","humanity-query"], False),
++            ("event-acq-humanity-conflict", {"observationUnavailable": True}, ["read","humanity-query","read"], False),
+         ]
+         for suffix in ("unknown","wrong-points","wrong-band"):
+-            cases.append(("event-acq-humanity-"+suffix,{"unknown":True},["read","humanity-query","reserved","humanity-increase"],True))
++            cases.append(("event-acq-humanity-"+suffix,{"unconfirmed":True},["read","humanity-query","reserved","humanity-increase"],True))
+         for suffix in ("wrong-count","wrong-storage"):
+-            cases.append(("event-acq-wheel-"+suffix,{"unknown":True},["read","wheel-query","reserved","wheel-grant"],True))
++            cases.append(("event-acq-wheel-"+suffix,{"unconfirmed":True},["read","wheel-query","reserved","wheel-grant"],True))
+         for mode,result,rows,pending in cases:
+             with self.subTest(mode=mode):
+                 work=self.base / mode
+@@ -218,10 +222,10 @@ class ReceiptTests(unittest.TestCase):
+         cases = [
+             ("event-selected", {"confirmed": True}, ["read", "query", "reserved", "set", "read", "query"], False),
+             ("event-selected-stale", {"stale": True}, ["read", "query", "reserved", "stale", "read"], False),
+-            ("event-selected-query-malformed", {"unknown": True}, ["read", "query"], False),
++            ("event-selected-query-malformed", {"observationUnavailable": True}, ["read", "query", "read"], False),
+         ]
+         for suffix in ("unknown", "wrong-count", "wrong-storage", "wrong-rule", "wrong-cap", "bad-nonce"):
+-            cases.append(("event-selected-" + suffix, {"unknown": True}, ["read", "query", "reserved", "set"], True))
++            cases.append(("event-selected-" + suffix, {"unconfirmed": True}, ["read", "query", "reserved", "set"], True))
+         for mode, result, rows, pending in cases:
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -235,9 +239,9 @@ class ReceiptTests(unittest.TestCase):
+     def test_reinforcement_and_special_grindstone_policy_receipts_are_exact_and_neutral(self):
+         for mode,result,rows,pending in (
+             ("event-reinforcement",{"confirmed":True},["read","reserved","reinforcement","read","reserved","reinforcement"],False),
+-            ("event-reinforcement-malformed",{"unknown":True},["read","reserved","reinforcement"],True),
++            ("event-reinforcement-malformed",{"unconfirmed":True},["read","reserved","reinforcement"],True),
+             ("event-grindstone",{"confirmed":True},["read"]+["reserved","grindstone"]*3+["read","reserved","grindstone"],False),
+-            ("event-grindstone-malformed",{"unknown":True},["read","reserved","grindstone"],True),
++            ("event-grindstone-malformed",{"unconfirmed":True},["read","reserved","grindstone"],True),
+         ):
+             with self.subTest(mode=mode):
+                 work=self.base / mode
+@@ -261,7 +265,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_scoped_p2_armed_and_enemy_factor_receipts(self):
+         for mode, result, rows, pending in (
+             ("event-p2", {"confirmed": True}, ["read", "reserved", "p2", "read", "reserved", "p2"], False),
+-            ("event-p2-malformed", {"unknown": True}, ["read", "reserved", "p2"], True),
++            ("event-p2-malformed", {"unconfirmed": True}, ["read", "reserved", "p2"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -275,7 +279,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_ordinary_effects_armed_vs_observed_receipts(self):
+         for mode, result, rows, pending in (
+             ("event-ordinary", {"confirmed": True}, ["read", "reserved", "ordinary", "read", "reserved", "ordinary"], False),
+-            ("event-ordinary-malformed", {"unknown": True}, ["read", "reserved", "ordinary"], True),
++            ("event-ordinary-malformed", {"unconfirmed": True}, ["read", "reserved", "ordinary"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -289,7 +293,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_scoped_sight_death_pure_policy_receipts(self):
+         for mode, result, rows, pending in (
+             ("event-sight-death", {"confirmed": True}, ["read", "reserved", "sight-death", "read", "reserved", "sight-death"], False),
+-            ("event-sight-death-malformed", {"unknown": True}, ["read", "reserved", "sight-death"], True),
++            ("event-sight-death-malformed", {"unconfirmed": True}, ["read", "reserved", "sight-death"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -303,8 +307,8 @@ class ReceiptTests(unittest.TestCase):
+     def test_weight_dedicated_pending_and_unknown_receipts(self):
+         for mode, result, rows, pending in (
+             ("event-weight", {"confirmed": True}, ["read", "reserved", "weight-on", "reserved", "weight-off", "reserved", "weight-release", "read"], False),
+-            ("event-weight-malformed", {"unknown": True}, ["read", "reserved", "weight-on"], True),
+-            ("event-weight-malformed-off", {"unknown": True}, ["read", "reserved", "weight-on", "reserved", "weight-off"], True),
++            ("event-weight-malformed", {"unconfirmed": True}, ["read", "reserved", "weight-on"], True),
++            ("event-weight-malformed-off", {"unconfirmed": True}, ["read", "reserved", "weight-on", "reserved", "weight-off"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -318,7 +322,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_independent_movement_guard_attack_exact_receipt(self):
+         for mode, result, rows, pending in (
+             ("event-p1", {"confirmed": True}, ["read", "reserved", "p1", "read", "reserved", "p1"], False),
+-            ("event-p1-malformed", {"unknown": True}, ["read", "reserved", "p1"], True),
++            ("event-p1-malformed", {"unconfirmed": True}, ["read", "reserved", "p1"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -332,7 +336,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_ordinary_damage_defense_exact_receipt(self):
+         for mode, result, rows, pending in (
+             ("event-damage", {"confirmed": True}, ["read", "reserved", "damage", "read", "reserved", "damage"], False),
+-            ("event-damage-malformed", {"unknown": True}, ["read", "reserved", "damage"], True),
++            ("event-damage-malformed", {"unconfirmed": True}, ["read", "reserved", "damage"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -346,7 +350,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_qualified_p0_item_ergo_durability_receipts(self):
+         for mode, result, rows, pending in (
+             ("event-p0", {"confirmed": True}, ["read", "reserved", "p0", "read", "reserved", "p0"], False),
+-            ("event-p0-malformed", {"unknown": True}, ["read", "reserved", "p0"], True),
++            ("event-p0-malformed", {"unconfirmed": True}, ["read", "reserved", "p0"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -360,7 +364,7 @@ class ReceiptTests(unittest.TestCase):
+     def test_exact_speed_ownership_and_restore(self):
+         for mode, result, rows, pending in (
+             ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed"], False),
+-            ("event-speed-malformed", {"unknown": True}, ["read", "reserved", "speed"], True),
++            ("event-speed-malformed", {"unconfirmed": True}, ["read", "reserved", "speed"], True),
+         ):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+@@ -383,8 +387,38 @@ class ReceiptTests(unittest.TestCase):
+             ])
+             self.assertFalse(journal.exists())
+ 
++    def test_unstarted_and_failed_reads_do_not_create_unknown_writes(self):
++        for mode, result, expected in (
++            ("loading-write", {"confirmed": True}, ["read", "loading-unclaimed", "read", "reserved", "write"]),
++            ("loading-read", {"confirmed": True}, ["read", "loading-unclaimed", "read", "reserved", "write"]),
++            ("read-malformed", {"confirmed": True}, ["read", "read-malformed", "read", "reserved", "write"]),
++            ("read-lost", {"observationUnavailable": True, "routeUsable": False}, ["read", "read-claimed"]),
++        ):
++            with self.subTest(mode=mode):
++                work = self.base / mode
++                work.mkdir(mode=0o700)
++                journal, trace = work / "journal.json", work / "trace"
++                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
++                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
++                    self.assertEqual(trace.read_text().splitlines(), expected)
++                    self.assertFalse(journal.exists())
++
++    def test_terminal_edit_mismatch_preserves_evidence_and_allows_read(self):
++        for mode in ("binding", "value", "badjson"):
++            with self.subTest(mode=mode):
++                work = self.base / mode
++                work.mkdir(mode=0o700)
++                journal, trace = work / "journal.json", work / "trace"
++                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
++                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode, image=str(self.host)), {"unconfirmed": True})
++                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read"])
++                    before = journal.read_bytes()
++                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", "completed-same-lifetime"), {"allowed": True})
++                    self.assertEqual(journal.read_bytes(), before)
++                    self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read"])
++
+     def test_unknown_never_replayed_after_worker_restart(self):
+-        for mode in ("binding", "value", "badjson", "lost", "retired", "disk-replaced"):
++        for mode in ("lost", "retired", "disk-replaced"):
+             with self.subTest(mode=mode):
+                 work = self.base / mode
+                 work.mkdir(mode=0o700)
+diff --git a/Modules/lies_of_p/tests/test_lies_of_p_workbench.py b/Modules/lies_of_p/tests/test_lies_of_p_workbench.py
+index 6ff58b626800bdaf2b82fde7a8fcb026341a9172..aeae4ca274c0f698a81d3ef6b8c7b915c21a3f89 100644
+--- a/Modules/lies_of_p/tests/test_lies_of_p_workbench.py
++++ b/Modules/lies_of_p/tests/test_lies_of_p_workbench.py
+@@ -732,7 +732,13 @@ class Workbench(unittest.TestCase):
+                     home=home, scenario=scenario)
+                 self.assertEqual(page(query)["controls"]["selectedItemCount"]["value"], 4)
+                 refused(failed, "outcome_unknown")
+-                refused(blocked, "outcome_unknown", earlier=True)
++                if action == "selected-malformed":
++                    self.assertTrue(failed["error"]["completedUnconfirmed"])
++                    self.assertTrue(failed["state"]["workbench"]["connected"])
++                    refused(blocked, "not_ready")
++                else:
++                    refused(blocked, "outcome_unknown", earlier=True)
++                    self.assertEqual(blocked["error"]["earlierRequestID"], action)
+                 trace = self.trace(home)
+                 self.assertEqual(trace.count(f"selected-set:{action}:1:{nonce}:6"), 1)
+                 self.assertFalse(any("blocked" in row for row in trace))
+@@ -846,7 +852,13 @@ class Workbench(unittest.TestCase):
+                     refused(failed,"stale_action");refused(retry,"stale_action")
+                     self.assertIn("humanity-refused:acq-race",self.trace(home))
+                 else:
+-                    refused(failed,"outcome_unknown");refused(retry,"outcome_unknown",earlier=True)
++                    refused(failed,"outcome_unknown")
++                    if action == "acq-malformed":
++                        self.assertTrue(failed["error"]["completedUnconfirmed"])
++                        refused(retry,"not_ready")
++                    else:
++                        refused(retry,"outcome_unknown",earlier=True)
++                        self.assertEqual(retry["error"]["earlierRequestID"], action)
+                     self.assertEqual(sum(action in r for r in self.trace(home)),1)
+                 self.assertFalse(any("repeat" in r for r in self.trace(home)))
+ 
+@@ -954,15 +966,18 @@ class Workbench(unittest.TestCase):
+         self.assertFalse(error_page["settings"]["stamina"])
+         self.assertNotIn("binding", error_page["controls"]["ergo"])
+         self.assertNotIn("shortcutFeedback", error_page)
+-        refused(denied, "outcome_unknown", earlier=True)
+-        self.assertEqual(page(fenced)["status"]["key"], "host.status.restartRequired")
++        self.assertEqual(denied["targetScope"], {"kind": "independent"})
++        self.assertEqual(page(denied)["settings"]["speed"], 1.5)
++        self.assertEqual(page(denied)["shortcutFeedback"], "deferred")
++        self.assertEqual(page(fenced)["status"]["key"], "host.status.outcomeUnresolved")
+         self.assertEqual(page(fenced)["detail"]["key"], "liesOfP.status.detail.restartRequired")
+         # The shared token lets Core de-duplicate its own process fence issue.
+         # The per-game detailed explanation remains in the session state.
+-        self.assertEqual(page(fenced)["currentIssues"][0]["text"]["key"], "host.status.restartRequired")
++        self.assertEqual(page(fenced)["currentIssues"][0]["text"]["key"], "host.status.outcomeUnresolved")
+         self.assertEqual(page(fenced)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
+         self.assertNotIn("binding", page(fenced)["controls"]["ergo"])
+         refused(retry, "outcome_unknown", earlier=True)
++        self.assertEqual(retry["error"]["earlierRequestID"], "unknown")
+         self.assertEqual(page(replaced)["connectionMode"], "attachable")
+         self.assertTrue(page(menu)["settings"]["health"])
+         self.assertFalse(page(menu)["settings"]["stamina"])
+@@ -1025,13 +1040,14 @@ class Workbench(unittest.TestCase):
+         self.assertEqual(page(proper)["controls"]["ergo"]["value"], 90)
+         self.assertEqual(self.trace().count("connect"), 1)
+ 
+-    def test_refusal_recovery_does_not_retain_replaced_or_poisoned_lease(self):
+-        for token, code, status_after, recovery_read in [
+-            ("refusal-replaced", "not_ready", "liesOfP.status.unchecked", True),
+-            ("refusal-poisoned", "not_ready", "host.status.restartRequired", True),
+-            ("refusal-read-unavailable", "not_ready", "liesOfP.status.unchecked", True),
+-            ("refusal-read-unknown", "not_ready", "host.status.restartRequired", True),
+-            ("target-changed", "target_changed", "liesOfP.status.unchecked", False),
++    def test_refusal_recovery_keeps_only_current_usable_lease(self):
++        for token, code, status_after, connected, recovery_trace in [
++            ("refusal-replaced", "not_ready", "liesOfP.status.unchecked", False, ["status"]),
++            ("refusal-poisoned", "not_ready", "liesOfP.status.transportUnavailable", False, ["status"]),
++            ("refusal-read-unavailable", "not_ready", "liesOfP.status.awaitingObservation", True, ["status", "passive"]),
++            ("refusal-read-loading", "not_ready", "liesOfP.status.awaitingObservation", True, ["status", "passive"]),
++            ("refusal-read-unknown", "not_ready", "liesOfP.status.transportUnavailable", False, ["status", "passive"]),
++            ("target-changed", "target_changed", "liesOfP.status.unchecked", False, []),
+         ]:
+             with self.subTest(token=token):
+                 home = self.base / (self._testMethodName + "-" + token)
+@@ -1041,15 +1057,60 @@ class Workbench(unittest.TestCase):
+                 )
+                 refused(rejected, code)
+                 state = rejected["state"]["workbench"]
+-                self.assertFalse(state["connected"])
++                self.assertEqual(state["connected"], connected)
+                 self.assertEqual(state["status"]["key"], status_after)
+                 self.assertNotIn("binding", state["controls"]["ergo"])
+                 refused(follow, "not_ready")
+                 trace = self.trace(home)
+-                self.assertEqual(trace[trace.index("apply:" + token) + 1:], ["status"] if recovery_read else [])
++                self.assertEqual(trace[trace.index("apply:" + token) + 1:], recovery_trace)
+                 self.assertEqual(trace.count("connect"), 1)
+                 self.assertFalse(any(line.startswith("ergo:") for line in trace))
+ 
++    def test_proved_unstarted_write_waits_without_detaching_or_replay(self):
++        (*_, ready, refused_write, blocked, fresh, edited) = self.exchange(
++            *self.connect(), call("set_feature", "loading-write", feature="health", enabled=True),
++            call("set_ergo", "blocked-before-fresh-reading", player="1", value=8),
++            call("status"), call("set_ergo", "new-edit-after-reading", player="1", value=55),
++        )
++        refused(refused_write, "runtime_not_ready")
++        waiting = refused_write["state"]["workbench"]
++        self.assertTrue(waiting["connected"])
++        self.assertEqual(waiting["status"]["key"], "liesOfP.status.awaitingObservation")
++        self.assertEqual(waiting["settings"], page(ready)["settings"])
++        self.assertNotIn("binding", waiting["controls"]["ergo"])
++        self.assertNotIn("value", waiting["controls"]["ergo"])
++        refused(blocked, "not_ready")
++        self.assertTrue(page(fresh)["connected"])
++        self.assertEqual(page(edited)["controls"]["ergo"]["value"], 55)
++        trace = self.trace()
++        self.assertEqual(trace.count("connect"), 1)
++        self.assertEqual(trace.count("apply:loading-write"), 1)
++        self.assertIn("ergo:new-edit-after-reading:1:55", trace)
++        self.assertFalse(any("blocked-before-fresh-reading" in event for event in trace))
++
++    def test_local_actions_do_not_replay_or_clear_unknown_native_evidence(self):
++        (*_, enabled, lost, detached, reset, observed, denied, quit_reply) = self.exchange(
++            *self.connect(), call("set_feature", "confirmed", feature="health", enabled=True),
++            call("set_feature", "unknown", feature="stamina", enabled=True),
++            call("disconnect_local", "local-detach"), call("disable_all_local", "local-reset"),
++            call("status"), call("connect", "connect-denied"), call("quit_local", "local-quit"),
++        )
++        refused(lost, "outcome_unknown")
++        self.assertTrue(page(enabled)["settings"]["health"])
++        self.assertTrue(page(detached)["settings"]["health"])
++        for reply in detached, reset, quit_reply:
++            self.assertEqual(reply["targetScope"], {"kind": "independent"})
++            self.assertFalse(page(reply)["connected"])
++        self.assertFalse(page(reset)["settings"]["health"])
++        self.assertEqual(page(reset)["shortcutFeedback"], "unconfirmed")
++        self.assertEqual(page(reset)["notice"]["text"]["key"], "host.backend.error.intentClearedEffectsUnconfirmed")
++        self.assertEqual(page(observed)["status"]["key"], "host.status.outcomeUnresolved")
++        refused(denied, "outcome_unknown", earlier=True)
++        self.assertEqual(denied["error"]["earlierRequestID"], "unknown")
++        trace = self.trace()
++        self.assertEqual(trace.count("apply:unknown"), 1)
++        self.assertFalse(any(event.startswith(("disconnect:", "disable-all:")) for event in trace))
++
+     def test_health_activation_is_independent_of_missing_legion(self):
+         (*_, ready, selected) = self.exchange(
+             *self.connect(), call("set_feature", "health-still-available", feature="health", enabled=True),
+@@ -1549,9 +1610,11 @@ class Workbench(unittest.TestCase):
+         refused(lost, "outcome_unknown")
+         self.assertEqual(lost, replay)
+         refused(blocked, "outcome_unknown", earlier=True)
+-        refused(off, "outcome_unknown", earlier=True)
++        self.assertEqual(off["targetScope"], {"kind": "independent"})
++        self.assertEqual(page(off)["shortcutFeedback"], "unconfirmed")
++        self.assertFalse(page(off)["settings"]["weightPenalty"])
+         report = lost["state"]["workbench"]
+-        self.assertEqual(report["status"]["key"], "host.status.restartRequired")
++        self.assertEqual(report["status"]["key"], "host.status.outcomeUnresolved")
+         self.assertNotIn("binding", report["controls"]["removeWeightPenalty"])
+         self.assertNotIn("active", report["controls"]["removeWeightPenalty"])
+         self.assertFalse(report["settings"]["weightPenalty"])
+@@ -1657,6 +1720,12 @@ class Workbench(unittest.TestCase):
+         self.assertTrue(commands["set_weight_penalty"]["requiresTargetOwnership"])
+         self.assertFalse(commands["set_weight_penalty"]["supportsOfflineIntent"])
+         self.assertNotIn("refill", commands)
++        for role, command in [("localDisconnect", "disconnect_local"), ("localDisableAll", "disable_all_local"),
++                              ("localQuit", "quit_local")]:
++            self.assertEqual(workbench["session"][role], {"command": command})
++            self.assertFalse(commands[command]["requiresTrustedTarget"])
++            self.assertFalse(commands[command]["supportsOfflineIntent"])
++        self.assertFalse(commands["disconnect_local"]["requiresTargetOwnership"])
+         attrs = value_groups[1]["metrics"][-6:]
+         self.assertEqual([metric["id"] for metric in attrs], ["vitality", "vigor", "capacity", "motivity", "technique", "advance"])
+         self.assertTrue(all("edit" not in metric for metric in attrs))
+diff --git a/Modules/lies_of_p/workbench.json b/Modules/lies_of_p/workbench.json
+index 223a34675967c51c164dae9dbf309dddb6fe8f02..f81bdf35ed23ff44c685d6fc6b91c9fb98b705b0 100644
+--- a/Modules/lies_of_p/workbench.json
++++ b/Modules/lies_of_p/workbench.json
+@@ -4,7 +4,9 @@
+     "observedReadiness": true, "refreshAfterSaveRestore": true, "refresh": {"command": "status"},
+     "passiveRefresh": {"command": "passive_status"}, "launch": {"command": "launch"}, "connect": {"command": "connect"},
+     "disconnect": {"command": "disconnect"}, "disableAll": {"command": "disable_all"},
+-    "restore": {"command": "restore_settings"}, "quit": {"command": "quit"}
++    "restore": {"command": "restore_settings"}, "quit": {"command": "quit"},
++    "localDisconnect": {"command": "disconnect_local"}, "localDisableAll": {"command": "disable_all_local"},
++    "localQuit": {"command": "quit_local"}
+   },
+   "shortcuts": {
+     "storageVersion": 2,
+diff --git a/Modules/lies_of_p/worker/LiesOfPSession.swift b/Modules/lies_of_p/worker/LiesOfPSession.swift
+index 192f3b5fcd182d91aaa5c3f0ef939d9040582bf8..126f6b9f3b36984a06ec7f653a26ec188279c0bc 100644
+--- a/Modules/lies_of_p/worker/LiesOfPSession.swift
++++ b/Modules/lies_of_p/worker/LiesOfPSession.swift
+@@ -356,11 +356,13 @@ enum LiesOfPPreparationState: String {
+ 
+ struct LiesOfPObservation {
+     enum State: String {
+-        case unchecked, notInstalled, notRunning, launching, signatureRequired, incompatible, restartRequired, available, connected
++        case unchecked, notInstalled, notRunning, launching, signatureRequired, incompatible, restartRequired, transportUnavailable, available, connected
+     }
+ 
+     var state: State
+     var pid: Int32? = nil
++    var awaitingObservation = false // verified lease, but no current gameplay binding
++    var earlierRequestID: String? = nil // original durable reservation, never this refusal
+     var preparation: LiesOfPPreparationState = .missing
+     var canPrepare = false
+     var canRestore = false
+diff --git a/Modules/lies_of_p/worker/LiesOfPWorkbench.swift b/Modules/lies_of_p/worker/LiesOfPWorkbench.swift
+index 5eef57595067e7dfee902de6b5b2aa78eef6779a..b933d6ede76e0d579aa6bbabdec8e8b8557dbf49 100644
+--- a/Modules/lies_of_p/worker/LiesOfPWorkbench.swift
++++ b/Modules/lies_of_p/worker/LiesOfPWorkbench.swift
+@@ -72,22 +72,24 @@ extension LiesOfPObservation {
+ 
+     var status: WorkbenchState.Text {
+         switch state {
+-        case .connected: .init(player == nil ? "liesOfP.status.waiting" : "host.connected")
+-        case .restartRequired: .init("host.status.restartRequired")
++        case .connected: .init(awaitingObservation ? "liesOfP.status.awaitingObservation" :
++                              player == nil ? "liesOfP.status.waiting" : "host.connected")
++        case .restartRequired: .init("host.status.outcomeUnresolved")
+         default: .init("liesOfP.status." + state.rawValue)
+         }
+     }
+ 
+     var detail: WorkbenchState.Text {
+-        .init("liesOfP.status.detail." + (connected && player == nil ? "waiting" : state.rawValue))
++        .init("liesOfP.status.detail." + (awaitingObservation ? "awaitingObservation" :
++                                        connected && player == nil ? "waiting" : state.rawValue))
+     }
+ 
+     func workbench(settings: LiesOfPSettings, acquisitionDraft: LiesOfPAcquisitionDraft? = nil) -> LiesOfPWorkbenchPage {
+         var controls: BackendFields = [:]
+-        let blocked = state == .restartRequired ? detail : nil
++        let blocked = state == .restartRequired || state == .transportUnavailable ? detail : nil
+         let unavailable = WorkbenchState.Text("liesOfP.error.eventUnavailable")
+         func eventIssue(_ capability: LiesOfPEventCapabilities) -> WorkbenchState.Text? {
+-            blocked ?? (!connected || policyCapabilities.contains(capability) ? nil : unavailable)
++            !connected || policyCapabilities.contains(capability) ? nil : awaitingObservation ? detail : unavailable
+         }
+         // A non-gauge event toggle reports the currently admitted policy;
+         // it says nothing about whether an actual sight, death, hit, dodge,
+@@ -248,7 +250,8 @@ extension LiesOfPObservation {
+         if state != .notRunning { issues["launch"] = detail.field }
+         if state != .available && !connected { issues["connect"] = detail.field }
+         if !connected { issues["disconnect"] = detail.field }
+-        issues["disableAll"] = blocked?.field
++        // Local desired-state clearing is available even when the native
++        // route cannot confirm release; the Host selects localDisableAll.
+         var report: BackendFields = [
+             "connected": .bool(connected), "waiting": .bool(state == .available),
+             "status": status.field, "detail": detail.field, "controls": .object(controls),
+@@ -263,7 +266,7 @@ extension LiesOfPObservation {
+             // process fence already presents the same blocker. The detailed
+             // game-specific recovery explanation remains in `detail`.
+             report["currentIssues"] = .array([.object(["id": .string("connection"), "text": status.field])])
+-        case .signatureRequired, .incompatible:
++        case .signatureRequired, .incompatible, .transportUnavailable:
+             report["currentIssues"] = .array([.object(["id": .string("connection"), "text": detail.field, "title": status.field])])
+         default: break
+         }
+diff --git a/Modules/lies_of_p/worker/LiesOfPWorker.swift b/Modules/lies_of_p/worker/LiesOfPWorker.swift
+index ccca4a03758179aa37ce36d31b48f28209a2ac37..40123e186c944c193598992de05348a5f947b83c 100644
+--- a/Modules/lies_of_p/worker/LiesOfPWorker.swift
++++ b/Modules/lies_of_p/worker/LiesOfPWorker.swift
+@@ -90,7 +90,7 @@ final class LiesOfPWorker: WorkerAdapter {
+                 && (observation.enemyAnimationFactor == nil || observation.enemyAnimationFactor == 1)
+                 && observation.criticalRate == nil && !observation.weightArmed
+             observation.freshDefaultLease = false
+-            if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
++            if observation.connected && !observation.awaitingObservation && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
+             target = observation.scope
+         case .prepare, .restore:
+             guard !observation.connected else {
+@@ -107,7 +107,29 @@ final class LiesOfPWorker: WorkerAdapter {
+                     try transport.disconnect(requestID: request.id)
+                     return .init(state: .available, pid: observation.pid)
+                 }
++            } else {
++                transport.close()
++                target = .independent
++                if observation.state == .restartRequired || observation.state == .transportUnavailable {
++                    notice = .init(text: .init("host.backend.error.effectsUnconfirmed"), tone: .warning)
++                }
+             }
++        case .disconnectLocal, .disableAllLocal, .quitLocal:
++            // The Host selected an explicitly local action. Retire this
++            // Worker/lease, never post native Disable All on an unsafe route.
++            if command != .disconnectLocal { settings = .init() }
++            let previous = observation
++            transport.close()
++            if previous.state == .restartRequired || previous.state == .transportUnavailable {
++                observation = .init(state: previous.state, pid: previous.pid,
++                                    earlierRequestID: previous.earlierRequestID)
++            } else {
++                observation = .init(state: .unchecked, pid: previous.pid)
++            }
++            target = .independent
++            if command == .disableAllLocal { feedback = .unconfirmed }
++            notice = .init(text: .init(command == .disconnectLocal ? "host.backend.error.effectsUnconfirmed" :
++                                      "host.backend.error.intentClearedEffectsUnconfirmed"), tone: .warning)
+         case .restoreSettings:
+             guard !observation.connected, let restored = LiesOfPSettings(fields: params) else {
+                 throw WorkerFailure.invalid("invalid settings or live session")
+@@ -196,7 +218,7 @@ final class LiesOfPWorker: WorkerAdapter {
+             try apply(next, requestID: request.id)
+             if observation.enemyAnimationFactor == nil { feedback = .deferred }
+         case .setWeightPenalty:
+-            if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
++            if observation.state == .restartRequired { throw earlierAction() }
+             guard params.count==2, case .bool(let enabled)?=params["enabled"] else { throw WorkerFailure.invalid("invalid weight choice") }
+             let player=try owner(params,available:observation.eventCapabilities.contains(.weightPenalty) || (!enabled && observation.weightArmed))
+             observation=try native(recoverDefiniteRefusal:true) { try transport.setWeightPenalty(enabled,binding:player,requestID:request.id) }
+@@ -235,7 +257,7 @@ final class LiesOfPWorker: WorkerAdapter {
+                 let fresh=try transport.queryHumanity(binding:player,requestID:request.id)
+                 guard fresh.binding==player, fresh.eventCapabilities.contains(.humanityIncrease),
+                       let sample=fresh.humanityCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
+-                    throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
++                    throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+                 }
+                 return fresh
+             }
+@@ -255,7 +277,7 @@ final class LiesOfPWorker: WorkerAdapter {
+                 let fresh=try transport.queryWheel(binding:player,requestID:request.id)
+                 guard fresh.binding==player, fresh.eventCapabilities.contains(.wheelGrant),
+                       let sample=fresh.wheelCapture, sample.isValid, sample.nonce != nil, !sample.savePending else {
+-                    throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
++                    throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+                 }
+                 return fresh
+             }
+@@ -294,7 +316,7 @@ final class LiesOfPWorker: WorkerAdapter {
+                         let fresh=try transport.increaseHumanity(amount,binding:player,nonce:nonce,requestID:request.id)
+                         guard fresh.binding==player, fresh.eventCapabilities.contains(capability),
+                               let sample=fresh.humanityCapture, sample.confirms(amount,after:captured) else {
+-                            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
++                            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+                         }
+                         return fresh
+                     }
+@@ -304,7 +326,7 @@ final class LiesOfPWorker: WorkerAdapter {
+                         let fresh=try transport.grantWheel(amount,binding:player,nonce:nonce,requestID:request.id)
+                         guard fresh.binding==player, fresh.eventCapabilities.contains(capability),
+                               let sample=fresh.wheelCapture, sample.confirms(amount,after:captured) else {
+-                            throw WorkerFailure("outcome_unknown","host.backend.error.targetOutcomeUnknown")
++                            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+                         }
+                         return fresh
+                     }
+@@ -319,7 +341,7 @@ final class LiesOfPWorker: WorkerAdapter {
+                 let fresh = try transport.querySelectedItem(binding: player, requestID: request.id)
+                 guard fresh.binding == player, fresh.eventCapabilities.contains(.selectedItem),
+                       let item = fresh.selectedItem, item.isValid, item.nonce != nil, !item.savePending else {
+-                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
++                    throw WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
+                 }
+                 return fresh
+             }
+@@ -339,14 +361,20 @@ final class LiesOfPWorker: WorkerAdapter {
+                 let fresh = try transport.setSelectedItemCount(value, binding: player, nonce: nonce, requestID: request.id)
+                 guard fresh.binding == player, fresh.eventCapabilities.contains(.selectedItem),
+                       let item = fresh.selectedItem, item.confirms(value, after: captured) else {
+-                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
++                    throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+                 }
+                 return fresh
+             }
+             notice = .init(text: .init("liesOfP.feature.selectedItem.savePending"), tone: .information)
+         case .disableAll:
+             settings = .init() // explicit safety intent survives refusal/lease close
+-            if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
++            if observation.state == .restartRequired || observation.state == .transportUnavailable {
++                transport.close()
++                target = .independent
++                feedback = .unconfirmed
++                notice = .init(text: .init("host.backend.error.intentClearedEffectsUnconfirmed"), tone: .warning)
++                break
++            }
+             if observation.connected { observation=try native(recoverDefiniteRefusal:true) { try transport.disableAll(requestID:request.id) } }
+             if observation.weightPending { throw weightCleanupFailure() }
+             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
+@@ -392,22 +420,17 @@ final class LiesOfPWorker: WorkerAdapter {
+ 
+     /// Detached controls record preferences; a connected lease must actually support them.
+     private func requireIntent(_ capability: LiesOfPEventCapabilities) throws {
+-        if observation.connected || observation.state == .restartRequired { try requireEvent(capability) }
++        if observation.connected { try requireEvent(capability) }
+     }
+ 
+     private func requireEvent(_ capability: LiesOfPEventCapabilities) throws {
+-        if observation.state == .restartRequired {
+-            throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
+-        }
++        if observation.state == .restartRequired { throw earlierAction() }
+         guard observation.policyCapabilities.contains(capability) else {
+             throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
+         }
+     }
+ 
+     private func apply(_ next: LiesOfPSettings, requestID: String, authorizeSpeed: Bool = false) throws {
+-        if observation.state == .restartRequired {
+-            throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
+-        }
+         if observation.connected {
+             var admitted = next.nativeProjection(observation.policyCapabilities)
+             // Pure policy updates must never silently install an old speed
+@@ -419,10 +442,14 @@ final class LiesOfPWorker: WorkerAdapter {
+         settings = next
+     }
+ 
+-    /// Only the explicitly definite business-refusal paths may ask once for
+-    /// a fresh read from the already owned lease. Active status never installs
+-    /// a lease: it revalidates the existing exact lifetime, journal and receipt
+-    /// channel. Never retain a stale player, reconnect or retry the mutation.
++    private func earlierAction() -> WorkerFailure {
++        WorkerFailure("outcome_unknown", "host.backend.error.earlierOutcomeUnresolved")
++            .aboutEarlierAction(requestID: observation.earlierRequestID)
++    }
++
++    /// Only a definite business refusal may ask once for a fresh read.
++    /// An unstarted or authenticated-unconfirmed result invalidates the
++    /// binding and waits for another observation. Never retry the mutation.
+     private func native(recoverDefiniteRefusal: Bool = false, refreshConnectionRefusal: Bool = false, _ work: () throws -> LiesOfPObservation) throws -> LiesOfPObservation {
+         do { return try work() }
+         catch {
+@@ -431,40 +458,59 @@ final class LiesOfPWorker: WorkerAdapter {
+                 ?? WorkerFailure("operation_failed", "liesOfP.error.connectionFailed", diagnostic: BackendDiagnostic.detail(for: error))
+             let previous = observation
+             var confirmed: LiesOfPObservation?
+-            var needsRestart = failure.outcomeUnknown
+-            if recoverDefiniteRefusal, previous.connected, let pid = previous.pid,
+-               !failure.outcomeUnknown, !failure.earlierAction, !failure.terminal,
+-               ["stale_action", "invalid_request", "invalid_value", "not_ready"].contains(failure.code) {
++            var needsRestart = failure.outcomeUnknown && !failure.completedUnconfirmed
++            var routeUnavailable = failure.code == "observation_unavailable"
++            func passiveFailureState() -> LiesOfPObservation? {
++                guard let fresh = try? transport.status(passive: true),
++                      previous.pid == nil || fresh.pid == previous.pid else { return nil }
++                // A cached ordinary player reading cannot settle a failed
++                // action. Only an invalidated lease, or explicit route state,
++                // can be admitted without a fresh observation.
++                if fresh.awaitingObservation || fresh.state == .restartRequired ||
++                   fresh.state == .transportUnavailable ||
++                   (failure.earlierAction && failure.completedUnconfirmed && fresh.connected) ||
++                   (refreshConnectionRefusal && fresh.state == .available) {
++                    return fresh
++                }
++                return nil
++            }
++            if failure.code == "runtime_not_ready" || failure.completedUnconfirmed ||
++                routeUnavailable || failure.outcomeUnknown {
++                confirmed = passiveFailureState()
++            } else if recoverDefiniteRefusal, previous.connected, let pid = previous.pid,
++                      !failure.earlierAction, !failure.terminal,
++                      ["stale_action", "invalid_request", "invalid_value", "not_ready"].contains(failure.code) {
+                 do {
+                     let fresh = try transport.status(passive: false)
+                     if fresh.pid == pid {
+-                        if fresh.connected { confirmed = fresh }
+-                        else if fresh.state == .restartRequired { needsRestart = true }
++                        if fresh.connected || fresh.state == .restartRequired ||
++                            fresh.state == .transportUnavailable { confirmed = fresh }
+                     }
+                 } catch let readFailure as WorkerFailure {
+-                    // The refused mutation remains definite. A failed read
+-                    // must not erase a discovered fence or claim a new live owner.
+-                    needsRestart = readFailure.outcomeUnknown
++                    // A new observation fault is not a second failed write.
++                    // A proved no-start keeps its still-admitted lease.
++                    needsRestart = readFailure.earlierAction && readFailure.outcomeUnknown
++                    routeUnavailable = readFailure.code == "observation_unavailable"
++                    if readFailure.code == "runtime_not_ready" || readFailure.code == "not_ready" ||
++                       routeUnavailable || needsRestart {
++                        confirmed = passiveFailureState()
++                    }
+                 } catch { /* No verified observation; retire this lease below. */ }
+             }
+-            // A typed, definite attach refusal is not an unknown gameplay
+-            // result. Re-read only passive discovery to present the current
+-            // reason; never retain a stale player or install a lease here.
+             if refreshConnectionRefusal, !previous.connected, !failure.outcomeUnknown,
+                !failure.earlierAction, !failure.terminal,
+                ["attach_denied", "incompatible"].contains(failure.code) {
+                 do {
+                     let fresh = try transport.status(passive: true)
+-                    if fresh.state == .signatureRequired || fresh.state == .incompatible { confirmed = fresh }
+-                    else if fresh.state == .restartRequired { needsRestart = true }
+-                } catch let readFailure as WorkerFailure {
+-                    needsRestart = readFailure.outcomeUnknown
++                    if fresh.state == .signatureRequired || fresh.state == .incompatible ||
++                        fresh.state == .restartRequired || fresh.state == .transportUnavailable { confirmed = fresh }
+                 } catch { /* Never manufacture a reason from a stale observation. */ }
+             }
+             if let confirmed { observation = confirmed }
+             else {
+                 transport.close()
+-                observation = .init(state: needsRestart ? .restartRequired : .unchecked, pid: previous.pid)
++                observation = .init(state: needsRestart ? .restartRequired : routeUnavailable ? .transportUnavailable : .unchecked,
++                                    pid: previous.pid, earlierRequestID: previous.earlierRequestID)
+             }
+             var report = observation.workbench(settings: settings)
+             report.notice = .init(text: .init(failure.presentation, arguments: failure.presentationArguments), tone: .warning)
+diff --git a/Modules/lies_of_p/worker/Transport/LiesOfPReceiptChannel.swift b/Modules/lies_of_p/worker/Transport/LiesOfPReceiptChannel.swift
+index ddab0300292317b32f978e9fb43cda813f194f2e..b8a2b21c35094ead63b1c6f8472af2d0748a4729 100644
+--- a/Modules/lies_of_p/worker/Transport/LiesOfPReceiptChannel.swift
++++ b/Modules/lies_of_p/worker/Transport/LiesOfPReceiptChannel.swift
+@@ -1,6 +1,7 @@
+ import Foundation
+ 
+ #if canImport(Darwin)
++import Darwin
+ /// One verified process lifetime and its one admitted mailbox. Observation
+ /// caching and the durable journal therefore have exactly the same owner.
+ final class LiesOfPReceiptChannel {
+@@ -9,13 +10,26 @@ final class LiesOfPReceiptChannel {
+     private let journal: RuntimeRecoveryJournal
+     private let version: String
+     private var lastConfirmed: LiesOfPObservation?
++    private(set) var awaitingObservation = true
+     private var closed = false
+     private(set) var speedMayBeOwned = false
+     private(set) var weightMayBeOwned = false
+ 
+     private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
+     private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+-    private static let restart = unknown.aboutEarlierAction
++    private static let waiting = WorkerFailure("runtime_not_ready", "liesOfP.error.notReady")
++    private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
++    private static let unconfirmed = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
++
++    private func earlierAction() -> WorkerFailure {
++        WorkerFailure("outcome_unknown", "host.backend.error.earlierOutcomeUnresolved")
++            .aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
++    }
++
++    private func invalidateObservation() {
++        lastConfirmed = nil
++        awaitingObservation = true
++    }
+ 
+     init(lifetime: ProcessLifetime, mailbox: CommandMailbox, journal: RuntimeRecoveryJournal, version: String) {
+         self.lifetime = lifetime
+@@ -33,11 +47,14 @@ final class LiesOfPReceiptChannel {
+             lastConfirmed = nil
+             return nil
+         }
+-        return lastConfirmed
++        return awaitingObservation
++            ? .init(state: .connected, pid: lifetime.pid, awaitingObservation: true, gameVersion: version)
++            : lastConfirmed
+     }
+ 
+     func close() throws {
+         closed = true
++        awaitingObservation = false
+         lastConfirmed = nil
+         try mailbox.close()
+     }
+@@ -46,6 +63,10 @@ final class LiesOfPReceiptChannel {
+                   value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
+                   acquisitionNonce: String? = nil, confirmed: Bool = false, requestID: String? = nil,
+                   timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
++        let readOnly = operation == .read || operation == .querySelectedItem || operation == .queryHumanity || operation == .queryWheel
++        // An earlier unconfirmed command or a proved no-start has retired the
++        // old owner/captures. Require a newly observed scope before editing.
++        if awaitingObservation && operation != .read && operation != .disableAll { throw Self.waiting }
+         let admittedBinding = operation == .apply && settings.needsPlayerBinding ? lastConfirmed?.binding : binding
+         let capturedItem = lastConfirmed?.selectedItem
+         let capturedHumanity = lastConfirmed?.humanityCapture
+@@ -86,15 +107,24 @@ final class LiesOfPReceiptChannel {
+         let reservation: RecoveryRequest?
+         do {
+             guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
+-            if operation == .read || operation == .querySelectedItem || operation == .queryHumanity || operation == .queryWheel {
+-                do { try journal.requireClear(lifetime) } catch { throw Self.restart }
++            if readOnly {
++                do { try journal.requireClear(lifetime) } catch { throw earlierAction() }
+                 reservation = nil
+             } else {
+                 // begin checks and records under the same journal lock. A
+                 // competing reservation cannot pass a stale preliminary read.
+                 do { reservation = try journal.begin(lifetime, method: String(describing: operation), requestID: requestID) }
+-                catch is RecoveryFailure { throw Self.restart }
++                catch is RecoveryFailure {
++                    if let duplicate = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
++                        throw Self.unconfirmed.aboutEarlierAction(requestID: duplicate)
++                    }
++                    throw earlierAction()
++                }
+             }
++        } catch let failure as WorkerFailure where failure.earlierAction && failure.completedUnconfirmed {
++            // An exact earlier ID has no new effect and must not discard
++            // a newer, verified observation.
++            throw failure
+         } catch {
+             lastConfirmed = nil
+             throw error
+@@ -104,8 +134,28 @@ final class LiesOfPReceiptChannel {
+         }
+         func uncertain() -> WorkerFailure {
+             lastConfirmed = nil
++            awaitingObservation = false
+             mailbox.poison()
+-            return Self.unknown
++            return readOnly ? Self.observationFailure : Self.unknown
++        }
++        // An authenticated terminal receipt has been consumed by the game.
++        // The business result may still be unconfirmed, but the route does
++        // not become globally poisoned. Persist the actual request's terminal
++        // uncertainty before releasing its receipt, and discard all bindings.
++        func terminalUnconfirmed(_ ticket: MailboxTicket) -> WorkerFailure {
++            guard (try? current()) == true else { return uncertain() }
++            invalidateObservation()
++            if let reservation {
++                let context = admittedBinding.map { ["binding": $0] }
++                do {
++                    guard try journal.finish(reservation, outcome: .unconfirmed, receipt: context) else {
++                        throw RecoveryFailure.lifetime
++                    }
++                } catch { return uncertain() }
++            }
++            do { try mailbox.acknowledge(ticket) }
++            catch { mailbox.poison() }
++            return readOnly ? Self.observationFailure : Self.unconfirmed
+         }
+ 
+         let priorSpeedOwnership = speedMayBeOwned, priorWeightOwnership=weightMayBeOwned
+@@ -126,10 +176,21 @@ final class LiesOfPReceiptChannel {
+             lastConfirmed = nil
+             let refusal: WorkerFailure
+             switch error {
++            case let terminal as MailboxUnconfirmed:
++                throw terminalUnconfirmed(terminal.ticket)
+             case let failure as WorkerFailure where !failure.outcomeUnknown: refusal = failure
+-            case MailboxFailure.notStarted, MailboxFailure.notSent, MailboxFailure.rejected,
++            case MailboxFailure.notStarted(targetLost: let targetLost):
++                if targetLost { refusal = WorkerFailure("target_changed", "liesOfP.error.changed") }
++                else { invalidateObservation(); refusal = Self.waiting }
++            case MailboxFailure.notSent(let code) where code == ESRCH:
++                refusal = WorkerFailure("target_changed", "liesOfP.error.changed")
++            case MailboxFailure.notSent, MailboxFailure.rejected,
+                  MailboxFailure.invalidRequest: refusal = Self.unavailable
+-            case MailboxFailure.restartRequired, MailboxFailure.unacknowledged: refusal = Self.restart
++            case MailboxFailure.restartRequired, MailboxFailure.unacknowledged:
++                // This new reservation was never sent. A poisoned route is
++                // an availability failure, not a new unknown gameplay edit.
++                do { try complete() } catch { throw uncertain() }
++                throw Self.observationFailure
+             default:
+                 throw uncertain()
+             }
+@@ -139,6 +200,9 @@ final class LiesOfPReceiptChannel {
+             catch { throw uncertain() }
+             speedMayBeOwned = priorSpeedOwnership
+             weightMayBeOwned=priorWeightOwnership
++            if readOnly && refusal.code == "not_ready" && isUsable && (try? current()) == true {
++                invalidateObservation()
++            }
+             throw refusal
+         }
+ 
+@@ -213,19 +277,29 @@ final class LiesOfPReceiptChannel {
+             }
+             if operation == .disableAll, result.weightArmed || result.weightActive == true { throw BackendStorageError.malformed }
+             if operation == .ergo, result.ergo != value { throw BackendStorageError.malformed }
+-            // A receipt that arrived from the former owner cannot authorize a
+-            // report for a replacement target.
++            // The terminal envelope is authenticated, but only a current
++            // target can authorize a fresh observation.
+             guard try current() else { throw RecoveryFailure.lifetime }
+-            try mailbox.acknowledge(receipt.ticket)
+-            try complete()
++            do {
++                try mailbox.acknowledge(receipt.ticket)
++                try complete()
++            } catch {
++                throw uncertain()
++            }
+             lastConfirmed = result
++            awaitingObservation = false
+             speedMayBeOwned = result.speedOwned
+             weightMayBeOwned = result.weightArmed || result.weightPending || result.weightActive == true
+             return result
+-        } catch {
+-            // The packet was evaluated. Decode, owner, ACK or journal failures
+-            // now leave the reservation unknown, never a pre-send refusal.
++        } catch let failure as WorkerFailure {
++            throw failure
++        } catch RecoveryFailure.lifetime {
+             throw uncertain()
++        } catch {
++            // A valid terminal success that cannot prove the intended
++            // business result is unconfirmed; never claim the edit succeeded.
++            guard (try? current()) == true else { throw uncertain() }
++            throw terminalUnconfirmed(receipt.ticket)
+         }
+     }
+ }
+diff --git a/Modules/lies_of_p/worker/Transport/LiesOfPTransport.swift b/Modules/lies_of_p/worker/Transport/LiesOfPTransport.swift
+index 0a80de97b26b6f49c01fa35cc67d00652f194a87..4c761dfb823965d4fd64f92f62516ed3317ccdd1 100644
+--- a/Modules/lies_of_p/worker/Transport/LiesOfPTransport.swift
++++ b/Modules/lies_of_p/worker/Transport/LiesOfPTransport.swift
+@@ -9,11 +9,17 @@ final class LiesOfPTransport: LiesOfPTransporting {
+     private let lifecycle = LiesOfPLifecycle()
+     private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
+     private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+-    private static let restart = unknown.aboutEarlierAction
++    private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
++
++    private func earlierAction(_ owner: ProcessLifetime) -> WorkerFailure {
++        WorkerFailure("outcome_unknown", "host.backend.error.earlierOutcomeUnresolved")
++            .aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: owner))
++    }
+     #if canImport(Darwin)
+     private var verified: (target: BackendTarget, proof: LiesOfPExecutableVerifier.Verification)?
+     private var connected: BackendTarget?
+     private var channel: LiesOfPReceiptChannel?
++    private var initialReadPending = false
+     // Once a compatible listener was seen, its temporary absence cannot
+     // authorize another bootstrap of that same process.
+     private var residentSeen: ProcessLifetime?
+@@ -23,7 +29,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+         installation = try LiesOfPInstallation(manifest: WorkerConfiguration.manifestURL, home: URL(fileURLWithPath: home), dataDirectory: dataDirectory)
+         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-recovery.json"),
+-                                         codec: JournalFormat.receipts(version: 1))
++                                         codec: JournalFormat.availableReceipts(version: 2, previous: .receipts(version: 1)))
+     }
+ 
+     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+@@ -199,14 +205,22 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         }
+         let owner = target.lifetime
+         do {
+-            if let pending = try journal.read(), !owner.replaces(pending.lifetime) {
++            if let pending = try journal.read(), !owner.replaces(pending.lifetime),
++               pending.requests.contains(where: { $0.outcome != .unconfirmed }) {
+                 close()
+-                return decorate(.init(state: .restartRequired, pid: owner.pid), for: target)
++                return decorate(.init(state: .restartRequired, pid: owner.pid,
++                                      earlierRequestID: try journal.unresolvedRequestID(for: owner)), for: target)
+             }
+             if connected?.lifetime.same(owner) == true, let channel {
+                 guard channel.isUsable else {
+                     close()
+-                    return decorate(.init(state: .restartRequired, pid: owner.pid), for: target)
++                    return decorate(.init(state: .transportUnavailable, pid: owner.pid), for: target)
++                }
++                if initialReadPending {
++                    // A Connect has installed a lease, but its first native
++                    // read has not completed. Only Connect may finish attach
++                    // and restore settings, never an ordinary status read.
++                    return decorate(.init(state: .available, pid: owner.pid), for: target)
+                 }
+                 if passive {
+                     // Passive diagnostics/readiness must not turn an owned, active
+@@ -221,7 +235,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
+                 return try exchange(.read)
+             }
+         } catch {
+-            close()
++            // A terminal read fault may have released its receipt without
++            // producing current readings; keep that verified lease for the
++            // next readiness event. Physical route loss still retires it.
++            if channel?.isUsable != true || channel?.awaitingObservation != true {
++                close()
++            }
+             throw error
+         }
+         // A different lifetime (or a missing lease) retires the old snapshot,
+@@ -235,7 +254,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+                                                        eligible: { try eligible(target) })
+             let state: LiesOfPObservation.State = switch admission {
+             case .cold, .waiting, .ready: .available
+-            case .restart: .restartRequired
++            case .restart: .transportUnavailable
+             case .signatureRequired: .signatureRequired
+             }
+             return decorate(.init(state: state, pid: owner.pid), for: target)
+@@ -251,10 +270,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         #if canImport(Darwin) && arch(arm64)
+         guard let target = try locate() else { throw WorkerFailure("not_running", "liesOfP.error.notRunning") }
+         let lifetime = target.lifetime
+-        if connected?.lifetime.same(lifetime) == true, channel != nil { return try exchange(.read) }
++        if connected?.lifetime.same(lifetime) == true, channel != nil {
++            return try readForConnect(target)
++        }
+         close()
+         do { try journal.prepare(lifetime) }
+-        catch is RecoveryFailure { throw Self.restart }
++        catch is RecoveryFailure { throw earlierAction(lifetime) }
+         let endpoint = try installation.endpoint(for: target)
+         func requireTime(_ seconds: TimeInterval) throws {
+             guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.unavailable }
+@@ -268,7 +289,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+                                                    eligible: { try eligible(target) })
+         switch admission {
+         case .ready, .waiting: break
+-        case .restart: throw Self.restart
++        case .restart: throw Self.observationFailure
+         case .signatureRequired: throw Self.signatureRequired
+         case .cold:
+             try requireTime(8)
+@@ -285,19 +306,19 @@ final class LiesOfPTransport: LiesOfPTransporting {
+                 case .unknown: throw Self.unknown
+                 case .released: try noteListener(target)
+                 }
+-            } catch is RecoveryFailure { throw Self.restart }
++            } catch is RecoveryFailure { throw earlierAction(lifetime) }
+             // A successful debugger release is not a ready mailbox. Require
+             // a fresh authenticated listener; no attach fallback if missing.
+             try requireTime(MailboxEndpoint.exchangeSeconds)
+             ping = try endpoint.ping()
+-            guard ping != nil else { throw Self.restart }
++            guard ping != nil else { throw Self.observationFailure }
+         }
+ 
+         // Poll only readiness within the current explicit connect request,
+         // never in the background. Healthy not-ready listeners must not
+         // cause another bootstrap, even on a later connect.
+         while let state = ping {
+-            if state.tainted || state.receiptPending { throw Self.restart }
++            if state.tainted || state.receiptPending { throw Self.observationFailure }
+             if state.ready {
+                 try requireTime(5)
+                 guard try current(target) else { throw Self.unavailable }
+@@ -305,20 +326,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
+                     let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.listener(for: lifetime.pid))
+                     channel = LiesOfPReceiptChannel(lifetime: lifetime, mailbox: mailbox, journal: journal,
+                                                     version: installation.version)
+-                } catch MailboxFailure.restartRequired { throw Self.restart }
++                } catch MailboxFailure.restartRequired { throw Self.observationFailure }
+                 connected = target
+-                var result = try exchange(.read)
+-                if result.activeMask == 0, result.activeAttributes == 0, result.criticalRate == nil, !result.speedOwned,
+-                   result.speed == nil || result.speed == 1 {
+-                    result.freshDefaultLease = true
+-                }
+-                return result
++                initialReadPending = true
++                return try readForConnect(target)
+             }
+             guard try current(target) else { throw Self.unavailable }
+             if ContinuousClock.now.advanced(by: .seconds(8.1)) >= deadline { break }
+             Thread.sleep(forTimeInterval: 0.1)
+             ping = try endpoint.ping()
+-            guard ping != nil else { throw Self.restart }
++            guard ping != nil else { throw Self.observationFailure }
+         }
+         guard try current(target) else { throw Self.unavailable }
+         return decorate(.init(state: .available, pid: lifetime.pid), for: target)
+@@ -327,21 +344,25 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         #endif
+     }
+ 
+-    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation {
+-        #if canImport(Darwin)
+-        if settings == .init(), let channel, !channel.isUsable {
+-            close()
+-            throw Self.restart
+-        }
+-        #endif
+-        do { return try exchange(.apply, settings: settings, requestID: requestID) }
+-        catch {
+-            // If explicit Disable All cannot be confirmed, close publishes
+-            // its atomic lease fence before notification/descriptor waits.
+-            // No prior policy may keep running on a blocked/unknown channel.
+-            if settings == .init() { close() }
+-            throw error
++    #if canImport(Darwin)
++    private func readForConnect(_ target: BackendTarget) throws -> LiesOfPObservation {
++        var result = try exchange(.read)
++        if initialReadPending {
++            guard !result.awaitingObservation else {
++                return decorate(.init(state: .available, pid: target.lifetime.pid), for: target)
++            }
++            initialReadPending = false
++            if result.activeMask == 0, result.activeAttributes == 0, result.criticalRate == nil, !result.speedOwned,
++               result.speed == nil || result.speed == 1 {
++                result.freshDefaultLease = true
++            }
+         }
++        return result
++    }
++    #endif
++
++    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation {
++        try exchange(.apply, settings: settings, requestID: requestID)
+     }
+ 
+     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation {
+@@ -384,9 +405,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
+     func disconnect(requestID: String) throws {
+         lifecycle.retire()
+         #if canImport(Darwin)
+-        guard let channel, let target = connected else { close(); throw Self.unavailable }
++        guard let channel, let target = connected else { close(); return }
+         defer { close() }
+-        guard channel.isUsable else { throw Self.restart }
++        guard channel.isUsable else { throw Self.observationFailure }
+         if channel.speedMayBeOwned || channel.weightMayBeOwned {
+             // Explicit native coefficient restoration must have its own
+             // confirmed receipt before a successful disconnect. A blocked
+@@ -410,6 +431,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         try? channel?.close()
+         channel = nil
+         connected = nil
++        initialReadPending = false
+         #endif
+     }
+ 
+@@ -420,10 +442,18 @@ final class LiesOfPTransport: LiesOfPTransporting {
+         guard let target = connected, let channel else {
+             throw WorkerFailure("target_changed", "liesOfP.error.changed")
+         }
+-        let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
+-                                          selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
+-                                          requestID: requestID, current: { try current(target) })
+-        return decorate(result, for: target)
++        do {
++            let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
++                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
++                                              requestID: requestID, current: { try current(target) })
++            return decorate(result, for: target)
++        } catch let failure as WorkerFailure where operation == .read && (failure.code == "runtime_not_ready" || failure.code == "not_ready") {
++            if channel.awaitingObservation,
++               let waiting = try channel.passive(for: target.lifetime, current: { try current(target) }) {
++                return decorate(waiting, for: target)
++            }
++            throw failure
++        }
+         #else
+         throw Self.unavailable
+         #endif
