@@ -325,6 +325,15 @@ extension MountedPackParity {
                     let bottom = latest[index].map { $0.frame.maxY }.max()!, next = latest[index + 1].map { $0.frame.minY }.min()!
                     if next - bottom < 2 * padding - 1 { found.append("runs out of its card into \(editors[index + 1].id)") }
                 }
+                if let pictures {
+                    let shown = latest[index].reduce(NSRect.null) { $0.union($1.frame) }
+                    let area = NSRect(x: card.minX - padding, y: shown.minY - 30, width: width, height: shown.height + 60).intersection(host.bounds).integral
+                    let bitmap = host.bitmapImageRepForCachingDisplay(in: area)!
+                    host.cacheDisplay(in: area, to: bitmap)
+                    let name = [activeGame, editor.id, state, localization.language.rawValue, String(Int(width))].joined(separator: "-")
+                    try! bitmap.representation(using: .png, properties: [:])!
+                        .write(to: URL(fileURLWithPath: pictures).appendingPathComponent(name + ".png"))
+                }
                 layoutViolations += found.map { "\(editor.id), \(state), \(localization.language.rawValue), \(Int(width)): \($0)" }
             }
         }
@@ -335,8 +344,16 @@ extension MountedPackParity {
         }
     }
 
+    /// The folder for a picture of every checked editor. With it, violations are listed and the run goes on.
+    private var pictures: String? { ProcessInfo.processInfo.environment["MGT_LAYOUT_PICTURES"] }
+
     /// One run on the hosted Mac is expensive, so it reports the violations of every editor, state and width.
     func reportLayouts() {
+        if pictures != nil {
+            print("LAYOUT \(activeGame): \(layoutViolations.count) violations")
+            layoutViolations.forEach { print("LAYOUT \(activeGame), \($0)") }
+            layoutViolations = []
+        }
         if !layoutViolations.isEmpty { fail("\(layoutViolations.count) editor layout violations\n" + layoutViolations.joined(separator: "\n")) }
     }
 }
