@@ -111,14 +111,15 @@ private final class OwnedMailbox: HadesDirectMailbox {
             if seq == 2 && self.home.lastPathComponent == "handoff" {
                 // Another lease now owns a new, unconfirmed request with the
                 // same method and target. This ACK still belongs to the old one.
-                let replacement = record.filter { ["pid", "identity", "method"].contains($0.key) }
+                let replacement: [String: Any] = ["pid": document["pid"]!, "identity": document["identity"]!,
+                                                  "method": record["method"]!]
                 let data = try JSONSerialization.data(withJSONObject: replacement, options: [.sortedKeys])
                 try data.write(to: path.appendingPathExtension("next"))
                 try data.write(to: path, options: .atomic)
             } else if seq == 2 && !self.disconnectScenario && (!self.clockExit || self.home.lastPathComponent.hasPrefix("clock-exit-replaced-")) {
                 // The Host may install this same-owner marker after this ACK.
                 let unknown: [String: Any] = ["pid": self.owner.pid, "identity": self.owner.identity as Any, "method": "set_value"]
-                let replacement = self.home.lastPathComponent == "clock-exit-replaced-confirmed" ? record : unknown
+                let replacement = self.home.lastPathComponent == "clock-exit-replaced-confirmed" ? document : unknown
                 try JSONSerialization.data(withJSONObject: replacement).write(to: path.appendingPathExtension("next"))
             }
             if seq == 6 && !self.clockScenario && !self.clockExit && !self.disconnectScenario { throw POSIXError(.ETIMEDOUT) }

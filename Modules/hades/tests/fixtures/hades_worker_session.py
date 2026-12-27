@@ -127,7 +127,9 @@ def check_worker_session(root, launcher, invoke):
             assert observed["diagnostics"]["state"]["features"]["gameSpeed"] == speed
     files = other / "Library/Application Support/MacGamingTrainer/hades"
     assert json.loads((files / "preferences.json").read_bytes())["features"]["gameSpeed"] == 2.5
-    assert json.loads((files / "runtime-request.json").read_bytes())["outcome"] == "confirmed"
+    document = json.loads((files / "runtime-request.json").read_bytes())
+    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    assert document["requests"][0]["outcome"] == "confirmed"
     assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()
 
     # Ownership reacquisition must drop the previous ready Hero, whether or
@@ -160,7 +162,8 @@ def check_worker_session(root, launcher, invoke):
             "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
         ]
 
-    # An edit on a live session is refused the same way, before it is saved.
+    # A blocked live route still admits independent durable preferences;
+    # do not dispatch another gameplay write or alter the earlier marker.
     other = root / "replaced-edit"
     other.mkdir()
     shutil.copy2(home / "Child", other / "Child")
@@ -169,8 +172,15 @@ def check_worker_session(root, launcher, invoke):
                                     dict(batch[9], id="changed-receipt")],
                   worker=worker, replace_journal=data / "runtime-request.json")["replies"]
     assert rows[1]["result"]["heroReady"], rows[1]
-    assert rows[2]["error"]["code"] == "outcome_unknown" and rows[2]["error"]["earlierAction"], rows[2]
-    assert not (data / "preferences.json").exists()
+    assert rows[2]["ok"], rows[2]
+    state = rows[2]["result"]
+    assert not state["connected"] and not state["heroReady"] and state["recovery"]["outcome"] == "unknown", state
+    assert json.loads((data / "preferences.json").read_bytes())["features"]["invincibility"] is True
+    marker = data / "runtime-request.json"
+    assert marker.read_bytes() == marker.with_suffix(".json.next").read_bytes()
+    assert (other / "trace").read_text().splitlines() == [
+        "ping", "bootstrap", "ping", "configure", "ack", "status", "ack", "close",
+    ]
 
     # A new lease can supersede a confirmed status before the ACK returns.
     # Same lifetime and method are not enough to identify the receipt.

@@ -238,7 +238,11 @@ enum ColdConnect {
                 wanted["connected"] = true
                 wanted["heroId"] = "first"
             }
-            precondition(NSDictionary(dictionary: receipt).isEqual(to: wanted), mode.rawValue)
+            // Compare canonical JSON, not Foundation's NSDictionary bridging across
+            // independently decoded Swift/NSNumber values on Linux.
+            let actual = try JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys])
+            let expected = try JSONSerialization.data(withJSONObject: wanted, options: [.sortedKeys])
+            precondition(actual == expected, "\(mode.rawValue): \(String(decoding: actual, as: UTF8.self)) != \(String(decoding: expected, as: UTF8.self))")
         } else {
             precondition(row["receipt"] is NSNull, mode.rawValue)
         }

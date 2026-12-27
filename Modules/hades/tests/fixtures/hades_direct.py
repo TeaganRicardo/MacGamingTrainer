@@ -561,9 +561,12 @@ def alternative_plan(session, worker):
         session.assert_running()
         (root / "done").touch()
         try:
-            # The successful connection sampled the clock; the racing Status
-            # delivered its own observation but could not send a second read.
-            assert session.line() == "clock 1"
+            # The racing Status may still sample the clock: it is a pure
+            # read, not a second gameplay mutation. Its competing unresolved
+            # reservation must nevertheless remain intact, and the preceding
+            # reply checks forbid a stale connected projection.
+            clock_line = session.line()
+            assert clock_line == "clock 2", clock_line
             assert session.line() == "done 2" and session.peer.wait(5) == 0
         finally:
             (root / "done").unlink()

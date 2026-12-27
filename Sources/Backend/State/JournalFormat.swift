@@ -4,7 +4,7 @@ import Foundation
 /// interpretation of receipts. The legacy exclusive format has no request ID.
 /// An owned-mailbox journal may also read the version it replaced: those rows
 /// have no mailbox key and so prove nothing. The next write uses its own version.
-enum JournalFormat: RecoveryCodec {
+enum JournalFormat: RecoveryCodec, Sendable {
     case singleRequest(version: Int)
     case ownedMailboxRequest(version: Int, migratesRequest: Int? = nil, migratesOwnedRequest: Int? = nil)
     case receipts(version: Int)

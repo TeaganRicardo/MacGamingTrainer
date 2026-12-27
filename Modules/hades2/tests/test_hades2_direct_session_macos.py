@@ -900,9 +900,10 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert row["result"]["activeFeatures"]["gameSpeed"] is False, row
             assert row["result"]["runtimeDiagnostics"]["gameSpeedAppliedValue"] == 1.0, row
 
-            # A terminal Lua ERROR uncertainty retains its receipt and
-            # can be followed by a fresh current status in the same process.
-            run1.set_scene("unknown-once")
+            # A complete native SUCCESS envelope whose body cannot prove
+            # the effect can be followed by a fresh status. Raw unsafe Lua
+            # markers instead lack the typed owner evidence (tested below).
+            run1.set_scene("terminal-invalid-once")
             row, _ = client.call("status")
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
             assert row["error"]["completedUnconfirmed"] is True, row
@@ -1024,9 +1025,10 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             row, _ = client.call("set_desired", {"feature": "invincibility", "value": True})
             assert row["ok"] is True and row["result"]["preferenceApplyError"], row
             assert row["result"].get("status", "ready") == "ready", row
-            run4.set_scene("physical-unknown-once")
+            run4.set_scene("unknown-once")  # Raw unsafe marker has no typed runtime-owner proof.
             row, _ = client.call("set_desired", {"feature": "invincibility", "value": False})
             assert row["ok"] is False and row["error"]["code"] == "outcome_unknown", row
+            assert not row["error"].get("completedUnconfirmed", False), row
             assert "earlierAction" not in row["error"] and row["state"]["status"] == "restart_required", row
             assert row["state"]["recovery"]["method"] == "set_feature", row
             sent = run4.eval_lines()

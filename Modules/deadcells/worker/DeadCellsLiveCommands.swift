@@ -169,7 +169,7 @@ final class DeadCellsLiveController {
             // independently establish the current run.
             let phase = failure.code == "runtime_not_ready" ? "waiting" : "unavailable"
             var live: [String: Any] = ["phase": phase, "rows": []]
-            live["pid"] = pid.map(Int.init)
+            live["pid"] = pid.map { Int($0) }
             observed = nil
             presenter.reset()
             errorState = WorkerReply(["live": live, "connected": false, "desired": preferences.desired],

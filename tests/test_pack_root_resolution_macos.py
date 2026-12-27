@@ -109,6 +109,7 @@ class PackRootResolutionTests(unittest.TestCase):
             observed["private var gifts"] = r"""
     private var live = false
     private let fixtureDirectory: URL
+    private let fixtureObservedReadiness: Bool
     private var blocked: URL { fixtureDirectory.appendingPathComponent("fixture-blocked") }
     private func trace(_ command: String) throws {
         try FileManager.default.createDirectory(at: fixtureDirectory, withIntermediateDirectories: true)
@@ -131,7 +132,15 @@ class PackRootResolutionTests(unittest.TestCase):
     }
     private var gifts"""
             profile_init = "        profiles = ReferencePackProfiles(dataDirectory: dataDirectory,"
-            observed[profile_init] = "        fixtureDirectory = dataDirectory\n" + profile_init
+            # The same v2 executable is also mounted in the availability
+            # pack. Follow its actual installed declaration: earlier packs
+            # do not declare observedReadiness and must omit these fields.
+            observed[profile_init] = """
+        fixtureDirectory = dataDirectory
+        let declaration = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL
+            .deletingLastPathComponent().appendingPathComponent("workbench.json")))
+        fixtureObservedReadiness = (declaration["session"] as! [String: Any])["observedReadiness"] as? Bool == true
+""" + profile_init
             observed["case .status: break"] = """
         case .status:
             if FileManager.default.fileExists(atPath: blocked.path) { live = false }
@@ -184,8 +193,9 @@ class PackRootResolutionTests(unittest.TestCase):
 """
             desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'
             observed[desired] = desired + """,
-            connectionMode: .attachable,
-            sessionIssues: FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
+            connectionMode: fixtureObservedReadiness ? .attachable : nil,
+            sessionIssues: fixtureObservedReadiness && FileManager.default.fileExists(
+                atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
                 ? ["connect": .init("host.status.restartRequired")] : nil"""
             observed['controls["health"]?.maximum'] = """
         if FileManager.default.fileExists(atPath: blocked.path) { controls["gold"]?.value = nil }

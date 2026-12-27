@@ -587,14 +587,9 @@ final class DaveLive {
         return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try direct.recoveryLease(target)
         }, mayReleaseUnconfirmed: { row, receipt in
-            guard receipt.status == 0,
-                  let command = SelectedWorkerCommand(rawValue: row.method),
-                  let words = try? JSONDecoder().decode([UInt32].self, from: receipt.bytes),
-                  words.count == 27 + Self.fields.count,
-                  let packet = Packet(echo: words), packet.carries(command) else { return false }
             // Exact native sequence and compatible packet echo, but not
             // sufficient to prove the requested effect.
-            return true
+            return receipt.status == 0 && Snapshot.carriesRetainedReceipt(receipt.bytes, method: row.method)
         }, prove: { row, receipt in
             Snapshot.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
                                            sequence: receipt.key.sequence)

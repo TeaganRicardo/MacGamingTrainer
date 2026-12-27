@@ -302,9 +302,15 @@ static void testLeaseRecovery(void) {
 
     freshProcess();
     submit("error('ordinary Lua failure')"); mgtCommandMailboxPump();
-    receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, output, sizeof(output));
+    char failure_bytes[256];
+    MGTMailboxReceipt failed = receipt(MGT_MAILBOX_ERROR, LUA_ERRRUN, failure_bytes, sizeof(failure_bytes));
     mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo);
-    assert(canRetireLease(output, sizeof(output)) == INSTALL_RESTART_REQUIRED && process_tainted);
+    /* Terminal failure bytes are retained; this does not prove their business
+     * effect or authorize a replacement producer to execute before resolution. */
+    assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && receipt_pending);
+    assert(retained_receipt.outcome == MGT_MAILBOX_ERROR && retained_receipt.status == LUA_ERRRUN);
+    assert(retained_receipt.sequence == failed.sequence && retained_receipt.length == failed.length);
+    assert(memcmp(retained_receipt.bytes, failure_bytes, failed.length) == 0);
 }
 
 static MGTMailboxRdvRetainedKey currentKey(void) {

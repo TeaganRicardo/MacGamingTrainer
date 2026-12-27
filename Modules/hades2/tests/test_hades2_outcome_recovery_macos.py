@@ -112,13 +112,18 @@ def check(name: str, lifts: bool, summary: dict, evals: list[str]) -> list[str]:
     proved = any("proved request" in line for line in summary["recoveryLogs"])
     follow_connect, follow_status, scan = summary["followConnect"], summary["followStatus"], summary["scan"]
     if lifts:
-        if not proved or summary["requiresTargetRestart"] or summary["errorCode"] != "none":
+        if (not proved or summary["requiresTargetRestart"] or
+                summary["unresolvedOutcome"] != "none" or summary["errorCode"] != "none"):
             problems.append(f"a proven receipt did not lift the fence: {summary}")
         if not follow_connect["ok"] or not follow_status["ok"] or follow_status["status"] != "ready":
             problems.append(f"the game did not reconnect without a restart: {follow_connect} {follow_status}")
     else:
-        if proved or not summary["requiresTargetRestart"] or summary["errorCode"] != "outcome_unknown":
-            problems.append(f"an unproven outcome lifted the fence: {summary}")
+        # Recovery feedback is not the sticky uncertainty. The current
+        # error can clear while the original action and its gate persist.
+        if (proved or not summary["requiresTargetRestart"] or
+                summary["unresolvedOutcome"] != "host.backend.error.outcomeUnknown" or
+                summary["unresolvedAction"] != COMMAND):
+            problems.append(f"an unproven outcome lost its fence or original warning: {summary}")
         for refused in (follow_connect, follow_status):
             if refused["started"] or refused["ok"]:
                 problems.append(f"trusted work crossed an unproven outcome: {refused}")

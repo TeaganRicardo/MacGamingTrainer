@@ -678,7 +678,9 @@ private func changes(_ app: Journey, game: String) throws {
         return (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
     }
     func count(_ command: String) -> Int { trace().filter { $0 == command }.count }
-    app.wait("the idle availability Worker") { !available.backendStatus.busy }
+    app.wait("the idle availability Worker's first report") {
+        available.model.state?.connectionMode == .attachable && !available.backendStatus.busy
+    }
     if !available.model.connected { available.model.connectFromHost(reason: .manual) }
     app.wait("the attached surrogate") { available.model.connected && !available.backendStatus.busy }
     if app.value("enabled") != .bool(true) { app.toggleEnabled() }
@@ -783,7 +785,10 @@ private func changes(_ app: Journey, game: String) throws {
     }
     try FileManager.default.removeItem(at: declaredRefusal)
     reopenedContext.model.refresh()
-    app.wait("the declaration withdrew its connect refusal") { !reopenedContext.backendStatus.busy }
+    app.wait("the declaration withdrew its connect refusal") {
+        !reopenedContext.backendStatus.busy && reopenedContext.model.state?.connectionMode == .attachable
+            && reopenedContext.model.state?.sessionIssues?["connect"] == nil
+    }
     if !reopenedContext.backendStatus.requiresTargetRestart {
         reopenedContext.model.connectFromHost(reason: .manual)
     }
