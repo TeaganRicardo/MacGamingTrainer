@@ -238,7 +238,7 @@ Core and game comparisons remain until their own coverage is migrated.
 | Explicit null vs omission, unresolved receipt after replacement, one restore per new owner, no duplicate effect | [`test_reference_swift_worker.py`](../../../tests/test_reference_swift_worker.py) covers null vs omission. Linux Core runs [`test_reference_recovery_replay.py`](../../../tests/test_reference_recovery_replay.py), which reuses the [16-step Reference replay](../../development/headless-backend.md#synthetic-transition-replay) with a real Swift Reference worker and a synthetic target. It checks the lost receipt, unchanged journal and target bytes after a late reply and worker restart, independent peer state, one restore on target replacement and no second write on duplicate delivery. The retired restart test is no longer scheduled. |
 | Versioned preferences, interrupted Save, refusal to overwrite unresolved data | [The portable Save probe](../../../tests/SwiftPM/SaveProbeTests.swift) runs `worker_storage.py` against the SwiftPM-built executable. It seeds independent v1/v3 documents and checks both previous/future versions, recovery markers, originals and untouched siblings. [The native archive tests](../../../tests/SwiftPM/ReferenceSaveArchiveTests.swift) separately consume [the frozen Reference Save inputs](../../../tests/fixtures/reference_fixture/historical_reference_save/README.md); no old worker is launched. |
 | Automatic backup retention | The same portable Save probe checks future-policy refusal and unchanged policy bytes, the verified floor with a staged restore pin, and a failed edit that must not evict older backups. The next verified edit prunes only the eligible older copy. The row describes the active Swift probe, not the former Python fault-injection harness. |
-| Generic Save Editor refusal, recovery and stale replies | `test_core_save_editor_offline_macos.py` drives the SwiftUI editor with a stdlib-only peer. A changed target retains the draft; unresolved recovery blocks Apply but not editing or retargeting. Check the localized notices, discarded query, request sequence and verified readback. Keep `test_core_generic_save_editor_macos.py` for the real codec, disk and broader UI comparisons. |
+| Generic Save Editor refusal, recovery and stale replies | `test_core_save_editor_offline_macos.py` drives the SwiftUI editor with a stdlib-only peer. A changed target retains the draft; unresolved recovery blocks Apply but not editing or retargeting. Check the localized notices, discarded query, request sequence and verified readback. Real codec and disk transactions are covered by the portable Save Worker tests and the declared-pack lifecycle; production pack parity drives the actual game-specific Save projections. The broader synthetic native UI variants were retired. |
 
 The active framing and storage drivers live in `tests/fixtures/reference_fixture/`
 and run with `-I -S`. The shared `worker_exchange` also runs from a copied
@@ -297,11 +297,15 @@ sources, not every file under the module root.
 The macOS Save Manager retention journey uses the Swift Save worker and
 an independent Reference transport fixture. It retains the UI assertions for
 localized names, retention, interrupted restores, delayed replies and rename.
-The generic macOS Save Editor uses an independent sample JSON codec on the
-real Swift worker. Its write-target and rollback cases check the actual disk
-contents and Core's retained original/recovery marker. The old mailbox test
-still imports legacy Core helpers. Passing portable Core does not cover
-these macOS UI or mailbox journeys or the game tests.
+The portable Save Worker uses an independent sample JSON codec, checks
+actual rollback, verified write-target bytes and retained checkpoints; the
+standalone declared-pack lifecycle checks mounted Save Apply alongside
+real install/update/removal, identity and recovery. The generic native
+Save UI variant and exhaustive synthetic declared-page permutations are retired.
+The minimal native pack smoke still builds, verifies and opens an unknown
+standalone pack, drives real Worker readback and quits. The macOS mailbox
+fixture owns its synthetic native target. Passing portable Core does not
+cover these native or actual game journeys.
 
 **Hades II (#1529, retired legacy Python differential helpers).** The
 remaining Swift-worker contracts live in `test_hades2_worker_reads.py` and

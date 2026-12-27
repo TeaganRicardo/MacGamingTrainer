@@ -4,9 +4,10 @@ This worker-only fixture is not a game pack or a starter UI. For a new game use
 the [declared Reference pack](../reference_pack/) and its
 [workbench contract](../../docs/development/game-pack-workbench.md).
 The old SwiftUI Reference frontend and its duplicate native journeys are retired.
-The small real Swift Worker, JSON Save codec, locale tables and synthetic native
-mailbox remain for shared protocol, numeric, recovery, Save transaction and
-source-independent runtime tests.
+The small real Swift Worker, JSON Save codec and locale tables remain for
+shared protocol, numeric, recovery, Save transaction, native rendezvous and
+source-independent runtime tests. The native rendezvous fixture owns its
+synthetic target and mailbox source.
 
 Use Swift 6 on PATH and Python only for disposable test setup/drivers. On Linux
 install OpenSSL development headers (Ubuntu/Debian: `libssl-dev`) and use a
@@ -29,9 +30,7 @@ bash "$work/Tools/build_swift_worker.sh" reference_fixture --development --outpu
 
 The native development builder reports compilation, linking and publication
 separately. A compile failure leaves the last working executable unchanged.
-Worker-only fixtures cannot be selected as a bundled App. The test helper can
-make a temporary inert App-build source probe for retained archive/build-input
-negative cases; it is not a frontend template.
+Worker-only fixtures cannot be selected as a bundled App. Archive and build-input checks use Core-only or independent pack paths.
 
 ## Verification
 

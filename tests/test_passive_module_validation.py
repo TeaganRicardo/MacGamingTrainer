@@ -1,6 +1,5 @@
 """Run the real build-manifest validator without the top-level Backend or imports."""
 
-from itertools import combinations
 import json
 from pathlib import Path
 import shutil
@@ -8,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 
-from reference_module_project import ROOT, stage_project, tool
+from reference_module_project import ROOT, tool
 
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import source_tree_entries
+from fixture_worker_build import stage_worker_runtime
 from manifest_contract import HOST_PROTOCOL_VERSION
 
 
@@ -130,39 +130,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
     assert [module["id"] for module in manifest] == sorted(declarations)
     assert {module["hostProtocolVersion"] for module in manifest} == {HOST_PROTOCOL_VERSION}
-    legacy_ids = {game for game, path in declarations.items() if "frontend" in json.loads(path.read_bytes())}
-    assert {row["id"] for row in manifest if "frontend" in row} == legacy_ids
+    assert all("frontend" not in row for row in manifest)
     for row in manifest:
-        if row["id"] in legacy_ids:
-            assert row["frontend"]["sourceDirectory"]
-        else:
-            assert row["buildRequirements"]["minimumMacOS"] and "architectures" in row["buildRequirements"]
+        assert row["buildRequirements"]["minimumMacOS"] and "architectures" in row["buildRequirements"]
     save_modules = {key for key, path in declarations.items() if json.loads(path.read_bytes()).get("saveManagement")}
     assert save_modules
     assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
 
-    # The scripted-peer layout starts with a normalized build manifest, whose
-    # public Save projection has no roots. Its binding must still come from
-    # the validated source declaration rather than validating the projection.
+    # The scripted peer uses Core-only fixture layout. A pure pack must
+    # not acquire a fabricated compiled App frontend.
     module_id = min(save_modules)
     fixture_layout = checkout / "fixture-layout"
-    if module_id in legacy_ids:
-        fixture = json.loads(subprocess.check_output(
-            [native, "--fixture-layout", ROOT, fixture_layout, module_id], text=True,
-        ))
-        swift_module = next(row["frontend"]["swiftModule"] for row in manifest if row["id"] == module_id)
-        assert [row[0] for row in fixture["modules"]] == ["TrainerCore", swift_module]
-        generated = (fixture_layout / swift_module / "GameBinding.generated.swift").read_text()
-        assert "swiftWorker: false" in generated and "supportsSaveManagement: true" in generated
-    else:
-        # Pure modules have no scripted-peer SwiftUI target. The Core-only
-        # fixture graph is real; asking it to compile a pure pack as a game
-        # frontend must fail. Save metadata remains validated below and by
-        # the actual standalone manifest/descriptor journeys.
-        fixture = json.loads(subprocess.check_output([native, "--fixture-layout", ROOT, fixture_layout], text=True))
-        assert [row[0] for row in fixture["modules"]] == ["TrainerCore"]
-        refused = subprocess.run([native, "--fixture-layout", ROOT, fixture_layout, module_id], capture_output=True, text=True)
-        assert refused.returncode == 1 and "swiftModule" in refused.stderr, refused
+    fixture = json.loads(subprocess.check_output([native, "--fixture-layout", ROOT, fixture_layout], text=True))
+    assert [row[0] for row in fixture["modules"]] == ["TrainerCore"]
+    refused = subprocess.run([native, "--fixture-layout", ROOT, fixture_layout, module_id], capture_output=True, text=True)
+    assert refused.returncode == 1 and "swiftModule" in refused.stderr, refused
 
     # Only the Core source and a tiny probe compile here. Neither Bundle/App
     # packaging, Git nor Tools are needed to normalize module metadata.
@@ -237,30 +219,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     finally:
         owner.write_text(original_owner)
 
-    # Stage every legacy App combination while it still exists, plus the
-    # real default selection. Independently built packs may not be smuggled
-    # into that App. Their bytes are checked in the pack artifact contract.
-    ids = sorted(legacy_ids)
-    selectors = [",".join(group) for size in range(1, len(ids)) for group in combinations(ids, size)] + ["all", ":core"]
-    for game in declarations.keys() - legacy_ids:
+    # No production game is bundled into the Core App. The independent
+    # artifact contracts verify their resource bytes separately.
+    for game in declarations:
         refused = tool(checkout, "product_support.py", game, check=False)
         assert refused.returncode == 2 and "standalone pack has no bundled App frontend" in refused.stderr, refused
-    for selected in selectors:
+    for selected in ("all", ":core"):
         resources = checkout / "dist" / selected / "Contents/Resources"
-        assert not stage_project(checkout, resources, selected).exists()
-        plan = json.loads((checkout / "reference-selection.json").read_bytes())
-        assert plan["swiftWorkerIDs"] == plan["moduleIDs"] and not plan["pythonModuleIDs"]
-        if not plan["moduleIDs"]:
-            assert not list(resources.glob("Modules/**/*"))
-        for row in plan["modules"]:
-            assert "backend" not in row
-            packaged = resources / "Modules" / row["id"]
-            expected = {"module.json": checkout / row["manifestPath"]}
-            expected.update((asset["destination"], checkout / asset["source"]) for asset in row["appResources"])
-            assert {p.relative_to(packaged).as_posix() for p in packaged.rglob("*") if p.is_file()} == expected.keys()
-            for dest, src in expected.items():
-                assert (packaged / dest).read_bytes() == src.read_bytes(), (selected, dest)
-            assert set(row["buildRequirements"].get("luaScripts", ())) <= expected.keys()
+        plan_path = checkout / "core-selection.json"
+        stage_worker_runtime(checkout, selected, resources, plan=plan_path)
+        plan = json.loads(plan_path.read_bytes())
+        assert plan["swiftWorkerIDs"] == plan["moduleIDs"] == plan["pythonModuleIDs"] == []
+        assert not (resources / "Backend").exists() and not list(resources.glob("Modules/**/*"))
     path = declarations[module_id]
     app = checkout / "app.json"
     original = app.read_text(encoding="utf-8")

@@ -250,7 +250,7 @@ Former frontend rules describe shared Core ownership or retained build-tool comp
    - Persist runtime injection leases and recover/inspect injected state via [`RuntimeRecovery.swift`](../../Sources/Backend/State/RuntimeRecovery.swift).
 
 3. **Main-Thread Command Mailbox Split (`Native/CommandMailbox/`)** `[Regression-tested]` `[Hard review rule]`
-   - The [Reference C fixture](../../ContractFixtures/reference_module/native/CommandMailbox.c) demonstrates the protocol with an owned synthetic target, not a real game. The [macOS mailbox fixture](../../tests/test_mailbox_rendezvous_macos.py) checks the boundary.
+   - The [macOS mailbox fixture](../../tests/test_mailbox_rendezvous_macos.py) checks the shared [native mailbox](../../Native/CommandMailbox/) with an owned synthetic target, not a real game.
    - **Core owns** the mailbox protocol and bounded receipt handling. A module owns its command semantics and must not treat a missing receipt as a known refusal.
    - **Each module owns** its runtime-specific state and command payloads.
    - **Mailbox version ownership (`#2112`, F11):** `Native/CommandMailbox` is shared build-time source, not an independently installed or negotiated SDK. Each pack builds and ships its Worker and in-game libraries together; the Host does not speak the mailbox protocol. Do not add a separate mailbox SDK version or compatibility range to the pack manifest. The Host–Worker protocol/capability contract and the pack version remain distinct from the Worker–resident-library wire contract.
@@ -362,7 +362,7 @@ The following table identifies the shared Core implementation owners. A declared
 | Workbench search | `TrainerWorkbenchSearchCatalog`, reading the same reason as the control | [UI §10.2](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
 | Profiles, backups and a Save Editor | `Sources/Backend/State/`, `Sources/Backend/Save/`, `WorkerSave`, `TrainerSaveEditorModel.makeWindow` | [§10](#10-persistence-schema-evolution--core-save-transactions) |
 | Diagnostics report and export | `TrainerDiagnosticsService` | [UI §10](hard-ui-specification.md#10-feedback-current-issues-workbench-search-management--tool-windows) |
-| Run commands on the game's main thread | `Native/CommandMailbox/`, starting from the template's `native/CommandMailbox.c` | [§8.3](#8-wire-protocol-command-contracts-sidecars--recovery-journal) |
+| Run commands on the game's main thread | `Native/CommandMailbox/` and the owned-target mailbox fixture | [§8.3](#8-wire-protocol-command-contracts-sidecars--recovery-journal) |
 | Direct first-connection injection into a running game | Core Direct under `Sources/Backend/Direct/`: `RosettaDirectBootstrap` (`x86_64`/Rosetta) or `Arm64MachBootstrap` (`arm64`), wrapped by a thin `<Game>Direct.swift` | [§8.4](#8-wire-protocol-command-contracts-sidecars--recovery-journal) |
 
 When another game needs a mechanism, share it at its owner: Host behavior in Core, Worker behavior in `Sources/Backend/`. Game meaning (commands, names, rules, and save fields) stays in the module.
