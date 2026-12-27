@@ -162,6 +162,15 @@
     "liesOfP.feature.oneHitOrdinary": "One-Hit Defeat (Ordinary Enemies)",
     "liesOfP.feature.oneHitOrdinary.help": "After the ordinary damage multiplier, raises a supported positive hit against a qualifying ordinary respawning enemy to at least its current health. Native health, protection and defeat handling remain in control; bosses, guarded, fatal, scripted or protected hits are unaffected. Does not guarantee a defeat.",
     "liesOfP.feature.lightDash": "Light Dodge",
-    "liesOfP.feature.lightDash.help": "Selects the stock light-load action for supported newly started ordinary dodges that would otherwise use a normal- or heavy-load action. Does not change carried weight, weight penalties, attack or overall game speed, or unlock unavailable dodges. Double dodges, get-up dodges, scripted moves and polearm lock-on dodges remain unchanged."
+    "liesOfP.feature.lightDash.help": "Selects the stock light-load action for supported newly started ordinary dodges that would otherwise use a normal- or heavy-load action. Does not change carried weight, weight penalties, attack or overall game speed, or unlock unavailable dodges. Double dodges, get-up dodges, scripted moves and polearm lock-on dodges remain unchanged.",
+    "liesOfP.feature.preventEnvironmentalBuildup": "Prevent Environmental Buildup",
+    "liesOfP.feature.preventEnvironmentalBuildup.help": "Prevents supported new harmful buildup from ordinary environmental sources for the current living story character. Does not remove existing effects or buildup, prevent enemy attack effects, or cover scripted or unverified sources and challenge modes.",
+    "liesOfP.feature.holdConsumableBuffs": "Hold Selected Consumable Buffs",
+    "liesOfP.feature.holdConsumableBuffs.help": "Pauses the native countdown of newly acquired supported self-buffs from Attribute Resistance Ampoule, Special Resistance Ampoule, Recirculating Catalyst and Gemini's Enhanced Detection used while this is enabled. Existing buffs, other consumables, weapon effects, debuffs and scripted removal are unchanged. Disabling resumes native countdown from the remaining duration.",
+    "liesOfP.feature.ordinaryStagger": "Increase Ordinary Stagger Buildup",
+    "liesOfP.feature.ordinaryStagger.help": "Increases the supported positive stagger-resistance input of your ordinary hits against qualifying respawning enemies. The game still decides eligibility, settlement and reactions. Does not force a stagger, knockdown, defeat or change bosses.",
+    "liesOfP.feature.enemyAnimationMultiplier": "Ordinary Enemy Animation Speed",
+    "liesOfP.feature.enemyAnimationMultiplier.help": "Reduces the native animation rate of qualifying ordinary hostile enemies and their own registered weapons from 25% to 100%. Does not change the player, camera, world speed, AI or directly scale movement. Disabling resumes normal native composition on the next eligible animation update; paused actors may not update immediately.",
+    "liesOfP.error.enemyAnimationFactor": "Enter a whole percentage from 25% to 100%."
   }
 }

@@ -42,7 +42,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .refill, .setErgo, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -76,6 +76,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 && (observation.movementFactor == nil || observation.movementFactor == 1)
                 && (observation.guardFactor == nil || observation.guardFactor == 1)
                 && (observation.attackSpeedFactor == nil || observation.attackSpeedFactor == 1)
+                && (observation.enemyAnimationFactor == nil || observation.enemyAnimationFactor == 1)
                 && !observation.weightArmed
             observation.freshDefaultLease = false
             if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
@@ -163,6 +164,16 @@ final class LiesOfPWorker: WorkerAdapter {
             default: observation.attackSpeedFactor
             }
             if actual == nil { feedback = .deferred }
+        case .setEnemyAnimationMultiplier:
+            guard params.count == 1, let factor = params["factor"]?.number,
+                  LiesOfPSettings.validEnemyAnimationFactor(factor) else {
+                throw WorkerFailure("invalid_value", "liesOfP.error.enemyAnimationFactor")
+            }
+            try requireEvent(.enemyAnimation)
+            var next = settings
+            next.enemyAnimationFactor = factor
+            try apply(next, requestID: request.id)
+            if observation.enemyAnimationFactor == nil { feedback = .deferred }
         case .setWeightPenalty:
             if observation.state == .restartRequired { throw WorkerFailure("outcome_unknown","host.status.restartRequired").aboutEarlierAction }
             guard params.count==2, case .bool(let enabled)?=params["enabled"] else { throw WorkerFailure.invalid("invalid weight choice") }
@@ -193,7 +204,7 @@ final class LiesOfPWorker: WorkerAdapter {
             if observation.connected { observation=try native(recoverDefiniteRefusal:true) { try transport.disableAll(requestID:request.id) } }
             if observation.weightPending { throw weightCleanupFailure() }
             let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
-            let neutral = [observation.damageFactor,observation.defenseFactor,observation.movementFactor,observation.guardFactor,observation.attackSpeedFactor].allSatisfy { $0 == nil || $0 == 1 }
+            let neutral = [observation.damageFactor,observation.defenseFactor,observation.movementFactor,observation.guardFactor,observation.attackSpeedFactor,observation.enemyAnimationFactor].allSatisfy { $0 == nil || $0 == 1 }
             feedback = !observation.connected ? .deferred : released && neutral && !observation.weightArmed && observation.weightActive != true ? .disabled : .unconfirmed
         case .refill:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }

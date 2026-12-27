@@ -28,13 +28,14 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         journey.require(liveMetrics.allSatisfy { model.reading($0) == nil },
                         "the detached pack fabricated live player readings")
         for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
-                   "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash"] {
+                   "keepConsumables", "keepPulseCells", "visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash",
+                   "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger"] {
             journey.require(value(id) == .bool(false) && model.state?.controls[id]?.active == false &&
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
         }
         for id in ["gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
-                   "movementSpeedMultiplier", "attackSpeedMultiplier", "perfectGuardMultiplier"] {
+                   "movementSpeedMultiplier", "attackSpeedMultiplier", "perfectGuardMultiplier", "enemyAnimationMultiplier"] {
             journey.require(value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
                             model.unavailableReason(row(id)) != nil,
                             "the detached desired setting became a confirmed native coefficient: " + id)
@@ -65,14 +66,18 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                    ("movementSpeedMultiplier", "Movement Speed Multiplier"), ("attackSpeedMultiplier", "Attack Speed Multiplier"),
                    ("perfectGuardMultiplier", "Perfect Guard Window Multiplier"), ("removeWeightPenalty", "Remove Weight Penalty"),
                    ("visualConcealment", "Suppress New Visual Detection"), ("retainDeathErgo", "Retain Ergo on Death"),
-                   ("oneHitOrdinary", "One-Hit Defeat (Ordinary Enemies)"), ("lightDash", "Light Dodge")]),
+                   ("oneHitOrdinary", "One-Hit Defeat (Ordinary Enemies)"), ("lightDash", "Light Dodge"),
+                   ("preventEnvironmentalBuildup", "Prevent Environmental Buildup"), ("holdConsumableBuffs", "Hold Selected Consumable Buffs"),
+                   ("ordinaryStagger", "Increase Ordinary Stagger Buildup"), ("enemyAnimationMultiplier", "Ordinary Enemy Animation Speed")]),
             (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
                      ("keepDurability", "武器耐久保护"), ("keepConsumables", "消耗品不减"), ("keepPulseCells", "脉冲电池不减"),
                      ("ergoGainMultiplier", "自我素获取倍率"), ("damageMultiplier", "伤害倍率"), ("defenseMultiplier", "防御倍率"),
                      ("movementSpeedMultiplier", "移动速度倍率"), ("attackSpeedMultiplier", "攻击速度倍率"),
                      ("perfectGuardMultiplier", "完美格挡判定窗口倍率"), ("removeWeightPenalty", "消除负重惩罚"),
                      ("visualConcealment", "抑制新视觉侦测"), ("retainDeathErgo", "死亡保留自我素"),
-                     ("oneHitOrdinary", "普通敌人一击击败"), ("lightDash", "轻负重闪避")])
+                     ("oneHitOrdinary", "普通敌人一击击败"), ("lightDash", "轻负重闪避"),
+                     ("preventEnvironmentalBuildup", "防止环境异常累积"), ("holdConsumableBuffs", "保持特定消耗品增益"),
+                     ("ordinaryStagger", "增强普通敌人失衡累积"), ("enemyAnimationMultiplier", "普通敌人动画速度")])
         ]
         for (language, titles) in expectedTitles {
             journey.changeLanguage(language)

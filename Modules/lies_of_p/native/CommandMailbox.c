@@ -133,6 +133,8 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 #include "LiesOfPStatHooks.h"
 #include "LiesOfPStructural.h"
 #include "LiesOfPStockComponents.h"
+#define MGT_LOP_ABNORMAL_BRIDGE 1
+static bool lop_abnormal_bridge_current(void);
 #include "LiesOfPItemHooks.h"
 #include "LiesOfPDurabilityHooks.h"
 #include "LiesOfPDamageHooks.h"
@@ -142,6 +144,9 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 #include "LiesOfPPerceptionHooks.h"
 #include "LiesOfPDeathErgoHooks.h"
 #include "LiesOfPLightDashHooks.h"
+#include "LiesOfPAbnormalHooks.h"
+#include "LiesOfPGroggyHooks.h"
+#include "LiesOfPEnemyAnimHooks.h"
 static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
 // Historical resident installation flags are not proof of this authenticated
 // lease's successful re-verification. These booleans are game-thread owned,
@@ -150,6 +155,15 @@ static bool lop_current_ergo_verified,lop_current_items_verified,lop_current_dur
 static float lop_damage_desired=1,lop_defense_desired=1; // game-thread lease intent only
 static bool lop_current_movement_verified,lop_current_guard_verified,lop_current_attack_speed_verified,lop_current_weight_verified;
 static bool lop_current_visual_verified,lop_current_death_verified,lop_current_light_dash_verified,lop_current_durability_bp_verified;
+static bool lop_current_abnormal_immunity_verified,lop_current_abnormal_duration_verified,lop_current_groggy_verified,lop_current_enemy_anim_verified;
+static float lop_enemy_anim_desired=1;
+static bool lop_abnormal_bridge_current(void) {
+    return lop_current_items_verified&&lop_current_abnormal_duration_verified&&lop_stat_lease_current(atomic_load(&active_epoch));
+}
+static inline void lop_p2_clear(void) {
+    (void)lop_enemy_anim_factor_set(1);lop_abnormal_invalidate();
+}
+static inline void lop_p2_forget(void) {lop_enemy_anim_desired=1;lop_p2_clear();}
 // The exact death ticket may finish only the already-admitted native
 // death operation across its one deliberate owner reset, never a new lease.
 static bool lop_death_desired_current(void) {
@@ -167,6 +181,7 @@ static inline void lop_clear_optional_admission(void) {
     lop_current_ergo_verified=lop_current_items_verified=lop_current_durability_verified=lop_current_damage_verified=false;
     lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=lop_current_weight_verified=false;
     lop_current_visual_verified=lop_current_death_verified=lop_current_light_dash_verified=lop_current_durability_bp_verified=false;
+    lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=lop_current_groggy_verified=lop_current_enemy_anim_verified=false;
 }
 static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
     *ready=result==0;
@@ -196,7 +211,11 @@ static inline uint32_t lop_intent_capabilities(void) {
         (lop_current_attack_speed_verified&&lop_attack_speed_hook_ready()?LOP_CAP_ATTACK_SPEED:0)|
         (lop_current_visual_verified&&lop_visual_hook_ready()?LOP_VISUAL_CONCEALMENT:0)|
         (lop_current_death_verified&&lop_death_ergo_hooks_ready()?LOP_RETAIN_DEATH_ERGO:0)|
-        (lop_current_light_dash_verified&&lop_light_dash_hook_ready()?LOP_LIGHT_DASH:0);
+        (lop_current_light_dash_verified&&lop_light_dash_hook_ready()?LOP_LIGHT_DASH:0)|
+        (lop_current_abnormal_immunity_verified&&lop_abnormal_immunity_hooks_ready()?LOP_PREVENT_ENVIRONMENTAL_BUILDUP:0)|
+        (lop_current_abnormal_duration_verified&&lop_current_items_verified&&lop_abnormal_duration_hooks_ready()?LOP_HOLD_CONSUMABLE_BUFFS:0)|
+        (lop_current_groggy_verified&&lop_groggy_hooks_ready()?LOP_ORDINARY_STAGGER:0)|
+        (lop_current_enemy_anim_verified&&lop_enemy_anim_hooks_ready()?LOP_CAP_ENEMY_ANIMATION:0);
 }
 static inline uint32_t lop_event_capabilities(void) {
     if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
@@ -224,6 +243,13 @@ static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready)
     if(ready && (mask&caps&LOP_RETAIN_DEATH_ERGO))effects|=LOP_DEATH_ERGO_EFFECT_BIT;
     if(ready && (mask&caps&LOP_LIGHT_DASH))effects|=LOP_LIGHT_DASH_EFFECT;
     else lop_light_dash_clear();
+    if(ready && (mask&caps&LOP_PREVENT_ENVIRONMENTAL_BUILDUP))effects|=LOP_ABNORMAL_IMMUNITY_EFFECT_BIT;
+    if(ready && (mask&caps&LOP_HOLD_CONSUMABLE_BUFFS))effects|=LOP_ABNORMAL_DURATION_EFFECT_BIT;
+    else lop_abnormal_invalidate();
+    if(ready && (mask&caps&LOP_ORDINARY_STAGGER))effects|=LOP_GROGGY_EFFECT_BIT;
+    float enemy=(caps&LOP_CAP_ENEMY_ANIMATION)?lop_enemy_anim_desired:1;
+    (void)lop_enemy_anim_factor_set(enemy);
+    if(enemy!=1)effects|=LOP_ENEMY_ANIM_EFFECT_BIT;
     atomic_store(&lop_stat_effects,effects);
 }
 #include "LiesOfPWorldSpeed.h"
@@ -260,7 +286,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         (packet.ergo_gain!=1 && !(caps&LOP_CAP_ERGO_GAIN)) ||
         (packet.damage!=1 && !(caps&LOP_CAP_DAMAGE)) || (packet.defense!=1 && !(caps&LOP_CAP_DEFENSE)) ||
         (packet.movement!=1 && !(caps&LOP_CAP_MOVEMENT)) || (packet.guard!=1 && !(caps&LOP_CAP_GUARD)) ||
-        (packet.attack_speed!=1 && !(caps&LOP_CAP_ATTACK_SPEED)) || lop_combat_requested(&packet))) {
+        (packet.attack_speed!=1 && !(caps&LOP_CAP_ATTACK_SPEED)) || (packet.enemy_anim!=1 && !(caps&LOP_CAP_ENEMY_ANIMATION)) || lop_combat_requested(&packet))) {
             status=LOP_EVENT_UNAVAILABLE;
         } else if(lop_waiting_ready_event && !apply && packet.operation!=LOP_READ) {
             status=LOP_NOT_READY;
@@ -280,7 +306,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_ready(actor,true,false);
                 }
 #endif
-                LOPPacket command=(apply||weight)?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1}:packet;
+                LOPPacket command=(apply||weight)?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1}:packet;
                 status=(hooks && !lop_event_binding.token && !apply && packet.operation!=LOP_READ)
                     ? LOP_NOT_READY:lop_command(&api,&session,&command,&scene);
                 if(lop_event_binding.token && session.token!=lop_event_binding.token) {
@@ -296,7 +322,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
             }
             if(!status && apply) {
-                if((packet.mask || packet.speed!=1 || packet.ergo_gain!=1 || packet.damage!=1 || packet.defense!=1 || packet.movement!=1 || packet.guard!=1 || packet.attack_speed!=1) && (packet.binding!=session.token ||
+                if((packet.mask || packet.speed!=1 || packet.ergo_gain!=1 || packet.damage!=1 || packet.defense!=1 || packet.movement!=1 || packet.guard!=1 || packet.attack_speed!=1 || packet.enemy_anim!=1) && (packet.binding!=session.token ||
                     (session.token && lop_event_binding.token!=session.token))) status=LOP_CHANGED;
                 else {
                     if(disable) {
@@ -305,7 +331,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                         // not an unevaluated error or ambiguous native write.
                         atomic_store(&lop_stat_effects,0);atomic_store(&lop_stat_desired,0);
                         lop_ergo_desire(1);(void)lop_item_ergo_factor_set(1);
-                        lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();
+                        lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
                         if(lop_weight_restore_result()==LOP_WEIGHT_UNKNOWN) {lop_weight_uncertain();status=LOP_UNCONFIRMED;}
                     }
                     if(!status)status=lop_world_speed_apply(packet.speed,packet.binding);
@@ -313,7 +339,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     atomic_store(&lop_stat_desired,packet.mask);
                     lop_ergo_desire(packet.ergo_gain);
                     lop_damage_desired=packet.damage;lop_defense_desired=packet.defense;
-                    lop_movement_desired=packet.movement;lop_guard_desired=packet.guard;lop_attack_speed_desired=packet.attack_speed;
+                    lop_movement_desired=packet.movement;lop_guard_desired=packet.guard;lop_attack_speed_desired=packet.attack_speed;lop_enemy_anim_desired=packet.enemy_anim;
                     bool ready=lop_event_binding.epoch==epoch && lop_event_binding.token &&
                         lop_event_binding.token==session.token && lop_stat_lease_current(epoch);
                     lop_event_admit_policy(packet.mask,packet.ergo_gain,ready);
@@ -350,6 +376,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 if(scene.capabilities&LOP_CAP_MOVEMENT)scene.movement=lop_movement_factor();
                 if(scene.capabilities&LOP_CAP_GUARD)scene.guard=lop_guard_factor();
                 if(scene.capabilities&LOP_CAP_ATTACK_SPEED)scene.attack_speed=lop_attack_speed_factor();
+                if(scene.capabilities&LOP_CAP_ENEMY_ANIMATION)scene.enemy_anim=lop_enemy_anim_factor_from(atomic_load(&lop_enemy_anim_factor_bits));
                 scene.durability_ordinary_verified=(scene.capabilities&LOP_REPAIR)&&lop_current_durability_bp_verified&&lop_durability_bp_hook_ready();
                 if(scene.capabilities&LOP_LIGHT_DASH) {
                     scene.light_dash_observed_valid=true;
@@ -363,12 +390,14 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
                 uint32_t valid=scene.stats.valid;
                 if(session.token && lop_event_binding.token==session.token)
-                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO|LOP_ONE_HIT_ORDINARY|LOP_LIGHT_DASH);
+                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS|LOP_VISUAL_CONCEALMENT|LOP_RETAIN_DEATH_ERGO|LOP_ONE_HIT_ORDINARY|LOP_LIGHT_DASH|LOP_PREVENT_ENVIRONMENTAL_BUILDUP|LOP_HOLD_CONSUMABLE_BUFFS|LOP_ORDINARY_STAGGER);
                 if(scene.combat.can_repair && scene.combat.sharpness>0)valid|=LOP_REPAIR;
                 uint32_t effects=atomic_load(&lop_stat_effects);
                 uint32_t mask=lop_policy_mask(effects)|((effects&LOP_VISUAL_PERCEPTION_EFFECT_BIT)?LOP_VISUAL_CONCEALMENT:0)|
                     ((effects&LOP_DEATH_ERGO_EFFECT_BIT)?LOP_RETAIN_DEATH_ERGO:0)|
-                    (lop_damage_one_hit_enabled()?LOP_ONE_HIT_ORDINARY:0)|((effects&LOP_LIGHT_DASH_EFFECT)?LOP_LIGHT_DASH:0);
+                    (lop_damage_one_hit_enabled()?LOP_ONE_HIT_ORDINARY:0)|((effects&LOP_LIGHT_DASH_EFFECT)?LOP_LIGHT_DASH:0)|
+                    ((effects&LOP_ABNORMAL_IMMUNITY_EFFECT_BIT)?LOP_PREVENT_ENVIRONMENTAL_BUILDUP:0)|
+                    ((effects&LOP_ABNORMAL_DURATION_EFFECT_BIT)?LOP_HOLD_CONSUMABLE_BUFFS:0)|((effects&LOP_GROGGY_EFFECT_BIT)?LOP_ORDINARY_STAGGER:0);
                 scene.active=lop_event_binding.token==session.token && session.token ? mask&valid:0;
             }
         }
@@ -390,7 +419,7 @@ static bool releaseSettings(void) {
     lop_clear_optional_admission();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
     (void)lop_item_ergo_factor_set(1);
     atomic_store(&lop_structure_validated,false);
     // Lease retirement is safe even when exact known weight cleanup must
@@ -500,11 +529,31 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             int optional=lop_install_light_dash_entries(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_light_dash_verified);
         }
+        if(!hooks) {
+            bool previous=lop_abnormal_immunity_partially_installed();
+            int optional=lop_install_abnormal_immunity_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_abnormal_immunity_verified);
+        }
+        if(!hooks&&lop_current_items_verified) {
+            bool previous=lop_abnormal_duration_partially_installed();
+            int optional=lop_install_abnormal_duration_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_abnormal_duration_verified);
+        }
+        if(!hooks) {
+            bool previous=lop_groggy_partially_installed();
+            int optional=lop_install_groggy_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_groggy_verified);
+        }
+        if(!hooks) {
+            bool previous=lop_enemy_anim_partially_installed();
+            int optional=lop_install_enemy_anim_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_enemy_anim_verified);
+        }
         if(hooks) {
             lop_clear_optional_admission();
             atomic_store(&lop_stat_effects,0);
             atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
     (void)lop_item_ergo_factor_set(1);
             lop_discard_events(watch,true);
             lop_retire_events();
@@ -515,7 +564,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     session = (LOPSession){0};
     atomic_store(&lop_structure_validated,false);
     atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
     (void)lop_item_ergo_factor_set(1);
     lop_lifecycle_reset(false);
     atomic_store(&leased, true);
@@ -545,7 +594,7 @@ static void retireClosedLease(void) {
     lop_clear_optional_admission();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
-    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();
+    lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
     (void)lop_item_ergo_factor_set(1);
     char diagnostic[128];
     if (!slot || process_tainted || canRetireLease(diagnostic, sizeof diagnostic) != 0) {

@@ -111,6 +111,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.movementFactor = bound.contains(.movement) ? desired.movementFactor : nil
         session.guardFactor = bound.contains(.perfectGuard) ? desired.guardFactor : nil
         session.attackSpeedFactor = bound.contains(.attackSpeed) ? desired.attackSpeedFactor : nil
+        session.enemyAnimationFactor = bound.contains(.enemyAnimation) ? desired.enemyAnimationFactor : nil
         session.activeAttributes = 0
         session.attributes = Array(11...16)
     }
@@ -184,7 +185,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         let pid = session.pid
         desired = .init()
         session = .init(state: .connected, pid: pid, preparation: .prepared)
-        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "conflicting-damage", "conflicting-defense", "conflicting-movement", "conflicting-guard", "conflicting-attack-speed", "unproven-ready"].contains(scenario) { enterScene() }
+        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "conflicting-damage", "conflicting-defense", "conflicting-movement", "conflicting-guard", "conflicting-attack-speed", "conflicting-enemy-animation", "unproven-ready"].contains(scenario) { enterScene() }
         if scenario == "conflicting-active" { session.activeMask = 1 }
         if scenario == "conflicting-attributes" { session.activeAttributes = 1 }
         if scenario == "conflicting-speed" { session.speed = 2; session.speedOwned = true }
@@ -194,6 +195,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         if scenario == "conflicting-movement" { session.movementFactor = 2 }
         if scenario == "conflicting-guard" { session.guardFactor = 2 }
         if scenario == "conflicting-attack-speed" { session.attackSpeedFactor = 2 }
+        if scenario == "conflicting-enemy-animation" { session.enemyAnimationFactor = 0.5 }
         var first = reported()
         // A verified new fake lease resets its own resident state. Never cache
         // this one-shot proof in `session` or repeat it on existing connects.

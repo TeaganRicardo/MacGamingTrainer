@@ -29,8 +29,12 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let retainDeathErgo = Self(rawValue: 1 << 18)
     static let oneHitOrdinary = Self(rawValue: 1 << 19)
     static let lightDash = Self(rawValue: 1 << 20)
-    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash]
-    static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed]
+    static let preventEnvironmentalBuildup = Self(rawValue: 1 << 21)
+    static let holdConsumableBuffs = Self(rawValue: 1 << 22)
+    static let ordinaryStagger = Self(rawValue: 1 << 23)
+    static let enemyAnimation = Self(rawValue: 1 << 24)
+    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells,.visualConcealment,.retainDeathErgo,.oneHitOrdinary,.lightDash,.preventEnvironmentalBuildup,.holdConsumableBuffs,.ordinaryStagger]
+    static let nativeIntent: Self = [.nativeToggles,.ergoGain,.damage,.defense,.movement,.perfectGuard,.attackSpeed,.enemyAnimation]
     static let nativeEvents: Self = [.nativeIntent,.gameSpeed,.weightPenalty]
 }
 
@@ -47,6 +51,7 @@ struct LiesOfPSettings: Equatable {
     var movementFactor = 1.0
     var guardFactor = 1.0
     var attackSpeedFactor = 1.0
+    var enemyAnimationFactor = 1.0
     var weightPenalty = false // stored preference only; explicit stateful command is separate
     var durability = false
     var consumables = false
@@ -55,6 +60,9 @@ struct LiesOfPSettings: Equatable {
     var retainDeathErgo = false
     var oneHitOrdinary = false
     var lightDash = false
+    var preventEnvironmentalBuildup = false
+    var holdConsumableBuffs = false
+    var ordinaryStagger = false
     static let attributeIDs = ["vitality", "vigor", "capacity", "motivity", "technique", "advance"]
     static let attributeRange = 0...100
     static let ergoRange = 0...999_999_999
@@ -101,7 +109,10 @@ struct LiesOfPResource {
         Self(id: "visualConcealment",toggle:"visualConcealment",bit:1 << 17,setting:\.visualConcealment,reading:nil),
         Self(id: "retainDeathErgo",toggle:"retainDeathErgo",bit:1 << 18,setting:\.retainDeathErgo,reading:nil),
         Self(id: "oneHitOrdinary",toggle:"oneHitOrdinary",bit:1 << 19,setting:\.oneHitOrdinary,reading:nil),
-        Self(id: "lightDash",toggle:"lightDash",bit:1 << 20,setting:\.lightDash,reading:nil)
+        Self(id: "lightDash",toggle:"lightDash",bit:1 << 20,setting:\.lightDash,reading:nil),
+        Self(id: "preventEnvironmentalBuildup",toggle:"preventEnvironmentalBuildup",bit:1 << 21,setting:\.preventEnvironmentalBuildup,reading:nil),
+        Self(id: "holdConsumableBuffs",toggle:"holdConsumableBuffs",bit:1 << 22,setting:\.holdConsumableBuffs,reading:nil),
+        Self(id: "ordinaryStagger",toggle:"ordinaryStagger",bit:1 << 23,setting:\.ordinaryStagger,reading:nil)
     ]
 }
 
@@ -131,6 +142,10 @@ extension LiesOfPSettings {
         ergoGains.contains(factor) && (factor * 100).rounded() / 100 == factor
     }
 
+    static func validEnemyAnimationFactor(_ factor: Double) -> Bool {
+        (0.25...1.0).contains(factor) && (factor * 100).rounded() / 100 == factor
+    }
+
     func nativeProjection(_ capabilities: LiesOfPEventCapabilities) -> Self {
         var admitted = self
         for resource in LiesOfPResource.all where !capabilities.contains(resource.eventCapability) {
@@ -143,6 +158,7 @@ extension LiesOfPSettings {
         if !capabilities.contains(.movement) { admitted.movementFactor = 1 }
         if !capabilities.contains(.perfectGuard) { admitted.guardFactor = 1 }
         if !capabilities.contains(.attackSpeed) { admitted.attackSpeedFactor = 1 }
+        if !capabilities.contains(.enemyAnimation) { admitted.enemyAnimationFactor = 1 }
         admitted.weightPenalty = false // never route a stateful weight action through pure Apply
         if !capabilities.contains(.legacyAttributes) { admitted.boosts = Array(repeating: 0, count: boosts.count) }
         return admitted
@@ -150,7 +166,7 @@ extension LiesOfPSettings {
 
     var fields: BackendFields {
         let attributes = Dictionary(uniqueKeysWithValues: zip(Self.attributeIDs, boosts.map { BackendValue.integer(Int64($0)) }))
-        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "movementFactor": .init(number: movementFactor), "guardFactor": .init(number: guardFactor), "attackSpeedFactor": .init(number: attackSpeedFactor), "weightPenalty": .bool(weightPenalty), "attributes": .object(attributes)]
+        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "movementFactor": .init(number: movementFactor), "guardFactor": .init(number: guardFactor), "attackSpeedFactor": .init(number: attackSpeedFactor), "enemyAnimationFactor": .init(number: enemyAnimationFactor), "weightPenalty": .bool(weightPenalty), "attributes": .object(attributes)]
         for resource in LiesOfPResource.all { values[resource.id] = .bool(self[keyPath: resource.setting]) }
         return values
     }
@@ -158,11 +174,11 @@ extension LiesOfPSettings {
     init?(fields: BackendFields) {
         // Old profiles/settings lack this separate choice; preserve all old
         // intent, but never reinterpret a health refill as damage prevention.
-        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash"])
+        let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash","preventEnvironmentalBuildup","holdConsumableBuffs","ordinaryStagger"])
         let absent=optionalChoices.filter { fields[$0] == nil }
         let missingWeight = fields["weightPenalty"] == nil
-        let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor"].filter { fields[$0] == nil }
-        guard fields.count == LiesOfPResource.all.count + 9 - absent.count - absentFactors.count - (missingWeight ? 1 : 0),
+        let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor","enemyAnimationFactor"].filter { fields[$0] == nil }
+        guard fields.count == LiesOfPResource.all.count + 10 - absent.count - absentFactors.count - (missingWeight ? 1 : 0),
               case .object(let attributes)? = fields["attributes"], attributes.count == Self.attributeIDs.count,
               let value = fields["speed"]?.number, Self.validSpeed(value) else { return nil }
         speed = value
@@ -184,6 +200,9 @@ extension LiesOfPSettings {
         }
         if !absentFactors.contains("attackSpeedFactor") {
             guard let factor=fields["attackSpeedFactor"]?.number, Self.validSpeed(factor) else { return nil };attackSpeedFactor=factor
+        }
+        if !absentFactors.contains("enemyAnimationFactor") {
+            guard let factor=fields["enemyAnimationFactor"]?.number, Self.validEnemyAnimationFactor(factor) else { return nil };enemyAnimationFactor=factor
         }
         if !missingWeight {
             guard case .bool(let chosen)? = fields["weightPenalty"] else { return nil };weightPenalty=chosen
@@ -243,6 +262,7 @@ struct LiesOfPObservation {
     var movementFactor: Double? = nil
     var guardFactor: Double? = nil
     var attackSpeedFactor: Double? = nil
+    var enemyAnimationFactor: Double? = nil
     var weightArmed = false
     var weightPending = false
     var weightActive: Bool? = nil // actual affected row only; nil while not confirmed

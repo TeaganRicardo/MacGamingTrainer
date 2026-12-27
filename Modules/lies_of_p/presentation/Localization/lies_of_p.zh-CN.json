@@ -162,6 +162,15 @@
     "liesOfP.feature.oneHitOrdinary": "普通敌人一击击败",
     "liesOfP.feature.oneHitOrdinary.help": "在普通伤害倍率结算后，将对符合条件的普通可重生敌人的已支持正值伤害提高至至少其当前生命值。生命值、保护机制和击败流程仍由游戏原生规则控制；首领、格挡、处决、剧情或受保护的命中不受影响。不保证击败。",
     "liesOfP.feature.lightDash": "轻负重闪避",
-    "liesOfP.feature.lightDash.help": "对符合条件的新开始普通闪避，将原本选中的正常或重负重动作切换为游戏原生轻负重动作。不改变实际携带重量、负重惩罚、攻击或全局游戏速度，也不解锁不可用的闪避。连续闪避、起身闪避、剧情动作和长柄武器锁定闪避保持原样。"
+    "liesOfP.feature.lightDash.help": "对符合条件的新开始普通闪避，将原本选中的正常或重负重动作切换为游戏原生轻负重动作。不改变实际携带重量、负重惩罚、攻击或全局游戏速度，也不解锁不可用的闪避。连续闪避、起身闪避、剧情动作和长柄武器锁定闪避保持原样。",
+    "liesOfP.feature.preventEnvironmentalBuildup": "防止环境异常累积",
+    "liesOfP.feature.preventEnvironmentalBuildup.help": "防止当前仍存活的剧情角色受到已支持的普通环境来源造成的新异常累积。不清除已有异常效果或累积值，不防止敌人攻击造成的异常，也不涵盖剧情、未确认的来源及挑战模式。",
+    "liesOfP.feature.holdConsumableBuffs": "保持特定消耗品增益",
+    "liesOfP.feature.holdConsumableBuffs.help": "暂停启用后使用属性抗性安瓶、特殊抗性安瓶、循环式催化剂及吉米尼的强化探测所新获得的、已支持自身增益的原生倒计时。已有增益、其他消耗品、武器效果、减益及剧情移除不受影响。停用后按剩余时长恢复原生倒计时。",
+    "liesOfP.feature.ordinaryStagger": "增强普通敌人失衡累积",
+    "liesOfP.feature.ordinaryStagger.help": "提高你对符合条件的普通可重生敌人进行的已支持普通命中所产生的正值失衡累积输入。适用条件、结算及受击反应仍由游戏原生规则决定。不会强制失衡、击倒或击败敌人，也不影响首领。",
+    "liesOfP.feature.enemyAnimationMultiplier": "普通敌人动画速度",
+    "liesOfP.feature.enemyAnimationMultiplier.help": "将符合条件的普通敌人及其自身已登记武器的原生动画速度减至 25% 至 100%。不改变玩家、镜头、全局游戏速度或 AI，也不直接调整移动速度。停用后在下次符合条件的动画更新时恢复原生速度，暂停中的角色可能不会立即更新。",
+    "liesOfP.error.enemyAnimationFactor": "请输入 25% 至 100% 之间的整数百分比。"
   }
 }

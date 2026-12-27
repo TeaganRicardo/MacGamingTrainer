@@ -178,6 +178,20 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(trace.read_text().splitlines(), rows)
                     self.assertEqual(journal.exists(), pending)
 
+    def test_scoped_p2_armed_and_enemy_factor_receipts(self):
+        for mode, result, rows, pending in (
+            ("event-p2", {"confirmed": True}, ["read", "reserved", "p2", "read", "reserved", "p2"], False),
+            ("event-p2-malformed", {"unknown": True}, ["read", "reserved", "p2"], True),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), rows)
+                    self.assertEqual(journal.exists(), pending)
+
     def test_ordinary_effects_armed_vs_observed_receipts(self):
         for mode, result, rows, pending in (
             ("event-ordinary", {"confirmed": True}, ["read", "reserved", "ordinary", "read", "reserved", "ordinary"], False),

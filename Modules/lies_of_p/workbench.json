@@ -132,6 +132,18 @@
             {
               "kind": "toggle", "id": "lightDash", "title": "liesOfP.feature.lightDash", "help": "liesOfP.feature.lightDash.help",
               "icon": "dodge", "action": {"command": "set_feature", "params": {"feature": "lightDash"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "preventEnvironmentalBuildup", "title": "liesOfP.feature.preventEnvironmentalBuildup", "help": "liesOfP.feature.preventEnvironmentalBuildup.help",
+              "icon": "shield", "action": {"command": "set_feature", "params": {"feature": "preventEnvironmentalBuildup"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "holdConsumableBuffs", "title": "liesOfP.feature.holdConsumableBuffs", "help": "liesOfP.feature.holdConsumableBuffs.help",
+              "icon": "flask", "action": {"command": "set_feature", "params": {"feature": "holdConsumableBuffs"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "ordinaryStagger", "title": "liesOfP.feature.ordinaryStagger", "help": "liesOfP.feature.ordinaryStagger.help",
+              "icon": "hit", "action": {"command": "set_feature", "params": {"feature": "ordinaryStagger"}, "valueParam": "enabled"}
             }
           ]
         },
@@ -177,6 +189,11 @@
               "kind": "percent", "id": "perfectGuardMultiplier", "title": "liesOfP.feature.perfectGuardMultiplier", "help": "liesOfP.feature.perfectGuardMultiplier.help", "icon": "shield",
               "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
               "action": {"command": "set_perfect_guard_multiplier", "valueParam": "factor"}
+            },
+            {
+              "kind": "percent", "id": "enemyAnimationMultiplier", "title": "liesOfP.feature.enemyAnimationMultiplier", "help": "liesOfP.feature.enemyAnimationMultiplier.help", "icon": "speedometer",
+              "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 100, "step": 1, "factor": true, "reset": 1},
+              "action": {"command": "set_enemy_animation_multiplier", "valueParam": "factor"}
             }
           ]
         }

@@ -116,14 +116,14 @@ typedef struct {
     bool ordinary_hit_or_environment_source_verified;
 } LOPAbnormalBuildupEvent;
 
-// BuildupHit native early guard: FindActionState(Immune_Abnormal_Fire_Point)
-// BL0x10124e964, loaded global0x1066151f0. Native true returns BEFORE creating
-// or touching the status. This is NOT a global action-state override, not a
-// zero-cost BuildupHit (amount <=0 may load stock default), not a direct hit
-// damage/HP or debuff removal hook. Exact BuildupHitBP, carcass/prop-volume
-// outer caller alone does not prove ordinary source; adapter must independently
-// establish actual normal attack/volume and exact stock code. ApplyDetail,
-// ApplyModifies, ApplyExec, buildup heal and unknown/script routes pass through.
+// Historical pure predicate only: do not bind it to a game action state.
+// Fresh exact ARM64 correction: BuildupHit's BL0x10124e964 loads Dying
+// (ADRP0x106615000 + ADD#0x78 ->0x106615078), NOT the separately named
+// Immune_Abnormal_Fire_Point at0x1066151f0. The actual native adapter uses
+// direct scoped void-event prevention for verified ordinary local carcass/
+// prop-volume only and never alters, spoofs or queries Dying. No generic
+// Blueprint/script, HP, status cleanup or zero-cost BuildupHit route is
+// admitted. This original pure key-predicate remains unregistered.
 static inline bool lop_abnormal_immunity(LOPAbnormalPolicyOwner o, LOPAbnormalPolicyContext c,
                                         LOPAbnormalBuildupEvent e, bool enabled, bool native_result) {
     if (native_result || !enabled) return native_result;

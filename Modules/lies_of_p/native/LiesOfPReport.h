@@ -11,11 +11,11 @@
 static inline bool lop_report(const LOPSession *session, const LOPScene *scene, char *output, size_t capacity) {
     const LOPCombatReport *combat = &scene->combat;
     const LOPStatValue *v = scene->stats.values;
-    uint32_t speed = 0,gain=0,damage=0,defense=0,movement=0,guard=0,attack_speed=0;
+    uint32_t speed = 0,gain=0,damage=0,defense=0,movement=0,guard=0,attack_speed=0,enemy_anim=0;
     memcpy(&speed, &scene->speed, sizeof speed);
     memcpy(&gain,&scene->ergo_gain,sizeof gain);
     memcpy(&damage,&scene->damage,sizeof damage);memcpy(&defense,&scene->defense,sizeof defense);
-    memcpy(&movement,&scene->movement,4);memcpy(&guard,&scene->guard,4);memcpy(&attack_speed,&scene->attack_speed,4);
+    memcpy(&movement,&scene->movement,4);memcpy(&guard,&scene->guard,4);memcpy(&attack_speed,&scene->attack_speed,4);memcpy(&enemy_anim,&scene->enemy_anim,4);
     size_t offset = 0;
 #define LOP_PRINT(...) do { \
         int n = snprintf(output + offset, capacity - offset, __VA_ARGS__); \
@@ -23,10 +23,10 @@ static inline bool lop_report(const LOPSession *session, const LOPScene *scene, 
         offset += (size_t)n; \
     } while (0)
     LOP_PRINT("{\"binding\":\"%llu\",\"vitals\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d]],"
-              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"damageFactor\":%u,\"defenseFactor\":%u,\"movementFactor\":%u,\"guardFactor\":%u,\"attackSpeedFactor\":%u,\"activeAttributes\":%u,\"weapon\":%s",
+              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"intentCapabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergoGain\":%u,\"damageFactor\":%u,\"defenseFactor\":%u,\"movementFactor\":%u,\"guardFactor\":%u,\"attackSpeedFactor\":%u,\"enemyAnimationFactor\":%u,\"activeAttributes\":%u,\"weapon\":%s",
               (unsigned long long)session->token, v[0].current, v[0].maximum, v[1].current, v[1].maximum,
               v[2].current, v[2].maximum, v[3].current, v[3].maximum, scene->stats.valid, scene->active, scene->capabilities, scene->intent_capabilities,
-              speed, scene->speed_owned?"true":"false", gain, damage, defense, movement, guard, attack_speed, combat->active_attributes, combat->can_repair ? "true" : "false");
+              speed, scene->speed_owned?"true":"false", gain, damage, defense, movement, guard, attack_speed, enemy_anim, combat->active_attributes, combat->can_repair ? "true" : "false");
     LOP_PRINT(",\"weightArmed\":%s,\"weightPending\":%s",scene->weight_armed?"true":"false",scene->weight_pending?"true":"false");
     if(scene->weight_active_valid)LOP_PRINT(",\"weightActive\":%s",scene->weight_active?"true":"false");
     LOP_PRINT(",\"durabilityOrdinaryVerified\":%s",scene->durability_ordinary_verified?"true":"false");

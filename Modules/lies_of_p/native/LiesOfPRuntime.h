@@ -35,7 +35,7 @@ typedef struct {
     LOPStats stats;
     LOPCombatReport combat;
     uint32_t active, capabilities, intent_capabilities;
-    float speed,ergo_gain,damage,defense,movement,guard,attack_speed;
+    float speed,ergo_gain,damage,defense,movement,guard,attack_speed,enemy_anim;
     bool speed_owned,weight_armed,weight_pending,weight_active,weight_active_valid;
     bool durability_ordinary_verified,light_dash_observed,light_dash_observed_valid;
     int32_t ergo;
@@ -47,7 +47,7 @@ static inline bool lop_bind(MGTUnrealImage image, LOPFunctions *api) {
 }
 
 static inline LOPPacket lop_defaults(void) {
-    return (LOPPacket){.operation = LOP_APPLY, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1};
+    return (LOPPacket){.operation = LOP_APPLY, .speed = 1, .ergo_gain=1,.damage=1,.defense=1,.movement=1,.guard=1,.attack_speed=1,.enemy_anim=1};
 }
 
 // Every pointer is scoped to the current frame. A new world, pawn or
