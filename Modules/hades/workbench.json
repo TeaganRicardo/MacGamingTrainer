@@ -1400,6 +1400,7 @@
       "disableAll"
     ],
     "storageVersion": 6,
+    "speedPrecision": "float32",
     "aliases": {
       "fullHealth": "infiniteHealth",
       "moneyNoDecrease": "infiniteMoney",

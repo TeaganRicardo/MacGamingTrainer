@@ -16,22 +16,35 @@ struct WorkbenchState: Codable, Equatable {
         return value == requested ? value : nil
     }
 
-    /// In older compatible packs the optional feedback tag was omitted. A live
-    /// coefficient can confirm the step; a setting/previous/unavailable reading cannot.
-    static func hasEffectiveSpeedReceipt(_ report: [String: Any]?, controlID: String, requested: Double,
-                                         singlePrecision: Bool, independent: Bool) -> Bool {
-        guard !independent, let report, report["shortcutFeedback"] == nil,
-              report["connected"] as? Bool == true,
-              let controls = report["controls"] as? [String: [String: Any]], let control = controls[controlID],
-              confirmedSpeed(report, controlID: controlID, requested: requested, singlePrecision: singlePrecision) != nil else { return false }
-        guard let readback = control["readback"] as? [String: Any] else { return true }
-        switch readback["kind"] as? String {
-        case "coefficient": return true
-        case "configured":
-            guard let raw = readback["value"], let actual = (try? BackendValue(raw))?.number, actual.isFinite else { return false }
-            return singlePrecision ? Float(actual).isFinite && Float(actual) == Float(requested) : actual == requested
-        default: return false
+    /// A stored speed target is not necessarily an applied speed. Even an
+    /// explicit completed tag needs an effective coefficient in the receipt.
+    /// Older compatible packs with no readback field report the coefficient
+    /// directly in value.
+    static func speedShortcutReceipt(_ report: [String: Any]?, controlID: String, requested: Double,
+                                     singlePrecision: Bool, independent: Bool,
+                                     awaitingRuntime: Bool) -> (feedback: ShortcutFeedback, effectiveSpeed: Double?) {
+        guard let report, let value = confirmedSpeed(report, controlID: controlID, requested: requested,
+                                                    singlePrecision: singlePrecision) else { return (.unconfirmed, nil) }
+        let tag = report["shortcutFeedback"]
+        let declared = (tag as? String).flatMap(ShortcutFeedback.init(rawValue:))
+        guard tag == nil || declared == .completed || declared == .deferred else { return (.unconfirmed, nil) }
+        if independent || awaitingRuntime || report["connected"] as? Bool == false || declared == .deferred {
+            return (.deferred, nil)
         }
+        guard report["connected"] as? Bool == true,
+              let control = (report["controls"] as? [String: [String: Any]])?[controlID] else { return (.unconfirmed, nil) }
+        if let readback = control["readback"] as? [String: Any] {
+            switch readback["kind"] as? String {
+            case "coefficient": break
+            case "configured":
+                guard let raw = readback["value"], let actual = (try? BackendValue(raw))?.number, actual.isFinite,
+                      singlePrecision ? Float(actual).isFinite && Float(actual) == Float(requested) : actual == requested else {
+                    return (.unconfirmed, nil)
+                }
+            default: return (.unconfirmed, nil)
+            }
+        }
+        return (.completed, value)
     }
 
     enum ShortcutFeedback: String {

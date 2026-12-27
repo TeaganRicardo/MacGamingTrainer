@@ -127,6 +127,13 @@ enum HadesPreferences {
         return number
     }
 
+    /// The native clock stores Float32. Keep its shortest decimal round-trip
+    /// in settings and display rather than the expanded binary Double.
+    static func speedCoefficient(_ value: Double) -> Double {
+        let native = Float(value)
+        return native == 0 ? 0 : Double(String(native))!
+    }
+
     static func resourceLocks(_ raw: Any?) throws -> [String: Int] {
         guard let locks = raw as? Fields, resources.isSuperset(of: locks.keys) else {
             throw BackendStorageError.malformed
@@ -150,7 +157,7 @@ enum HadesPreferences {
         for name in ["fishingChance", "chaosGateChance"] where !(values[name] is NSNull) {
             values[name] = try number(values[name], 0...100)
         }
-        _ = try number(values["gameSpeed"], 0...10)
+        values["gameSpeed"] = speedCoefficient(try number(values["gameSpeed"], 0...10))
         values["dashBonus"] = Int(try number(values["dashBonus"], 0...20, integral: true))
         values["dodgeBonus"] = try number(values["dodgeBonus"], 0...100)
         values["criticalBonus"] = try number(values["criticalBonus"], 0...100)

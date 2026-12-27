@@ -75,6 +75,20 @@ struct DeclaredPackJourney {
               context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The independent pack has no real Worker or offline workbench")
         }
+        // A real offline Worker saves the first speed tap. It must sound
+        // deferred, report no effective step to the hold driver, and not show
+        // a successful speed-target notice.
+        var speedSound: TrainerHotkeyFeedback?
+        var speedStep: Bool?
+        model.performShortcut("increaseGameSpeed", play: { speedSound = $0 }, receipt: { speedStep = $0 })
+        wait("the offline speed shortcut receipt") {
+            speedSound != nil && speedStep != nil && !context.session.currentStatus.busy
+        }
+        guard model.state?.controls["speed"]?.value?.number == 1.1,
+              speedSound == .deferred, speedStep == false,
+              model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
+            fail("A saved speed intent was not kept separate from a confirmed held step")
+        }
         press("trainer.toggle.enabled")
         wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) }
         press("trainer.action.addGold")

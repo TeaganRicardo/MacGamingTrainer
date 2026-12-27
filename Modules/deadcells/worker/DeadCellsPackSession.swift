@@ -66,7 +66,9 @@ final class DeadCellsPackSession {
         if let control {
             // Core checks a setting against its reading. One that waits for a weapon has no effect to check yet.
             let dormant = (state["controls"] as? [String: Fields])?[control]?["dormant"] != nil
-            if !DeadCellsPackWorkbench.settings.contains(where: { $0.id == control }) {
+            if control == "gameSpeed" && !ready {
+                state["shortcutFeedback"] = "deferred"
+            } else if !DeadCellsPackWorkbench.settings.contains(where: { $0.id == control }) {
                 state["shortcutFeedback"] = "completed"
             } else if dormant {
                 state["shortcutFeedback"] = "deferred"
@@ -184,7 +186,7 @@ final class DeadCellsPackSession {
                 throw DeadCellsPreferences.invalid
             }
             _ = try prefs.set(["feature": setting.desired, "value": value])
-            return report(prefs, scope: .independent)
+            return report(prefs, scope: .independent, confirming: id == "gameSpeed" ? id : nil)
         case "pack_select_equipment":
             let action = try admitted(params, prefs: prefs)
             guard action.id == "equippedSlot", Set(action.inputs.keys) == ["value"], let slot = action.inputs["value"] as? String,
