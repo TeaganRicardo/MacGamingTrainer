@@ -17,8 +17,7 @@ final class RecordedScenes: WorkerAdapter {
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-request.json"),
                                          codec: JournalFormat.singleRequest(version: 2))
         connection = HadesColdConnect(journal: journal)
-        catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]),
-                                   declaredPack: CommandLine.arguments.contains("--trait-contracts"))
+        catalog = try HadesCatalog(directory: URL(fileURLWithPath: CommandLine.arguments[2]))
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
@@ -92,6 +91,11 @@ enum ResidentScene {
             }
             try emit(["language": language, "ordered": ordered])
         }
+        // The handwritten native replay supplies its one admissible reward; the
+        // shipped Lua replay uses the independently declared Workbench catalog.
+        let packChoices: (rewards: [String: [HadesCatalog.Row]], chamberObjects: [HadesCatalog.Row]) =
+            CommandLine.arguments.contains("--trait-contracts")
+            ? try source.catalog.packChoices() : (["olympian": [["id": "fixtureReward"]]], [])
         var houseEdit: (request: [String: Any], receipt: Data, hero: String)?
         var houseEditReplayed = false
         for index in 0..<source.rows.count {
@@ -136,13 +140,8 @@ enum ResidentScene {
                     before: receipt, receipt: receipt, isEquipment: { equipment[$0] == true })
             }
             let warnings = traits.map { trait in warning("add_trait", ["trait": trait["name"]!]) as Any }
-            // The separate handwritten scene replay intentionally has no
-            // shipped catalog. Supply its one admissible reward; the shipped
-            // Lua replay uses the independently declared real reward catalog.
-            let rewardChoices: [String: [[String: Any]]] = CommandLine.arguments.contains("--trait-contracts")
-                ? source.catalog.packRewards : ["olympian": [["id": "fixtureReward"]]]
-            let controls = HadesPackReadings.controls(receipt, rewards: rewardChoices,
-                gainChoices: source.catalog.gainResourceChoices, chamberObjects: source.catalog.chamberObjects)
+            let controls = HadesPackReadings.controls(receipt, rewards: packChoices.rewards,
+                gainChoices: source.catalog.gainResourceChoices, chamberObjects: packChoices.chamberObjects)
             let pending = try source.journal.read()
             precondition(pending == nil)
             try emit(["reply": reply, "checks": observed.sceneChecks, "ready": source.connection.ready,

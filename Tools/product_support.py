@@ -30,10 +30,6 @@ class BuildSelection:
     swift_ids: tuple[str, ...] = ()
 
     @property
-    def python_ids(self):
-        return tuple(game_id for game_id in self.ids if game_id not in self.swift_ids)
-
-    @property
     def ids(self):
         return tuple(module.id for module in self.modules)
 
@@ -56,7 +52,6 @@ class BuildSelection:
         return {
             'id': self.selection_id,
             'moduleIDs': list(self.ids),
-            'pythonModuleIDs': list(self.python_ids),
             'swiftWorkerIDs': list(self.swift_ids),
             'modules': modules,
             'app': {

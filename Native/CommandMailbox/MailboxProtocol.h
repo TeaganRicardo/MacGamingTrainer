@@ -44,8 +44,8 @@ typedef enum {
     MGT_MAILBOX_UNKNOWN = 3
 } MGTMailboxOutcome;
 
-/* Installer results cross the native/Python boundary through LLDB. Keep the
- * restart-required value named here so both sides can pin its recovery meaning. */
+/* Installer results cross the native Direct transport boundary. Keep the
+ * restart-required value named here so both sides pin its recovery meaning. */
 typedef enum {
     MGT_MAILBOX_INSTALL_SUCCESS = 0,
     MGT_MAILBOX_INSTALL_FAILURE = -1,

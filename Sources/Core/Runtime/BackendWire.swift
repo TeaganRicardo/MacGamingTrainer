@@ -118,8 +118,8 @@ package struct BackendProtocolRequirement: Hashable, Sendable {
     }
 }
 
-/// The Host and worker must agree with Python str.strip() before hashing a profile
-/// name. Foundation also trims U+200B and can redirect a save to a different file.
+/// Profile names use a stable Unicode whitespace boundary before hashing.
+/// Foundation also trims U+200B and can redirect a save to a different file.
 enum BackendProfileName {
     static func trimmed(_ name: String) -> String {
         func isContent(_ scalar: Unicode.Scalar) -> Bool {

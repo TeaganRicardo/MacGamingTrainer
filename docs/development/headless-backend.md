@@ -29,18 +29,17 @@ Installed offline replay cases select their own worker: use `--scenario NAME` al
 
 ## A module example (macOS)
 
-The standalone Worker command uses the same compiler as the selected App and module-only exports. `--development` keeps the per-checkout incremental workflow.
+The standalone Worker command uses the same compiler as independent pack builds. `--development` keeps the per-checkout incremental workflow.
 
 ```sh
 scratch=$(mktemp -d)
 bash Tools/build_swift_worker.sh deadcells --output "$scratch/worker"
 python3 Tools/run_backend.py --module deadcells --implementation swift --worker "$scratch/worker" \
-  --request '{"command":"set_desired","params":{"feature":"gameSpeed","value":1.5}}'
+  --request '{"command":"pack_set_desired","params":{"control":"gameSpeed","value":1.5}}'
 ```
 
 This observes **desired** speed in a detached Swift worker, not a live effect.
-The module must explicitly list its reviewed offline commands, including status,
-in `tests/fixtures/headless.json` inside the module. The runner intersects that
+The module must explicitly list its reviewed offline commands in `tests/fixtures/headless.json`, including the detached refresh declared by its workbench (Dead Cells uses `pack_status`). The runner intersects that
 list with the selected command contract before starting a process. Do not opt in
 a worker whose startup or allowed paths can reach a game, user data, or arbitrary
 file destinations. A command not requiring a trusted target is not necessarily
@@ -54,7 +53,7 @@ offline. The CLI never starts a product Python backend.
   failures, not ordinary refusals: the session stops before any further request,
   including the final status probe. A refused command stops the sequence. An unknown
   outcome, missing receipt or identity mismatch stops the session without retry.
-- `steps` includes the initial hello, before/after status observations, actual
+- `steps` includes the initial hello, before/after detached status observations, actual
   request and reply envelopes, and frame indicators. Omitting `id` generates a
   fresh one. `previousStep` (zero-based) and `sameReceipt` compare replies for a
   reused ID; equality alone does not prove a cache hit. Explicit duplicate

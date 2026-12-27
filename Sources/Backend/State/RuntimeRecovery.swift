@@ -1,7 +1,7 @@
 import Foundation
 
-/// The persisted identity is the Python worker's UTC ps token, not a wall-clock
-/// string in the machine's current locale. Old zone-less dates are incomparable.
+/// The persisted identity is a tagged UTC process-start token, not a wall-clock
+/// string in the machine's current locale. Zone-less dates are incomparable.
 struct ProcessLifetime: Equatable {
     let pid: Int32
     let identity: String?

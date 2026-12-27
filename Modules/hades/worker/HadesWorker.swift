@@ -7,6 +7,8 @@ final class HadesWorker: WorkerAdapter {
     private let saves: WorkerSave<HadesSaveResources>
     private let declaredWorkbench: Bool
     private let catalog: HadesCatalog
+    private let packTraits: HadesPackTraitCatalog?
+    private let packChoices: (rewards: [String: [HadesCatalog.Row]], chamberObjects: [HadesCatalog.Row])?
     private let profiles: ProfileStore
     private let preferenceStore: VersionedDocumentStore
     private let recovery: RuntimeRecoveryJournal
@@ -32,8 +34,10 @@ final class HadesWorker: WorkerAdapter {
         let manifest = try BackendFiles.moduleManifest(at: WorkerConfiguration.manifestURL)
         declaredWorkbench = manifest["packSchemaVersion"] != nil &&
             (manifest["capabilities"] as? [String: Any])?["workbench"] is String
-        catalog = try HadesCatalog(directory: module.appendingPathComponent("data"), declaredPack: declaredWorkbench)
-        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog, answersContract: declaredWorkbench),
+        catalog = try HadesCatalog(directory: module.appendingPathComponent("data"))
+        packTraits = declaredWorkbench ? try catalog.packTraits(in: module) : nil
+        packChoices = declaredWorkbench ? try catalog.packChoices() : nil
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: HadesSaveResources(catalog: catalog),
                                provider: HadesSaveProvider())
         profiles = HadesPreferences.profiles(in: dataDirectory.appendingPathComponent("profiles"))
         preferenceStore = VersionedDocumentStore(path: dataDirectory.appendingPathComponent("preferences.json"),
@@ -119,9 +123,9 @@ final class HadesWorker: WorkerAdapter {
     /// Both a successful response and a definite failure can contain an
     /// authoritative readback. Never attach shortcut-success feedback to failure.
     private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:], warning: String? = nil) -> WorkerReply {
-        guard declaredWorkbench, var report = HadesPackReadings.report(received.payload, rewards: catalog.packRewards,
-            gainChoices: catalog.gainResourceChoices, chamberObjects: catalog.chamberObjects) else { return received }
-        catalog.addPackTraits(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
+        guard let packChoices, let packTraits, var report = HadesPackReadings.report(received.payload, rewards: packChoices.rewards,
+            gainChoices: catalog.gainResourceChoices, chamberObjects: packChoices.chamberObjects) else { return received }
+        packTraits.add(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
         if let command { report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(command, params: params, receipt: received.payload) }
         if let warning { report["notice"] = ["text": ["key": warning], "tone": "warning"] as [String: Any] }
         var fields = received.payload
@@ -131,7 +135,7 @@ final class HadesWorker: WorkerAdapter {
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
-            return WorkerReply(try saves.hades(command, params: params, declaredPack: declaredWorkbench))
+            return WorkerReply(try saves.hades(command, params: params))
         }
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")

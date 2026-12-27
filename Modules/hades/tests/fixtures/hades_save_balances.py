@@ -66,7 +66,17 @@ def check_balances(saves, snapshots, request, run):
     actual = {r["id"]: r for r in replies}
     expected = captured_results("hades_save_balance_receipts.json.gz")
     assert {item["id"] for item in batch} == expected.keys()
-    check_results(opened["result"], actual, expected)
+    check_results(opened["result"], actual, expected, batch)
+    # The shipped Pack must retain an explicitly authored byte-form +0.
+    # An ordinary reselection is a no-op; a raw zero materializes the absent
+    # semantic balance. The unchanged frozen receipts and final Save bytes
+    # independently pin both branches.
+    assert actual["implicitZero"]["result"]["count"] == 0
+    created = actual["createZero"]["result"]
+    assert created["count"] == 1
+    assert created["actions"][0]["value"] == encoded_zero
+    assert actual["undoZero"]["result"]["count"] == 0
+    assert actual["explicitZero"]["result"]["actions"][0]["value"] == encoded_zero
     for bad in conflicts:
         assert actual[bad["id"]]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions"
     assert not [item["id"] for item in denied if actual[item["id"]]["ok"]]

@@ -172,7 +172,7 @@ package enum TrainerJSON {
         }
     }
 
-    /// Request parity with Python: an integer -0 is 0, whereas floating
+    /// An integer -0 is 0, whereas floating
     /// signed zero in Host observations must retain its sign.
     package static func request(with data: Data) throws -> Any {
         try object(with: data, rejectTrailingCommas: true) { token in

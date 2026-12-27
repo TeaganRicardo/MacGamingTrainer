@@ -10,6 +10,7 @@ import shutil
 import tempfile
 
 from hades_save import Entries, build_save, root_state
+from hades_save_evidence import check_receipt
 from hades_save_page_samples import (
     balances_save, duplicate_equipment_state, narrative_save, relationship_index_save, relationships_save, runs_save,
 )
@@ -76,7 +77,7 @@ def narrative_pages(read):
     en, zh = ({row["id"]: row for row in replies[lang]["rows"]} for lang in ("en", "zh"))
     nyx_id = ident("TextLinesRecord", "NyxFirstMeeting")
     nyx = en[nyx_id]
-    assert nyx["owner"] == "Nyx" and nyx["typedValue"] == {"luaType": "boolean", "value": True}
+    assert nyx["owner"] == "Nyx" and nyx["value"] is True
     assert [line["speaker"] for line in nyx["content"][:2]] == ["Nyx", "Zagreus"]
     assert nyx["content"][0]["text"].startswith("Do not despair, child.")
     chinese, = replies["en-in-zh"]["rows"]
@@ -190,7 +191,7 @@ def purpose_pages(read):
     assert replies["unresolved-parent"]["code"] == "save_editor_invalid"
     assert paths[1].replace("$generation", generation) in {row["id"] for row in replies["advanced-unknown"]["rows"]}
     unknown = replies["unknown-health"]["row"]
-    assert unknown["editable"] and unknown["typedValue"] == {"luaType": "number", "value": 7} and unknown["warning"]
+    assert unknown["editable"] and unknown["value"] == 7 and unknown["warning"]
     assert any(row["hasChildren"] for row in replies["advanced-room"]["rows"])
     print("hades_save_readonly_ordinary_advanced_boundaries_ok")
 
@@ -206,7 +207,7 @@ def default_owner_pages(exchange):
         query("progress-mirror", "progression", language="en", query="影子袭击"),
     ])
     opened = exchange(build_save(), requests)
-    assert opened["domains"] == [*domains, "advanced"]
+    assert [item["id"] for item in opened["domains"]] == [*domains, "advanced"]
     pages = {label: answer["result"] for label, answer in opened["answers"].items()}
     for domain in (*domains, "advanced"):
         rows = pages[domain]["rows"]
@@ -235,17 +236,6 @@ def default_owner_pages(exchange):
     print("hades_save_readonly_default_owner_pages_ok")
 
 
-def _same_receipt_value(actual, expected):
-    # JSON has one number type, but Boolean is separate (unlike Python equality).
-    if isinstance(actual, bool) or isinstance(expected, bool):
-        return actual is expected
-    if isinstance(actual, dict) and isinstance(expected, dict):
-        return actual.keys() == expected.keys() and all(_same_receipt_value(actual[key], expected[key]) for key in actual)
-    if isinstance(actual, list) and isinstance(expected, list):
-        return len(actual) == len(expected) and all(_same_receipt_value(left, right) for left, right in zip(actual, expected))
-    return actual == expected
-
-
 def verify_page_case(exchange, name, original, case):
     assert case["queries"].keys() == case["results"].keys()
     envelope = exchange(original, case["queries"])
@@ -253,7 +243,8 @@ def verify_page_case(exchange, name, original, case):
     for label, answer in envelope["answers"].items():
         assert answer.keys() == {"result"}, (name, label, answer)
         actual = json.dumps(answer["result"]).replace(generation, "$generation").replace(workspace, "$workspace")
-        assert _same_receipt_value(json.loads(actual), case["results"][label]), (name, label)
+        params = case["queries"][label]["params"]
+        check_receipt(json.loads(actual), case["results"][label], domain=params.get("domain"), language=params.get("language", "en"), label=(name, label))
     return envelope
 
 

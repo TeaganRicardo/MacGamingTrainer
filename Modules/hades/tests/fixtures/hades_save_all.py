@@ -61,8 +61,8 @@ def check_all(saves, request, run):
     # the rest of the page and its pagination with the legacy oracle.
     combined = actual["combined"]["result"]
     collection, *legacy = combined["rows"]
-    assert (collection["id"], collection["englishName"], collection["name"], collection["typedValue"]) == (
-        "traitTaken:HarvestBoonTrait", "Rare Crop", "罕见收获", {"luaType": "boolean", "value": False},
+    assert (collection["id"], collection["englishName"], collection["name"], collection["value"]) == (
+        "traitTaken:HarvestBoonTrait", "Rare Crop", "罕见收获", False,
     )
     actual["combined"] = {**actual["combined"], "result": {
         **combined, "rows": legacy, "limit": combined["limit"] - 1,
@@ -70,7 +70,7 @@ def check_all(saves, request, run):
     }}
     generation = opened["result"]["baselineGeneration"]
     assert actual.keys() == expected.keys()
-    check_results(opened["result"], actual, expected)
+    check_results(opened["result"], actual, expected, batch)
     ids = [row["id"].replace(generation, "$open") for q in pages for row in actual[q["id"]]["result"]["rows"]]
     assert len(ids) == len(set(ids)) == total
     assert {"resource:MetaPoints", "mirror:1", "aspectRank:SwordWeapon:2", entry("GameState", "WeaponUnlocks", "SwordWeapon", 2),
@@ -105,7 +105,7 @@ def check_ordinary_owner_pages(saves, request, run):
         assert reply["ok"], reply
         return reply["result"]
 
-    assert result("owners")["domains"] == [*domains, "advanced"]
+    assert [item["id"] for item in result("owners")["domains"]] == [*domains, "advanced"]
     for domain in (*domains, "advanced"):
         rows = result(domain)["rows"]
         assert rows and all(row["editable"] and row["ownerId"] and row["groupId"] and "set" in row["operations"]

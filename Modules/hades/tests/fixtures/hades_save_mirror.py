@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from hades_save import Entries, RawNumber, build_save, check_edited_save, roots
-from hades_save_evidence import captured_results, check_results, typed_counter, verified_checkpoint
+from hades_save_evidence import captured_results, check_receipt, check_results, typed_counter, verified_checkpoint
 
 
 def check_mirror(saves, snapshots, request, run):
@@ -68,7 +68,7 @@ def check_mirror(saves, snapshots, request, run):
         for label in ("english", "chinese"):
             rows = results[label]["rows"]
             assert [row["id"] for row in rows[:len(ids)]] == ids
-            assert normalized(rows, results["open"]) == expected[label]
+            check_receipt(normalized(rows, results["open"]), expected[label], domain="progression", language="en" if label == "english" else "zh-CN", label=label)
         row_ids = [row["id"] for row in results["default"]["rows"]]
         assert normalized(row_ids, results["open"]) == expected["default"]
         page = results["partial"]
@@ -78,12 +78,13 @@ def check_mirror(saves, snapshots, request, run):
             label = f"search{i}"
             page = results[label]
             rows = page["rows"]
-            assert normalized(rows, results["open"]) == expected[label] and page["total"] == len(rows)
+            check_receipt(normalized(rows, results["open"]), expected[label], domain="progression", language=searches[i][0], label=label)
+            assert page["total"] == len(rows)
             assert len({row["id"] for row in rows}) == len(rows)
         for label in ("detail", "same", "initial", "mixed", "cancel", *ids, "review"):
-            assert normalized(results[label], results["open"]) == expected[label], label
+            check_receipt(normalized(results[label], results["open"]), expected[label], language="zh-CN" if label in ("detail", "review") else "en", label=label)
         assert results["same"]["count"] == 0
-        assert normalized(results["retarget"]["review"], results["open"]) == expected["retarget"]
+        check_receipt(normalized(results["retarget"]["review"], results["open"]), expected["retarget"])
         assert results["review"]["effectCount"] == 2 * len(ids)
         applied = results["apply"]
         assert applied["continuousDraftEntryIds"] == ["resource:MetaPoints"]
@@ -109,10 +110,10 @@ def check_mirror(saves, snapshots, request, run):
             stage("off", ids[0], False), stage("on", ids[0], True),
         )
         rows = page["result"]["rows"]
-        assert normalized(rows, opened["result"]) == expected["rows"]
+        check_receipt(normalized(rows, opened["result"]), expected["rows"], domain="progression")
         if any(row["id"] == ids[0] for row in rows):
             assert same["result"]["count"] == 0
-            assert normalized(change["result"], opened["result"]) == expected["change"]
+            check_receipt(normalized(change["result"], opened["result"]), expected["change"])
             assert change["result"]["effectCount"] == 1
         else:
             assert not same["ok"] and not change["ok"]
@@ -173,7 +174,7 @@ def check_mirror(saves, snapshots, request, run):
     actual = {r["id"]: r for r in replies}
     expected = evidence["expert"]
     assert {item["id"] for item in edits} == expected.keys()
-    check_results(opened["result"], actual, expected)
+    check_results(opened["result"], actual, expected, edits)
     for bad in conflicts:
         assert actual[bad["id"]]["error"]["presentation"] == "hades.saveEditor.error.overlappingActions", bad["id"]
     assert actual["retained"]["result"] == actual["review"]["result"]

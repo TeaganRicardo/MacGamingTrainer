@@ -1,4 +1,8 @@
-"""Build publication keeps the last verified product across failed swaps."""
+"""Portable fault-injection model of publication failures.
+
+These cases preserve the independent filesystem expectations. The actual
+signed Swift publication is exercised by tests/BuildSupport/StagingTests.swift.
+"""
 from contextlib import nullcontext
 import os
 import stat
@@ -10,9 +14,10 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "Tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
-from Tools.publish_module_build import publish_app
+from fixtures import publication_model as publisher
+from fixtures.publication_model import publish_app
 
 
 def app(path: Path, module: str, payload: str) -> Path:
@@ -30,8 +35,8 @@ def test_failed_candidate_copy_preserves_previous_app():
         source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
         old = app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
-        with patch("Tools.publish_module_build._copy_app", side_effect=OSError("copy failed")), \
-             patch("Tools.publish_module_build._verify_signature"):
+        with patch("fixtures.publication_model._copy_app", side_effect=OSError("copy failed")), \
+             patch("fixtures.publication_model._verify_signature"):
             try:
                 publish_app(source, dist, "Mac Gaming Trainer")
             except OSError:
@@ -47,7 +52,6 @@ def test_failed_candidate_rename_restores_previous_app():
         source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
         app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
-        import Tools.publish_module_build as publisher
         original_rename = publisher.os.rename
         failed = False
 
@@ -76,7 +80,6 @@ def test_failed_post_publish_verification_restores_previous_app():
         source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
         app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
-        import Tools.publish_module_build as publisher
         calls = 0
 
         def fail_published_verification(path):
@@ -103,7 +106,7 @@ def test_successful_publication_replaces_previous_app():
         source = app(root / "source.app", "sample_game", "new")
         dist = root / "dist"
         app(dist / "Mac Gaming Trainer.app", "sample_game", "old")
-        with patch("Tools.publish_module_build._verify_signature"), patch("Tools.publish_module_build.clean_signing_metadata"):
+        with patch("fixtures.publication_model._verify_signature"), patch("fixtures.publication_model.clean_signing_metadata"):
             published = publish_app(source, dist, "Mac Gaming Trainer")
         assert (published / "Contents/Resources/payload.txt").read_text() == "new"
         assert list(dist.iterdir()) == [published]
@@ -133,10 +136,10 @@ def test_publication_preserves_verified_bundle_permissions():
                 subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.FinderInfo", finder_info, icon], check=True)
             # The signature check is mocked, but copy, publication and Mac
             # signing-metadata cleanup run as in a real build.
-            cleanup = nullcontext() if macos else patch("Tools.publish_module_build.clean_signing_metadata")
+            cleanup = nullcontext() if macos else patch("fixtures.publication_model.clean_signing_metadata")
             previous_mask = os.umask(mask)
             try:
-                with patch("Tools.publish_module_build._verify_signature"), cleanup:
+                with patch("fixtures.publication_model._verify_signature"), cleanup:
                     published = publish_app(source, dist, "Mac Gaming Trainer")
             finally:
                 os.umask(previous_mask)
@@ -162,7 +165,6 @@ def test_publication_preserves_verified_bundle_permissions():
 
 
 def test_failed_recovery_preserves_previous_app_outside_temporary_cleanup():
-    import Tools.publish_module_build as publisher
 
     for failure in ("move_failed_candidate", "restore_and_preserve"):
         with tempfile.TemporaryDirectory(prefix="mgt-publish-recovery-") as temporary:

@@ -49,10 +49,11 @@ final class HadesPreferenceTests: XCTestCase {
             try FileManager.default.copyItem(at: module.appendingPathComponent("presentation/Localization/" + file),
                                              to: root.appendingPathComponent(file))
         }
-        let catalog = try HadesCatalog(directory: root.appendingPathComponent("data"), declaredPack: true)
+        let catalog = try HadesCatalog(directory: root.appendingPathComponent("data"))
+        let packTraits = try catalog.packTraits(in: root)
         var report: [String: Any] = ["controls": [String: [String: Any]]()]
         var receipt = HadesPreferences.detached(HadesPreferences.defaults)
-        catalog.addPackTraits(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt)
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
         let lists = try XCTUnwrap(report["lists"] as? [String: [[String: Any]]])
         let initial = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
@@ -83,7 +84,7 @@ final class HadesPreferenceTests: XCTestCase {
         let b: [String: Any] = ["instanceId": "two", "name": "AmmoReclaimTrait", "rarity": "Rare",
             "level": 3, "canEdit": false, "canRemove": false, "limitation": "duplicateName"]
         receipt["traits"] = [a, b]
-        catalog.addPackTraits(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt)
         let live = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertFalse((live["acquireExact"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
         XCTAssertFalse((live["acquireChaos"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
@@ -99,11 +100,11 @@ final class HadesPreferenceTests: XCTestCase {
         let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
         XCTAssertEqual(current["one"]?["value"] as? Int, 4)
         XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)
-        catalog.addPackTraits(to: &report, receipt: receipt, selectedTraitID: "two")
+        packTraits.add(to: &report, receipt: receipt, selectedTraitID: "two")
         let preferred = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual(preferred["currentTrait"]?["selected"] as? String, "two")
         receipt["traits"] = [a, a]
-        catalog.addPackTraits(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt)
         let malformed = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual((malformed["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
         XCTAssertEqual(malformed["setTraitLevel"]?["allowedSubjects"] as? [String], [])
@@ -119,7 +120,7 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertThrowsError(try HadesPackReadings.traitComponentRequest(["instanceId": "retired", "level": 5], traits: [a, b], levelEdit: true))
 
         receipt["heroReady"] = false
-        catalog.addPackTraits(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt)
         let retired = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual((retired["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
         XCTAssertNil(retired["setTraitLevel"]?["binding"])
