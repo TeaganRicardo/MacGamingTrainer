@@ -35,7 +35,7 @@ typedef struct {
     LOPStats stats;
     LOPCombatReport combat;
     uint32_t active, capabilities;
-    float speed;
+    float speed,ergo_gain;
     bool speed_owned;
     int32_t ergo;
 } LOPScene;
@@ -46,7 +46,7 @@ static inline bool lop_bind(MGTUnrealImage image, LOPFunctions *api) {
 }
 
 static inline LOPPacket lop_defaults(void) {
-    return (LOPPacket){.operation = LOP_APPLY, .speed = 1};
+    return (LOPPacket){.operation = LOP_APPLY, .speed = 1, .ergo_gain=1};
 }
 
 // Every pointer is scoped to the current frame. A new world, pawn or
@@ -168,7 +168,7 @@ static inline bool lop_scope_stats(LOPExecutionScope *scope) {
 
 static inline bool lop_combat_requested(const LOPPacket *settings) {
     for (int i = 0; i < LOP_ATTRIBUTE_COUNT; ++i) if (settings->boosts[i]) return true;
-    return (settings->mask & LOP_REPAIR) != 0;
+    return false; // former repair bit is qualified direct debit prevention, not automatic repair
 }
 
 // Production report is strictly read-only. No old temporary Buff/repair,

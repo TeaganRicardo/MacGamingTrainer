@@ -78,7 +78,7 @@ extension LiesOfPObservation {
         guard player != nil else { return connected ? .init("liesOfP.error.notReady") : detail }
         // The one-shot promises every gauge, not the subset currently readable.
         // Independent per-gauge choices still work when another gauge is missing.
-        guard LiesOfPResource.gauges.allSatisfy({ self[keyPath: $0.reading] != nil }) else {
+        guard LiesOfPResource.gauges.allSatisfy({ $0.currentReading(in: self) != nil }) else {
             return .init("liesOfP.workbench.issue.unavailable")
         }
         return nil
@@ -92,12 +92,13 @@ extension LiesOfPObservation {
             blocked ?? (eventCapabilities.contains(capability) ? nil : unavailable)
         }
         for resource in LiesOfPResource.all {
-            let reading = player == nil ? nil : self[keyPath: resource.reading]
+            let reading = player == nil ? nil : resource.currentReading(in: self)
             let chosen = settings[keyPath: resource.setting]
             let admitted = eventCapabilities.contains(resource.eventCapability)
-            controls[resource.toggle] = control(value: .bool(chosen), active: admitted && reading != nil && activeMask & resource.bit != 0,
-                                               dormant: admitted && chosen && reading == nil, issue: eventIssue(resource.eventCapability))
-            if resource.id == "invulnerability" { continue }
+            let eligible = resource.canBeActive(in: self)
+            controls[resource.toggle] = control(value: .bool(chosen), active: admitted && eligible && activeMask & resource.bit != 0,
+                                               dormant: admitted && chosen && !eligible, issue: eventIssue(resource.eventCapability))
+            guard resource.hasMetric else { continue }
             if let reading {
                 // Stamina can go below zero after an attack. Preserve the native integer.
                 controls[resource.id] = control(value: .integer(Int64(reading.current)), maximum: .integer(Int64(reading.maximum)))
@@ -116,16 +117,14 @@ extension LiesOfPObservation {
                 controls[id] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
             }
         }
-        // Attribute targets are durable. Keep the game's reading separate so
-        // a pending target can never appear as a confirmed character stat.
+        // Historical targets can round-trip through old settings and profiles,
+        // but the live attributes are read-only observations, never those targets.
         for (index, id) in LiesOfPSettings.attributeIDs.enumerated() {
-            let target = settings.boosts[index]
-            let measured = player != nil && attributes?.count == settings.boosts.count ? attributes?[index] : nil
-            let label = measured.map { WorkbenchState.Text("liesOfP.stat.boost.current", arguments: [String($0)]) }
-            controls[id] = control(value: .integer(Int64(target)),
-                                   active: eventCapabilities.contains(.legacyAttributes) && measured != nil && activeAttributes & (1 << index) != 0,
-                                   issue: eventIssue(.legacyAttributes), detail: label ?? .init("liesOfP.stat.boost.noReading"),
-                                   readback: .init(kind: .configured, value: measured.map { .integer(Int64($0)) }))
+            if player != nil, let observed = attributes, observed.count == LiesOfPSettings.attributeIDs.count {
+                controls[id] = control(value: .integer(Int64(observed[index])))
+            } else {
+                controls[id] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
+            }
         }
         let coefficient = connected ? speed.flatMap { $0.isFinite ? BackendValue(number: $0) : nil } : nil
         // Without an observed coefficient this is only a durable setting.
@@ -134,6 +133,13 @@ extension LiesOfPObservation {
         let speedReadback: WorkbenchState.Readback = coefficient.map { .init(kind: .configured, value: $0) }
             ?? .init(kind: .setting)
         controls["gameSpeed"] = control(value: .init(number: settings.speed), issue: eventIssue(.gameSpeed), readback: speedReadback)
+        // A confirmed native factor describes the currently admitted reward
+        // policy; it is not evidence that any particular Ergo award occurred.
+        let observedGain = connected && eventCapabilities.contains(.ergoGain)
+            ? ergoGainFactor.flatMap { $0.isFinite ? BackendValue(number: $0) : nil } : nil
+        let gainReadback: WorkbenchState.Readback = observedGain.map { .init(kind: .configured, value: $0) }
+            ?? .init(kind: .setting)
+        controls["ergoGainMultiplier"] = control(value: .init(number: settings.ergoGain), issue: eventIssue(.ergoGain), readback: gainReadback)
 
         // Optional Trainer preparation is an explicit stopped-game action,
         // not a prerequisite for attaching an externally debug-signed game.

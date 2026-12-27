@@ -13,6 +13,7 @@
   {"name": "set_game_speed", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "set_attribute", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "set_ergo", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
+  {"name": "set_ergo_gain", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "refill", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "list_profiles", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "save_profile", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},

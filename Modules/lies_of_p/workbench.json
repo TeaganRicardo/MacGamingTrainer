@@ -14,7 +14,7 @@
   },
   "shortcuts": {
     "storageVersion": 1,
-    "slots": ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+    "slots": ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll", "keepConsumables", "keepPulseCells"],
     "speedPrecision": "float32"
   },
   "management": {
@@ -104,6 +104,14 @@
               "kind": "toggle", "id": "preventDamage", "title": "liesOfP.feature.preventDamage", "help": "liesOfP.feature.preventDamage.help",
               "icon": "shield", "shortcut": true, "searchTerms": ["liesOfP.vital.health.search"],
               "action": {"command": "set_feature", "params": {"feature": "invulnerability"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "keepConsumables", "title": "liesOfP.feature.keepConsumables", "help": "liesOfP.feature.keepConsumables.help",
+              "icon": "box", "shortcut": true, "action": {"command": "set_feature", "params": {"feature": "consumables"}, "valueParam": "enabled"}
+            },
+            {
+              "kind": "toggle", "id": "keepPulseCells", "title": "liesOfP.feature.keepPulseCells", "help": "liesOfP.feature.keepPulseCells.help",
+              "icon": "flask", "shortcut": true, "action": {"command": "set_feature", "params": {"feature": "pulseCells"}, "valueParam": "enabled"}
             }
           ]
         },
@@ -114,6 +122,16 @@
               "kind": "speed", "id": "gameSpeed", "title": "liesOfP.feature.gameSpeed", "help": "liesOfP.feature.gameSpeed.help", "icon": "speedometer",
               "percent": {"minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
               "action": {"command": "set_game_speed", "valueParam": "speed"}
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "percent", "id": "ergoGainMultiplier", "title": "liesOfP.feature.ergoGain", "help": "liesOfP.feature.ergoGain.help", "icon": "coinStacks",
+              "percent": {"meaning": "relativeScale", "minimum": 100, "maximum": 1000, "step": 1, "factor": true, "reset": 1},
+              "action": {"command": "set_ergo_gain", "valueParam": "factor"}
             }
           ]
         }
@@ -129,33 +147,27 @@
           "metrics": [
             {
               "id": "vitality", "title": "liesOfP.stat.vitality", "icon": "heart", "tint": "vitality",
-              "help": "liesOfP.stat.boost.help", "searchTerms": ["liesOfP.stat.vitality.search"],
-              "edit": {"count": {"minimum": 0, "maximum": 100}, "action": {"command": "set_attribute", "params": {"attribute": "vitality"}, "valueParam": "value"}}
+              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vitality.search"]
             },
             {
               "id": "vigor", "title": "liesOfP.stat.vigor", "icon": "bolt", "tint": "energy",
-              "help": "liesOfP.stat.boost.help", "searchTerms": ["liesOfP.stat.vigor.search"],
-              "edit": {"count": {"minimum": 0, "maximum": 100}, "action": {"command": "set_attribute", "params": {"attribute": "vigor"}, "valueParam": "value"}}
+              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.vigor.search"]
             },
             {
               "id": "capacity", "title": "liesOfP.stat.capacity", "icon": "armor", "tint": "capacity",
-              "help": "liesOfP.stat.boost.help", "searchTerms": ["liesOfP.stat.capacity.search"],
-              "edit": {"count": {"minimum": 0, "maximum": 100}, "action": {"command": "set_attribute", "params": {"attribute": "capacity"}, "valueParam": "value"}}
+              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.capacity.search"]
             },
             {
               "id": "motivity", "title": "liesOfP.stat.motivity", "icon": "hit", "tint": "impact",
-              "help": "liesOfP.stat.boost.help", "searchTerms": ["liesOfP.stat.motivity.search"],
-              "edit": {"count": {"minimum": 0, "maximum": 100}, "action": {"command": "set_attribute", "params": {"attribute": "motivity"}, "valueParam": "value"}}
+              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.motivity.search"]
             },
             {
               "id": "technique", "title": "liesOfP.stat.technique", "icon": "focus", "tint": "precision",
-              "help": "liesOfP.stat.boost.help", "searchTerms": ["liesOfP.stat.technique.search"],
-              "edit": {"count": {"minimum": 0, "maximum": 100}, "action": {"command": "set_attribute", "params": {"attribute": "technique"}, "valueParam": "value"}}
+              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.technique.search"]
             },
             {
               "id": "advance", "title": "liesOfP.stat.advance", "icon": "spark", "tint": "charge",
-              "help": "liesOfP.stat.boost.help", "searchTerms": ["liesOfP.stat.advance.search"],
-              "edit": {"count": {"minimum": 0, "maximum": 100}, "action": {"command": "set_attribute", "params": {"attribute": "advance"}, "valueParam": "value"}}
+              "help": "liesOfP.stat.observed.help", "searchTerms": ["liesOfP.stat.advance.search"]
             }
           ]
         }

@@ -43,16 +43,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
         nil
     }
 
-    /// Only the isolated deterministic fixture can simulate qualified events.
-    /// Production observations never acquire these capabilities from this file.
+    /// The deterministic fixture can simulate the currently admitted native
+    /// event families only, never an unverified legacy buff or invulnerability.
+    private var capabilities: LiesOfPEventCapabilities {
+        if scenario == "unsupported-events" || session.state == .restartRequired || session.state == .unchecked { return [] }
+        if scenario == "health-only" { return .health }
+        return .nativeEvents
+    }
+
     private func reported() -> LiesOfPObservation {
-        if scenario == "unsupported-events" || session.state == .restartRequired || session.state == .unchecked {
-            session.eventCapabilities = []
-        } else if scenario == "health-only" {
-            session.eventCapabilities = .health
-        } else {
-            session.eventCapabilities = .allLegacy
-        }
+        session.eventCapabilities = capabilities
         return session
     }
 
@@ -63,9 +63,10 @@ final class LiesOfPTransport: LiesOfPTransporting {
         session.stamina = .init(current: -2, maximum: 80)
         session.fable = .init(current: 0, maximum: 300)
         session.legion = scenario == "missing-legion" ? nil : .init(current: 35, maximum: 100)
-        // No selected weapon: a durable preference is allowed but dormant.
-        session.hasWeapon = false
-        session.durability = nil
+        // The partial direct durability policy needs a current verified
+        // positive point balance; no weapon or a broken weapon is dormant.
+        session.hasWeapon = ["eligible-durability", "zero-durability"].contains(scenario)
+        session.durability = session.hasWeapon ? .init(current: scenario == "zero-durability" ? 0 : 30, maximum: 50) : nil
         session.ergo = 4321
         session.level = 10
         session.nextLevelErgo = 500
@@ -76,18 +77,16 @@ final class LiesOfPTransport: LiesOfPTransporting {
 
     private func measureEffects() {
         guard session.binding != nil else { return }
-        // Legion currently reports no effect; world dilation is clamped.
-        session.activeMask = desired.mask & ~UInt32(8 | 16)
-        session.speed = min(desired.speed, 2)
+        // Legion deliberately reports no active effect to exercise feedback.
+        // The native speed contract requires exact setter readback, not a
+        // silently accepted clamp. Attribute observations are read-only.
+        session.activeMask = desired.mask & capabilities.rawValue & ~UInt32(8)
+        if (session.durability?.current ?? 0) <= 0 { session.activeMask &= ~UInt32(16) }
+        session.speed = desired.speed
         session.speedOwned = desired.speed != 1
+        session.ergoGainFactor = capabilities.contains(.ergoGain) ? desired.ergoGain : nil
         session.activeAttributes = 0
-        session.attributes = desired.boosts.enumerated().map { i, value in
-            // The native contract targets a temporary TOTAL, not an increment;
-            // zero releases only this attribute to its original observed value.
-            guard value > 0 else { return i + 11 }
-            session.activeAttributes |= 1 << i
-            return value
-        }
+        session.attributes = Array(11...16)
     }
 
     func status(passive: Bool) throws -> LiesOfPObservation {
@@ -149,10 +148,11 @@ final class LiesOfPTransport: LiesOfPTransporting {
         let pid = session.pid
         desired = .init()
         session = .init(state: .connected, pid: pid, preparation: .prepared)
-        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "unproven-ready"].contains(scenario) { enterScene() }
+        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "conflicting-gain", "unproven-ready"].contains(scenario) { enterScene() }
         if scenario == "conflicting-active" { session.activeMask = 1 }
         if scenario == "conflicting-attributes" { session.activeAttributes = 1 }
-        if scenario == "conflicting-speed" { session.speed = 2 }
+        if scenario == "conflicting-speed" { session.speed = 2; session.speedOwned = true }
+        if scenario == "conflicting-gain" { session.ergoGainFactor = 2 }
         var first = reported()
         // A verified new fake lease resets its own resident state. Never cache
         // this one-shot proof in `session` or repeat it on existing connects.
@@ -165,10 +165,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         precondition(session.state == .connected)
         // Any effect not advertised by this fake lease is a fixture failure,
         // independent of whether the Workbench claimed it was unavailable.
-        if scenario == "unsupported-events" { precondition(settings == LiesOfPSettings()) }
-        if scenario == "health-only" {
-            precondition(settings == settings.nativeProjection(.health))
-        }
+        precondition(settings == settings.nativeProjection(capabilities))
         record("apply:\(requestID)")
         if requestID == "unknown" {
             restartChecks = 0
@@ -179,7 +176,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // explicit scenarios distinguish same lease, replacement and poison.
         switch requestID {
         case "definite-invalid": throw WorkerFailure.invalid("Fixture rejected packet")
-        case "definite-value": throw WorkerFailure("invalid_value", "liesOfP.error.attribute")
+        case "definite-value": throw WorkerFailure("invalid_value", "liesOfP.error.ergoGain")
         case "definite-not-ready": throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         case "refusal-replaced":
             session = .init(state: .available, pid: 43)

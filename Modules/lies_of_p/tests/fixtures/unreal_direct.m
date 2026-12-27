@@ -182,7 +182,7 @@ static int lease_mode(const char *path, int target, bool abandon) {
     assert(reply.status == MGT_RDV_OK);
     close(fd); close(slot_fd); close(pair[1]);
     if (abandon) { munmap(slot,sizeof(*slot)); close(pair[0]); return 0; }
-    LOPPacket packet = {.operation=LOP_READ,.speed=1};
+    LOPPacket packet = {.operation=LOP_READ,.speed=1, .ergo_gain=1};
     uint64_t initial = atomic_load(&slot->heartbeat_count);
     assert(mgt_mailbox_submit(slot,hi,lo,1,&packet,sizeof packet) == MGT_MAILBOX_OK);
     // Negative control: an ordinary posted mmap request is inert until the

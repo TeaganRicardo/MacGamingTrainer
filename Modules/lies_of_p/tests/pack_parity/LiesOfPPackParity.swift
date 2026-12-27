@@ -23,36 +23,46 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         journey.require(!model.connected && context.canOpenSaveManagementFromHost,
                         "stopped Save management depends on the live game")
         let liveMetrics = ["health", "stamina", "fable", "legion", "durability",
-                           "ergo", "level", "nextLevelErgo", "humanity", "humanityLevel"]
+                           "ergo", "level", "nextLevelErgo", "humanity", "humanityLevel",
+                           "vitality", "vigor", "capacity", "motivity", "technique", "advance"]
         journey.require(liveMetrics.allSatisfy { model.reading($0) == nil },
                         "the detached pack fabricated live player readings")
-        for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage"] {
+        for id in ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability", "preventDamage",
+                   "keepConsumables", "keepPulseCells"] {
             journey.require(value(id) == .bool(false) && model.state?.controls[id]?.active == false &&
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
         }
-        journey.require(value("gameSpeed")?.number == 1 &&
-                        model.state?.controls["gameSpeed"]?.readback?.value == nil &&
-                        model.unavailableReason(row("gameSpeed")) != nil,
-                        "the detached desired speed became a confirmed native coefficient")
+        for id in ["gameSpeed", "ergoGainMultiplier"] {
+            journey.require(value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
+                            model.unavailableReason(row(id)) != nil,
+                            "the detached desired setting became a confirmed native coefficient: " + id)
+        }
+        journey.require(model.state?.controls["consumables"] == nil && model.state?.controls["pulseCells"] == nil,
+                        "a cost policy fabricated a live item quantity or charge gauge")
         let slots: [String?] = ["keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability",
-                                "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"]
+                                "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll",
+                                "keepConsumables", "keepPulseCells"]
         journey.require(workbench.shortcuts?.slots == slots &&
                         model.shortcuts.entries.map { $0.action.rawValue } == slots.compactMap { $0 },
                         "declared shortcut identity or slot order changed")
 
-        // Exercise actual mounted bilingual catalog, independent auto-heal
-        // and damage-prevention controls, and refused detached one-shot.
+        // Exercise actual mounted bilingual catalog. Health debit and the
+        // separately unavailable invulnerability have distinct controls; the
+        // detached one-shot is refused, as are unqualified event settings.
         guard let search = context.resolvedWorkbenchSearch(localization: journey.localization) else {
             journey.fail("no Lies of P Workbench catalog")
         }
-        for (language, health, invulnerable, refill) in [
-            (TrainerPresentationLanguage.en, "Keep Health Full", "Invulnerability", "Restore All Now"),
-            (.zhCN, "保持满血", "无敌模式", "立即恢复全部")
+        for (language, health, invulnerable, refill, durability, consumables, pulseCells, ergoGain) in [
+            (TrainerPresentationLanguage.en, "Keep Health Full", "Invulnerability", "Restore All Now", "Weapon Durability Protection",
+             "Consumables Do Not Decrease", "Pulse Cells Do Not Decrease", "Ergo Gain Multiplier"),
+            (.zhCN, "保持满血", "无敌模式", "立即恢复全部", "武器耐久保护", "消耗品不减", "脉冲电池不减", "自我素获取倍率")
         ] {
             journey.changeLanguage(language)
             let entries = search.search("", journey.localization)
-            for (id, title) in [("keepHealth", health), ("preventDamage", invulnerable), ("refill", refill)] {
+            for (id, title) in [("keepHealth", health), ("preventDamage", invulnerable), ("refill", refill),
+                                ("keepDurability", durability), ("keepConsumables", consumables), ("keepPulseCells", pulseCells),
+                                ("ergoGainMultiplier", ergoGain)] {
                 let matches = entries.filter { $0.id == "control." + id }
                 journey.require(matches.count == 1 && matches[0].title == title && matches[0].canNavigate,
                                 "wrong localized mounted action: " + id)

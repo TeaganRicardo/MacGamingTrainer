@@ -132,9 +132,46 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 
 #include "LiesOfPStatHooks.h"
 #include "LiesOfPStructural.h"
+#include "LiesOfPItemHooks.h"
+#include "LiesOfPDurabilityHooks.h"
+static atomic_uint_least32_t lop_ergo_desired_bits=ATOMIC_VAR_INIT(UINT32_C(0x3f800000));
+// Historical resident installation flags are not proof of this authenticated
+// lease's successful re-verification. These booleans are game-thread owned,
+// cleared at lease retirement and populated only by this rendezvous result.
+static bool lop_current_ergo_verified,lop_current_items_verified,lop_current_durability_verified;
+static inline void lop_clear_optional_admission(void) {
+    lop_current_ergo_verified=lop_current_items_verified=lop_current_durability_verified=false;
+}
+static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
+    *ready=result==0;
+    if(result&&(previously_installed||process_tainted)) {
+        // Losing exact verification of an already-patched resident is a
+        // restart fence across future connects, never a stale capability.
+        process_tainted=1;return INSTALL_RESTART_REQUIRED;
+    }
+    return 0; // initial known refusal: that optional feature is unavailable
+}
+static inline float lop_ergo_desired(void) {
+    uint32_t bits=atomic_load(&lop_ergo_desired_bits);float f;memcpy(&f,&bits,sizeof f);return f;
+}
+static inline void lop_ergo_desire(float factor) {
+    uint32_t bits;memcpy(&bits,&factor,sizeof bits);atomic_store(&lop_ergo_desired_bits,bits);
+}
+static inline uint32_t lop_event_capabilities(void) {
+    if(!lop_hooks_installed() || !atomic_load(&lop_structure_validated))return 0;
+    return LOP_EVENT_MASK|LOP_CAP_SPEED|(lop_current_ergo_verified&&lop_enemy_ergo_hook_ready()?LOP_CAP_ERGO_GAIN:0)|
+        (lop_current_items_verified&&lop_item_debit_hook_ready()?(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS):0)|
+        (lop_current_durability_verified&&lop_durability_direct_hook_ready()?LOP_REPAIR:0);
+}
+static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready) {
+    uint32_t effects=ready?lop_policy_effects(mask&lop_event_capabilities()):0;
+    float admitted=(ready && (lop_event_capabilities()&LOP_CAP_ERGO_GAIN))?factor:1.0f;
+    (void)lop_item_ergo_factor_set(admitted);
+    if(admitted>1)effects|=LOP_EFFECT_ERGO_GAIN;
+    atomic_store(&lop_stat_effects,effects);
+}
 #include "LiesOfPWorldSpeed.h"
 #include "LiesOfPLifecycleHooks.h"
-#include "LiesOfPDurabilityHooks.h"
 
 static int mgtMailboxIsReady(void) {
     // A bounded explicit bootstrap/readiness ping may request the first
@@ -146,6 +183,9 @@ static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return status == LOP_INVALID || status == LOP_CHANGED || status == LOP_NOT_READY || status == LOP_EVENT_UNAVAILABLE;
 }
 
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+extern bool fixtureLopDurabilityObserve(LOPScene *);
+#endif
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     LOPPacket packet;
     LOPScene scene;
@@ -157,7 +197,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         const bool apply=packet.operation==LOP_APPLY;
         uint32_t caps=lop_event_capabilities();
         bool hooks=lop_hooks_installed();
-        if(apply && ((packet.mask&~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) || lop_combat_requested(&packet))) {
+        if(apply && ((packet.mask&~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) ||
+        (packet.ergo_gain!=1 && !(caps&LOP_CAP_ERGO_GAIN)) || lop_combat_requested(&packet))) {
             status=LOP_EVENT_UNAVAILABLE;
         } else if(lop_waiting_ready_event && !apply && packet.operation!=LOP_READ) {
             status=LOP_NOT_READY;
@@ -177,7 +218,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_ready(actor,true,false);
                 }
 #endif
-                LOPPacket command=apply?(LOPPacket){.operation=LOP_READ,.speed=1}:packet;
+                LOPPacket command=apply?(LOPPacket){.operation=LOP_READ,.speed=1,.ergo_gain=1}:packet;
                 status=(hooks && !lop_event_binding.token && !apply && packet.operation!=LOP_READ)
                     ? LOP_NOT_READY:lop_command(&api,&session,&command,&scene);
                 if(lop_event_binding.token && session.token!=lop_event_binding.token) {
@@ -193,24 +234,36 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
             }
             if(!status && apply) {
-                if((packet.mask || packet.speed!=1) && (packet.binding!=session.token ||
+                if((packet.mask || packet.speed!=1 || packet.ergo_gain!=1) && (packet.binding!=session.token ||
                     (session.token && lop_event_binding.token!=session.token))) status=LOP_CHANGED;
                 else {
                     status=lop_world_speed_apply(packet.speed,packet.binding);
                     if(!status) {
                     atomic_store(&lop_stat_desired,packet.mask);
+                    lop_ergo_desire(packet.ergo_gain);
                     uint64_t epoch=atomic_load(&active_epoch);
-                    uint32_t effects=lop_event_binding.epoch==epoch && lop_event_binding.token &&
-                        lop_event_binding.token==session.token && lop_stat_lease_current(epoch)
-                        ? lop_policy_effects(packet.mask):0;
-                    atomic_store(&lop_stat_effects,effects);
+                    bool ready=lop_event_binding.epoch==epoch && lop_event_binding.token &&
+                        lop_event_binding.token==session.token && lop_stat_lease_current(epoch);
+                    lop_event_admit_policy(packet.mask,packet.ergo_gain,ready);
                     }
                 }
             }
             if(!status && !lop_world_speed_observe(&scene)) status=LOP_UNCONFIRMED;
             if(!status) {
                 scene.capabilities=lop_event_capabilities();
-                uint32_t valid=scene.stats.valid|((scene.stats.valid&1)?LOP_INVULNERABILITY:0);
+                if(session.token && lop_event_binding.token==session.token) {
+#ifdef MGT_LOP_RUNTIME_FIXTURE
+                    (void)fixtureLopDurabilityObserve(&scene);
+#else
+                    (void)lop_durability_observe(&scene);
+#endif
+                }
+                scene.ergo_gain=(scene.capabilities&LOP_CAP_ERGO_GAIN) && session.token &&
+                    lop_event_binding.token==session.token?lop_item_ergo_factor():0;
+                uint32_t valid=scene.stats.valid;
+                if(session.token && lop_event_binding.token==session.token)
+                    valid|=(LOP_ORDINARY_CONSUMABLES|LOP_PULSE_CELLS);
+                if(scene.combat.can_repair && scene.combat.sharpness>0)valid|=LOP_REPAIR;
                 scene.active=lop_event_binding.token==session.token && session.token
                     ? lop_policy_mask(atomic_load(&lop_stat_effects))&valid:0;
             }
@@ -230,8 +283,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 
 static bool releaseSettings(void) {
+    lop_clear_optional_admission();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
+    lop_ergo_desire(1);
+    (void)lop_item_ergo_factor_set(1);
     atomic_store(&lop_structure_validated,false);
     // Logical pass-through is immediate; only the exact explicitly owned
     // world coefficient needs restoration, never a legacy stat/buff write.
@@ -269,16 +325,35 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         lop_discard_events(watch, true);
         return mgtMailboxFinishInstallWithWake(&candidate, wake, INSTALL_RESTART_REQUIRED);
     }
+    lop_clear_optional_admission();
 #if (defined(__arm64__) || defined(__aarch64__)) && !defined(MGT_LOP_DIRECT_FIXTURE)
     if(resident_image) {
         // The rendezvous already owns the game thread and the authenticated
         // explicit connect. Bounded to its 2s server budget, never idle/read.
-        uint64_t deadline=mgt_mailbox_monotonic_ns()+UINT64_C(1200000000);
+        uint64_t deadline=mgt_mailbox_monotonic_ns()+UINT64_C(1500000000);
         int hooks=lop_install_lifecycle_entries(resident_image,deadline);
         if(!hooks) hooks=lop_install_consume_entry(resident_image,deadline);
+        if(!hooks) {
+            bool previous=atomic_load(&lop_enemy_ergo_installed);
+            int optional=lop_install_enemy_ergo_entry(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_ergo_verified);
+        }
+        if(!hooks) {
+            bool previous=atomic_load(&lop_item_approval_installed)||atomic_load(&lop_item_consume_installed);
+            int optional=lop_install_item_debit_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_items_verified);
+        }
+        if(!hooks) {
+            bool previous=lop_durability_normal_installed||lop_durability_abnormal_installed;
+            int optional=lop_install_durability_direct_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous,&lop_current_durability_verified);
+        }
         if(hooks) {
+            lop_clear_optional_admission();
             atomic_store(&lop_stat_effects,0);
             atomic_store(&lop_stat_desired,0);
+    lop_ergo_desire(1);
+    (void)lop_item_ergo_factor_set(1);
             lop_discard_events(watch,true);
             lop_retire_events();
             return mgtMailboxFinishInstallWithWake(&candidate,wake,hooks);
@@ -288,6 +363,8 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     session = (LOPSession){0};
     atomic_store(&lop_structure_validated,false);
     atomic_store(&lop_stat_desired,0);
+    lop_ergo_desire(1);
+    (void)lop_item_ergo_factor_set(1);
     lop_lifecycle_reset(false);
     atomic_store(&leased, true);
     int installed = mgtMailboxFinishInstallWithWake(&candidate, wake, 0);
@@ -313,8 +390,11 @@ static void retireClosedLease(void) {
                                        !lop_producer_current(live_producer));
     if (slot && lost) (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
     if (slot && !process_tainted && !mgt_mailbox_flags(slot)) return;
+    lop_clear_optional_admission();
     atomic_store(&lop_stat_effects,0);
     atomic_store(&lop_stat_desired,0);
+    lop_ergo_desire(1);
+    (void)lop_item_ergo_factor_set(1);
     char diagnostic[128];
     if (!slot || process_tainted || canRetireLease(diagnostic, sizeof diagnostic) != 0) {
         process_tainted = 1;

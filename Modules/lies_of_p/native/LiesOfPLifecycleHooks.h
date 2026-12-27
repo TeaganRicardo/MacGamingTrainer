@@ -5,6 +5,7 @@
 static bool lop_waiting_ready_event; // game-thread only
 static void lop_lifecycle_reset(bool hint) {
     atomic_store(&lop_stat_effects,0);
+    (void)lop_item_ergo_factor_set(1);
     if(!lop_world_speed_restore())lop_speed_uncertain();
     bool had_owner=lop_event_binding.token!=0;
     lop_event_binding=(LOPEventBinding){0};
@@ -48,7 +49,7 @@ static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint
     // Re-admit only on this genuine new complete owner: no stat adjustment
     // until an actual scoped game event reaches the hook.
     if(lop_event_capabilities() && lop_stat_lease_flags_current(epoch))
-        atomic_store(&lop_stat_effects,lop_policy_effects(atomic_load(&lop_stat_desired)));
+        lop_event_admit_policy(atomic_load(&lop_stat_desired),lop_ergo_desired(),true);
     if(hint && lop_stat_lease_flags_current(epoch)) (void)mgtMailboxSignalEvent(2);
     return true;
 }

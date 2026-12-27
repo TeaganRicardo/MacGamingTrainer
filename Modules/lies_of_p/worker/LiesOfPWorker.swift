@@ -42,7 +42,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .setFeature, .setGameSpeed, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        case .setFeature, .setGameSpeed, .setErgoGain, .setAttribute, .refill, .setErgo, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -69,7 +69,7 @@ final class LiesOfPWorker: WorkerAdapter {
             // settings. Reapply nondefault intent or any unproven lease.
             let alreadyDefault = observation.freshDefaultLease &&
                 settings.nativeProjection(observation.eventCapabilities) == LiesOfPSettings()
-                && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned
+                && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
                 && (observation.speed == nil || observation.speed == 1)
             observation.freshDefaultLease = false
             if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id) }
@@ -105,11 +105,11 @@ final class LiesOfPWorker: WorkerAdapter {
             var next = settings
             next[keyPath: resource.setting] = enabled
             try apply(next, requestID: request.id)
-            let active = observation.player != nil && observation[keyPath: resource.reading] != nil
-                && observation.activeMask & resource.bit != 0
+            let eligible=resource.canBeActive(in:observation)
+            let active=eligible && observation.activeMask & resource.bit != 0
             if !enabled { feedback = active ? .unconfirmed : .disabled }
             else if active { feedback = .enabled }
-            else { feedback = observation.player == nil || observation[keyPath: resource.reading] == nil ? .deferred : .unconfirmed }
+            else { feedback = eligible ? .unconfirmed : .deferred }
         case .setGameSpeed:
             guard params.count == 1, let speed = params["speed"]?.number, LiesOfPSettings.validSpeed(speed) else {
                 throw WorkerFailure("invalid_value", "liesOfP.error.speed")
@@ -119,6 +119,16 @@ final class LiesOfPWorker: WorkerAdapter {
             next.speed = speed
             try apply(next, requestID: request.id)
             if observation.speed == nil { feedback = .deferred }
+        case .setErgoGain:
+            guard params.count == 1, let factor=params["factor"]?.number,
+                  LiesOfPSettings.validErgoGain(factor) else {
+                throw WorkerFailure("invalid_value","liesOfP.error.ergoGain")
+            }
+            try requireEvent(.ergoGain)
+            var next=settings
+            next.ergoGain=factor
+            try apply(next,requestID:request.id)
+            if observation.ergoGainFactor == nil { feedback = .deferred }
         case .setAttribute:
             guard params.count == 2, case .string(let id)? = params["attribute"],
                   let index = LiesOfPSettings.attributeIDs.firstIndex(of: id),
@@ -138,7 +148,7 @@ final class LiesOfPWorker: WorkerAdapter {
         case .disableAll:
             settings = .init() // explicit safety intent survives refusal/lease close
             try apply(.init(), requestID: request.id)
-            let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned
+            let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
             feedback = !observation.connected ? .deferred : released ? .disabled : .unconfirmed
         case .refill:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }

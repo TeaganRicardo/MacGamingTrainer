@@ -97,6 +97,7 @@ def verify_item_names(module):
             label(pair)
             assert items[handle] == items[blade] == pair
     assert items["Consume_Throw_Gear"] == {"en": "Sawtoothed Wheel", "zh-CN": "锯齿形车轮"}
+    assert items["Consume_Rechargeable_1"] == {"en": "Pulse Cell", "zh-CN": "脉冲电池"}
     assert items["Consume_Monard_Lamp"] == {"en": "Monad's Lamp", "zh-CN": "摩纳德之灯"}
     assert weapons["WP_PC_HND_DragonGlaive"]["WP_PC_BLD_DragonGlaive"] == {
         "en": "Azure Dragon Crescent Glaive", "zh-CN": "青龙偃月刀"}
@@ -137,7 +138,13 @@ def verify(module=MODULE):
     assert zh["liesOfP.feature.keepStamina"] == "无限精力"
     assert zh["liesOfP.feature.keepFable"] == "无限虚构"
     assert zh["liesOfP.feature.keepLegion"] == "无限军团"
-    assert zh["liesOfP.feature.keepDurability"] == "无限武器耐久"
+    assert zh["liesOfP.feature.keepDurability"] == "武器耐久保护"
+    assert en["liesOfP.feature.keepDurability"] == "Weapon Durability Protection"
+    assert zh["liesOfP.feature.keepConsumables"] == "消耗品不减"
+    assert zh["liesOfP.feature.keepPulseCells"] == "脉冲电池不减"
+    assert en["liesOfP.feature.keepPulseCells"] == "Pulse Cells Do Not Decrease"
+    assert zh["liesOfP.feature.ergoGain"] == "自我素获取倍率" and en["liesOfP.feature.ergoGain"] == "Ergo Gain Multiplier"
+    assert not any(key.startswith("liesOfP.stat.boost.") for key in en), "Retired temporary-stat messaging"
     assert zh["liesOfP.section.attributes"] == "角色属性"
     assert zh["liesOfP.metric.durability"] == "武器耐久度"
     assert en["liesOfP.metric.durability"] == "Weapon Durability"

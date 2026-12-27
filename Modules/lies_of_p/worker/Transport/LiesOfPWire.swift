@@ -13,18 +13,19 @@ enum LiesOfPWire {
                        value: Int = 0, binding: String? = nil) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
         let bound = operation == .refill || operation == .ergo
-        let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1)
+        let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1 || settings.ergoGain != 1)
         guard (bound ? player != 0 && binding == String(player) :
                admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
               (operation == .ergo ? (0...maximumErgo).contains(value) : value == 0),
               operation == .apply || settings == LiesOfPSettings(),
               settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
-              LiesOfPSettings.validSpeed(settings.speed) else {
+              LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain) else {
             throw WorkerFailure.invalid("Invalid game operation or stale character.")
         }
         var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
                                UInt32(value), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
         words += settings.boosts.map { UInt32($0) }
+        words += [Float(settings.ergoGain).bitPattern,0]
         return words.map(\.littleEndian).withUnsafeBytes { Data($0) }
     }
 
@@ -36,6 +37,7 @@ enum LiesOfPWire {
         let capabilities: UInt32
         let dilation: UInt32
         let speedOwned: Bool
+        let ergoGain: UInt32
         let ergo: Int32?
         let attributes: [Int32]?
         let activeAttributes: UInt32
@@ -49,12 +51,13 @@ enum LiesOfPWire {
 
         func observation(pid: Int32, version: String) throws -> LiesOfPObservation {
             let speed = Float(bitPattern: dilation)
+            let gain = Float(bitPattern: ergoGain)
             let token = UInt64(binding)
             guard let token, String(token) == binding,
                   valid <= 15,
                   capabilities & ~LiesOfPEventCapabilities.nativeEvents.rawValue == 0,
-                  active & ~LiesOfPEventCapabilities.nativeStatEvents.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
-                  active & 32 == 0 || valid & 1 != 0, activeAttributes == 0,
+                  active & ~LiesOfPEventCapabilities.nativeToggles.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
+                  active & 16 == 0 || (weapon && (sharpness ?? 0)>0), activeAttributes == 0,
                   (token == 0) == (valid == 0), token == 0 || valid & 1 != 0,
                   token != 0 || (active == 0 && ergo == nil && attributes == nil && level == nil && !weapon),
                   vitals.count == 4, vitals.allSatisfy({ $0.count == 2 }),
@@ -62,7 +65,9 @@ enum LiesOfPWire {
                   ergo.map({ (0...maximumErgo).contains(Int($0)) }) ?? true,
                   dilation == 0 || (speed.isFinite && speed > 0),
                   !speedOwned || (token != 0 && dilation != 0 &&
-                                  capabilities & LiesOfPEventCapabilities.gameSpeed.rawValue != 0) else {
+                                  capabilities & LiesOfPEventCapabilities.gameSpeed.rawValue != 0),
+                  (ergoGain != 0) == (token != 0 && capabilities & LiesOfPEventCapabilities.ergoGain.rawValue != 0),
+                  ergoGain == 0 || (gain.isFinite && gain >= 1 && gain <= 10) else {
                 throw BackendStorageError.malformed
             }
             func gauge(_ index: Int) throws -> LiesOfPVital? {
@@ -87,6 +92,7 @@ enum LiesOfPWire {
             result.activeAttributes = activeAttributes
             result.speed = dilation == 0 ? nil : Double(speed)
             result.speedOwned = speedOwned
+            result.ergoGainFactor = ergoGain == 0 ? nil : Double(gain)
             result.ergo = ergo.map(Int.init)
             result.level = level.map(Int.init)
             result.nextLevelErgo = nextLevel.map(Int.init)
@@ -95,7 +101,7 @@ enum LiesOfPWire {
             result.attributes = attributes?.map(Int.init)
             result.hasWeapon = weapon
             if weapon {
-                guard let sharpness, let maxSharpness, sharpness >= 0, maxSharpness > 0 else {
+                guard let sharpness, let maxSharpness, sharpness >= 0, maxSharpness > 0, sharpness <= maxSharpness else {
                     throw BackendStorageError.malformed
                 }
                 result.durability = .init(current: Int(sharpness), maximum: Int(maxSharpness))

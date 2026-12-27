@@ -16,10 +16,14 @@ struct LiesOfPEventCapabilities: OptionSet {
     static let gameSpeed = Self(rawValue: 1 << 6)
     static let legacyAttributes = Self(rawValue: 1 << 7)
     static let nativeStatEvents: Self = [.health,.stamina,.fable,.legion]
-    static let nativeEvents: Self = [.nativeStatEvents,.gameSpeed]
+    static let ergoGain = Self(rawValue: 1 << 8)
+    static let consumables = Self(rawValue: 1 << 9)
+    static let pulseCells = Self(rawValue: 1 << 10)
+    static let nativeToggles: Self = [.nativeStatEvents,.durability,.consumables,.pulseCells]
+    static let nativeEvents: Self = [.nativeToggles,.gameSpeed,.ergoGain]
     // Only the synthetic business/receipt fixture may simulate all these.
     // This does not declare that the legacy timed implementation is supported.
-    static let allLegacy: Self = [.health, .stamina, .fable, .legion, .durability, .invulnerability, .gameSpeed, .legacyAttributes]
+    static let allLegacy: Self = [.health, .stamina, .fable, .legion, .durability, .invulnerability, .gameSpeed, .legacyAttributes,.ergoGain,.consumables,.pulseCells]
 }
 
 struct LiesOfPSettings: Equatable {
@@ -29,13 +33,17 @@ struct LiesOfPSettings: Equatable {
     var fable = false
     var legion = false
     var speed = 1.0
+    var ergoGain = 1.0
     var durability = false
+    var consumables = false
+    var pulseCells = false
     static let attributeIDs = ["vitality", "vigor", "capacity", "motivity", "technique", "advance"]
     static let attributeRange = 0...100
     static let ergoRange = 0...999_999_999
     var boosts = Array(repeating: 0, count: attributeIDs.count)
 
     static let speeds = 0.25...3.0
+    static let ergoGains = 1.0...10.0
     var mask: UInt32 {
         LiesOfPResource.all.reduce(0) { self[keyPath: $1.setting] ? $0 | $1.bit : $0 }
     }
@@ -47,7 +55,18 @@ struct LiesOfPResource {
     let toggle: String
     let bit: UInt32
     let setting: WritableKeyPath<LiesOfPSettings, Bool>
-    let reading: KeyPath<LiesOfPObservation, LiesOfPVital?>
+    let reading: KeyPath<LiesOfPObservation, LiesOfPVital?>?
+    var hasMetric: Bool { reading != nil && id != "invulnerability" }
+    func currentReading(in observation: LiesOfPObservation) -> LiesOfPVital? {
+        guard let reading else { return nil }
+        return observation[keyPath:reading]
+    }
+    func canBeActive(in observation: LiesOfPObservation) -> Bool {
+        guard observation.binding != nil && observation.state == .connected else { return false }
+        if reading == nil { return true } // qualified future native cost policy, no fake gauge
+        guard let observed=currentReading(in:observation) else { return false }
+        return id != "durability" || observed.current>0
+    }
     var eventCapability: LiesOfPEventCapabilities { .init(rawValue: bit) }
 
     static let gauges: [Self] = [
@@ -58,7 +77,9 @@ struct LiesOfPResource {
     ]
     static let all = gauges + [
         Self(id: "durability", toggle: "keepDurability", bit: 16, setting: \.durability, reading: \.durability),
-        Self(id: "invulnerability", toggle: "preventDamage", bit: 32, setting: \.invulnerability, reading: \.health)
+        Self(id: "invulnerability", toggle: "preventDamage", bit: 32, setting: \.invulnerability, reading: \.health),
+        Self(id: "consumables",toggle:"keepConsumables",bit:512,setting:\.consumables,reading:nil),
+        Self(id: "pulseCells",toggle:"keepPulseCells",bit:1024,setting:\.pulseCells,reading:nil)
     ]
 }
 
@@ -84,19 +105,24 @@ extension LiesOfPSettings {
 
     /// Old stored preferences remain intact, but an unproved effect never
     /// goes to the live native apply command or pretends to be active.
+    static func validErgoGain(_ factor: Double) -> Bool {
+        ergoGains.contains(factor) && (factor * 100).rounded() / 100 == factor
+    }
+
     func nativeProjection(_ capabilities: LiesOfPEventCapabilities) -> Self {
         var admitted = self
         for resource in LiesOfPResource.all where !capabilities.contains(resource.eventCapability) {
             admitted[keyPath: resource.setting] = false
         }
         if !capabilities.contains(.gameSpeed) { admitted.speed = 1 }
+        if !capabilities.contains(.ergoGain) { admitted.ergoGain = 1 }
         if !capabilities.contains(.legacyAttributes) { admitted.boosts = Array(repeating: 0, count: boosts.count) }
         return admitted
     }
 
     var fields: BackendFields {
         let attributes = Dictionary(uniqueKeysWithValues: zip(Self.attributeIDs, boosts.map { BackendValue.integer(Int64($0)) }))
-        var values: BackendFields = ["speed": .init(number: speed), "attributes": .object(attributes)]
+        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "attributes": .object(attributes)]
         for resource in LiesOfPResource.all { values[resource.id] = .bool(self[keyPath: resource.setting]) }
         return values
     }
@@ -104,17 +130,23 @@ extension LiesOfPSettings {
     init?(fields: BackendFields) {
         // Old profiles/settings lack this separate choice; preserve all old
         // intent, but never reinterpret a health refill as damage prevention.
-        let legacy = fields["invulnerability"] == nil
-        guard fields.count == LiesOfPResource.all.count + 2 - (legacy ? 1 : 0),
+        let optionalChoices=Set(["invulnerability","consumables","pulseCells"])
+        let absent=optionalChoices.filter { fields[$0] == nil }
+        let legacyGain = fields["ergoGain"] == nil
+        guard fields.count == LiesOfPResource.all.count + 3 - absent.count - (legacyGain ? 1 : 0),
               case .object(let attributes)? = fields["attributes"], attributes.count == Self.attributeIDs.count,
               let value = fields["speed"]?.number, Self.validSpeed(value) else { return nil }
         speed = value
+        if !legacyGain {
+            guard let factor=fields["ergoGain"]?.number, Self.validErgoGain(factor) else { return nil }
+            ergoGain=factor
+        }
         for (index, id) in Self.attributeIDs.enumerated() {
             guard let amount = attributes[id]?.liesOfPCount(in: Self.attributeRange) else { return nil }
             boosts[index] = amount
         }
         for resource in LiesOfPResource.all {
-            if legacy && resource.id == "invulnerability" { continue }
+            if absent.contains(resource.id) { continue }
             guard case .bool(let enabled)? = fields[resource.id] else { return nil }
             self[keyPath: resource.setting] = enabled
         }
@@ -154,6 +186,7 @@ struct LiesOfPObservation {
     var speedOwned = false // exact resident world coefficient ownership, not merely observed speed
     var gameVersion: String? = nil
     var runtimeRevision: String? = nil
+    var ergoGainFactor: Double? = nil
     var ergo: Int? = nil
     var attributes: [Int]? = nil
     var level: Int? = nil

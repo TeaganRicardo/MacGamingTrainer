@@ -137,7 +137,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                     speed: Float = 1, capabilities: UInt32 = 0, active: UInt32 = 0, owned: Bool = false) throws -> LiesOfPObservation {
             let json = """
             {"binding":"17","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
-             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"activeAttributes":0,"weapon":false}
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"ergoGain":0,"activeAttributes":0,"weapon":false}
             """
             return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
                 .observation(pid: 17, version: "fixture")
@@ -165,7 +165,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(!boundary.freshDefaultLease && !omitted.freshDefaultLease)
         let policy = try report(12, capabilities: 15, active: 3)
         try require(policy.eventCapabilities == .nativeStatEvents && policy.activeMask == 3)
-        try malformed { try report(12, capabilities: 16) } // unsupported native repair
+        try malformed { try report(12, capabilities: 32) } // independent invulnerability remains unsupported
         try malformed { try report(12, capabilities: 0, active: 1) }
         try malformed { try report(12, capabilities: 15, active: 32) }
         let speedOwner=try report(12,speed:1.5,capabilities:79,owned:true)
@@ -306,8 +306,26 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
         let passive = try channel.passive(for: owner, current: current)
         try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-p0") {
+            try require(first.eventCapabilities == .nativeEvents && first.ergoGainFactor == 1 && first.durability?.current == 25)
+            var desired=LiesOfPSettings()
+            desired.ergoGain=2.5;desired.consumables=true;desired.pulseCells=true;desired.durability=true
+            let apply = { try channel.exchange(.apply,settings:desired,requestID:"p0-1",current:current) }
+            if mode=="event-p0-malformed" {
+                try expect("outcome_unknown",earlier:false) { _=try apply() }
+                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID=="p0-1")
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let applied=try apply()
+            try require(applied.activeMask==1552 && applied.ergoGainFactor==2.5 && applied.durability?.current==25 && clear())
+            let broken=try read()
+            try require(broken.activeMask==1536 && broken.durability?.current==0 && broken.ergoGainFactor==2.5)
+            let off=try channel.exchange(.apply,requestID:"disable-1",current:current)
+            try require(off.activeMask==0 && off.ergoGainFactor==1 && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
         if mode.hasPrefix("event-speed") {
-            try require(first.eventCapabilities == .nativeEvents && !first.speedOwned && !channel.speedMayBeOwned)
+            try require(first.eventCapabilities == .nativeStatEvents.union(.gameSpeed) && !first.speedOwned && !channel.speedMayBeOwned)
             var desired = LiesOfPSettings();desired.speed=1.5
             let apply = { try channel.exchange(.apply,settings:desired,requestID:"speed-1",current:current) }
             if mode == "event-speed-malformed" {
