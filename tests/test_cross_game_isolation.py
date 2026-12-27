@@ -121,10 +121,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
         for src in compiled[SWIFT_APP_MODULE]
     )
 
-# 2. Shared tools and the non-shipping fixture stay isolated. Each real
+# 2. Shared tools stay isolated. Each real
 # module's scoped contract independently checks its imports, data and tests.
 assert not check_python_import_boundaries(ROOT), check_python_import_boundaries(ROOT)
-assert not check_single_module_production_isolation(ROOT, "reference_fixture")
 
 
 def check_test_isolation(root: Path) -> list[str]:
@@ -190,8 +189,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-storage-syntax-") as temporary:
     assert len(errors) == 1 and "must not use @AppStorage directly" in errors[0], errors
     assert single_errors == errors, (single_errors, errors)
 
-assert not (ROOT / "Modules/reference_fixture").exists()
-
 with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as temporary:
     fixture = Path(temporary).resolve()
     (fixture / "app.json").write_text(json.dumps({"modules": ["alpha", "beta"]}))
@@ -224,21 +221,5 @@ with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as tempo
     assert any("imports foreign game package 'games.beta'" in err for err in prod_errors), prod_errors
     assert any("accesses foreign data directory 'beta'" in err for err in prod_errors), prod_errors
     assert any("does not match module 'alpha'" in err for err in prod_errors), prod_errors
-
-    # The Reference template is a module too: its frontend is declared, and its
-    # host-side tools live next to that manifest rather than under Modules/.
-    template = fixture / "ContractFixtures/reference_module"
-    (template / "ui").mkdir(parents=True)
-    (template / "tools").mkdir()
-    (template / "module.json").write_text(json.dumps({
-        "id": "reference_fixture", "frontend": {"sourceDirectory": "ui", "moduleType": "ReferenceModule"},
-    }))
-    (template / "ui/Storage.swift").write_text('let value = TrainerShortcutStorage<Int>(moduleID: "beta")')
-    (template / "tools/catalog.py").write_text("from games import beta\n")
-    reference_errors = check_single_module_production_isolation(fixture, "reference_fixture")
-    assert any("ui/Storage.swift:" in err and "does not match module 'reference_fixture'" in err
-               for err in reference_errors), reference_errors
-    assert any("tools/catalog.py:" in err and "imports foreign game package 'games.beta'" in err
-               for err in reference_errors), reference_errors
 
 print("cross_game_isolation_ok")

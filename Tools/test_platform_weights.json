@@ -9,7 +9,6 @@
   "tests/test_pack_manifest_contract.py": 41,
   "Modules/hades/tests/test_hades_direct_session.py": 38,
   "tests/test_backend_request_interaction.py": 34,
-  "tests/test_core_generic_save_editor_macos.py": 34,
   "tests/test_backend_request_outcomes.py": 33,
   "Modules/hades/tests/test_hades_worker_save_replay.py": 32,
   "Modules/hades2/tests/test_hades2_worker_reads.py": 31,

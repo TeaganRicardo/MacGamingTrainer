@@ -13,7 +13,7 @@ from unittest.mock import patch
 from build_support_fixture import compile_build_tool
 from dev.app_batch_products import check_app_batch
 import mounted_core_save_build as mounted_save
-from reference_module_project import MODULE_ID, create_swift_project, stage_project, tool
+from reference_module_project import MODULE_ID, create_swift_project, tool
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
@@ -188,136 +188,6 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         assert subprocess.run(["bash", ROOT / "build.sh", retired], env=env, capture_output=True).returncode == 2
 
 
-def test_packaged_worker_build_slots(native):
-    """Check the real native product worker route with a deterministic compiler peer."""
-    workers = list(discover_module_ids(ROOT)[:2])
-    assert len(workers) == 2
-    selection = {
-        "swiftWorkerIDs": workers,
-        "frontend": {"architectures": ["arm64"], "minimumMacOS": "26.0"},
-    }
-    with TemporaryDirectory(prefix="mgt-worker-slots-") as temporary:
-        root = Path(temporary).resolve()
-        compiler = root / "fixture-swiftc"
-        compiler.write_text(f"#!{sys.executable}\n" + r'''import fcntl
-import json
-import os
-from pathlib import Path
-import sys
-import time
-
-args = sys.argv[1:]
-modules = Path(os.environ["MGT_BUILD_ROOT"]) / "Modules"
-ids = {Path(value).relative_to(modules).parts[0] for value in args
-       if Path(value).is_relative_to(modules)}
-assert len(ids) == 1, ids
-game_id = ids.pop()
-binding, = [Path(value) for value in args if value.endswith("/WorkerBinding.swift")]
-assert f'gameID: "{game_id}"' in binding.read_text()
-assert args[args.index("-target") + 1] == "arm64-apple-macosx26.0"
-assert args[args.index("-module-name") + 1] == "MGTWorker"
-assert "-parse-as-library" in args
-assert "-warnings-as-errors" in args and "-strict-concurrency=targeted" in args
-
-typecheck = "-typecheck" in args
-assert typecheck == (os.environ["FIXTURE_TYPECHECK"] == "1")
-if typecheck:
-    assert "-o" not in args
-    output = None
-else:
-    output = Path(args[args.index("-o") + 1])
-    assert output.name == f"{game_id}-worker.arm64"
-
-log = Path(os.environ["FIXTURE_LOG"])
-def record(stage):
-    with log.open("a+") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        stream.write(json.dumps(dict(stage=stage, game=game_id, binding=str(binding.parent),
-                                     output=str(output.parent) if output else None)) + "\n")
-        stream.flush()
-
-record("start")
-# Both compiler subprocesses must enter the peer before either may finish.
-# A sequential implementation cannot pass the parallel scenario by luck.
-if os.environ["FIXTURE_PARALLEL"] == "1":
-    deadline = time.monotonic() + 5
-    while True:
-        with log.open() as stream:
-            fcntl.flock(stream, fcntl.LOCK_SH)
-            started = [row for line in stream if (row := json.loads(line))["stage"] == "start"]
-        if len(started) == 2:
-            break
-        assert time.monotonic() < deadline, "expected two concurrent compiler processes"
-        time.sleep(0.01)
-
-if game_id == os.environ["FIXTURE_FAIL_GAME"]:
-    record("fail")
-    sys.exit(23)
-if output:
-    output.write_bytes(game_id.encode())
-record("finish")
-''')
-        compiler.chmod(0o755)
-
-        def check(label, *, enabled, typecheck=False, selected=None, fail=False):
-            selected = workers if selected is None else selected
-            manifest = root / f"{label}.json"
-            manifest.write_text(json.dumps({**selection, "swiftWorkerIDs": selected}))
-            contents = root / label
-            helpers = contents / "Helpers"
-            helpers.mkdir(parents=True)
-            expected_parallel = enabled and not typecheck and len(selected) > 1
-            log = root / f"{label}.jsonl"
-            command = [native, "build-swift-workers", manifest, contents, compiler]
-            if typecheck:
-                command.append("--typecheck")
-            elif enabled:
-                command += ["--jobs", "2"]
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30,
-                env=dict(os.environ, MGT_BUILD_ROOT=str(ROOT),
-                         FIXTURE_LOG=str(log), FIXTURE_PARALLEL="1" if expected_parallel else "0",
-                         FIXTURE_TYPECHECK="1" if typecheck else "0",
-                         FIXTURE_FAIL_GAME=workers[0] if fail else ""))
-            if fail:
-                # The native CLI maps a failed compiler to its build-tool
-                # status, but must retain the underlying compiler exit code.
-                assert result.returncode == 2 and "Command failed (23)" in result.stderr, result
-            else:
-                assert result.returncode == 0, result.stderr
-
-            events = [json.loads(line) for line in log.read_text().splitlines()]
-            starts = [event for event in events if event["stage"] == "start"]
-            ends = [event for event in events if event["stage"] in ("finish", "fail")]
-            assert sorted(event["game"] for event in starts) == sorted(selected)
-            assert sorted(event["game"] for event in ends) == sorted(selected)
-            assert [event["game"] for event in ends if event["stage"] == "fail"] == (workers[:1] if fail else [])
-            assert len({event["binding"] for event in starts}) == len(starts)
-            assert all(not Path(event["binding"]).exists() for event in starts), events
-            if typecheck:
-                assert all(event["output"] is None for event in starts)
-            else:
-                assert len({event["output"] for event in starts}) == len(starts)
-                assert all(not Path(event["output"]).exists() for event in starts), events
-            if expected_parallel:
-                assert [event["stage"] for event in events[:2]] == ["start", "start"], events
-            else:
-                assert [(event["stage"], event["game"]) for event in events] == [
-                    (stage, game) for game in selected for stage in ("start", "finish")
-                ], events
-            artifacts = {path.name: path.read_bytes() for path in helpers.iterdir()}
-            assert all(os.access(helpers / name, os.X_OK) for name in artifacts)
-            return artifacts
-
-        serial = check("serial", enabled=False)
-        expected = {f"{game}-worker": game.encode() for game in workers}
-        assert serial == expected
-        assert check("parallel", enabled=True) == serial
-        assert check("typecheck", enabled=True, typecheck=True) == {}
-        assert check("single", enabled=True, selected=workers[:1]) == {f"{workers[0]}-worker": workers[0].encode()}
-        assert check("failure", enabled=True, fail=True) == {f"{workers[1]}-worker": workers[1].encode()}
-    print("native_worker_build_slots_ok")
-
-
 def test_app_asset_catalog_reuse():
     with TemporaryDirectory(prefix="mgt-assets-") as temporary:
         root = Path(temporary)
@@ -449,18 +319,13 @@ def test_indexed_file_replaced_by_directory():
     with TemporaryDirectory(prefix="mgt-input-file-type-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_swift_project(checkout, legacy_app=True)
+        module = create_swift_project(checkout)
         name = "data/nested/fixture.json"
         declare_data(module, name)
         paths = (module / name, checkout / "Resources/Extra/nested/fixture.json")
         for path in paths:
             path.parent.mkdir(parents=True)
             path.write_text('{"fixture": true}\n', encoding="utf-8")
-
-        resources = base / "Export.app/Contents/Resources"
-        stage_project(checkout, resources)
-        assert (resources / "Modules" / MODULE_ID / name).is_file()
-        assert not (resources / "Backend").exists()
 
         index_project(checkout)
         paths[0].unlink()
@@ -482,7 +347,7 @@ def test_declared_lua_is_in_packaging_inventory():
     with TemporaryDirectory(prefix="mgt-input-declared-lua-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_swift_project(checkout, legacy_app=True)
+        module = create_swift_project(checkout)
         manifest = module / "module.json"
         script = module / "scripts/fixture.lua"
         raw = declare_data(module, "scripts/fixture.lua")
@@ -496,9 +361,6 @@ def test_declared_lua_is_in_packaging_inventory():
         assert "scripts/fixture.lua" in invalid.stderr
         subprocess.run(["git", "-C", str(checkout), "add", str(script)], check=True)
         tool(checkout, "validate_game_module.py", MODULE_ID)
-        resources = base / "Indexed.app/Contents/Resources"
-        stage_project(checkout, resources)
-        assert (resources / "Modules" / MODULE_ID / "scripts/fixture.lua").read_bytes() == script.read_bytes()
 
         raw["buildRequirements"]["luaScripts"] = ["other.lua"]
         manifest.write_text(json.dumps(raw))
@@ -520,7 +382,7 @@ def test_swift_build_data_does_not_require_a_python_package():
     with TemporaryDirectory(prefix="mgt-input-swift-data-") as temporary:
         base = Path(temporary).resolve()
         checkout = base / "checkout"
-        module = create_swift_project(checkout, legacy_app=True)
+        module = create_swift_project(checkout)
         payload = module / "data/fixture.json"
         payload.parent.mkdir()
         payload.write_bytes(b'{"fixture": true}\n')
@@ -537,25 +399,18 @@ def test_swift_build_data_does_not_require_a_python_package():
                                    ("swiftWorker", False, "swiftWorker must be true")):
             changed = {**raw, "buildRequirements": {**raw["buildRequirements"], key: value}}
             manifest.write_text(json.dumps(changed))
-            rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            rejected = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
             assert rejected.returncode == 2 and reason in rejected.stderr, rejected.stderr
         for change, reason in (({"backend": {"sourceDirectory": "backend", "adapter": "games.fake:Adapter"}}, "backend is retired"),
                                ({"saveManagement": {**raw["saveManagement"], "provider": None}}, "saveManagement.provider")):
             manifest.write_text(json.dumps({**raw, **change}))
-            rejected = tool(checkout, "product_support.py", MODULE_ID, check=False)
+            rejected = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
             assert rejected.returncode == 2 and reason in rejected.stderr, rejected.stderr
 
         manifest.write_text(json.dumps(raw))
-        plan = json.loads(tool(checkout, "product_support.py", MODULE_ID).stdout)
-        assert plan["pythonModuleIDs"] == [] and plan["swiftWorkerIDs"] == [MODULE_ID]
-        assert "backend" not in plan["modules"][0]
-        resources = base / "Swift.app/Contents/Resources"
-        assert not stage_project(checkout, resources).exists()
-        shipped = resources / "Modules" / MODULE_ID
-        for path in (payload, lua):
-            assert (shipped / path.relative_to(module)).read_bytes() == path.read_bytes()
+        tool(checkout, "validate_game_module.py", MODULE_ID)
         payload.unlink()
-        invalid = tool(checkout, "product_support.py", MODULE_ID, check=False)
+        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "regular file" in invalid.stderr and payload.name in invalid.stderr, invalid.stderr
 
 
@@ -693,7 +548,6 @@ def test_native_direct_inputs_and_worker_routes():
             return result.stdout
 
         check_app_batch(native, ROOT)
-        test_packaged_worker_build_slots(native)
 
         def oracle(root, tool_name, *args):
             return subprocess.check_output([sys.executable, "-B", root / "Tools" / tool_name, *args],
@@ -715,11 +569,8 @@ def test_native_direct_inputs_and_worker_routes():
                             for line in p.read_text().splitlines()] for p in folder.glob("*.txt")}
 
         exported = work / "module-only export"
-        reference = create_swift_project(exported, legacy_app=True)
+        reference = create_swift_project(exported)
         assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
-        # The actual final product has an empty list of bundled modules, not
-        # a dummy module or a second compiler path. Exercise it in a disposable
-        # checkout and keep every existing nonempty-product control.
         config = json.loads((ROOT / "app.json").read_text())
         exported_config = exported / "app.json"
         exported_config.write_text(json.dumps({**config, "modules": []}))
@@ -733,9 +584,6 @@ def test_native_direct_inputs_and_worker_routes():
             assert json.loads(call(exported, "product-selection", "--all")) == json.loads(
                 oracle(exported, "product_support.py", "--", "--all")) == empty
             test_product_typecheck_entry(native, work, exported)
-            exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
-            check_app_batch(native, exported)
-            exported_config.write_text(json.dumps({**config, "modules": []}))
 
             bad_dist = work / "invalid-app"
             bad_dist.mkdir()
@@ -752,97 +600,30 @@ def test_native_direct_inputs_and_worker_routes():
             assert "Expected directory" in equivalent[0].stderr, equivalent[0].stderr
             assert verify_empty("all", "--manifest", empty_plan).stderr == equivalent[0].stderr
             call(exported, "product-selection", "all", "--swift-worker", MODULE_ID, success=False)
-            exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
-            assert "Selection mismatch" in verify_empty("all", "--manifest", empty_plan).stderr
-            for bad in [None, [MODULE_ID, MODULE_ID], [""]]:
+            for bad in [None, [MODULE_ID], [MODULE_ID, MODULE_ID], [""]]:
                 exported_config.write_text(json.dumps({**config, "modules": bad}))
                 call(exported, "product-selection", "all", success=False)
                 assert tool(exported, "product_support.py", "all", check=False).returncode != 0
         finally:
             exported_config.unlink()
-        games = config["modules"]
-        selections = ["all", *games, ":core"]
-        if len(games) > 1:
-            selections.append(",".join(reversed(games)))
-        cases = [(ROOT, selection, ()) for selection in selections]
-        if games:
-            cases.append((ROOT, "all", ("--swift-worker", games[0])))
-        cases.append((exported, MODULE_ID, ()))
-        for index, (root, selection, options) in enumerate(cases):
-            case = work / str(index)
-            case.mkdir()
-            manifest = case / "plan.json"
-            selected = plan(root, selection, manifest, *options)
-            old_gen, old_lists = case / "old-generated", case / "old-lists"
-            generated, source_lists = case / "generated", case / "source-lists"
-            oracle(root, "generate_game_binding.py", ",".join(selected["moduleIDs"]), "--module-sources", old_gen)
-            expected = oracle(root, "package_app.py", "prepare-swift-inputs", manifest, root, old_gen, old_lists)
-            actual = call(root, "prepare-swift-inputs", manifest, root, generated, source_lists)
-            assert actual == expected, (selection, actual, expected)
-            assert files(generated) == files(old_gen), selection
-            assert lists(source_lists, generated) == lists(old_lists, old_gen), selection
-            if selection == ":core":
-                assert set(files(generated)) == {Path("TrainerApp/TrainerGameCatalog.generated.swift")}
-                assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
-            if options:
-                assert selected["swiftWorkerIDs"] == games
 
-        first, second, *_ = discover_module_ids(ROOT)
+        case = work / "core-inputs"
+        case.mkdir()
+        manifest = case / "plan.json"
+        selected = plan(ROOT, ":core", manifest)
+        old_gen, old_lists = case / "old-generated", case / "old-lists"
+        generated, source_lists = case / "generated", case / "source-lists"
+        oracle(ROOT, "generate_game_binding.py", ",".join(selected["moduleIDs"]), "--module-sources", old_gen)
+        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_gen, old_lists)
+        actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, generated, source_lists)
+        assert actual == expected and files(generated) == files(old_gen)
+        assert lists(source_lists, generated) == lists(old_lists, old_gen)
+        assert set(files(generated)) == {Path("TrainerApp/TrainerGameCatalog.generated.swift")}
+        assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
+        first = discover_module_ids(ROOT)[0]
         call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
-        if len(games) > 1:
-            call(ROOT, "product-selection", games[0], "--swift-worker", games[1], success=False)
-        if not games:
-            call(ROOT, "product-selection", "all", "--swift-worker", second, success=False)
-        # Index discovery is real, even on an exported module later put under Git.
-        frontend = reference / "frontend"
-        indexed = frontend / "IndexedFixture.swift"
-        indexed.write_text("let indexedFixture = 1\n")
+        # The real standalone Worker has no bundled frontend.
         index_project(exported)
-        indexed.write_text("let indexedFixture = 2\n")
-        untracked = frontend / "UntrackedFixture.swift"
-        untracked.write_text("this must never be a compiler input\n")
-        manifest = work / "indexed-plan.json"
-        selected = plan(exported, MODULE_ID, manifest)
-
-        # Production staging must refuse a non-Swift Worker plan before
-        # running Python or writing a partial App.
-        rejected_plan = work / "non-swift-worker-plan.json"
-        rejected_plan.write_text(json.dumps({
-            **selected, "pythonModuleIDs": [MODULE_ID], "swiftWorkerIDs": [],
-        }))
-        rejected_resources = work / "Rejected.app/Contents/Resources"
-        refused = subprocess.run(
-            [native, "stage-runtime", rejected_plan, exported, rejected_resources],
-            cwd=exported, env={**native_env, "MGT_BUILD_ROOT": str(exported)},
-            capture_output=True, text=True, timeout=120,
-        )
-        assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
-        assert not denial.exists() and not rejected_resources.exists()
-
-        def indexed_plan(name, *, success=True):
-            case = work / name
-            return call(exported, "prepare-swift-inputs", manifest, exported, case / "generated", case / "lists", success=success)
-
-        indexed_plan("indexed")
-        game_list = (work / "indexed/lists/ReferenceFixture.txt").read_text().splitlines()
-        assert str(indexed) in game_list and str(untracked) not in game_list
-        indexed.unlink()
-        indexed.mkdir()
-        indexed_plan("missing-indexed-file", success=False)
-        indexed.rmdir()
-        indexed.write_text("let indexedFixture = 2\n")
-        outside = work / "Outside.swift"
-        outside.write_text("outside\n")
-        escape = frontend / "Escape.swift"
-        escape.symlink_to(outside)
-        subprocess.run(["git", "-C", exported, "add", str(escape.relative_to(exported))], check=True)
-        indexed_plan("escaping-file", success=False)
-        subprocess.run(["git", "-C", exported, "rm", "--cached", str(escape.relative_to(exported))], check=True, stdout=subprocess.DEVNULL)
-        escape.unlink()
-        layout = selected["frontend"]["swift"]["modules"]
-        layout[-1]["dependencies"].append("NotYetBuilt")
-        manifest.write_text(json.dumps(selected))
-        indexed_plan("incorrect-order", success=False)
 
         # A real direct-worker CLI invocation uses an isolated fake compiler to
         # preserve flags/override rules without compiling unrelated game workers.
@@ -923,45 +704,18 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
         worker(success=False, fail=True)
         assert output.read_bytes() == b"compiled"
 
-        # The product route must assemble selected Worker helpers, but a
-        # typecheck invocation must neither link nor stage any helper.
-        product_plan = work / "reference-plan.json"
-        plan(exported, MODULE_ID, product_plan)
-        contents = work / "Reference.app/Contents"
-        env = {"CAPTURE": str(capture)}
-        call(exported, "build-swift-workers", product_plan, contents, compiler, "--typecheck", extra_env=env)
-        assert not contents.exists() and "-typecheck" in (capture / "args").read_text().splitlines()
-        call(exported, "build-swift-workers", product_plan, contents, compiler, extra_env=env)
-        helper = contents / "Helpers" / f"{MODULE_ID}-worker"
-        assert helper.read_bytes() == b"compiled" and os.access(helper, os.X_OK)
-        assert set(helper.parent.iterdir()) == {helper}
+        # The Core-only App emits no Worker helper; independent Workers use
+        # their direct source build above and below.
         core_plan = work / "core-plan.json"
         plan(ROOT, ":core", core_plan)
         (capture / "args").unlink()
-        call(ROOT, "build-swift-workers", core_plan, work / "core-contents", compiler, extra_env=env)
+        call(ROOT, "build-swift-workers", core_plan, work / "core-contents", compiler, extra_env={"CAPTURE": str(capture)})
         assert not (capture / "args").exists() and not (work / "core-contents").exists()
 
-        # Move the disposable module's build platform and shipped resources out
-        # of the retired frontend. Worker and app-independent validation share
-        # the same declaration, and the real build below has no frontend files.
         declaration = reference / "module.json"
-        original = json.loads(declaration.read_text())
-        pure = dict(original)
-        old_frontend = pure.pop("frontend")
+        pure = json.loads(declaration.read_text())
         minimum = "26.1"
-        pure["buildRequirements"] = {**pure["buildRequirements"],
-                                     "minimumMacOS": minimum, "architectures": ["arm64"]}
-        pure["commandContract"] = dict(pure["commandContract"])
-        pure["commandContract"].pop("sharedNumericEditorInventory")
-        for resource in pure["appResources"]:
-            source = Path(resource["source"])
-            if source.parts[0] == old_frontend["sourceDirectory"]:
-                destination = Path("resources", *source.parts[1:])
-                (reference / destination).parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(reference / source, reference / destination)
-                resource["source"] = destination.as_posix()
-        shutil.rmtree(frontend)
-
+        pure["buildRequirements"].update(minimumMacOS=minimum, architectures=["arm64"])
         def source_manifest(raw, *, success=True):
             declaration.write_text(json.dumps(raw))
             actual = subprocess.run([native, "validate-module", MODULE_ID, "--json"], cwd=exported,
@@ -991,7 +745,6 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
             exported_config.unlink()
         for change in ({"minimumMacOS": "invalid"}, {"architectures": ["arm64", "arm64"]}, {"architectures": ["i386"]}):
             source_manifest({**pure, "buildRequirements": {**pure["buildRequirements"], **change}}, success=False)
-        source_manifest({**pure, "frontend": old_frontend}, success=False)
         missing_capability = dict(pure)
         del missing_capability["hostCapabilities"]
         source_manifest(missing_capability, success=False)

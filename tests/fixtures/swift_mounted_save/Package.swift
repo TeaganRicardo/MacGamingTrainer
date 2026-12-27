@@ -5,7 +5,6 @@ let package = Package(
     name: "MountedCoreSave",
     platforms: [.macOS("26.0")],
     products: [
-        .executable(name: "MountedGenericSaveEditor", targets: ["MountedGenericSaveEditor"]),
         .executable(name: "MountedOfflineSaveEditor", targets: ["MountedOfflineSaveEditor"]),
         .executable(name: "MountedSaveManager", targets: ["MountedSaveManager"]),
     ],
@@ -18,8 +17,6 @@ let package = Package(
         // their production default witnesses, not test-only implementations.
         .target(name: "TrainerCore", path: "TrainerCore",
                 swiftSettings: [.unsafeFlags(["-enable-testing", "-strict-concurrency=targeted", "-warnings-as-errors"])]),
-        .executableTarget(name: "MountedGenericSaveEditor", dependencies: ["TrainerCore"],
-                          path: "generic", plugins: [.plugin(name: "MountedCoreSaveSources", package: "FixturePlugins")]),
         .executableTarget(name: "MountedOfflineSaveEditor", dependencies: ["TrainerCore"],
                           path: "offline", plugins: [.plugin(name: "MountedCoreSaveSources", package: "FixturePlugins")]),
         .executableTarget(name: "MountedSaveManager", dependencies: ["TrainerCore"],

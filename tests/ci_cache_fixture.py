@@ -30,12 +30,11 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
         "Modules/other/tests/swiftpm-test-contracts.json": b"other graph",
         "Modules/other/tests/fixtures/OtherJourney.swift": b"other module journey",
         f"{base}/module.json": b"{}",
-        f"{base}/frontend/a-1.swift": b"hyphen",
-        f"{base}/frontend/a/Generated.swift": b"nested",
+        f"{base}/worker/a-1.swift": b"hyphen",
+        f"{base}/worker/a/Generated.swift": b"nested",
         f"{base}/worker/main.swift": b"worker binary \0 contents",
         f"{base}/commands.json": b"[]",
         f"{base}/resources/Localization/reference_fixture.en.json": b"locale",
-        f"{base}/tests/test_core.py": b"reference-only test recipe",
     }
     for name, contents in files.items():
         path = root / name
@@ -53,9 +52,9 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
 
     core, module = key("core"), key("example")
     assert core == digest([
-        "core", f"{base}/module.json", f"{base}/frontend/a/Generated.swift", f"{base}/frontend/a-1.swift",
+        "core", f"{base}/module.json", f"{base}/worker/a/Generated.swift", f"{base}/worker/a-1.swift",
         f"{base}/worker/main.swift", f"{base}/commands.json",
-        f"{base}/resources/Localization/reference_fixture.en.json", f"{base}/tests/test_core.py",
+        f"{base}/resources/Localization/reference_fixture.en.json",
     ]), core
     locale = root / f"{base}/resources/Localization/reference_fixture.en.json"
     prior = locale.read_bytes()

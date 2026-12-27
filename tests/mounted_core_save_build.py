@@ -13,7 +13,6 @@ from collections.abc import Mapping
 ROOT = Path(__file__).resolve().parents[1]
 
 MOUNTED_SAVE_PRODUCTS = {
-    "tests/test_core_generic_save_editor_macos.py": "MountedGenericSaveEditor",
     "tests/test_core_save_editor_offline_macos.py": "MountedOfflineSaveEditor",
     "tests/test_core_save_manager_macos.py": "MountedSaveManager",
 }
@@ -63,7 +62,7 @@ def build_mounted_core_save_fixture(product: str, destination: Path) -> Path:
             with tempfile.TemporaryDirectory(prefix="mounted-core-save-stage-", dir=batch.parent) as temporary:
                 staged = Path(temporary) / "products"
                 staged.mkdir()
-                print("Building three scheduled mounted Core Save products in one SwiftPM graph.", flush=True)
+                print("Building the scheduled mounted Core Save products in one SwiftPM graph.", flush=True)
                 _build_products({name: staged / name for name in MOUNTED_SAVE_PRODUCTS.values()})
                 staged.rename(batch)
         # Bundle.main and localization still see only this test's original path.

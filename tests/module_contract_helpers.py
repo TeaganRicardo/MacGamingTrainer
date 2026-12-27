@@ -520,11 +520,6 @@ def discover_isolation_specs(
 
     for manifest_path in manifests.values():
         add_manifest(manifest_path)
-    fixture_manifest = root / "ContractFixtures" / "reference_module" / "module.json"
-    if fixture_manifest.is_file():
-        raw_fixture = json.loads(fixture_manifest.read_text(encoding="utf-8"))
-        if raw_fixture.get("id") not in seen_ids:
-            add_manifest(fixture_manifest)
     return specs
 
 
