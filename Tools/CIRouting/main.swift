@@ -110,6 +110,11 @@ struct Router {
         return parts.count > 3 && parts[2] == "evidence" && !packaged(module, path: parts.dropFirst(2).joined(separator: "/"))
     }
 
+    func documentationOnly(base: String) -> Bool {
+        guard let paths = try? changedPaths(base), !paths.isEmpty else { return false }
+        return paths.allSatisfy(nonBuildDocumentation)
+    }
+
     func buildInput(_ path: String) -> Bool {
         let parts = path.components(separatedBy: "/")
         if parts[0] == "tests" { return false }
@@ -201,6 +206,11 @@ struct Router {
             }
         }
         let full = env["MGT_CI_FULL"] == "1"
+        // Linux main keeps full coverage except a proven docs-only range.
+        // Reuse this planner instead of compiling it for a separate query.
+        if !macos && full && env["GITHUB_EVENT_NAME"] == "push" && documentationOnly(base: base) {
+            return skipped(macos: false)
+        }
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
         let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
                              "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
@@ -287,8 +297,7 @@ do {
         // Failure to classify an input must not permit a documentation skip.
         do {
             let router = try Router(root: root, discovery: args[4])
-            let paths = try router.changedPaths(args[1])
-            exit(!paths.isEmpty && paths.allSatisfy(router.nonBuildDocumentation) ? 0 : 1)
+            exit(router.documentationOnly(base: args[1]) ? 0 : 1)
         } catch {
             exit(1)
         }

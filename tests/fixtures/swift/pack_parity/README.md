@@ -28,7 +28,9 @@ signed Pack candidates from this job. It does not build Workers again or fetch
 an earlier release during CI. It uses its own fresh HOME and checks the old
 release's data **before** deliberate preset loads and restores.
 
-`released_v0.6.1.json` contains byte-exact synthetic data captured from the four
+Each released module owns its `Modules/<id>/tests/pack_parity/released_v0.6.1.json`
+with its exact historical data and expected upgrade behavior. These capture
+files together contain byte-exact synthetic data from the four
 actual Workers extracted from the official `v0.6.1` build 12 ZIP
 (`b3b66c4a63ebda92693b17345a877ed612568bd1`, ZIP SHA-256
 `22a11c8009bc5edaea58e5b195f49bac7dbfcefc6efc46179a26d0cc474c46f0`).
@@ -64,5 +66,6 @@ three actual preset loads including their saved shortcut, and a validated,
 byte-exact restore of each old backup while preserving the displaced current
 save. Old profile and backup bytes must remain unchanged even after the new
 Workers have retired. A selected-Pack job checks only its applicable released
-data; a full job checks all four. This is an isolated upgrade-data acceptance,
+data; a full job checks all four. The generic harness discovers captures in
+the selected owners’ existing fixture directories and does not name any game. This is an isolated upgrade-data acceptance,
 not a real-game, downloaded/quarantined-App, or Gatekeeper acceptance.

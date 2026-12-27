@@ -5,7 +5,7 @@ import TrainerCore
 /// The copied Worker files were written by the actual v0.6.1 release Workers.
 @MainActor
 enum ReleasedDataUpgrade {
-    private struct Expected {
+    private struct Expected: Decodable {
         let shortcut: String
         let initialSpeed: Double
         let initialToggle: Bool
@@ -13,22 +13,11 @@ enum ReleasedDataUpgrade {
         let settingsFile: String?
     }
 
-    private static let released: [String: Expected] = [
-        "hades": .init(shortcut: "infiniteHealth", initialSpeed: 1.25, initialToggle: true,
-                       presetSpeed: 1.75, settingsFile: "preferences.json"),
-        "hades2": .init(shortcut: "invincibility", initialSpeed: 1.25, initialToggle: true,
-                        presetSpeed: 1.75, settingsFile: "desired-state.json"),
-        // Dead Cells persisted presets, not detached settings across App launches.
-        "deadcells": .init(shortcut: "infiniteHealth", initialSpeed: 1, initialToggle: false,
-                           presetSpeed: 2, settingsFile: nil),
-        // Dave never re-arms a previous trainer's settings automatically.
-        "dave_the_diver": .init(shortcut: "oxygen", initialSpeed: 1, initialToggle: false,
-                                presetSpeed: nil, settingsFile: "dave-settings.json"),
-    ]
-
     static func run(home: URL, ids: [String]) throws {
+        let data = try Data(contentsOf: home.appendingPathComponent("released-upgrade-expectations.json"))
+        let released = try JSONDecoder().decode([String: Expected].self, from: data)
         let games = ids.filter { released[$0] != nil }
-        precondition(!games.isEmpty)
+        precondition(!games.isEmpty && Set(games) == Set(released.keys))
         let defaults = InMemoryDefaults()
         let plist = try Data(contentsOf: home.appendingPathComponent("Library/Preferences/com.gao.macgamingtrainer.plist"))
         let values = try PropertyListSerialization.propertyList(from: plist, format: nil) as! [String: Any]
