@@ -6,6 +6,7 @@ static bool lop_waiting_ready_event; // game-thread only
 static void lop_lifecycle_reset(bool hint) {
     lop_query_retire();
     lop_health_source_invalidate();lop_reinforce_invalidate();lop_grindstone_invalidate();
+    lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
     lop_death_ergo_invalidate(); // any reset invalidates a nested/outstanding native death ticket
     lop_light_dash_clear();
     atomic_store(&lop_stat_effects,0);
@@ -48,6 +49,7 @@ static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint
     if(same) return true;
     lop_query_retire();
     lop_health_source_invalidate();lop_reinforce_invalidate();lop_grindstone_invalidate();
+    lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
     lop_death_ergo_invalidate();lop_light_dash_clear();lop_p2_clear();
     if(lop_event_binding.token)(void)lop_weight_suspend();
     // The prior effect admission is no longer current. Never replay a
@@ -118,6 +120,10 @@ __attribute__((used)) static void lop_map_preload_entry(void *self) {
 __attribute__((used)) static void lop_pc_death_entry(void *self) {
     LOPDeathErgoTicket death={0};
     if(MGT_MAILBOX_ON_GAME_THREAD() && atomic_load(&lop_lifecycle_installed) && lop_exact_vptr(self,LOP_PC_VPTR_RVA)) {
+        // A verified still-living local death request is intercepted before
+        // any owner retirement or native death bookkeeping. Depleted/dead
+        // or unknown requests retain the existing real death path.
+        if(lop_current_invul_death_verified&&lop_invulnerability_live_death_admit(self))return;
         uint64_t identity=mgt_unreal_identity(&api.ue,self);
         void *local=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
         if(!identity || identity==lop_event_binding.pawn || self==local) {

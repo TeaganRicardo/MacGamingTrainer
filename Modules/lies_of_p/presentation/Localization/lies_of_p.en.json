@@ -132,7 +132,7 @@
     "liesOfP.saveEditor.upgradeWarning": "Changes only the blade upgrade level of a verified stock weapon pair. The handle stays unchanged. Reloading the edited save has not been verified.",
     "liesOfP.saveEditor.invalidUpgrade": "Enter a whole blade upgrade level within this weapon’s supported range.",
     "liesOfP.feature.preventDamage": "Invincibility",
-    "liesOfP.feature.preventDamage.help": "Blocks verified ordinary hostile hits before damage and reaction, as well as qualified HP damage from non-buff abnormal effects. Native immunity-bypass rules still apply. Scripted, protected, falling and unverified environmental damage are not covered. Does not restore lost health.",
+    "liesOfP.feature.preventDamage.help": "Prevents supported damage and death, including ordinary combat, environmental damage, falling, kill zones and supported scripted death triggers. Also prevents newly applied supported harmful status effects. Does not restore lost health or remove existing effects.",
     "liesOfP.feature.keepConsumables": "Keep Consumables",
     "liesOfP.feature.keepConsumables.help": "Prevents use costs for supported ordinary quick-slot consumables (including eligible throwables and combat buffs). Does not cover quest items, currencies, upgrade materials, grindstones or unverified items; Pulse Cells have their own switch. Selling, discarding and moving items are unaffected.",
     "liesOfP.feature.keepPulseCells": "Keep Pulse Cells",

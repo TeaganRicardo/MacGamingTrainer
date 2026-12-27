@@ -18,6 +18,8 @@ static atomic_bool leased, event_service_enabled;
 static void lop_query_retire(void);
 static inline void lop_reinforce_invalidate(void);
 static inline void lop_grindstone_invalidate(void);
+static inline void lop_invulnerability_death_invalidate(void);
+static inline void lop_inv_status_invalidate(void);
 
 // The listener captures the authenticated peer's lifetime before publishing
 // the rendezvous demand. This value is transferred under its work mutex.
@@ -65,6 +67,7 @@ static void lop_discard_events(LOPLeaseEvents watch, bool suspended) {
 }
 static void lop_retire_events(void) {
     lop_query_retire();lop_reinforce_invalidate();lop_grindstone_invalidate();
+    lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
     atomic_store(&active_epoch, 0);
     lop_discard_events(lease_events, false);
     lease_events = (LOPLeaseEvents){0};
@@ -141,13 +144,10 @@ _Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P re
 #define MGT_LOP_GRINDSTONE_BRIDGE 1
 static bool lop_abnormal_bridge_current(void);
 #include "LiesOfPItemHooks.h"
-#if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
-#define MGT_LOP_SELECTED_ITEM_FIXTURE 1
-#endif
+// Negative-status adapter reuses the existing checked UObject header/weak
+// helpers. Compile them also in the owned mailbox fixture; selected-item
+// command dispatch remains explicitly bound to its synthetic ops below.
 #include "LiesOfPSelectedItem.h"
-#if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
-#undef MGT_LOP_SELECTED_ITEM_FIXTURE
-#endif
 // The native fixture already provides synthetic selected-item operations;
 // its historical optional flags and generation use the exact pure gate.
 #if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
@@ -193,8 +193,10 @@ static inline bool lop_selected_native_supported(void) {
 }
 static inline const LOPSelectedOps *lop_selected_ops(void) {
 #if defined(MGT_LOP_RUNTIME_FIXTURE)
+    (void)&lop_selected_native_ops; // compile-only native descriptor, never dispatched
     return fixtureLopSelectedOps();
 #elif defined(MGT_LOP_DIRECT_FIXTURE)
+    (void)&lop_selected_native_ops;
     return NULL;
 #elif defined(__arm64__) || defined(__aarch64__)
     return &lop_selected_native_ops;
@@ -249,10 +251,13 @@ static inline const LOPAcqCommandOps *lop_acq_command_ops(void){
 #include "LiesOfPPerceptionHooks.h"
 #include "LiesOfPInvulnerabilityHooks.h"
 #include "LiesOfPAbnormalInvulnerabilityHooks.h"
+#include "LiesOfPInvulnerabilityDeathHooks.h"
 #define MGT_LOP_ABNORMAL_INVUL_BRIDGE 1
 #include "LiesOfPDeathErgoHooks.h"
 #include "LiesOfPLightDashHooks.h"
+#define MGT_LOP_INV_STATUS_BRIDGE 1
 #include "LiesOfPAbnormalHooks.h"
+#include "LiesOfPInvincibleStatus.h"
 #include "LiesOfPGroggyHooks.h"
 #include "LiesOfPEnemyAnimHooks.h"
 #if defined(MGT_LOP_RUNTIME_FIXTURE) || defined(MGT_LOP_DIRECT_FIXTURE)
@@ -278,9 +283,52 @@ static float lop_damage_desired=1,lop_defense_desired=1; // game-thread lease in
 static bool lop_current_movement_verified,lop_current_guard_verified,lop_current_attack_speed_verified,lop_current_weight_verified;
 static bool lop_current_visual_verified,lop_current_death_verified,lop_current_light_dash_verified,lop_current_durability_bp_verified;
 static bool lop_current_abnormal_immunity_verified,lop_current_abnormal_duration_verified,lop_current_groggy_verified,lop_current_enemy_anim_verified;
-static bool lop_current_invul_verified,lop_current_abnormal_invul_verified;
+static bool lop_current_invul_verified,lop_current_abnormal_invul_verified,lop_current_invul_death_verified;
+static bool lop_current_inv_status_verified;
 static bool lop_current_reinforce_verified,lop_current_grindstone_verified;
 static float lop_enemy_anim_desired=1;
+static inline bool lop_inv_status_admitted(void) {
+    // The old bit15 environmental and duration groups own their own
+    // capabilities. Their exact current entry verification is reused,
+    // but Invincibility does not enable either of those intent bits.
+    return lop_current_inv_status_verified&&lop_current_invul_verified&&
+        lop_current_abnormal_immunity_verified&&lop_current_abnormal_duration_verified&&
+        lop_inv_status_hooks_ready()&&lop_inv_status_gate.generation!=UINT64_MAX;
+}
+static bool lop_inv_status_current_verified(void) {
+    return MGT_MAILBOX_ON_GAME_THREAD()&&lop_inv_status_admitted()&&
+        lop_stat_lease_current(atomic_load(&active_epoch));
+}
+static inline void lop_abnormal_source_with_inv_status(LOPAbnormalSourceOriginal original,const LOPAbnormalBindings *b,
+    void *source,uintptr_t kind,uintptr_t lr) {
+    LOPInvStatusNative witness;
+    LOPInvStatusGuard guard=lop_inv_status_begin_environment(&witness,b,source,kind,lr,lop_inv_status_current_verified());
+    // Old environmental scope and original run unchanged exactly once,
+    // including disabled/unknown/nested/off-thread paths.
+    lop_abnormal_source_dispatch(original,b,source,kind,lr);
+    lop_inv_status_end(guard);
+}
+static inline void lop_abnormal_build_with_inv_status(LOPAbnormalBuildupOriginal original,const LOPAbnormalBindings *b,
+    uintptr_t image,uintptr_t lr,void *component,uint64_t key,int32_t amount,float factor,LOPAbnormalBuildupPayload payload) {
+    if(lop_invincible_status_buildup(b,image,lr,component,key,amount,factor,payload,lop_inv_status_current_verified()))return;
+    lop_abnormal_buildup_dispatch(original,b,image,lr,component,key,amount,factor,payload);
+}
+static int64_t lop_inv_status_refused_put_on(void *component,const uint64_t *name,const void *payload) {
+    (void)component;(void)name;(void)payload;
+    return LOP_IVSTATUS_REFUSED_UID; // native refused grant, never a success/UID
+}
+static inline int64_t lop_abnormal_put_on_inv_status_result(LOPAbnormalPutOnOriginal original,const LOPAbnormalBindings *b,
+    uintptr_t image,uintptr_t lr,void *component,const uint64_t *name,const void *payload,bool refused) {
+    // Even a prevented harmful grant is a nested PutOn invocation. Preserve
+    // the existing positive-buff serial/provenance fence, while calling no
+    // actual native grant on a positively qualified status refusal.
+    return lop_abnormal_put_on_dispatch(refused?lop_inv_status_refused_put_on:original,b,image,lr,component,name,payload);
+}
+static inline int64_t lop_abnormal_put_on_with_inv_status(LOPAbnormalPutOnOriginal original,const LOPAbnormalBindings *b,
+    uintptr_t image,uintptr_t lr,void *component,const uint64_t *name,const void *payload) {
+    bool refused=lop_invincible_status_put_on(b,image,lr,component,name,payload,lop_inv_status_current_verified());
+    return lop_abnormal_put_on_inv_status_result(original,b,image,lr,component,name,payload,refused);
+}
 static bool lop_abnormal_bridge_current(void) {
     return lop_current_items_verified&&lop_current_abnormal_duration_verified&&lop_stat_lease_current(atomic_load(&active_epoch));
 }
@@ -347,7 +395,9 @@ static inline void lop_clear_optional_admission(void) {
     lop_current_movement_verified=lop_current_guard_verified=lop_current_attack_speed_verified=lop_current_weight_verified=false;
     lop_current_visual_verified=lop_current_death_verified=lop_current_light_dash_verified=lop_current_durability_bp_verified=false;
     lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=lop_current_groggy_verified=lop_current_enemy_anim_verified=false;
-    lop_current_invul_verified=lop_current_abnormal_invul_verified=false;
+    lop_current_invul_verified=lop_current_abnormal_invul_verified=lop_current_invul_death_verified=false;
+    lop_current_inv_status_verified=false;
+    lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
     lop_current_reinforce_verified=false;lop_reinforce_invalidate();
     lop_current_grindstone_verified=false;lop_grindstone_invalidate();
 }
@@ -403,6 +453,7 @@ static inline uint32_t lop_intent_capabilities(void) {
         (lop_current_grindstone_verified&&lop_current_items_verified&&lop_grindstone_hooks_ready()&&
          lop_grindstone_gate.generation!=UINT64_MAX?LOP_KEEP_SPECIAL_GRINDSTONE:0)|
         (lop_current_invul_verified&&lop_current_abnormal_invul_verified&&lop_current_death_verified&&
+         lop_current_invul_death_verified&&lop_invulnerability_death_ready()&&lop_inv_status_admitted()&&
          lop_invul_hook_ready()&&lop_abnormal_invul_entry_ready()&&lop_death_ergo_hooks_ready()?LOP_INVULNERABILITY:0);
 }
 static inline uint32_t lop_event_capabilities(void) {
@@ -415,6 +466,9 @@ static inline uint32_t lop_event_capabilities(void) {
         (lop_current_weight_verified&&lop_weight_hook_ready()&&!lop_weight_cleanup_pending()?LOP_CAP_WEIGHT:0);
 }
 static inline void lop_event_admit_policy(uint32_t mask,float factor,bool ready) {
+    // Accepted policy application (including OFF -> ON) may not resurrect
+    // an earlier fall or damage source witness on the same living pawn.
+    lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
     uint32_t effects=ready?lop_policy_effects(mask&lop_event_capabilities()):0;
     float admitted=(ready && (lop_event_capabilities()&LOP_CAP_ERGO_GAIN))?factor:1.0f;
     (void)lop_item_ergo_factor_set(admitted);
@@ -727,6 +781,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                         // pending weight is an evaluated partial receipt,
                         // not an unevaluated error or ambiguous native write.
                         lop_health_source_invalidate();lop_reinforce_invalidate();lop_grindstone_invalidate();
+                        lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
                         atomic_store(&lop_stat_effects,0);atomic_store(&lop_stat_desired,0);
                         lop_ergo_desire(1);(void)lop_item_ergo_factor_set(1);
                         lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
@@ -943,6 +998,11 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             int optional=lop_install_abnormal_invul_entry(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_abnormal_invul_verified);
         }
+        if(!hooks&&lop_current_invul_verified&&lop_current_abnormal_invul_verified&&lop_current_death_verified) {
+            bool previous=lop_invulnerability_death_partially_installed();
+            int optional=lop_install_invulnerability_death_entries(resident_image,deadline);
+            hooks=lop_optional_install_result(optional,previous||lop_invulnerability_death_partially_installed(),&lop_current_invul_death_verified);
+        }
         if(!hooks) {
             bool previous=lop_light_dash_select_installed||lop_light_dash_start_installed;
             int optional=lop_install_light_dash_entries(resident_image,deadline);
@@ -957,6 +1017,16 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             bool previous=lop_abnormal_duration_partially_installed();
             int optional=lop_install_abnormal_duration_entries(resident_image,deadline);
             hooks=lop_optional_install_result(optional,previous,&lop_current_abnormal_duration_verified);
+        }
+        if(!hooks) {
+            bool dependencies=lop_current_invul_verified&&lop_current_abnormal_invul_verified&&
+                lop_current_death_verified&&lop_current_invul_death_verified&&
+                lop_current_abnormal_immunity_verified&&lop_current_abnormal_duration_verified;
+            bool previous=lop_inv_status_partially_installed();
+            if(dependencies||previous) {
+                int optional=dependencies?lop_install_invincible_status_entries(resident_image,deadline):INSTALL_RESTART_REQUIRED;
+                hooks=lop_optional_install_result(optional,previous||lop_inv_status_partially_installed(),&lop_current_inv_status_verified);
+            }
         }
         if(!hooks) {
             bool previous=lop_groggy_partially_installed();

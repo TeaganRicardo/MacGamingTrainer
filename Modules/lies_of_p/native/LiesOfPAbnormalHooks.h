@@ -562,23 +562,46 @@ __attribute__((used,naked,noinline)) static void lop_abnormal_countdown_trampoli
     __asm__ volatile(".long 0x6dbd23e9\n" ".long 0xa9014ff4\n" ".long 0xa9027bfd\n" ".long 0x910083fd\n"
         "adrp x16,_lop_abnormal_countdown_resume@PAGE\n" "ldr x16,[x16,_lop_abnormal_countdown_resume@PAGEOFF]\n" "br x16\n");
 }
+#ifdef MGT_LOP_INV_STATUS_BRIDGE
+static inline void lop_abnormal_source_with_inv_status(LOPAbnormalSourceOriginal,const LOPAbnormalBindings *,void *,uintptr_t,uintptr_t);
+static inline void lop_abnormal_build_with_inv_status(LOPAbnormalBuildupOriginal,const LOPAbnormalBindings *,uintptr_t,uintptr_t,void *,uint64_t,int32_t,float,LOPAbnormalBuildupPayload);
+static inline int64_t lop_abnormal_put_on_with_inv_status(LOPAbnormalPutOnOriginal,const LOPAbnormalBindings *,uintptr_t,uintptr_t,void *,const uint64_t *,const void *);
+#endif
 __attribute__((used,noinline)) static void lop_abnormal_carcass_entry(void *p){
+#ifdef MGT_LOP_INV_STATUS_BRIDGE
+    lop_abnormal_source_with_inv_status(lop_abnormal_carcass_trampoline,&lop_abnormal_native,p,LOP_ABNORMAL_CARCASS_CLASS,LOP_ABNORMAL_CARCASS_RETURN_RVA);
+#else
     lop_abnormal_source_dispatch(lop_abnormal_carcass_trampoline,&lop_abnormal_native,p,LOP_ABNORMAL_CARCASS_CLASS,LOP_ABNORMAL_CARCASS_RETURN_RVA);
+#endif
 }
 __attribute__((used,noinline)) static void lop_abnormal_volume_entry(void *p){
+#ifdef MGT_LOP_INV_STATUS_BRIDGE
+    lop_abnormal_source_with_inv_status(lop_abnormal_volume_trampoline,&lop_abnormal_native,p,LOP_ABNORMAL_VOLUME_CLASS,LOP_ABNORMAL_VOLUME_RETURN_RVA);
+#else
     lop_abnormal_source_dispatch(lop_abnormal_volume_trampoline,&lop_abnormal_native,p,LOP_ABNORMAL_VOLUME_CLASS,LOP_ABNORMAL_VOLUME_RETURN_RVA);
+#endif
 }
 __attribute__((used,noinline)) static void lop_abnormal_build_entry(void *p,uint64_t key,int32_t amount,float factor,LOPAbnormalBuildupPayload payload){
+#ifdef MGT_LOP_INV_STATUS_BRIDGE
+    lop_abnormal_build_with_inv_status(lop_abnormal_build_trampoline,&lop_abnormal_native,lop_abnormal_image,
+        (uintptr_t)__builtin_return_address(0),p,key,amount,factor,payload);
+#else
     lop_abnormal_buildup_dispatch(lop_abnormal_build_trampoline,&lop_abnormal_native,lop_abnormal_image,
         (uintptr_t)__builtin_return_address(0),p,key,amount,factor,payload);
+#endif
 }
 __attribute__((used,noinline)) static void lop_abnormal_handle_entry(void *opaque,void *item,int32_t cost,void *actor,bool notify){
     lop_abnormal_handle_dispatch(lop_abnormal_handle_trampoline,&lop_abnormal_native,lop_abnormal_image,
         (uintptr_t)__builtin_return_address(0),opaque,item,cost,actor,notify);
 }
 __attribute__((used,noinline)) static int64_t lop_abnormal_put_on_entry(void *p,const uint64_t *key,const void *payload){
+#ifdef MGT_LOP_INV_STATUS_BRIDGE
+    return lop_abnormal_put_on_with_inv_status(lop_abnormal_put_on_trampoline,&lop_abnormal_native,lop_abnormal_image,
+        (uintptr_t)__builtin_return_address(0),p,key,payload);
+#else
     return lop_abnormal_put_on_dispatch(lop_abnormal_put_on_trampoline,&lop_abnormal_native,lop_abnormal_image,
         (uintptr_t)__builtin_return_address(0),p,key,payload);
+#endif
 }
 __attribute__((used,noinline)) static void lop_abnormal_countdown_entry(void *p,float delta){
     lop_abnormal_duration_dispatch(lop_abnormal_countdown_trampoline,&lop_abnormal_native,lop_abnormal_image,

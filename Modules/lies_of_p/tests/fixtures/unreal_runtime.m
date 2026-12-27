@@ -1072,6 +1072,143 @@ static void fixture_retire_mapping(MGTMailboxSlot *slot, int producer_fd) {
     active_lease = (MailboxLease){0};
     if (active_wake_fd >= 0) { close(active_wake_fd); active_wake_fd = -1; }
 }
+#if defined(__arm64__) || defined(__aarch64__)
+// Owned synthetic UE source and row fixtures, actual existing bridge,
+// scope, PutOn receipt and generation code; no commercial image loaded.
+static unsigned char inv_status_buff_row[0x240],inv_status_harm_row[0x240],inv_status_durable[0x100];
+static unsigned char inv_status_buff_payload[0x30],inv_status_harm_payload[0x30];
+static const uint64_t inv_status_buff_key=111,inv_status_harm_key=222,inv_status_prop_key=333;
+static LOPAbnormalShared inv_status_member;
+static unsigned inv_status_outer_calls,inv_status_build_calls,inv_status_put_calls;
+static bool inv_status_nested,inv_status_expect_gate;
+static bool inv_status_fixture_kind(void *p,uintptr_t cls) {
+    return (p==fdrop&&cls==LOP_ABNORMAL_COMPONENT_RVA)||(p==fmanager&&cls==LOP_ABNORMAL_MANAGER_RVA)||
+        (p==fenemy&&cls==LOP_ABNORMAL_VOLUME_CLASS);
+}
+static bool inv_status_fixture_story(void){return true;}
+static bool inv_status_fixture_weak(const void *p,size_t off,void *want){
+    MGTUnrealWeakObject w={-1,0};return lop_damage_read(p,off,&w,sizeof w)&&resolve(&w)==want;
+}
+static void *inv_status_fixture_resolve(uint64_t id){
+    MGTUnrealWeakObject w={(int32_t)(uint32_t)id,(int32_t)(id>>32)};return resolve(&w);
+}
+static void *inv_status_fixture_world(const void *p){return p==fenemy?world:NULL;}
+static void *inv_status_fixture_manager(void *p){return p==player?fmanager:NULL;}
+static void *inv_status_fixture_class(const void *p){return p==fenemy?&base_class:get_class(p);}
+static uint64_t inv_status_fixture_name(const char *name){
+    if(!strcmp(name,lop_abnormal_buff_rules[0].code))return inv_status_buff_key;
+    if(!strcmp(name,lop_abnormal_harm_rules[0].code))return inv_status_harm_key;
+    if(!strcmp(name,"PropVolumeSpot"))return inv_status_prop_key;
+    return 0;
+}
+static void *inv_status_fixture_common(const uint64_t *key){
+    return *key==inv_status_buff_key?inv_status_buff_row:*key==inv_status_harm_key?inv_status_harm_row:NULL;
+}
+static bool inv_status_fixture_empty(LOPAbnormalBuildupPayload p){return !p.words[0]&&!p.words[1]&&!p.words[2];}
+static bool inv_status_fixture_default(const void *p){return p==inv_status_buff_payload;}
+static bool inv_status_fixture_item(void *item,void *actor,unsigned rule,uint64_t code,LOPEventBinding *owner){
+    (void)item;(void)actor;(void)rule;(void)code;(void)owner;return false;
+}
+static const LOPAbnormalBindings inv_status_fixture_bindings={
+    lop_damage_read,inv_status_fixture_kind,inv_status_fixture_story,inv_status_fixture_weak,inv_status_fixture_resolve,
+    inv_status_fixture_world,inv_status_fixture_manager,inv_status_fixture_name,inv_status_fixture_common,
+    inv_status_fixture_empty,inv_status_fixture_default,inv_status_fixture_item
+};
+static void inv_status_fixture_row(unsigned char *row,uint64_t key,const LOPAbnormalStockRule *rule){
+    memset(row,0,0x240);memcpy(row+0x38,&key,8);row[0x84]=rule->classification;row[0x85]=rule->activation;row[0x86]=rule->buff_debuff;
+    memcpy(row+0xa8,&rule->config_duration_ms,4);memcpy(row+0xbc,&rule->config_tick,4);
+    memcpy(row+0xfc,&rule->default_buildup,4);
+}
+static void inv_status_fixture_build_original(void *component,uint64_t key,int32_t amount,float factor,LOPAbnormalBuildupPayload payload){
+    assert(component==fdrop&&key==inv_status_harm_key&&amount==10&&factor==1&&inv_status_fixture_empty(payload));
+    ++inv_status_build_calls;
+}
+static void inv_status_fixture_source_original(void *source){
+    assert(source==fenemy);
+    ++inv_status_outer_calls;
+    assert((lop_inv_status_gate.active!=NULL)==inv_status_expect_gate);
+    if(inv_status_expect_gate)assert(lop_inv_status_gate.active->kind==LOP_IVSTATUS_ENV);
+    LOPAbnormalBuildupPayload payload={0};
+    lop_abnormal_build_with_inv_status(inv_status_fixture_build_original,&inv_status_fixture_bindings,resident_image,
+        resident_image+LOP_ABNORMAL_VOLUME_RETURN_RVA,fdrop,inv_status_harm_key,10,1,payload);
+    lop_abnormal_build_with_inv_status(inv_status_fixture_build_original,&inv_status_fixture_bindings,resident_image,
+        resident_image+LOP_ABNORMAL_VOLUME_RETURN_RVA+4,fdrop,inv_status_harm_key,10,1,payload);
+}
+static int64_t inv_status_fixture_put_original(void *component,const uint64_t *key,const void *payload){
+    assert(component==fdrop&&*key==inv_status_harm_key&&payload==inv_status_harm_payload);++inv_status_put_calls;return 91;
+}
+static int64_t inv_status_fixture_outer_put(void *component,const uint64_t *key,const void *payload){
+    assert(component==fdrop&&*key==inv_status_buff_key&&payload==inv_status_buff_payload);
+    uint64_t serial=lop_abnormal_put_serial;
+    if(inv_status_nested){
+        unsigned calls=inv_status_put_calls;
+        assert(lop_abnormal_put_on_with_inv_status(inv_status_fixture_put_original,&inv_status_fixture_bindings,resident_image,
+            resident_image+LOP_IVSTATUS_PROP_PUT_RETURN,fdrop,&inv_status_harm_key,inv_status_harm_payload)==LOP_IVSTATUS_REFUSED_UID);
+        assert(lop_abnormal_put_serial==serial+1&&inv_status_put_calls==calls);
+    }
+    int64_t uid=42;MGTUnrealWeakObject owner;make_weak(&owner,fdrop);
+    memset(inv_status_durable,0,sizeof inv_status_durable);
+    memcpy(inv_status_durable+0x80,&uid,8);memcpy(inv_status_durable+0x10,key,8);memcpy(inv_status_durable+0x44,&owner,sizeof owner);
+    inv_status_member=(LOPAbnormalShared){(uintptr_t)inv_status_durable,1};
+    LOPAbnormalArray array={(uintptr_t)&inv_status_member,1,1};memcpy(fdrop+0xd0,&array,sizeof array);
+    return uid;
+}
+static void inv_status_bridge_journey(void){
+    assert(lop_inv_status_current_verified()&&(atomic_load(&lop_stat_effects)&LOP_EFFECT_INVULNERABLE));
+    uint8_t saved_component[sizeof fdrop],saved_manager[sizeof fmanager],saved_source[sizeof fenemy];
+    memcpy(saved_component,fdrop,sizeof fdrop);memcpy(saved_manager,fmanager,sizeof fmanager);memcpy(saved_source,fenemy,sizeof fenemy);
+    void *old_component=NULL,*old_manager=NULL;
+    memcpy(&old_component,(uint8_t*)player+0x8c8,8);memcpy(&old_manager,(uint8_t*)player+0x900,8);
+    __typeof__(api.ue.get_class) old_class=api.ue.get_class;api.ue.get_class=inv_status_fixture_class;
+    memset(fdrop,0,sizeof fdrop);memset(fmanager,0,sizeof fmanager);memset(fenemy,0,sizeof fenemy);
+    lop_combat_fixture_link(player,0x8c8,fdrop);lop_combat_fixture_link(player,0x900,fmanager);
+    uint32_t flags=1u<<24;MGTUnrealWeakObject local_id,source_id;make_weak(&local_id,player);make_weak(&source_id,fenemy);
+    memcpy(fdrop+0x88,&flags,4);memcpy(fdrop+0xa0,&player,8);memcpy(fdrop+0xc0,&local_id,sizeof local_id);
+    memcpy(fmanager+0x88,&flags,4);memcpy(fmanager+0xa0,&player,8);
+    uintptr_t fake_vptr=(uintptr_t)fenemy;void *cls=&base_class;float step=1;int32_t count=1;
+    memcpy(fenemy,&fake_vptr,8);memcpy(fenemy+0x10,&cls,8);memcpy(fenemy+0x98,&step,4);memcpy(fenemy+0x378,&count,4);
+    inv_status_fixture_row(inv_status_buff_row,inv_status_buff_key,&lop_abnormal_buff_rules[0]);
+    inv_status_fixture_row(inv_status_harm_row,inv_status_harm_key,&lop_abnormal_harm_rules[0]);
+    memset(inv_status_buff_payload,0,sizeof inv_status_buff_payload);memset(inv_status_harm_payload,0,sizeof inv_status_harm_payload);
+    int64_t no_target=-1;memcpy(inv_status_harm_payload+0x10,&inv_status_prop_key,8);
+    memcpy(inv_status_harm_payload+0x20,&no_target,8);memcpy(inv_status_harm_payload+0x28,&source_id,sizeof source_id);
+    const uint32_t original_effects=atomic_load(&lop_stat_effects);
+    // Actual new environmental source bridge independently blocks only the
+    // positive verified native buildup call, never the source/unknown call.
+    inv_status_outer_calls=inv_status_build_calls=inv_status_put_calls=0;
+    inv_status_expect_gate=true;assert(!(original_effects&LOP_ABNORMAL_IMMUNITY_EFFECT_BIT));
+    lop_abnormal_source_with_inv_status(inv_status_fixture_source_original,&inv_status_fixture_bindings,fenemy,
+        LOP_ABNORMAL_VOLUME_CLASS,LOP_ABNORMAL_VOLUME_RETURN_RVA);
+    assert(inv_status_outer_calls==1&&inv_status_build_calls==1&&!lop_inv_status_gate.active);
+    // Existing bit15 still has independent effective scope when invul OFF.
+    atomic_store(&lop_stat_effects,LOP_ABNORMAL_IMMUNITY_EFFECT_BIT);inv_status_expect_gate=false;
+    lop_abnormal_source_with_inv_status(inv_status_fixture_source_original,&inv_status_fixture_bindings,fenemy,
+        LOP_ABNORMAL_VOLUME_CLASS,LOP_ABNORMAL_VOLUME_RETURN_RVA);
+    assert(inv_status_outer_calls==2&&inv_status_build_calls==2&&!lop_inv_status_gate.active);
+    atomic_store(&lop_stat_effects,original_effects|LOP_ABNORMAL_DURATION_EFFECT_BIT);
+    // Positive control proves the existing native buff receipt can qualify.
+    // An actual nested positively qualified harmful refusal advances the same
+    // serial, preventing that otherwise-confirmed outer witness publication.
+    for(unsigned nested=0;nested<2;++nested){
+        LOPAbnormalArray empty={0};memcpy(fdrop+0xd0,&empty,sizeof empty);lop_abnormal_invalidate();
+        assert(lop_abnormal_scope(&inv_status_fixture_bindings,fdrop,&(LOPAbnormalScope){0}));
+        lop_abnormal_approval=(LOPAbnormalApproval){.owner=lop_event_binding,.component=mgt_unreal_identity(&api.ue,fdrop),
+            .code=inv_status_buff_key,.rule=1,.handling=true};
+        inv_status_nested=nested;uint64_t prior=lop_abnormal_put_serial;
+        assert(lop_abnormal_put_on_with_inv_status(inv_status_fixture_outer_put,&inv_status_fixture_bindings,resident_image,
+            resident_image+LOP_ABNORMAL_PUT_ON_RETURN_RVA,fdrop,&inv_status_buff_key,inv_status_buff_payload)==42);
+        assert(lop_abnormal_put_serial==prior+1+nested);
+        assert(lop_abnormal_buff_witness[0].unique==(nested?0:42));
+    }
+    assert(!inv_status_put_calls);
+    assert(lop_abnormal_put_on_with_inv_status(inv_status_fixture_put_original,&inv_status_fixture_bindings,resident_image,
+        resident_image+LOP_IVSTATUS_PROP_PUT_RETURN+4,fdrop,&inv_status_harm_key,inv_status_harm_payload)==91&&inv_status_put_calls==1);
+    atomic_store(&lop_stat_effects,original_effects);lop_abnormal_invalidate();lop_inv_status_invalidate();
+    api.ue.get_class=old_class;lop_combat_fixture_link(player,0x8c8,old_component);lop_combat_fixture_link(player,0x900,old_manager);
+    memcpy(fdrop,saved_component,sizeof fdrop);memcpy(fmanager,saved_manager,sizeof fmanager);memcpy(fenemy,saved_source,sizeof fenemy);
+    puts("lies_of_p_invincible_status_existing_bridge_and_nested_put_on_scope_ok");
+}
+#endif
 static void optional_reverify_journey(void) {
     // Historical installed state alone never advertises an optional policy
     // in this lease. A definite initial unsupported optional feature is
@@ -1090,6 +1227,19 @@ static void optional_reverify_journey(void) {
            !lop_current_ergo_verified && process_tainted && !lop_event_capabilities());
     // Independent synthetic process cleanup, never a production retry.
     process_tainted=0;lop_clear_optional_admission();
+    assert(lop_optional_install_result(INSTALL_FAILURE,false,&lop_current_invul_death_verified)==0&&
+           !lop_current_invul_death_verified&&!process_tainted);
+    lop_invul_zone_installed=true; // partial earlier native source group
+    assert(lop_invulnerability_death_partially_installed()&&!lop_invulnerability_death_ready());
+    assert(lop_optional_install_result(INSTALL_RESTART_REQUIRED,lop_invulnerability_death_partially_installed(),&lop_current_invul_death_verified)==
+        INSTALL_RESTART_REQUIRED&&process_tainted&&!lop_current_invul_death_verified&&!lop_event_capabilities());
+    process_tainted=0;lop_invul_zone_installed=false;lop_clear_optional_admission();
+    assert(lop_optional_install_result(INSTALL_FAILURE,false,&lop_current_inv_status_verified)==0&&!process_tainted);
+    atomic_store(&lop_inv_status_bp_installed,true);
+    assert(lop_inv_status_partially_installed()&&!lop_inv_status_hooks_ready());
+    assert(lop_optional_install_result(INSTALL_RESTART_REQUIRED,lop_inv_status_partially_installed(),&lop_current_inv_status_verified)==
+        INSTALL_RESTART_REQUIRED&&process_tainted&&!lop_current_inv_status_verified&&!lop_event_capabilities());
+    process_tainted=0;atomic_store(&lop_inv_status_bp_installed,false);lop_clear_optional_admission();
     atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
     atomic_store(&lop_structure_validated,false);atomic_store(&lop_enemy_ergo_installed,false);
     atomic_store(&lop_item_approval_installed,false);atomic_store(&lop_item_consume_installed,false);
@@ -1619,9 +1769,9 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             atomic_store(&lop_item_approval_installed,false);atomic_store(&lop_item_consume_installed,false);lop_current_items_verified=false;
             lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=lop_current_groggy_verified=lop_current_enemy_anim_verified=false;
             puts("lies_of_p_scoped_abnormal_stagger_enemy_animation_receipts_ok");
-            // Distinct pre-reaction immunity requires both qualified entries
-            // and this lease's verified single native action query.
-            resident_image=lop_invul_image=lop_abnormal_invul_image=lop_death_ergo_image=UINT64_C(0x100000000);
+            // Distinct immunity requires both original qualified entries,
+            // this lease's verified native query and every new early-death source.
+            resident_image=lop_invul_image=lop_abnormal_invul_image=lop_death_ergo_image=lop_invul_death_image=UINT64_C(0x100000000);
             lop_invul_installed=lop_abnormal_invul_installed=true;
             atomic_store(&lop_death_make_installed,true);atomic_store(&lop_death_query_installed,true);
             assert(!(lop_event_capabilities()&LOP_INVULNERABILITY));
@@ -1629,32 +1779,90 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             assert(!lop_optional_install_result(0,true,&lop_current_abnormal_invul_verified));
             assert(!(lop_event_capabilities()&LOP_INVULNERABILITY));
             assert(!lop_optional_install_result(0,true,&lop_current_death_verified));
+            lop_invul_zone_installed=lop_invul_killzone_installed=lop_invul_environment_installed=true;
+            assert(!lop_optional_install_result(0,true,&lop_current_invul_death_verified));
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY)&&!(lop_event_capabilities()&LOP_INVULNERABILITY));
+            lop_invul_fall_installed=true;
+            lop_current_invul_death_verified=false; // historical complete group is not this lease
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY)&&!(lop_event_capabilities()&LOP_INVULNERABILITY));
+            assert(!lop_optional_install_result(0,true,&lop_current_invul_death_verified));
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY)); // status group required too
+            atomic_store(&lop_abnormal_carcass_installed,true);atomic_store(&lop_abnormal_volume_installed,true);atomic_store(&lop_abnormal_build_installed,true);
+            atomic_store(&lop_abnormal_handle_installed,true);atomic_store(&lop_abnormal_put_on_installed,true);atomic_store(&lop_abnormal_countdown_installed,true);
+            atomic_store(&lop_inv_status_bp_installed,true);atomic_store(&lop_inv_status_carcass_installed,true);
+            assert(!lop_optional_install_result(0,true,&lop_current_inv_status_verified));
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY)); // old entry groups must be freshly verified
+            assert(!lop_optional_install_result(0,true,&lop_current_abnormal_immunity_verified));
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY));
+            assert(!lop_optional_install_result(0,true,&lop_current_abnormal_duration_verified));
+            lop_current_inv_status_verified=false;
+            assert(!(lop_intent_capabilities()&LOP_INVULNERABILITY));
+            assert(!lop_optional_install_result(0,true,&lop_current_inv_status_verified));
+            assert(lop_intent_capabilities()&LOP_INVULNERABILITY);
+            uint64_t invul_generation=lop_invul_death_generation;
             old=session.token;lop_waiting_ready_event=true;lop_lifecycle_reset(false);
+            assert(lop_invul_death_generation>invul_generation);
             desired=lop_defaults();desired.mask=LOP_INVULNERABILITY;
             assert(mgt_mailbox_submit(slot,hi,lo,20,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,20,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
             assert(strstr(report,"\"binding\":\"0\"")&&strstr(report,"\"active\":0")&&!atomic_load(&lop_stat_effects)&&mgt_mailbox_ack(slot,hi,lo,20)==MGT_MAILBOX_OK);
             lop_pc_ready_entry(player);
             assert(session.token!=old&&(atomic_load(&lop_stat_effects)&LOP_EFFECT_INVULNERABLE)&&!(atomic_load(&lop_stat_effects)&LOP_EFFECT_KEEP_HEALTH));
+            assert(!(atomic_load(&lop_stat_effects)&(LOP_ABNORMAL_IMMUNITY_EFFECT_BIT|LOP_ABNORMAL_DURATION_EFFECT_BIT)));
+            inv_status_bridge_journey();
+            uint64_t status_generation=lop_inv_status_gate.generation;
+            LOPInvulDeathScope invul_witness;
+            assert(lop_invul_death_capture(player,lop_invul_death_generation,&invul_witness)&&lop_invul_death_living(&invul_witness));
+            unsigned invul_deaths=fixture_death_calls;
+            uint64_t invul_token=session.token;
+            LOPStatValue invul_hp=lop_fixture.values[0];
+            unsigned invul_hp_writes=lop_fixture.calls[0];
+            lop_pc_death_entry(player); // actual current live-death wrapper bypasses before reset
+            assert(fixture_death_calls==invul_deaths&&session.token==invul_token&&!lop_waiting_ready_event&&
+                lop_fixture.values[0].current==invul_hp.current&&lop_fixture.calls[0]==invul_hp_writes);
+            assert(!lop_invulnerability_live_death_admit(fenemy));
             assert(!fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
             desired.binding=session.token;desired.mask=LOP_INVULNERABILITY|1u;
             assert(mgt_mailbox_submit(slot,hi,lo,21,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,21,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
             assert(strstr(report,"\"active\":33")&&atomic_load(&lop_stat_effects)==(LOP_EFFECT_INVULNERABLE|LOP_EFFECT_KEEP_HEALTH)&&mgt_mailbox_ack(slot,hi,lo,21)==MGT_MAILBOX_OK);
+            assert(lop_invul_death_generation>invul_witness.generation&&!lop_invul_death_living(&invul_witness));
+            assert(lop_inv_status_gate.generation>status_generation&&!lop_inv_status_gate.active);
+            assert(lop_invul_death_capture(player,lop_invul_death_generation,&invul_witness));
+            lop_fixture.values[0].current=0; // late exhausted health is NOT a revive
+            lop_pc_death_entry(player);
+            assert(fixture_death_calls==++invul_deaths&&!session.token&&lop_waiting_ready_event&&
+                lop_fixture.values[0].current==0&&lop_fixture.calls[0]==invul_hp_writes&&!lop_invul_death_living(&invul_witness));
+            lop_fixture.values[0]=invul_hp;lop_pc_ready_entry(player);
+            assert(session.token&&session.token!=invul_token&&(atomic_load(&lop_stat_effects)&LOP_EFFECT_INVULNERABLE));
+            desired.binding=session.token;
             assert(fixture_scoped_health_consume(UINT64_C(0x100000000),UINT64_C(0x1013d1c00),lop_fixture.component,10,false));
             desired.mask=1u;
             assert(mgt_mailbox_submit(slot,hi,lo,22,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,22,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
             assert(strstr(report,"\"active\":1")&&atomic_load(&lop_stat_effects)==LOP_EFFECT_KEEP_HEALTH&&mgt_mailbox_ack(slot,hi,lo,22)==MGT_MAILBOX_OK);
+            assert(!lop_invulnerability_live_death_admit(player));
+            lop_pc_death_entry(player); // Keep Health alone retains the native death path
+            assert(fixture_death_calls==++invul_deaths&&!session.token&&lop_waiting_ready_event&&lop_fixture.calls[0]==invul_hp_writes);
+            lop_pc_ready_entry(player);
+            invul_generation=lop_invul_death_generation;status_generation=lop_inv_status_gate.generation;
             desired=lop_defaults();desired.operation=LOP_DISABLE_ALL;
             assert(mgt_mailbox_submit(slot,hi,lo,23,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,23,&receipt,report,sizeof report)==MGT_MAILBOX_OK&&receipt.outcome==MGT_MAILBOX_SUCCESS);
             assert(strstr(report,"\"active\":0")&&!atomic_load(&lop_stat_effects)&&mgt_mailbox_ack(slot,hi,lo,23)==MGT_MAILBOX_OK);
-            resident_image=lop_invul_image=lop_abnormal_invul_image=lop_death_ergo_image=0;
+            assert(lop_invul_death_generation>invul_generation&&!lop_invulnerability_live_death_admit(player));
+            assert(lop_inv_status_gate.generation>status_generation&&!lop_inv_status_gate.active&&!lop_inv_status_enabled(lop_inv_status_current_verified()));
+            resident_image=lop_invul_image=lop_abnormal_invul_image=lop_death_ergo_image=lop_invul_death_image=0;
+            lop_invul_zone_installed=lop_invul_killzone_installed=lop_invul_environment_installed=lop_invul_fall_installed=false;
             lop_invul_installed=lop_abnormal_invul_installed=false;
             atomic_store(&lop_death_make_installed,false);atomic_store(&lop_death_query_installed,false);
-            lop_current_death_verified=lop_current_invul_verified=lop_current_abnormal_invul_verified=false;
+            lop_current_death_verified=lop_current_invul_verified=lop_current_abnormal_invul_verified=lop_current_invul_death_verified=false;
+            lop_current_inv_status_verified=lop_current_abnormal_immunity_verified=lop_current_abnormal_duration_verified=false;
+            atomic_store(&lop_inv_status_bp_installed,false);atomic_store(&lop_inv_status_carcass_installed,false);
+            atomic_store(&lop_abnormal_carcass_installed,false);atomic_store(&lop_abnormal_volume_installed,false);atomic_store(&lop_abnormal_build_installed,false);
+            atomic_store(&lop_abnormal_handle_installed,false);atomic_store(&lop_abnormal_put_on_installed,false);atomic_store(&lop_abnormal_countdown_installed,false);
             puts("lies_of_p_distinct_invulnerability_health_native_receipts_ok");
+            puts("lies_of_p_expanded_invulnerability_live_death_before_lifecycle_ok");
             // A retained stateful obligation whose owner is hidden after
             // transition is known pending, never fabricated restoration.
             // No synthetic native image or unverified actor may be written.
