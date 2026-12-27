@@ -65,6 +65,7 @@ final class FixtureContracts: XCTestCase {
             "castDuration", "dashInterval", "manaRegen", "damageMultiplier"
         ]))
         XCTAssertEqual(Set(metrics.filter { $0.lock != nil }.map(\.id)), Set(metrics.map(\.id)).subtracting(["damageMultiplier", "spellCharge"]))
+        XCTAssertEqual(metrics.first { $0.id == "spellCharge" }?.feature, "hexAlwaysReady")
         XCTAssertEqual(Hades2Preferences.multipliers, ["damageMultiplier":1,"moneyMultiplier":2,"resourceMultiplier":2,"gameSpeed":1])
         XCTAssertEqual(Set(factors.keys), ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"])
         XCTAssertEqual(Set(stats.keys), scale.union(zero).union(absolute))

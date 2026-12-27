@@ -212,6 +212,7 @@ extension TrainerPackModel {
             }
         }
         if previous != observation {
+            retirePendingMetricIntents()
             cancelActionQuestion()
             if !sameKnownProcess {
                 retireResourceCatalogAuthority()
@@ -266,6 +267,7 @@ extension TrainerPackModel {
     /// Requests already sent still settle, and the Host sends `session.quit` itself.
     func beginTerminationFromHost() {
         following.ending = true
+        retirePendingMetricIntents()
         cancelActionQuestion()
         retireMaintenance()
         stopFollowing()

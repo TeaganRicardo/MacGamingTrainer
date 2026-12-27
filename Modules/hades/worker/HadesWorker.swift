@@ -360,7 +360,12 @@ final class HadesWorker: WorkerAdapter {
         } catch {
             // Keep any receipt. Losing a peer or its acknowledgement must not
             // re-enter discovery, bootstrap another lease or retry a command.
-            if !passive { try? disconnect(allowSpeedReset: false) }
+            // A definite readiness refusal is different: the existing lease
+            // may still own an observed clock which requires its normal reset.
+            if !passive {
+                let rejected = (error as? WorkerFailure).map { $0.code == "runtime_not_ready" && !$0.outcomeUnknown } == true
+                try? disconnect(allowSpeedReset: rejected)
+            }
             throw error
         }
         if action == .connect {

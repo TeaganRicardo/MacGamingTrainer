@@ -186,8 +186,21 @@ struct RecoveryJournalProbe {
             let rows = try stored(url)["requests"] as! [[String: Any]]
             check(rows.count == 1 && rows[0]["outcome"] as? String == "confirmed"
                   && (rows[0]["receipt"] as? [String: Any])?["requestId"] as? String == "request-1")
-            try check(subject.ownedMailboxRow(owner, requestID: "request-1") == nil)
+            // The result is known but its ACK was not delivered. Retain
+            // the original key for exact same-receipt ACK recovery, while
+            // ordinary dispatch remains blocked until that ACK is resolved.
+            let confirmed = try subject.ownedMailboxRow(owner, requestID: "request-1")
+            check(confirmed?.outcome == .confirmed && confirmed?.ownedMailbox == key)
             do { try subject.requireClear(owner); check(false) } catch RecoveryFailure.confirmed {}
+            let before = try Data(contentsOf: url)
+            try check(subject.ownedMailboxRow(owner, requestID: "another-request") == nil)
+            try check(Data(contentsOf: url) == before)
+            var resumedReleases = 0
+            try check(subject.settleOwnedMailbox(owner, key: key, receipt: receipt) { resumedReleases += 1 })
+            check(resumedReleases == 1 && !FileManager.default.fileExists(atPath: url.path))
+            try subject.requireClear(owner)
+            try check(!subject.settleOwnedMailbox(owner, key: key, receipt: receipt) { resumedReleases += 1 })
+            check(resumedReleases == 1)
         }
 
         // 6. The matching row settles once, as an acknowledged success, and other rows stay.

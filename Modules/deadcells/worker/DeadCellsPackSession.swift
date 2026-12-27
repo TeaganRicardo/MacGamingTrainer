@@ -101,6 +101,19 @@ final class DeadCellsPackSession {
 
     func errorState(_ reply: WorkerReply?, prefs: DeadCellsPreferences) -> WorkerErrorObservation? {
         guard let reply, !detached else { return endedWait == nil ? nil : report(prefs, scope: detached ? .independent : nil).errorObservation }
+        // A known unusable route is not a new observation. The controller's
+        // retired snapshot cannot erase the same-process refusal and revive
+        // a waiting/read loop. Passive status still checks whether that
+        // process exists; a later real Connect may observe a new owner.
+        if let failure = endedWait, failure.code == "restart_required", !failure.outcomeUnknown {
+            let reported = (reply.payload["live"] as? Fields)?["pid"] as? Int
+            let previous = live?["pid"] as? Int
+            if let pid = refusal?.pid ?? (reported ?? previous).flatMap({ Int32(exactly: $0) }) {
+                refusal = (pid, failure)
+                live = nil; selectedSlot = nil; statusKey = nil
+                return report(prefs, scope: .process(Int(pid))).errorObservation
+            }
+        }
         observe(reply)
         return report(prefs, scope: .init(evidence: reply.target)).errorObservation
     }

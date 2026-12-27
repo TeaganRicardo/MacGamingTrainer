@@ -947,7 +947,11 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert any("bootstrap=0" in line for line in eval_log), eval_log
             assert any("mode=reset-gen-once" in line for line in eval_log), eval_log
 
-        # 6. Process replacement non-overlap & cold vs warm reconnect timings
+        # 6. Process replacement non-overlap & cold vs warm reconnect timings.
+        # Both detached observations scope recovery to the verified lifetime.
+        # They must neither fence the replacement nor erase run1's journal.
+        (prior_journal,) = home.rglob("runtime-recovery.json")
+        prior_bytes = prior_journal.read_bytes()
         with TargetAppRun(exe_path, root / "run-2", initial_scene="ready") as run2:
             row, _ = client.call("observe_status")
             assert row["ok"] is True and row["result"]["status"] == "disconnected", row
@@ -955,9 +959,10 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
             row, _ = client.call("scan")
             assert row["ok"] is True and row["result"]["pid"] == run2.pid, row
-            assert row["result"]["status"] == "restart_required", row
-            assert row["result"]["recovery"]["outcome"] == "unknown", row
-            assert row["result"]["recovery"]["pid"] != run2.pid, row
+            assert row["result"]["status"] == "disconnected" and not row["result"]["connected"], row
+            assert row["result"]["recovery"] is None, row
+            assert prior_journal.read_bytes() == prior_bytes
+            assert run2.eval_lines() == []
 
             row, cold_ms = client.call("connect", {"probeRuntime": True})
             assert row["ok"] is True and row["result"]["status"] == "ready", row

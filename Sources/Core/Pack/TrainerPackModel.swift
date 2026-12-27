@@ -64,6 +64,35 @@ final class TrainerPackModel: TrainerHostModel {
 
     private var pendingToggles: [String: TrainerDesiredIntents<Bool>] = [:]
     private var pendingSpeed: TrainerDesiredIntents<Double>?
+    /// An unobserved edit is a local intent for the exact reported scope, never
+    /// permission to write a future subject. The Worker still owns the binding.
+    private struct MetricIntentScope {
+        let generation: UInt64
+        let observation: UUID
+        let target: TrainerTargetObservation
+        let connected: Bool
+        let binding: BackendFields?
+        let subject: String?
+        let scene: WorkbenchState.Scene?
+    }
+    private struct PendingMetricTarget {
+        let value: Double
+        let scope: MetricIntentScope
+    }
+    private struct PendingMetricLock {
+        let metricScope: MetricIntentScope
+        let lockScope: MetricIntentScope
+        /// A target write must receive the same value before this lock may arm.
+        var awaitingTarget: UUID? = nil
+        var requiredTarget: Double? = nil
+    }
+    private var pendingMetricTargets: [String: PendingMetricTarget] = [:]
+    private var pendingUnobservedLocks: [String: PendingMetricLock] = [:]
+
+    func retirePendingMetricIntents() {
+        pendingMetricTargets = [:]
+        pendingUnobservedLocks = [:]
+    }
     /// What the player picked or typed for an input and has not sent, by input ID.
     var drafts: [String: String] = [:]
     var inputRevisions: [String: UInt64] = [:]
@@ -145,6 +174,8 @@ final class TrainerPackModel: TrainerHostModel {
                 self.pendingLocalDisableAll = false
                 self.settings = nil
             }
+            if !current.backendAvailable || !current.protocolCompatible || current.requiresTargetRestart
+                || current.targetOwnershipIssue != nil { self.retirePendingMetricIntents() }
             if speedWasAdmitted, !self.admitsSpeed { self.hotkeys.invalidateHeldPresses() }
             if self.hadWorker, !previous.backendAvailable, current.backendAvailable { self.restoreAndRefresh() }
             if self.workbench.session.refreshAfterSaveRestore,
@@ -320,6 +351,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         guard let disconnect = sessionAction(.disconnect), transportActionsEnabled, sessionIssue(.disconnect) == nil,
               localSessionAction(.disconnect) != nil || !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
+        retirePendingMetricIntents()
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
         following.runtimeReadiness = nil
         launchReadiness.cancel()
@@ -421,6 +453,7 @@ final class TrainerPackModel: TrainerHostModel {
         let local = pendingLocalDisableAll ? workbench.session.localDisableAll : localSessionAction(.disableAll)
         guard let action = local ?? sessionAction(.disableAll), issue(action, afterBarrier: true) == nil,
               local != nil || disableAllIssue == nil else { completion?(false); return }
+        retirePendingMetricIntents()
         // A missing live acknowledgement must not re-install old enable
         // settings. Preserve this local request until its desired reset is
         // acknowledged, independently from the game's native cleanup result.
@@ -593,6 +626,7 @@ final class TrainerPackModel: TrainerHostModel {
     func retireEdits() {
         pendingToggles = [:]
         pendingSpeed = nil
+        retirePendingMetricIntents()
         resourceRefreshes = [:]
         drafts = [:]
         searches = [:]
@@ -666,6 +700,9 @@ final class TrainerPackModel: TrainerHostModel {
             applyBackendPayload(payload)
             if reply.success, !unreadableState, state != nil {
                 acceptedWorkbenchReceiptID = reply.requestID
+                // The model has finished applying this report, and the receipt
+                // callback/queue gets to settle before any deferred intent.
+                DispatchQueue.main.async { [weak self] in self?.flushPendingMetricIntents(after: reply) }
             } else if reply.success, reply.announceSuccess {
                 services.feedback.suppressNextStatus()
             }
@@ -813,18 +850,27 @@ final class TrainerPackModel: TrainerHostModel {
             let oldScopes = connectedChanged ? [:] : editorInputScopes()
             var retiredEditors = Set<String>()
             if connectedChanged {
+                retirePendingMetricIntents()
                 drafts = [:]
                 searches = [:]
                 retireEditorDrafts()
                 generation &+= 1
             }
             if let previous = state {
+                let retiringMetricIDs = Set(metrics.flatMap { [$0.id, $0.maximumEdit?.id].compactMap { $0 } })
+                let retiringLockIDs = Set(metrics.compactMap { $0.lock?.id })
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
                         || (old?.inputEnabled != false) != (new?.inputEnabled != false)
-                        || (old?.lockVisible != false) != (new?.lockVisible != false) {
+                        || (old?.lockVisible != false) != (new?.lockVisible != false)
+                        // A draft/native editor that started from a reading may
+                        // never become an unobserved future-owner intent on blur.
+                        || (retiringMetricIDs.contains(id) && old?.value?.numberText != nil && new?.value?.numberText == nil)
+                        || (retiringLockIDs.contains(id) && old?.value != nil && old?.value != .null
+                            && (new?.value == nil || new?.value == .null))
+                        || (previous.scene != next.scene && (retiringMetricIDs.contains(id) || retiringLockIDs.contains(id))) {
                         // An input that goes and comes back may belong to another item, like its action.
                         if let editor = workbench.editors.first(where: { editor in
                             editor.inputs.contains(where: { $0.id == id }) || editor.rows.contains(where: { $0.id == id })
@@ -890,6 +936,7 @@ final class TrainerPackModel: TrainerHostModel {
                 findChoices()
                 retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
             }
+            retireInvalidMetricIntents()
             if let asked = actionQuestion,
                asked.generation != controlGeneration(asked.row.id) || next.controls[asked.row.id]?.issue != nil
                 || asked.intent != actionIntent(asked.row) {
@@ -1194,6 +1241,63 @@ final class TrainerPackModel: TrainerHostModel {
         return nil
     }
 
+    private var metrics: [Metric] {
+        workbench.sections.flatMap(\.groups).flatMap { group -> [Metric] in
+            if case .metrics(let metrics, _, _) = group { return metrics }
+            return []
+        }
+    }
+
+    func pendingMetricTarget(_ id: String) -> Double? { pendingMetricTargets[id]?.value }
+
+    private func metricScope(_ id: String) -> MetricIntentScope? {
+        guard let control = state?.controls[id] else { return nil }
+        return .init(generation: controlGeneration(id), observation: services.session.currentTargetObservationID,
+                     target: services.targetObservation, connected: connected, binding: control.binding, subject: control.subject?.id,
+                     scene: state?.scene)
+    }
+
+    private func scopeIsCurrent(_ scope: MetricIntentScope, id: String) -> Bool {
+        guard !following.ending, !unreadableState, status.backendAvailable, status.protocolCompatible,
+              !status.requiresTargetRestart, status.targetOwnershipIssue == nil,
+              let now = metricScope(id), now.generation == scope.generation,
+              now.observation == scope.observation, now.target == scope.target, now.connected == scope.connected,
+              now.subject == scope.subject, now.scene == scope.scene, (now.binding == nil) == (scope.binding == nil),
+              WorkbenchState.Control.sameBinding(now.binding, scope.binding),
+              state?.controls[id]?.inputEnabled != false, state?.controls[id]?.issue == nil else { return false }
+        return true
+    }
+
+    /// A reported, issue-free control can stage a value for its current bound
+    /// owner. Without an owner only an explicitly offline-intent command is
+    /// eligible, and a disconnected durable action is sent to the Worker now,
+    /// not queued to acquire a different process or profile later.
+    private func preEntryIssue(_ id: String, action: Action) -> TrainerTextToken? {
+        guard !following.ending, !unreadableState, acceptedWorkbenchReceiptID != nil, let control = state?.controls[id] else { return .notReported }
+        if let issue = control.issue { return issue.token }
+        guard control.inputEnabled != false else { return .notReported }
+        if let issue = issue(action, afterBarrier: true) { return issue }
+        guard !status.requiresTargetRestart, status.targetOwnershipIssue == nil else { return .notReported }
+        let request = action.request(connected: connected)
+        let durable = commands.rule(for: action.request(connected: false).command)?.supportsOfflineIntent == true
+        if let binding = control.binding, !binding.isEmpty {
+            guard connected else { return .notReported }
+            let sent = Array(request.params.keys) + [request.valueParam].compactMap { $0 }
+            guard !sent.contains(where: { binding[$0] != nil }) else { return .init(key: "host.workbench.unreadable") }
+        } else {
+            guard !connected, durable, control.subject == nil else { return .notReported }
+        }
+        return nil
+    }
+
+    func metricEditIssue(_ metric: Metric) -> TrainerTextToken? {
+        guard !following.ending, let edit = metric.edit, state?.controls[metric.id]?.inputEnabled != false else { return .notReported }
+        if reading(metric) != nil {
+            return unavailableReason(metric.id, edit.action, hasReading: true) ?? editReason(metric)
+        }
+        return preEntryIssue(metric.id, action: edit.action)
+    }
+
     func unavailableReason(_ metric: Metric) -> TrainerTextToken? {
         unavailableReason(metric.id, metric.edit?.action, hasReading: reading(metric) != nil)
             ?? editReason(metric)
@@ -1243,11 +1347,40 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func lockPresentation(_ lock: Metric.Lock) -> TrainerFeaturePresentation {
-        togglePresentation(id: lock.id, reason: lockIssue(lock))
+        let preArmed = pendingUnobservedLocks[lock.id] != nil
+        if !preArmed, chosen(lock.id) != nil {
+            return togglePresentation(id: lock.id, reason: liveLockIssue(lock))
+        }
+        if let pending = pendingToggles[lock.id] {
+            return TrainerFeaturePresentation(acknowledged: false, pending: pending, connected: connected,
+                                              observedActive: false, dormant: true, canActivate: false, unavailableReason: .busy)
+        }
+        let reason = unobservedLockIssue(lock)
+        return TrainerFeaturePresentation(
+            acknowledged: preArmed, pending: nil, supported: preArmed || reason == nil,
+            connected: connected, observedActive: false, dormant: preArmed,
+            canActivate: false, unavailableReason: preArmed ? nil : reason
+        )
+    }
+
+    private func liveLockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
+        guard !following.ending, state?.controls[lock.id]?.inputEnabled != false,
+              let metric = metrics.first(where: { $0.lock?.id == lock.id }),
+              state?.controls[metric.id]?.lockVisible != false else { return .notReported }
+        return unavailableReason(lock.id, lock.action, hasReading: chosen(lock.id) != nil)
+    }
+
+    private func unobservedLockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
+        guard let metric = metrics.first(where: { $0.lock?.id == lock.id }), let control = state?.controls[metric.id],
+              control.inputEnabled != false, control.lockVisible != false else { return .notReported }
+        if let issue = control.issue { return issue.token }
+        guard let edit = metric.edit else { return .notReported }
+        if reading(metric) == nil, let issue = preEntryIssue(metric.id, action: edit.action) { return issue }
+        return preEntryIssue(lock.id, action: lock.action)
     }
 
     private func lockIssue(_ lock: Metric.Lock) -> TrainerTextToken? {
-        unavailableReason(lock.id, lock.action, hasReading: chosen(lock.id) != nil)
+        chosen(lock.id) != nil ? liveLockIssue(lock) : unobservedLockIssue(lock)
     }
 
     private func togglePresentation(id: String, reason: TrainerTextToken?) -> TrainerFeaturePresentation {
@@ -1271,15 +1404,125 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func toggle(_ lock: Metric.Lock, title: String, generation: UInt64) {
-        toggle(lock.id, action: lock.action, title: title, generation: generation, reason: lockIssue(lock))
+        guard !following.ending, generation == controlGeneration(lock.id),
+              let metric = metrics.first(where: { $0.lock?.id == lock.id }) else { return }
+        if pendingUnobservedLocks.removeValue(forKey: lock.id) != nil { return }
+        let visible = pendingToggles[lock.id]?.visible ?? chosen(lock.id)
+        if chosen(lock.id) != nil, pendingMetricTargets[metric.id] == nil || visible == true {
+            toggle(lock.id, action: lock.action, title: title, generation: generation, reason: liveLockIssue(lock))
+            return
+        }
+        guard unobservedLockIssue(lock) == nil, let parentScope = metricScope(metric.id), let lockScope = metricScope(lock.id) else { return }
+        if !connected {
+            // The manifest explicitly admits a durable offline command. Do
+            // not defer an unbound write to the next connected target.
+            guard pendingToggles[lock.id] == nil else { return }
+            sendToggleIntent(lock.id, action: lock.action, title: title, desired: true, acknowledged: false,
+                             canDispatch: { [weak self] in
+                self?.scopeIsCurrent(lockScope, id: lock.id) == true && self?.scopeIsCurrent(parentScope, id: metric.id) == true
+            })
+            return
+        }
+        pendingUnobservedLocks[lock.id] = .init(metricScope: parentScope, lockScope: lockScope)
+    }
+
+    private func lockScopeIsCurrent(_ pending: PendingMetricLock, metric: Metric, lock: Metric.Lock) -> Bool {
+        scopeIsCurrent(pending.metricScope, id: metric.id) && scopeIsCurrent(pending.lockScope, id: lock.id)
+            && state?.controls[metric.id]?.lockVisible != false
+    }
+
+    private func retireInvalidMetricIntents() {
+        for metric in metrics {
+            if let target = pendingMetricTargets[metric.id], !scopeIsCurrent(target.scope, id: metric.id) {
+                pendingMetricTargets[metric.id] = nil
+                if let lock = metric.lock { pendingUnobservedLocks[lock.id] = nil }
+            }
+            if let lock = metric.lock, let pending = pendingUnobservedLocks[lock.id],
+               !lockScopeIsCurrent(pending, metric: metric, lock: lock) {
+                pendingUnobservedLocks[lock.id] = nil
+            }
+        }
+    }
+
+    /// Only a fresh, successful, complete accepted receipt can release staged
+    /// work. Dispatch at most one mutation; its next receipt rechecks the rest.
+    private func flushPendingMetricIntents(after receipt: BackendReply) {
+        guard !following.ending, !pendingMetricTargets.isEmpty || !pendingUnobservedLocks.isEmpty,
+              acceptsWorkbenchReceipt(receipt), services.session.canCommitEdit(after: receipt),
+              following.runtimeReadiness == nil, connected, !receipt.isIndependentTargetReply else { return }
+        retireInvalidMetricIntents()
+        for metric in metrics {
+            if let staged = pendingMetricTargets[metric.id], reading(metric) != nil, let edit = metric.edit,
+               scopeIsCurrent(staged.scope, id: metric.id) {
+                if let rejection = metricValueRejection(metric, value: staged.value) ?? editReason(metric) {
+                    pendingMetricTargets[metric.id] = nil
+                    if let lock = metric.lock { pendingUnobservedLocks[lock.id] = nil }
+                    services.feedback.present(rejection, tone: .warning)
+                    continue
+                }
+                guard metricEditIssue(metric) == nil else { continue }
+                pendingMetricTargets[metric.id] = nil
+                if let lock = metric.lock, pendingUnobservedLocks[lock.id] != nil {
+                    pendingUnobservedLocks[lock.id]?.requiredTarget = staged.value
+                }
+                if number(metric.id)?.bitPattern != staged.value.bitPattern {
+                    let ticket = UUID()
+                    if let lock = metric.lock, pendingUnobservedLocks[lock.id] != nil {
+                        pendingUnobservedLocks[lock.id]?.awaitingTarget = ticket
+                    }
+                    let stillCurrent: () -> Bool = { [weak self] in
+                        self?.scopeIsCurrent(staged.scope, id: metric.id) == true
+                    }
+                    var confirmed = false
+                    setObservedMetric(metric, edit: edit, value: staged.value, generation: staged.scope.generation,
+                                      canDispatch: stillCurrent, reply: { [weak self] reply in
+                        guard let self, stillCurrent(), self.acceptsWorkbenchReceipt(reply), !reply.isIndependentTargetReply,
+                              self.number(metric.id)?.bitPattern == staged.value.bitPattern else { return }
+                        confirmed = true
+                    }, completion: { [weak self] success in
+                        guard let self, let lock = metric.lock,
+                              self.pendingUnobservedLocks[lock.id]?.awaitingTarget == ticket else { return }
+                        if success, confirmed, stillCurrent() {
+                            self.pendingUnobservedLocks[lock.id]?.awaitingTarget = nil
+                        } else {
+                            self.pendingUnobservedLocks[lock.id] = nil
+                        }
+                    })
+                    return
+                }
+            }
+            if let lock = metric.lock, let pending = pendingUnobservedLocks[lock.id],
+               pending.awaitingTarget == nil, pendingMetricTargets[metric.id] == nil,
+               reading(metric) != nil, let current = chosen(lock.id), liveLockIssue(lock) == nil,
+               lockScopeIsCurrent(pending, metric: metric, lock: lock) {
+                pendingUnobservedLocks[lock.id] = nil
+                let unchanged: () -> Bool = { [weak self] in
+                    guard let self, self.lockScopeIsCurrent(pending, metric: metric, lock: lock) else { return false }
+                    return pending.requiredTarget.map { self.number(metric.id)?.bitPattern == $0.bitPattern } ?? true
+                }
+                guard unchanged() else { continue }
+                if !current {
+                    sendToggleIntent(lock.id, action: lock.action, title: metric.title, desired: true,
+                                     acknowledged: current, canDispatch: unchanged)
+                    return
+                }
+            }
+        }
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
                         reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
-        let next = !(pendingToggles[id]?.visible ?? chosen)
-        let request = TrainerDesiredIntents.enqueue(next, in: &pendingToggles[id], acknowledged: chosen)
-        send(action, with: binding(id), value: next, operation: title, interaction: .queuedEdit, reply: reply, failed: failed, completion: { [weak self] success in
+        sendToggleIntent(id, action: action, title: title, desired: !(pendingToggles[id]?.visible ?? chosen),
+                         acknowledged: chosen, reply: reply, failed: failed, completion: completion)
+    }
+
+    private func sendToggleIntent(_ id: String, action: Action, title: String, desired: Bool, acknowledged: Bool,
+                                  canDispatch: (() -> Bool)? = nil, reply: ((BackendReply) -> Void)? = nil,
+                                  failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
+        let request = TrainerDesiredIntents.enqueue(desired, in: &pendingToggles[id], acknowledged: acknowledged)
+        send(action, with: binding(id), value: desired, operation: title, interaction: .queuedEdit,
+             canDispatch: canDispatch, reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
@@ -1464,19 +1707,50 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    private func metricValueRejection(_ metric: Metric, value: Double) -> TrainerTextToken? {
+        guard let edit = metric.edit else { return .notReported }
+        let control = state?.controls[metric.id]
+        switch edit.bounds {
+        case .count(let count):
+            return count.accepts(value, capacity: control?.capacity, floor: control?.minimum, ceiling: control?.ceiling) ? nil
+                : count.rejection(capacity: control?.capacity, floor: control?.minimum, ceiling: control?.ceiling)
+        case .percent(let percent):
+            return percent.accepts(value, floor: control?.minimum) ? nil : .init(key: "host.percent.invalid")
+        }
+    }
+
     func set(_ metric: Metric, to value: Double, generation: UInt64) {
-        guard generation == controlGeneration(metric.id), let edit = metric.edit, unavailableReason(metric) == nil else { return }
-        if case .count(let count) = edit.bounds,
-           !count.accepts(value, capacity: state?.controls[metric.id]?.capacity, floor: state?.controls[metric.id]?.minimum, ceiling: state?.controls[metric.id]?.ceiling) { return }
+        guard generation == controlGeneration(metric.id), let edit = metric.edit, metricEditIssue(metric) == nil,
+              metricValueRejection(metric, value: value) == nil else { return }
+        if reading(metric) == nil, connected {
+            guard let scope = metricScope(metric.id) else { return }
+            pendingMetricTargets[metric.id] = .init(value: value, scope: scope)
+            return
+        }
+        pendingMetricTargets[metric.id] = nil
+        if let lock = metric.lock { pendingUnobservedLocks[lock.id] = nil }
+        // An eligible unobserved offline value goes through its declared
+        // durable Worker action, never an eventual native setter.
+        if reading(metric) == nil {
+            guard let scope = metricScope(metric.id) else { return }
+            setObservedMetric(metric, edit: edit, value: value, generation: generation,
+                              canDispatch: { [weak self] in self?.scopeIsCurrent(scope, id: metric.id) == true })
+        } else {
+            setObservedMetric(metric, edit: edit, value: value, generation: generation)
+        }
+    }
+
+    private func setObservedMetric(_ metric: Metric, edit: Metric.Edit, value: Double, generation: UInt64,
+                                   canDispatch: (() -> Bool)? = nil, reply: ((BackendReply) -> Void)? = nil,
+                                   completion: ((Bool) -> Void)? = nil) {
         if case .percent(let percent) = edit.bounds {
-            guard percent.accepts(value, floor: state?.controls[metric.id]?.minimum) else { return }
             if let feedback = edit.receiptFeedback {
-                guard number(metric.id)?.bitPattern != value.bitPattern else { return }
+                guard number(metric.id)?.bitPattern != value.bitPattern else { completion?(false); return }
                 let owner = binding(metric.id), live = connected
                 let target = services.targetObservation
                 let current: () -> Bool = { [weak self] in
                     guard let self else { return false }
-                    return self.controlGeneration(metric.id) == generation && self.binding(metric.id) == owner
+                    return canDispatch?() != false && self.controlGeneration(metric.id) == generation && self.binding(metric.id) == owner
                         && self.connected == live && self.services.targetObservation == target
                 }
                 let arguments = [metric.title, percent.field.display(value)]
@@ -1486,18 +1760,20 @@ final class TrainerPackModel: TrainerHostModel {
                         guard let self, current() else { return }
                         self.services.feedback.present(feedback.waiting, arguments: arguments, tone: .information)
                         waitingNotice = self.services.feedback.notice?.id
-                    }, reply: { [weak self] reply in
-                        guard let self, current(), self.acceptsWorkbenchReceipt(reply),
-                              !live || !reply.isIndependentTargetReply,
+                    }, reply: { [weak self] result in
+                        reply?(result)
+                        guard let self, current(), self.acceptsWorkbenchReceipt(result),
+                              !live || !result.isIndependentTargetReply,
                               self.number(metric.id) == value else { return }
                         self.services.feedback.present(live ? feedback.applied : feedback.saved, arguments: arguments, tone: .success)
-                    }, completion: { [weak self] _ in
+                    }, completion: { [weak self] success in
                         if let waitingNotice { self?.services.feedback.dismiss(waitingNotice) }
+                        completion?(success)
                     })
                 return
             }
         }
-        set(metric.id, edit.action, to: value, operation: metric.title)
+        set(metric.id, edit.action, to: value, operation: metric.title, canDispatch: canDispatch, reply: reply, completion: completion)
     }
 
     func maximumIssue(_ maximum: Metric.MaximumEdit) -> TrainerTextToken? {

@@ -294,8 +294,12 @@ enum HadesPackParity: MountedPackParityOwner {
             let multipliers = ["moneyMultiplierEnabled", "resourceMultiplierEnabled"].map { id in
                 model.workbench.rows.first { $0.id == id }!
             }
-            let resetTitles = [journey.localization.string(damage.resetTitle!, arguments: [journey.localization.string(damage.title)])]
-                + multipliers.map { journey.localization.string($0.multiplier!.resetTitle!, arguments: [journey.localization.string($0.title)]) }
+            let damageResetTitle = journey.localization.string(damage.resetTitle!, arguments: [journey.localization.string(damage.title)])
+            journey.require(!controls.contains { $0.identifier == damageResetTitle },
+                            "metric card reset action must stay in secondary context menu: " + damageResetTitle)
+            let resetTitles = multipliers.map {
+                journey.localization.string($0.multiplier!.resetTitle!, arguments: [journey.localization.string($0.title)])
+            }
             for id in resetTitles + ["trainer.option.forceLegendary", "trainer.option.forceDuo"] {
                 guard let control = controls.first(where: { $0.identifier == id }), !control.frame.isEmpty else {
                     journey.fail("native rarity/reset control missing: " + id)

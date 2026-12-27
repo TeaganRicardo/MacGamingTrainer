@@ -238,6 +238,7 @@ package final class TrainerBackendSession {
     private var targetLifetimeID = UUID()
     private var activeRequestTargetLifetimeID: UUID?
     private var targetObservationID = UUID()
+    var currentTargetObservationID: UUID { targetObservationID }
     private var activeRequestTargetObservationID: UUID?
     // Stderr and receipts use separate pipes. B can dispatch before A's
     // already-written lines reach the main queue. Keep a bounded window

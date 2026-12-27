@@ -1151,6 +1151,29 @@ def check_pack_preference_refusal(binary, work):
         assert [call["call"] for call in fresh["calls"]] == ["observe"]
     finally:
         h.close()
+    unavailable = work / "known-unavailable-route"
+    unavailable.mkdir()
+    h = Harness(binary, unavailable)
+    try:
+        h.overlay.waiting_for_profile = True
+        assert h.ok("pack_connect")["result"]["workbench"]["waiting"]
+        h.overlay.refusal = {"code": "restart_required", "presentation": "host.backend.error.sessionRestartRequired"}
+        rejected = h.fail("pack_status", "restart_required")
+        page = rejected["state"]["workbench"]
+        assert not page["connected"] and not page.get("waiting", False)
+        assert not rejected["completedUnconfirmed"] and not rejected["earlierAction"]
+        assert page["currentIssues"] == [{"id": "runtime", "text": {"key": "host.backend.error.sessionRestartRequired"}}]
+        passive = h.ok("pack_status")
+        assert [call["call"] for call in passive["calls"]] == ["runs"], passive
+        assert passive["result"]["workbench"]["currentIssues"] == page["currentIssues"]
+        saved = h.ok("pack_set_desired", control="infiniteAmmo", value=True)
+        assert not saved["calls"]
+        assert saved["desired"]["infiniteAmmo"] and saved["result"]["workbench"]["currentIssues"] == page["currentIssues"]
+        h.overlay.no_game = True
+        gone = h.ok("pack_status")["result"]["workbench"]
+        assert not gone.get("currentIssues") and not gone["connected"]
+    finally:
+        h.close()
     print("deadcells_pack_preference_refusal_receipts_ok")
 
 

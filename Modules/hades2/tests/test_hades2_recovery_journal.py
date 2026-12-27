@@ -31,8 +31,8 @@ def run() -> None:
                                   swiftc=swiftc, timeout=180)
         cases = work / "cases"
         cases.mkdir()
-        result = subprocess.run([binary, cases], check=True, timeout=30, capture_output=True, text=True)
-        assert "hades2_recovery_journal_ok" in result.stdout, result.stdout + result.stderr
+        result = subprocess.run([binary, cases], timeout=30, capture_output=True, text=True)
+        assert result.returncode == 0 and "hades2_recovery_journal_ok" in result.stdout, result.stdout + result.stderr
 
 
 if __name__ == "__main__":
