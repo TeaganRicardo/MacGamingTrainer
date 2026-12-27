@@ -85,7 +85,8 @@ enum DeadCellsPackNavigation {
         localization.language = .en
         precondition(model.state == baseline && !context.session.currentStatus.busy && !model.shortcutSettingsPresented)
 
-        // The declared page must render the same six genuine locks in Values,
+        // The declared page must render all nine genuine locks in Values (eight
+        // distinct features, with infiniteAmmo shared by primary and secondary ammo),
         // not checkboxes on numeric cards or substituted Common switches.
         let host = NSHostingView(rootView: TrainerPackView(model: model)
             .frame(width: 1050).environmentObject(localization).trainerTheme(.standard))
@@ -93,19 +94,20 @@ enum DeadCellsPackNavigation {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.orderBack(nil)
         defer { window.contentView = nil; window.close(); localization.language = .en }
-        let locks = Set(["infiniteHealth", "infiniteCells", "infiniteGold", "infiniteFlasks", "noMalaise", "freezeTimer"].map { "trainer.lock." + $0 })
+        let locks = Set(["infiniteHealth", "infiniteCells", "infiniteGold", "infiniteFlasks", "noMalaise", "infiniteAmmo", "freezeTimer", "unlimitedJumps"].map { "trainer.lock." + $0 })
+        let expectedLockCount = 9
         for language in TrainerPresentationLanguage.allCases {
             localization.language = language
             let deadline = Date().addingTimeInterval(10)
             while Date() < deadline {
                 host.layoutSubtreeIfNeeded()
                 let matches = nativeAccessibilityControls(host).filter { $0.identifier.map(locks.contains) == true }
-                if matches.count == locks.count && matches.allSatisfy({ $0.role == "AXButton" }) { break }
+                if matches.count == expectedLockCount && matches.allSatisfy({ $0.role == "AXButton" }) { break }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }
             let actual = nativeAccessibilityControls(host)
             let matches = actual.filter { $0.identifier.map(locks.contains) == true }
-            precondition(Set(matches.compactMap(\.identifier)) == locks && matches.count == locks.count
+            precondition(Set(matches.compactMap(\.identifier)) == locks && matches.count == expectedLockCount
                          && matches.allSatisfy { $0.role == "AXButton" })
             let valuesTitle = localization.string(model.workbench.sections.first { $0.id == "values" }!.title)
             let commonTitle = localization.string(model.workbench.sections.first { $0.id == "common" }!.title)

@@ -48,6 +48,28 @@ extension TrainerBackendSession {
         )
     }
 }
+
+// A receipt projection fixture deliberately withholds a numeric reading while
+// retaining the real native fixture's owner. It also supplies a changed-owner
+// report without ever asking the Worker to execute against that fake binding.
+extension BackendReply {
+    func fixtureMetricReport(_ change: (inout [String: [String: Any]]) -> Void) -> BackendReply {
+        var result = self.result!
+        var workbench = result[WorkbenchState.payloadKey] as! [String: Any]
+        var controls = workbench["controls"] as! [String: [String: Any]]
+        change(&controls)
+        workbench["controls"] = controls
+        result[WorkbenchState.payloadKey] = workbench
+        var next = BackendReply(requestID: UUID().uuidString, command: command,
+                                hostProtocolVersion: hostProtocolVersion, moduleProtocolVersion: moduleProtocolVersion,
+                                gameID: gameID, operation: operation, announceSuccess: false, success: true,
+                                projectedResult: result, projectedState: nil, deferredBody: nil, failure: nil,
+                                targetScope: targetScope, hello: nil, save: nil, managementPayload: nil)
+        next.targetAccepted = targetAccepted
+        next.admittedObservation = admittedObservation
+        return next
+    }
+}
 """)
     core = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
     for language in ("en", "zh-CN"):

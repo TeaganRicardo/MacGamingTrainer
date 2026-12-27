@@ -31,9 +31,13 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
                         .foregroundStyle(tint)
                     Text(title)
                         .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .minimumScaleFactor(0.82)
+                        .truncationMode(.tail)
                 }
                 .font(.caption.weight(.medium))
+                .help(title)
                 Spacer(minLength: 4)
                 accessory
             }
@@ -43,7 +47,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         // Let the header/value pair determine the card height.  A previous
         // minHeight centered the padded stack inside extra vertical space,
         // which showed up as a conspicuous empty strip above the title row.
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -803,6 +803,7 @@
               "icon": "moonCharge",
               "tint": "charge",
               "style": "count",
+              "feature": "hexAlwaysReady",
               "edit": {
                 "action": {
                   "command": "set_counter",

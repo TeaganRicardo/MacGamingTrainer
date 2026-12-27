@@ -840,8 +840,81 @@ private struct DavePackHost {
         _ = step(18)
         model.refreshFromHost()
         waitForPack("the dive's items") { probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && probe.ready }
+        let context = probe.context
+
+        // Positive and negative local staging use the real fixture's verified
+        // owner and real native setter receipts. Suppress only the observation
+        // in a model-seam receipt; the actual Worker is unchanged.
+        let stagedMetric = probe.metric(.swimSpeed), stagedLock = stagedMetric.lock!
+        let originalSpeed = probe.values[.swimSpeed]!
+        func observeForStaging() -> BackendReply {
+            var report: BackendReply?
+            // A resource observation is complete but does not itself schedule
+            // another read. Exercise the precise idle-receipt boundary.
+            context.session.send(commandName: "observe_items", connected: true, operation: "host.refreshStatus",
+                                 announceSuccess: false, reply: { report = $0 })
+            waitForPack("accepted staging baseline") { report?.success == true && context.session.hasNothingPending }
+            return report!
+        }
+        func withhold(_ report: BackendReply) {
+            let missing = report.fixtureMetricReport { controls in
+                controls[stagedMetric.id]?.removeValue(forKey: "value")
+                controls[stagedLock.id]?.removeValue(forKey: "value")
+                controls[stagedLock.id]?.removeValue(forKey: "active")
+                precondition(controls[stagedMetric.id]?["issue"] == nil && controls[stagedLock.id]?["issue"] == nil)
+            }
+            precondition(model.applyDecodedBackendReply(missing) && model.metricEditIssue(stagedMetric) == nil)
+            probe.setValue(.swimSpeed, 1.5)
+            probe.toggleLock(.swimSpeed)
+            precondition(model.pendingMetricTarget(stagedMetric.id) == 1.5
+                         && model.lockPresentation(stagedLock).phase == .waiting)
+        }
+        let oldWrites = try requestCount(log, "set_value"), oldLocks = try requestCount(log, "set_lock")
+        let first = observeForStaging()
+        withhold(first)
+        let replacement = first.fixtureMetricReport { controls in
+            controls[stagedMetric.id]?["binding"] = ["generation": -1]
+            controls[stagedLock.id]?["binding"] = ["generation": -1]
+        }
+        precondition(model.applyDecodedBackendReply(replacement))
+        precondition(model.pendingMetricTarget(stagedMetric.id) == nil && !model.lockPresentation(stagedLock).enabled)
+        model.refreshFromHost()
+        waitForPack("replacement owner never inherits pending metric") { probe.values[.swimSpeed] == originalSpeed && context.session.hasNothingPending }
+        let replacementCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        precondition(replacementCounts == (oldWrites, oldLocks))
+
+        let invalid = observeForStaging()
+        withhold(invalid)
+        let newFloor = invalid.fixtureMetricReport { $0[stagedMetric.id]?["minimum"] = 2.0 }
+        precondition(model.applyDecodedBackendReply(newFloor))
+        waitForPack("new native floor rejects target without arming its lock") {
+            model.pendingMetricTarget(stagedMetric.id) == nil && !model.lockPresentation(stagedLock).enabled
+        }
+        let refusedCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        precondition(refusedCounts == (oldWrites, oldLocks))
+
+        let stable = observeForStaging()
+        withhold(stable)
+        let stagedCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        precondition(stagedCounts == (oldWrites, oldLocks))
+        model.refreshFromHost()
+        waitForPack("same-owner staged target then confirmed target lock") {
+            probe.values[.swimSpeed] == 1.5 && probe.locked.contains(.swimSpeed) && context.session.hasNothingPending
+        }
+        let confirmedCounts = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
+        precondition(confirmedCounts == (oldWrites + 1, oldLocks + 1))
+        probe.toggleLock(.swimSpeed)
+        waitForPack("release staged lock") { !probe.locked.contains(.swimSpeed) && context.session.hasNothingPending }
+        probe.setValue(.swimSpeed, originalSpeed)
+        waitForPack("restore staged fixture value") { probe.values[.swimSpeed] == originalSpeed && context.session.hasNothingPending }
+
+        // A staged one-shot may not cross termination even if the last in-flight
+        // report supplies its same owner and reading. The existing blocked items
+        // receipt supplies that last report.
+        withhold(observeForStaging())
+        let writesBeforeQuit = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
         precondition(FileManager.default.createFile(atPath: replaced.path, contents: nil))
-        let context = probe.context, readsBeforeQuit = try requestCount(log, "observe_items")
+        let readsBeforeQuit = try requestCount(log, "observe_items")
         var requests = 0
         let quitting = context.session.observeStatus { previous, current in
             guard !previous.busy, current.busy else { return }
@@ -856,7 +929,10 @@ private struct DavePackHost {
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         context.session.removeStatusObserver(quitting)
         let readsAfterQuit = try requestCount(log, "observe_items")
+        let writesAfterQuit = (try requestCount(log, "set_value"), try requestCount(log, "set_lock"))
         precondition(readsAfterQuit == readsBeforeQuit + 1, "\(readsAfterQuit - readsBeforeQuit) item reads while quitting")
+        precondition(writesAfterQuit == writesBeforeQuit && model.pendingMetricTarget(stagedMetric.id) == nil,
+                     "termination released a deferred native mutation")
         var quit = false
         context.prepareForTermination { quit = true }
         waitForPack("quit after the last item read") { quit }
