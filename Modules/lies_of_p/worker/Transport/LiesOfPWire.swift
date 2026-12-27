@@ -1,0 +1,106 @@
+import Foundation
+
+/// Exact little-endian payload of LiesOfPWire.h. A character token is supplied
+/// by the game. It is never a pointer and is unusable after a scene change.
+enum LiesOfPWire {
+    enum Operation: UInt32 { case read = 1, apply, refill, ergo }
+    static let maximumErgo = 999_999_999
+    // Supported-build CalculateStat clamps the stamina stat (ELSecondStat 2)
+    // to a fixed -100 debt floor, not a fraction of its maximum.
+    static let minimumStamina = -100
+
+    static func encode(_ operation: Operation, settings: LiesOfPSettings = .init(),
+                       value: Int = 0, binding: String? = nil) throws -> Data {
+        let player = binding.flatMap { UInt64($0) } ?? 0
+        let bound = operation == .refill || operation == .ergo
+        let admitsOptionalBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1)
+        guard (bound ? player != 0 && binding == String(player) :
+               admitsOptionalBinding ? (binding == nil || (player != 0 && binding == String(player))) : binding == nil),
+              (operation == .ergo ? (0...maximumErgo).contains(value) : value == 0),
+              operation == .apply || settings == LiesOfPSettings(),
+              settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
+              LiesOfPSettings.validSpeed(settings.speed) else {
+            throw WorkerFailure.invalid("Invalid game operation or stale character.")
+        }
+        var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
+                               UInt32(value), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
+        words += settings.boosts.map { UInt32($0) }
+        return words.map(\.littleEndian).withUnsafeBytes { Data($0) }
+    }
+
+    struct Report: Decodable {
+        let binding: String
+        let vitals: [[Int32]]
+        let valid: UInt32
+        let active: UInt32
+        let capabilities: UInt32
+        let dilation: UInt32
+        let speedOwned: Bool
+        let ergo: Int32?
+        let attributes: [Int32]?
+        let activeAttributes: UInt32
+        let level: Int32?
+        let nextLevel: Int32?
+        let humanity: Int32?
+        let humanityLevel: Int32?
+        let weapon: Bool
+        let sharpness: Int32?
+        let maxSharpness: Int32?
+
+        func observation(pid: Int32, version: String) throws -> LiesOfPObservation {
+            let speed = Float(bitPattern: dilation)
+            let token = UInt64(binding)
+            guard let token, String(token) == binding,
+                  valid <= 15,
+                  capabilities & ~LiesOfPEventCapabilities.nativeEvents.rawValue == 0,
+                  active & ~LiesOfPEventCapabilities.nativeStatEvents.rawValue == 0, active & ~capabilities == 0, active & 15 & ~valid == 0,
+                  active & 32 == 0 || valid & 1 != 0, activeAttributes == 0,
+                  (token == 0) == (valid == 0), token == 0 || valid & 1 != 0,
+                  token != 0 || (active == 0 && ergo == nil && attributes == nil && level == nil && !weapon),
+                  vitals.count == 4, vitals.allSatisfy({ $0.count == 2 }),
+                  attributes.map({ $0.count == 6 }) ?? (activeAttributes == 0),
+                  ergo.map({ (0...maximumErgo).contains(Int($0)) }) ?? true,
+                  dilation == 0 || (speed.isFinite && speed > 0),
+                  !speedOwned || (token != 0 && dilation != 0 &&
+                                  capabilities & LiesOfPEventCapabilities.gameSpeed.rawValue != 0) else {
+                throw BackendStorageError.malformed
+            }
+            func gauge(_ index: Int) throws -> LiesOfPVital? {
+                guard valid & (1 << index) != 0 else { return nil }
+                let current = Int(vitals[index][0]), maximum = Int(vitals[index][1])
+                let minimum = index == 0 ? 1 : index == 1 ? minimumStamina : 0
+                guard current >= minimum, maximum > 0, current <= maximum else {
+                    throw BackendStorageError.malformed
+                }
+                return .init(current: current, maximum: maximum)
+            }
+            var result = LiesOfPObservation(state: .connected, pid: pid)
+            result.gameVersion = version
+            result.runtimeRevision = WorkerConfiguration.backendVersion
+            result.binding = token == 0 ? nil : binding
+            result.health = try gauge(0)
+            result.stamina = try gauge(1)
+            result.fable = try gauge(2)
+            result.legion = try gauge(3)
+            result.eventCapabilities = .init(rawValue: capabilities)
+            result.activeMask = active
+            result.activeAttributes = activeAttributes
+            result.speed = dilation == 0 ? nil : Double(speed)
+            result.speedOwned = speedOwned
+            result.ergo = ergo.map(Int.init)
+            result.level = level.map(Int.init)
+            result.nextLevelErgo = nextLevel.map(Int.init)
+            result.humanity = humanity.map(Int.init)
+            result.humanityLevel = humanityLevel.map(Int.init)
+            result.attributes = attributes?.map(Int.init)
+            result.hasWeapon = weapon
+            if weapon {
+                guard let sharpness, let maxSharpness, sharpness >= 0, maxSharpness > 0 else {
+                    throw BackendStorageError.malformed
+                }
+                result.durability = .init(current: Int(sharpness), maximum: Int(maxSharpness))
+            }
+            return result
+        }
+    }
+}

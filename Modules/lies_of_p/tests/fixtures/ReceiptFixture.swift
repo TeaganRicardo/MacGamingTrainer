@@ -1,0 +1,478 @@
+import Darwin
+import Foundation
+
+/// Builds the pack's actual receipt channel into a disposable Worker. The
+/// adapter deliberately exposes no real installation or process discovery.
+final class SelectedWorkerAdapter: WorkerAdapter {
+    init(dataDirectory: URL) throws {}
+    func close() {}
+
+    private func require(_ okay: @autoclosure () throws -> Bool, line: Int = #line) throws {
+        guard try okay() else {
+            throw WorkerFailure("operation_failed", "host.backend.error.operationFailed",
+                                diagnostic: "Lies of P receipt fixture line \(line)")
+        }
+    }
+
+    private func expect(_ code: String, earlier: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
+        do {
+            try body()
+        } catch let failure as WorkerFailure {
+            try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier), line: line)
+            return
+        }
+        try require(false, line: line)
+    }
+
+    /// A signed synthetic executable only. The runtime compatibility
+    /// check uses UUID, not stock SHA; a changed file must still not
+    /// inherit an already admitted owner's identity.
+    private func verifyCache(image: URL, work: URL) throws {
+        let fm = FileManager.default
+        let a = work.appendingPathComponent("candidate")
+        let b = work.appendingPathComponent("replacement")
+        let alias = work.appendingPathComponent("alias")
+        let install = SteamBundleInstall(bundle: image, executable: image, manifest: image)
+        let uuid = UUID(uuidString: install.sliceUUID(cpu: CPU_TYPE_ARM64)!)!
+        let verifier = LiesOfPExecutableVerifier(uuid: uuid)
+        try fm.copyItem(at: image, to: a)
+        let first = try verifier.verify(a)
+        try require(!first.cacheHit && first.identity.isCurrent(at: a))
+        let repeatProof = try verifier.verify(a)
+        try require(repeatProof.cacheHit && repeatProof.identity == first.identity)
+
+        // Same bytes at a replacement inode must get a new full proof.
+        try fm.copyItem(at: image, to: b)
+        try require(rename(b.path, a.path) == 0)
+        try require(!first.identity.isCurrent(at: a))
+        let replacement = try verifier.verify(a)
+        try require(!replacement.cacheHit && replacement.identity != first.identity)
+        try require(try verifier.verify(a).cacheHit)
+        let owner = ProcessLifetime(pid: 123, identity: "birth-A")
+        try require(LiesOfPTransport.admitsFile(first.identity, for: owner, previous: first.identity, owner: owner))
+        try require(!LiesOfPTransport.admitsFile(replacement.identity, for: owner, previous: first.identity, owner: owner))
+        try require(!LiesOfPTransport.admitsFile(replacement.identity, for: .init(pid: 123, identity: nil),
+                                                previous: first.identity, owner: owner))
+        try require(LiesOfPTransport.admitsFile(replacement.identity, for: .init(pid: 123, identity: "birth-B"),
+                                               previous: first.identity, owner: owner))
+
+        // A changed file (even with exact size/mtime/UUID) cannot inherit
+        // the old live owner fence. The compatibility check intentionally
+        // does not compare its stock digest.
+        let fd = open(a.path, O_RDWR | O_CLOEXEC)
+        try require(fd >= 0)
+        defer { Darwin.close(fd) }
+        var old = stat()
+        try require(fstat(fd, &old) == 0 && old.st_size > 0)
+        var byte: UInt8 = 0
+        try require(pread(fd, &byte, 1, old.st_size - 1) == 1)
+        byte ^= 1
+        try require(pwrite(fd, &byte, 1, old.st_size - 1) == 1)
+        try require(futimens(fd, [old.st_atimespec, old.st_mtimespec]) == 0)
+        var now = stat()
+        try require(fstat(fd, &now) == 0 && now.st_size == old.st_size && now.st_ino == old.st_ino)
+        try require(now.st_mtimespec.tv_sec == old.st_mtimespec.tv_sec &&
+                    now.st_mtimespec.tv_nsec == old.st_mtimespec.tv_nsec)
+        try require(!replacement.identity.isCurrent(at: a))
+        let changed = try verifier.verify(a)
+        try require(!changed.cacheHit && changed.identity != replacement.identity)
+        try require(!LiesOfPTransport.admitsFile(changed.identity, for: owner, previous: replacement.identity, owner: owner))
+
+        // Even returning original bytes requires a fresh identity.
+        byte ^= 1
+        try require(pwrite(fd, &byte, 1, old.st_size - 1) == 1)
+        try require(futimens(fd, [old.st_atimespec, old.st_mtimespec]) == 0)
+        let recovered = try verifier.verify(a)
+        try require(!recovered.cacheHit && recovered.identity.isCurrent(at: a))
+        try require(try verifier.verify(a).cacheHit)
+        try expect("incompatible") {
+            _ = try LiesOfPExecutableVerifier(uuid: UUID()).verify(a)
+        }
+        // An independent, valid re-sign of the same UUID is a compatible
+        // executable. No MGT record is required for this file check; the
+        // kernel's live signature check is independent.
+        let differentlySigned = work.appendingPathComponent("resigned")
+        try fm.copyItem(at: image, to: differentlySigned)
+        let signer = Process()
+        signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signer.arguments = ["--force", "--sign", "-", "--identifier", "org.example.lop.fixture", differentlySigned.path]
+        signer.standardOutput = FileHandle.nullDevice
+        signer.standardError = FileHandle.nullDevice
+        try signer.run()
+        signer.waitUntilExit()
+        try require(signer.terminationStatus == 0)
+        try require(try Data(contentsOf: differentlySigned) != Data(contentsOf: image))
+        let externalProof = try verifier.verify(differentlySigned)
+        try require(!externalProof.cacheHit && externalProof.isCurrent(at: differentlySigned))
+        try require(try LiesOfPInstallation.buildWarnings(["appid": "1", "buildid": "2"], appID: "1", build: "2").isEmpty)
+        try require(try LiesOfPInstallation.buildWarnings([:], appID: "1", build: "2").count == 1)
+        try require(try LiesOfPInstallation.buildWarnings(["buildid": "2"], appID: "1", build: "2").count == 1)
+        try expect("incompatible") {
+            _ = try LiesOfPInstallation.buildWarnings(["appid": "9", "buildid": "2"], appID: "1", build: "2")
+        }
+        try expect("incompatible") {
+            _ = try LiesOfPInstallation.buildWarnings(["appid": "1", "buildid": "9"], appID: "1", build: "2")
+        }
+
+        _ = try verifier.verify(a)
+        // Revalidate canonical path as well as inode: a link used to name
+        // the original but now points to another exact valid copy.
+        try fm.createSymbolicLink(at: alias, withDestinationURL: a)
+        let linked = try verifier.verify(alias)
+        try require(linked.cacheHit && linked.identity == recovered.identity)
+        try fm.copyItem(at: image, to: b)
+        try fm.removeItem(at: alias)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: b)
+        try require(!linked.identity.isCurrent(at: alias))
+        let retargeted = try verifier.verify(alias)
+        try require(!retargeted.cacheHit && retargeted.identity != linked.identity)
+        try expect("incompatible") { _ = try verifier.verify(work) }
+        // A failed check clears the positive one-entry cache.
+        try require(!(try verifier.verify(alias)).cacheHit)
+    }
+
+    private func verifyWireBounds() throws {
+        func report(_ stamina: Int32, maximum: Int32 = 80, health: Int32 = 20,
+                    fable: Int32 = 0, valid: UInt32 = 15,
+                    speed: Float = 1, capabilities: UInt32 = 0, active: UInt32 = 0, owned: Bool = false) throws -> LiesOfPObservation {
+            let json = """
+            {"binding":"17","vitals":[[\(health),100],[\(stamina),\(maximum)],[\(fable),300],[35,100]],
+             "valid":\(valid),"active":\(active),"capabilities":\(capabilities),"dilation":\(speed.bitPattern),"speedOwned":\(owned),"activeAttributes":0,"weapon":false}
+            """
+            return try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(json.utf8))
+                .observation(pid: 17, version: "fixture")
+        }
+        func malformed(line: Int = #line, _ body: () throws -> LiesOfPObservation) throws {
+            do { _ = try body() }
+            catch BackendStorageError.malformed { return }
+            try require(false, line: line)
+        }
+        let boundary = try report(-100)
+        try require(boundary.stamina?.current == -100 && boundary.stamina?.maximum == 80)
+        try malformed { try report(-101) }
+        try malformed { try report(Int32.min) }
+        try malformed { try report(81) }
+        try malformed { try report(0, maximum: 0) }
+        try malformed { try report(0, health: 0) }
+        try malformed { try report(0, fable: -1) }
+        try malformed { try report(0, speed: .infinity) }
+        try malformed { try report(0, speed: -.infinity) }
+        try malformed { try report(0, speed: .nan) }
+        // Native reports an unavailable optional gauge with its valid bit
+        // clear; its sentinel is never surfaced as a known observation.
+        let omitted = try report(Int32.min, maximum: 0, valid: 13)
+        try require(omitted.stamina == nil && omitted.health != nil && omitted.fable != nil)
+        try require(!boundary.freshDefaultLease && !omitted.freshDefaultLease)
+        let policy = try report(12, capabilities: 15, active: 3)
+        try require(policy.eventCapabilities == .nativeStatEvents && policy.activeMask == 3)
+        try malformed { try report(12, capabilities: 16) } // unsupported native repair
+        try malformed { try report(12, capabilities: 0, active: 1) }
+        try malformed { try report(12, capabilities: 15, active: 32) }
+        let speedOwner=try report(12,speed:1.5,capabilities:79,owned:true)
+        try require(speedOwner.speedOwned && speedOwner.speed==1.5 && speedOwner.eventCapabilities.contains(.gameSpeed))
+        try malformed { try report(12,speed:1.5,capabilities:15,owned:true) }
+    }
+
+    /// Use the exact production admission and shared-session adapter with
+    /// mocked release responses, never the actual Direct child or a game.
+    private func verifyBootstrapAdmission(journal: RuntimeRecoveryJournal, owner: ProcessLifetime) throws {
+        let target = BackendTarget(lifetime: owner, executable: TrainerTargetExecutable("/tmp/fixture.app/Contents/MacOS/mock"))
+        var checks = 0
+        func checkEligible() -> Bool { checks += 1; return true }
+        let ready = MailboxReply(status: 0, value: UInt32(owner.pid), number: 0, ready: true,
+                                 tainted: false, diagnostic: "")
+        let waiting = MailboxReply(status: 0, value: UInt32(owner.pid), number: 0, ready: false,
+                                   tainted: false, diagnostic: "")
+        var retained = ready
+        retained.receiptPending = true
+        try require(LiesOfPTransport.listenerAdmission(ready, seen: false, eligible: checkEligible) == .ready)
+        try require(LiesOfPTransport.listenerAdmission(waiting, seen: false, eligible: checkEligible) == .waiting)
+        try require(LiesOfPTransport.listenerAdmission(waiting, seen: true, eligible: checkEligible) == .waiting)
+        try require(LiesOfPTransport.listenerAdmission(retained, seen: false, eligible: checkEligible) == .restart)
+        try require(LiesOfPTransport.listenerAdmission(nil, seen: true, eligible: checkEligible) == .restart)
+        try require(checks == 0)
+        try require(LiesOfPTransport.listenerAdmission(nil, seen: false, eligible: checkEligible) == .cold)
+        try require(checks == 1)
+        try require(LiesOfPTransport.listenerAdmission(nil, seen: false, eligible: { false }) == .signatureRequired)
+
+        var dispatched = 0
+        let releasedState: [String: Any] = ["pid": NSNull(), "pendingResumePid": NSNull(),
+                                            "tainted": false, "cleanupPending": false]
+        func invoke(_ result: String, current: () -> ProcessLifetime? = { owner }) throws -> MailboxBootstrapResult {
+            try LiesOfPTransport.bootstrap(journal: journal, target: target, socketPath: "/tmp/unused-fixture.sock",
+                deadline: ContinuousClock.now + .seconds(3), current: current, dispatch: { request in
+                    dispatched += 1
+                    // The reservation must predate dispatch, and remain
+                    // owned by exactly this lifetime and request.
+                    let saved = try journal.read()
+                    try require(saved?.lifetime.same(owner) == true)
+                    try require(saved?.requests.count == 1)
+                    try require(saved?.requests.first?.method == "transport.bootstrap_mailbox")
+                    try require(saved?.requests.first?.id.isEmpty == false && saved?.requests.first?.outcome == .unknown)
+                    try require(request.lifetime.same(owner) && UUID(uuidString: request.id) != nil)
+                    switch result {
+                    case "released": return ["id": request.id, "state": releasedState, "result": true]
+                    case "notReady": return ["id": request.id, "state": releasedState,
+                                             "error": ["code": "runtime_not_ready"]]
+                    default: return ["id": request.id, "result": true] // no release proof
+                    }
+                })
+        }
+        try require(try invoke("released") == .released)
+        try require(try journal.read() == nil)
+        try require(try invoke("notReady") == .refused("runtime_not_ready"))
+        try require(try journal.read() == nil)
+        let replacement = ProcessLifetime(pid: owner.pid, identity: "birth-replacement")
+        try require(try invoke("released", current: { replacement }) == .notSent)
+        try require(dispatched == 2 && (try journal.read()) == nil)
+        try require(try invoke("unknown") == .unknown)
+        let pending = try journal.read()
+        try require(pending?.lifetime.same(owner) == true && pending?.requests.count == 1)
+        do {
+            _ = try invoke("released")
+            try require(false)
+        } catch RecoveryFailure.unknown {}
+        try require(dispatched == 3 && (try journal.read())?.requests.first?.id == pending?.requests.first?.id)
+    }
+
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        let params = request.moduleParameters()
+        let pid = params["pid"] as! pid_t
+        let mode = params["mode"] as! String
+        if mode == "verify-cache-and-wire" {
+            try verifyCache(image: URL(fileURLWithPath: params["image"] as! String),
+                            work: URL(fileURLWithPath: params["journal"] as! String).deletingLastPathComponent())
+            try verifyWireBounds()
+            return WorkerReply(["cache": true, "wire": true]).wireResponse
+        }
+        let owner = ProcessLifetime(pid: pid, identity: params["birth"] as? String)
+        let journal = RuntimeRecoveryJournal(path: URL(fileURLWithPath: params["journal"] as! String),
+                                            codec: JournalFormat.receipts(version: 1))
+        if mode == "bootstrap-admission" {
+            try verifyBootstrapAdmission(journal: journal, owner: owner)
+            return WorkerReply(["admission": true, "reservation": true]).wireResponse
+        }
+        let current = { kill(pid, 0) == 0 }
+
+        func clear() throws -> Bool { try journal.read()?.requests.isEmpty ?? true }
+        func unknown() throws {
+            let saved = try journal.read()
+            try require(saved?.lifetime.same(owner) == true)
+            try require(saved?.requests.count == 1 && saved?.requests.first?.outcome == .unknown)
+            try require(saved?.requests.first?.requestID == "write-1" && saved?.requests.first?.method == "ergo")
+        }
+        if mode == "same-lifetime" {
+            try unknown()
+            do {
+                try journal.prepare(owner)
+                try require(false)
+            } catch RecoveryFailure.unknown {}
+            try unknown()
+            return WorkerReply(["denied": true]).wireResponse
+        }
+        if mode == "unverified" {
+            // A missing start token cannot displace the unresolved row.
+            let previous = try journal.read()
+            do {
+                try journal.prepare(owner)
+                try require(false)
+            } catch RecoveryFailure.lifetime {}
+            try require(try journal.read()?.lifetime == previous?.lifetime)
+            try require(try journal.read()?.requests.first?.requestID == "write-1")
+            return WorkerReply(["denied": true]).wireResponse
+        }
+        if mode == "pid-reuse" {
+            let previous = try journal.read()
+            try require(previous?.lifetime.pid == owner.pid && owner.replaces(previous!.lifetime))
+            try journal.prepare(owner)
+            try require(try clear())
+            // A synthetic new start token does not grant a lease on the old
+            // actual process. No rendezvous is attempted here.
+            return WorkerReply(["retired": true]).wireResponse
+        }
+
+        try journal.prepare(owner)
+        try require(try clear())
+        let endpoint = try MailboxEndpoint(tag: "lopqa", pid: pid,
+            game: UUID(uuidString: "11223344-5566-7788-99AA-BBCCDDEEFF01")!,
+            helperFile: URL(fileURLWithPath: params["helper"] as! String), cpu: CPU_TYPE_ARM64,
+            isCurrent: current)
+        let mailbox = try CommandMailbox(endpoint, wakeConsumer: true)
+        let channel = LiesOfPReceiptChannel(lifetime: owner, mailbox: mailbox, journal: journal, version: "fixture")
+        defer { try? channel.close() }
+
+        func read() throws -> LiesOfPObservation { try channel.exchange(.read, current: current) }
+        let first = try read()
+        try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
+        let passive = try channel.passive(for: owner, current: current)
+        try require(passive?.ergo == 90 && passive?.freshDefaultLease == false)
+        if mode.hasPrefix("event-speed") {
+            try require(first.eventCapabilities == .nativeEvents && !first.speedOwned && !channel.speedMayBeOwned)
+            var desired = LiesOfPSettings();desired.speed=1.5
+            let apply = { try channel.exchange(.apply,settings:desired,requestID:"speed-1",current:current) }
+            if mode == "event-speed-malformed" {
+                try expect("outcome_unknown",earlier:false) { _=try apply() }
+                try require(!channel.isUsable && channel.speedMayBeOwned &&
+                            (try journal.read())?.requests.first?.requestID=="speed-1")
+                return WorkerReply(["unknown":true]).wireResponse
+            }
+            let applied=try apply()
+            try require(applied.speedOwned && applied.speed==1.5 && channel.speedMayBeOwned && clear())
+            try require(try read().speedOwned)
+            let disabled=try channel.exchange(.apply,requestID:"disable-1",current:current)
+            try require(!disabled.speedOwned && disabled.speed==1 && !channel.speedMayBeOwned && clear())
+            return WorkerReply(["confirmed":true]).wireResponse
+        }
+        if mode.hasPrefix("event-policy") {
+            try require(first.eventCapabilities == .nativeStatEvents && first.activeMask == 0)
+            var desired = LiesOfPSettings()
+            desired.health = true
+            desired.stamina = true
+            let apply = { try channel.exchange(.apply, settings: desired, requestID: "policy-1", current: current) }
+            if mode == "event-policy-malformed" {
+                try expect("outcome_unknown", earlier: false) { _ = try apply() }
+                try require(!channel.isUsable && (try journal.read())?.requests.first?.requestID == "policy-1")
+                return WorkerReply(["unknown": true]).wireResponse
+            }
+            let applied = try apply()
+            try require(applied.activeMask == 3 && applied.binding == "17" && clear())
+            try require(try read().activeMask == 3)
+            let disabled = try channel.exchange(.apply, requestID: "disable-1", current: current)
+            try require(disabled.activeMask == 0 && disabled.eventCapabilities == .nativeStatEvents && clear())
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
+        if mode.hasPrefix("refill-") {
+            func refill() throws -> LiesOfPObservation {
+                try channel.exchange(.refill, binding: "17", requestID: "refill-1", current: current)
+            }
+            func full(_ observation: LiesOfPObservation) -> Bool {
+                [observation.health, observation.stamina, observation.fable, observation.legion]
+                    .allSatisfy { $0.map { $0.current == $0.maximum } == true }
+            }
+            if mode == "refill-not-ready" {
+                try expect("not_ready", earlier: false) { _ = try refill() }
+                try require(try clear() && channel.isUsable)
+                let again = try read()
+                try require(again.health == first.health && again.stamina == first.stamina &&
+                            again.fable == first.fable && again.legion == first.legion)
+                return WorkerReply(["notReady": true]).wireResponse
+            }
+            if mode == "refill-confirmed" {
+                try require(try full(refill()) && clear())
+                try require(try full(read()))
+                return WorkerReply(["confirmed": true]).wireResponse
+            }
+            // A success envelope with a partial or missing gauge evaluated
+            // the one-shot, but cannot be acknowledged as completed.
+            try expect("outcome_unknown", earlier: false) { _ = try refill() }
+            let pending = try journal.read()
+            try require(pending?.lifetime.same(owner) == true && pending?.requests.count == 1 &&
+                pending?.requests.first?.requestID == "refill-1" && pending?.requests.first?.method == "refill" &&
+                pending?.requests.first?.outcome == .unknown)
+            try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
+            try expect("outcome_unknown", earlier: true) { _ = try refill() }
+            try require(try journal.read()?.requests.first?.requestID == "refill-1")
+            return WorkerReply(["unknown": true]).wireResponse
+        }
+
+        if mode == "normal" || mode == "fresh" {
+            // A pre-send owner change is a refusal, never a journal reservation.
+            try expect("target_changed") {
+                _ = try channel.exchange(.ergo, value: 1, binding: "17", requestID: "not-sent", current: { false })
+            }
+            try require(try clear())
+            try require(try channel.passive(for: owner, current: current) == nil)
+            // Another admitted request owns the durable record. The
+            // channel's atomic begin and read guard both fail before sending.
+            let competing = try journal.begin(owner, method: "ergo", requestID: "competing")
+            let bytes = try Data(contentsOf: journal.path)
+            try expect("outcome_unknown", earlier: true) {
+                _ = try channel.exchange(.ergo, value: 2, binding: "17", requestID: "blocked", current: current)
+            }
+            try expect("outcome_unknown", earlier: true) { _ = try read() }
+            try require(try Data(contentsOf: journal.path) == bytes)
+            try require(try journal.finish(competing))
+            try require(try clear())
+            _ = try read()
+            let reply = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "write-1", current: current)
+            try require(reply.ergo == 100 && reply.binding == "17" && (try clear()))
+            try require(try channel.passive(for: owner, current: current)?.ergo == 100)
+            if mode == "normal" {
+                // Same PID with a different start token is not this lease.
+                try require(try channel.passive(for: .init(pid: pid, identity: "other-birth"), current: current) == nil)
+                try require(try channel.passive(for: owner, current: current) == nil)
+                _ = try read()
+                try require(try channel.passive(for: .init(pid: pid + 1, identity: owner.identity), current: current) == nil)
+                _ = try read()
+                try require(try channel.passive(for: owner, current: { false }) == nil)
+                _ = try read()
+                try expect("stale_action") {
+                    _ = try channel.exchange(.ergo, value: 7, binding: "9", requestID: "stale-1", current: current)
+                }
+                try require(try clear())
+                try require(try channel.passive(for: owner, current: current) == nil)
+                try require(try read().ergo == 100)
+            }
+            try channel.close()
+            try require(try channel.passive(for: owner, current: current) == nil)
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
+
+        // A same-PID exec can preserve both start token and bundle URL. The
+        // canonical executable must still be the admitted binary.
+        var diskProof: LiesOfPExecutableIdentity?
+        var diskReplacement: URL?
+        var path = "/tmp/Fixture.app/Contents/MacOS/first"
+        if mode == "disk-replaced" {
+            let original = URL(fileURLWithPath: params["image"] as! String)
+            let work = journal.path.deletingLastPathComponent()
+            let targetURL = work.appendingPathComponent("mounted", isDirectory: false)
+            let substitute = work.appendingPathComponent("new", isDirectory: false)
+            try FileManager.default.copyItem(at: original, to: targetURL)
+            try FileManager.default.copyItem(at: original, to: substitute)
+            let uuid = UUID(uuidString: SteamBundleInstall(bundle: original, executable: original, manifest: original)
+                .sliceUUID(cpu: CPU_TYPE_ARM64)!)!
+            diskProof = try LiesOfPExecutableVerifier(uuid: uuid)
+                .verify(targetURL).identity
+            diskReplacement = substitute
+            path = targetURL.path
+        }
+        let executable = TrainerTargetExecutable(path)
+        let changed = TrainerTargetExecutable("/tmp/Fixture.app/Contents/MacOS/second")
+        let target = BackendTarget(lifetime: owner, executable: executable)
+        try require(executable.url != changed.url)
+        if mode != "disk-replaced" { try require(executable.bundle == changed.bundle) }
+        try require(LiesOfPTransport.matchesCurrent(target, observed: owner, bundle: executable.bundle,
+                                                    path: executable.url.path, reidentified: owner))
+        try require(!LiesOfPTransport.matchesCurrent(target, observed: owner, bundle: changed.bundle,
+                                                     path: changed.url.path, reidentified: owner))
+        try require(!LiesOfPTransport.matchesCurrent(target, observed: owner, bundle: executable.bundle,
+                                                     path: executable.url.path, reidentified: .init(pid: pid, identity: "replacement")))
+        var checks = 0
+        let checkOwner = {
+            checks += 1
+            let path = mode == "retired" && checks > 1 ? changed.url.path : executable.url.path
+            if let diskReplacement, checks == 2 {
+                // The real native peer has evaluated the command; the
+                // admitted file's path is unchanged but now names new bytes
+                // (here an exact signed copy at a different inode). Never
+                // acknowledge that result under the retired file identity.
+                try self.require(rename(diskReplacement.path, executable.url.path) == 0)
+            }
+            return current() && LiesOfPTransport.matchesCurrent(target, observed: owner, bundle: executable.bundle,
+                                                                 path: path, reidentified: owner) &&
+                (diskProof?.isCurrent(at: executable.url) ?? true)
+        }
+        try expect("outcome_unknown", earlier: false) {
+            _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1",
+                                      timeout: mode == "lost" ? 0.25 : 2, current: checkOwner)
+        }
+        try unknown()
+        try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
+        try expect("outcome_unknown", earlier: true) {
+            _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "no-replay", current: current)
+        }
+        try unknown()
+        return WorkerReply(["unknown": true]).wireResponse
+    }
+}

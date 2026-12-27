@@ -1,0 +1,148 @@
+import Foundation
+
+#if canImport(Darwin)
+/// One verified process lifetime and its one admitted mailbox. Observation
+/// caching and the durable journal therefore have exactly the same owner.
+final class LiesOfPReceiptChannel {
+    let lifetime: ProcessLifetime
+    private let mailbox: CommandMailbox
+    private let journal: RuntimeRecoveryJournal
+    private let version: String
+    private var lastConfirmed: LiesOfPObservation?
+    private var closed = false
+    private(set) var speedMayBeOwned = false
+
+    private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
+    private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+    private static let restart = unknown.aboutEarlierAction
+
+    init(lifetime: ProcessLifetime, mailbox: CommandMailbox, journal: RuntimeRecoveryJournal, version: String) {
+        self.lifetime = lifetime
+        self.mailbox = mailbox
+        self.journal = journal
+        self.version = version
+    }
+
+    var isUsable: Bool { !closed && !mailbox.tainted && !mailbox.receiptPending }
+
+    /// No packet or fresh observation is implied by this call. A stale target
+    /// cannot acquire the snapshot, even if the operating system reused its PID.
+    func passive(for owner: ProcessLifetime, current: () throws -> Bool) throws -> LiesOfPObservation? {
+        guard lifetime.same(owner), isUsable, try current() else {
+            lastConfirmed = nil
+            return nil
+        }
+        return lastConfirmed
+    }
+
+    func close() throws {
+        closed = true
+        lastConfirmed = nil
+        try mailbox.close()
+    }
+
+    func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
+                  value: Int = 0, binding: String? = nil, requestID: String? = nil,
+                  timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
+        let admittedBinding = operation == .apply && (settings.mask != 0 || settings.speed != 1) ? lastConfirmed?.binding : binding
+        let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding)
+        let reservation: RecoveryRequest?
+        do {
+            guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
+            if operation == .read {
+                do { try journal.requireClear(lifetime) } catch { throw Self.restart }
+                reservation = nil
+            } else {
+                // begin checks and records under the same journal lock. A
+                // competing reservation cannot pass a stale preliminary read.
+                do { reservation = try journal.begin(lifetime, method: String(describing: operation), requestID: requestID) }
+                catch is RecoveryFailure { throw Self.restart }
+            }
+        } catch {
+            lastConfirmed = nil
+            throw error
+        }
+        func complete() throws {
+            if let reservation, try !journal.finish(reservation) { throw RecoveryFailure.lifetime }
+        }
+        func uncertain() -> WorkerFailure {
+            lastConfirmed = nil
+            mailbox.poison()
+            return Self.unknown
+        }
+
+        let priorSpeedOwnership = speedMayBeOwned
+        if operation == .apply && settings.speed != 1 { speedMayBeOwned = true }
+        let receipt: MailboxCommandReply
+        do {
+            receipt = try mailbox.execute(timeout: timeout, classifyError: { status, detail in
+                switch status {
+                case -41: return .refusal(WorkerFailure.invalid(detail))
+                case -42: return .refusal(WorkerFailure("stale_action", "liesOfP.error.changed"))
+                case -44: return .refusal(Self.unavailable) // native all-four preflight, no recover attempted
+                case -45: return .refusal(WorkerFailure("not_ready", "liesOfP.error.eventUnavailable"))
+                default: return .unknown(detail)
+                }
+            }, packet: { _ in packet })
+        } catch {
+            lastConfirmed = nil
+            let refusal: WorkerFailure
+            switch error {
+            case let failure as WorkerFailure where !failure.outcomeUnknown: refusal = failure
+            case MailboxFailure.notStarted, MailboxFailure.notSent, MailboxFailure.rejected,
+                 MailboxFailure.invalidRequest: refusal = Self.unavailable
+            case MailboxFailure.restartRequired, MailboxFailure.unacknowledged: refusal = Self.restart
+            default:
+                throw uncertain()
+            }
+            // This call proved it never evaluated the request, or gave an
+            // acknowledged definite refusal. Only its own reservation may go.
+            do { try complete() }
+            catch { throw uncertain() }
+            speedMayBeOwned = priorSpeedOwnership
+            throw refusal
+        }
+
+        do {
+            let report = try JSONDecoder().decode(LiesOfPWire.Report.self, from: Data(receipt.text.utf8))
+            let result = try report.observation(pid: lifetime.pid, version: version)
+            if let admittedBinding, result.binding != admittedBinding { throw BackendStorageError.malformed }
+            if operation == .apply {
+                let observed = LiesOfPResource.all.reduce(UInt32(0)) { bits, resource in
+                    result[keyPath: resource.reading] == nil ? bits : bits | resource.bit
+                }
+                let expected = result.binding == nil ? 0 : settings.mask & observed
+                let expectsOwnedSpeed = result.binding != nil && settings.speed != 1
+                guard result.activeMask == expected,
+                      settings.mask & ~result.eventCapabilities.rawValue == 0,
+                      settings.speed == 1 || result.eventCapabilities.contains(.gameSpeed),
+                      result.speedOwned == expectsOwnedSpeed,
+                      !expectsOwnedSpeed || result.speed == Double(Float(settings.speed)) else {
+                    throw BackendStorageError.malformed
+                }
+            }
+            if operation == .ergo, result.ergo != value { throw BackendStorageError.malformed }
+            if operation == .refill {
+                // A one-shot promises all four gauges, not just whatever
+                // subset happened to remain readable after it was evaluated.
+                let gauges = [result.health, result.stamina, result.fable, result.legion]
+                guard gauges.allSatisfy({ $0.map { $0.current == $0.maximum } == true }) else {
+                    throw BackendStorageError.malformed
+                }
+            }
+            // A receipt that arrived from the former owner cannot authorize a
+            // report for a replacement target.
+            guard try current() else { throw RecoveryFailure.lifetime }
+            try mailbox.acknowledge(receipt.ticket)
+            try complete()
+            lastConfirmed = result
+            speedMayBeOwned = result.speedOwned
+            return result
+        } catch {
+            // The packet was evaluated. Decode, owner, ACK or journal failures
+            // now leave the reservation unknown, never a pre-send refusal.
+            throw uncertain()
+        }
+    }
+}
+#endif

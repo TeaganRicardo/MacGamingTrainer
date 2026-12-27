@@ -1,0 +1,256 @@
+import Foundation
+
+/// A deterministic in-memory target for the real pack Worker and Core JSONL router.
+/// No native helper, launch path, game files or process discovery are compiled in.
+/// The trace lives only in the fixture's temporary HOME; it records actual calls
+/// (rather than trusting reply content to prove that a one-shot was not replayed).
+final class LiesOfPTransport: LiesOfPTransporting {
+    private var session = LiesOfPObservation(state: .notRunning)
+    private var desired = LiesOfPSettings()
+    private var refills = 0
+    private var scene = 0
+    private var restartChecks = 0
+    private var nextStatusFailure: WorkerFailure?
+    private let traceFile: URL
+    private let scenario: String
+    private var trace: [String] = []
+
+    init(dataDirectory: URL) throws {
+        try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+        traceFile = dataDirectory.appendingPathComponent("worker-fixture-trace.txt")
+        scenario = (try? String(contentsOf: dataDirectory.appendingPathComponent("worker-fixture-scenario.txt"), encoding: .utf8)) ?? ""
+        switch scenario {
+        case "external-debug-signed-no-record":
+            session = .init(state: .available, pid: 42, preparation: .prepared,
+                            buildWarnings: ["Steam build metadata unavailable; executable UUID and bundle version verified."])
+        case "external-stock": session = .init(state: .signatureRequired, pid: 42, preparation: .stock)
+        case "external-incompatible": session = .init(state: .incompatible, pid: 42, preparation: .conflict)
+        case "stopped-external-debug-signed-no-record": session = .init(state: .notRunning, preparation: .conflict)
+        case "stopped-stock": session = .init(state: .notRunning, preparation: .stock, canPrepare: true)
+        case "stopped-incompatible": session = .init(state: .notRunning, preparation: .conflict)
+        default: session = .init(state: .notRunning, preparation: .prepared, canRestore: true)
+        }
+        try Data().write(to: traceFile, options: .atomic)
+    }
+
+    private func record(_ event: String) {
+        trace.append(event)
+        // Test-owned directory. A broken trace must fail the witness, not be hidden.
+        try! Data((trace.joined(separator: "\n") + "\n").utf8).write(to: traceFile, options: .atomic)
+    }
+
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        nil
+    }
+
+    /// Only the isolated deterministic fixture can simulate qualified events.
+    /// Production observations never acquire these capabilities from this file.
+    private func reported() -> LiesOfPObservation {
+        if scenario == "unsupported-events" || session.state == .restartRequired || session.state == .unchecked {
+            session.eventCapabilities = []
+        } else if scenario == "health-only" {
+            session.eventCapabilities = .health
+        } else {
+            session.eventCapabilities = .allLegacy
+        }
+        return session
+    }
+
+    private func enterScene() {
+        scene += 1
+        session.binding = String(scene)
+        session.health = .init(current: 20, maximum: 100)
+        session.stamina = .init(current: -2, maximum: 80)
+        session.fable = .init(current: 0, maximum: 300)
+        session.legion = scenario == "missing-legion" ? nil : .init(current: 35, maximum: 100)
+        // No selected weapon: a durable preference is allowed but dormant.
+        session.hasWeapon = false
+        session.durability = nil
+        session.ergo = 4321
+        session.level = 10
+        session.nextLevelErgo = 500
+        session.humanity = 2
+        session.humanityLevel = 1
+        measureEffects()
+    }
+
+    private func measureEffects() {
+        guard session.binding != nil else { return }
+        // Legion currently reports no effect; world dilation is clamped.
+        session.activeMask = desired.mask & ~UInt32(8 | 16)
+        session.speed = min(desired.speed, 2)
+        session.speedOwned = desired.speed != 1
+        session.activeAttributes = 0
+        session.attributes = desired.boosts.enumerated().map { i, value in
+            // The native contract targets a temporary TOTAL, not an increment;
+            // zero releases only this attribute to its original observed value.
+            guard value > 0 else { return i + 11 }
+            session.activeAttributes |= 1 << i
+            return value
+        }
+    }
+
+    func status(passive: Bool) throws -> LiesOfPObservation {
+        record(passive ? "passive" : "status")
+        if !passive, let failure = nextStatusFailure {
+            nextStatusFailure = nil
+            if failure.outcomeUnknown { session = .init(state: .restartRequired, pid: session.pid) }
+            throw failure
+        }
+        // A passive probe returns the last confirmed same-lease observation.
+        // It does not enter a scene or dispatch a native read.
+        if passive, session.state == .connected { return reported() }
+        if !passive, session.state == .restartRequired {
+            restartChecks += 1
+            // The controlled replacement is visible only after two active probes.
+            // No operation may clear the old process fence by itself.
+            if restartChecks == 2 { session = .init(state: .available, pid: 43) }
+        }
+        if session.state == .connected && session.binding == nil { enterScene() }
+        return reported()
+    }
+
+    func launch() throws {
+        guard session.state == .notRunning else {
+            throw WorkerFailure("game_running", "host.backend.error.gameRunning", arguments: [WorkerConfiguration.displayName])
+        }
+        record("launch")
+        // This is a normal Steam launch, whatever the installed signature/build.
+        // A stopped external copy has no Trainer maintenance receipt, but
+        // its independently observed live eligibility can still permit attach.
+        let externallySigned = scenario == "stopped-external-debug-signed-no-record"
+        let state: LiesOfPObservation.State = externallySigned ? .available
+            : session.preparation == .stock ? .signatureRequired
+            : session.preparation == .prepared ? .available : .incompatible
+        session = .init(state: state, pid: 42, preparation: externallySigned ? .prepared : session.preparation)
+    }
+
+    func prepare(restore: Bool) throws -> LiesOfPObservation {
+        record(restore ? "restore-attempt" : "prepare-attempt")
+        guard session.state == .notRunning else { throw WorkerFailure("game_running", "host.workbench.quitFirst") }
+        guard restore ? session.canRestore : session.canPrepare else {
+            throw WorkerFailure("incompatible", "liesOfP.error.incompatible")
+        }
+        record(restore ? "restore-signature" : "prepare-signature")
+        session = restore ? .init(state: .notRunning, preparation: .stock, canPrepare: true)
+            : .init(state: .notRunning, preparation: .prepared, canRestore: true)
+        return reported()
+    }
+
+    func connect(until deadline: ContinuousClock.Instant) throws -> LiesOfPObservation {
+        record("connect")
+        if session.state == .restartRequired {
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
+        }
+        if session.state == .connected { return reported() }
+        if session.state == .signatureRequired { throw WorkerFailure("attach_denied", "liesOfP.error.signatureRequired") }
+        if session.state == .incompatible { throw WorkerFailure("incompatible", "liesOfP.error.incompatible") }
+        guard session.state == .available else { throw WorkerFailure("not_running", "liesOfP.error.notRunning") }
+        let pid = session.pid
+        desired = .init()
+        session = .init(state: .connected, pid: pid, preparation: .prepared)
+        if ["ready-on-connect", "conflicting-active", "conflicting-attributes", "conflicting-speed", "unproven-ready"].contains(scenario) { enterScene() }
+        if scenario == "conflicting-active" { session.activeMask = 1 }
+        if scenario == "conflicting-attributes" { session.activeAttributes = 1 }
+        if scenario == "conflicting-speed" { session.speed = 2 }
+        var first = reported()
+        // A verified new fake lease resets its own resident state. Never cache
+        // this one-shot proof in `session` or repeat it on existing connects.
+        // conflicting-active is intentionally inconsistent to test the guard.
+        first.freshDefaultLease = scenario != "unproven-ready"
+        return first
+    }
+
+    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation {
+        precondition(session.state == .connected)
+        // Any effect not advertised by this fake lease is a fixture failure,
+        // independent of whether the Workbench claimed it was unavailable.
+        if scenario == "unsupported-events" { precondition(settings == LiesOfPSettings()) }
+        if scenario == "health-only" {
+            precondition(settings == settings.nativeProjection(.health))
+        }
+        record("apply:\(requestID)")
+        if requestID == "unknown" {
+            restartChecks = 0
+            session = .init(state: .restartRequired, pid: session.pid)
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+        }
+        // Refusal injection is before any durable setting is applied. The
+        // explicit scenarios distinguish same lease, replacement and poison.
+        switch requestID {
+        case "definite-invalid": throw WorkerFailure.invalid("Fixture rejected packet")
+        case "definite-value": throw WorkerFailure("invalid_value", "liesOfP.error.attribute")
+        case "definite-not-ready": throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        case "refusal-replaced":
+            session = .init(state: .available, pid: 43)
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        case "refusal-poisoned":
+            restartChecks = 0
+            session = .init(state: .restartRequired, pid: session.pid)
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        case "refusal-read-unavailable":
+            nextStatusFailure = WorkerFailure("not_ready", "liesOfP.error.notReady")
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        case "refusal-read-unknown":
+            nextStatusFailure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        case "target-changed":
+            session = .init(state: .available, pid: 43)
+            throw WorkerFailure("target_changed", "liesOfP.error.changed")
+        default: break
+        }
+        desired = settings
+        measureEffects()
+        return reported()
+    }
+
+    private func checkOwner(_ binding: String, requestID: String) throws {
+        // Model game-thread retirement between the last read and a command.
+        if requestID == "scene-race" { enterScene() }
+        guard session.state == .connected, binding == session.binding else {
+            record("stale:\(requestID)")
+            throw WorkerFailure("stale_action", "liesOfP.error.changed")
+        }
+    }
+
+    func refill(binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        if requestID == "gauge-race" {
+            session.legion = nil
+            record("refused:\(requestID)")
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        }
+        record("refill:\(requestID):\(binding)")
+        refills += 1
+        for field in [\LiesOfPObservation.health, \.stamina, \.fable, \.legion] {
+            guard let reading = session[keyPath: field] else { continue }
+            session[keyPath: field] = .init(current: reading.maximum, maximum: reading.maximum)
+        }
+        session.runtimeRevision = "refill-\(refills)"
+        return reported()
+    }
+
+    func setErgo(_ value: Int, binding: String, requestID: String) throws -> LiesOfPObservation {
+        try checkOwner(binding, requestID: requestID)
+        record("ergo:\(requestID):\(binding):\(value)")
+        session.ergo = value
+        return reported()
+    }
+
+    func disconnect(requestID: String) throws {
+        precondition(session.state == .connected)
+        record("disconnect:\(requestID)")
+        desired = .init()
+        session = .init(state: .available, pid: session.pid)
+    }
+
+    func close() {
+        if session.state == .connected { session = .init(state: .available, pid: session.pid) }
+    }
+}
+
+/// The synthetic business-logic worker never runs a native bootstrap helper.
+enum LiesOfPDirect {
+    static let mode = "--fixture-bootstrap-disabled"
+    static func serve() -> Int32 { 64 }
+}

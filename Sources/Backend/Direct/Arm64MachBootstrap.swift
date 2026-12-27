@@ -216,6 +216,12 @@ enum Arm64MachBootstrap {
     private static func codeSigningOperation(_ pid: pid_t, _ operation: UInt32,
                                              _ data: UnsafeMutableRawPointer, _ size: Int) -> Int32
 
+    /// Read-only discovery: the same prerequisite as the actual attach, with
+    /// no task port request and no claim that attachment will succeed.
+    static func isEligible(_ pid: pid_t) -> Bool {
+        pid > 0 && (try? requireModifiableCode(pid)) != nil
+    }
+
     /// Reads the kernel's signing flags first: asking for the task port of a
     /// target that is not prepared makes macOS wait for an administrator's approval.
     /// Prepared targets also carry `allow-unsigned-executable-memory`, turning

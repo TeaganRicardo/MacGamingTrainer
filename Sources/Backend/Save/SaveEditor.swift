@@ -592,7 +592,14 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
                 }
                 if try file.digest() == hash { throw SaveFailure.editor("No changes to apply.") }
             }
-            result = try service.replace([key: bytes], expectedPaths: [key: destination.path], allowRunning: hot) {
+            // A stopped-only edit is reviewed against a selected physical
+            // destination and its bytes. A changed same-path file must be
+            // reselected, not silently overwritten by the older candidate.
+            // hotPreferred deliberately supports pinned-source replacement
+            // while gameplay may continue; its existing checkpoint contract stays.
+            let expectedHashes = service.spec.restorePolicy == "stoppedOnly" ? [key: destination.digest] : [:]
+            result = try service.replace([key: bytes], expectedPaths: [key: destination.path],
+                                         expectedHashes: expectedHashes, allowRunning: hot) {
                 guard try doc.codec.encode(doc.codec.decode(file.data())) == bytes else {
                     throw SaveFailure.restore("Installed data did not round-trip.")
                 }

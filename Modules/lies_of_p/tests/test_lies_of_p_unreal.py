@@ -1,0 +1,24 @@
+# mgt-test: macos
+"""Exercise the macOS task bridge against an owned queue and synthetic UE objects."""
+
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+
+def main():
+    fixtures = Path(__file__).parent / "fixtures"
+    with tempfile.TemporaryDirectory() as directory:
+        for name in ("unreal_runtime", "unreal_direct"):
+            binary = Path(directory) / name
+            subprocess.run([
+                "xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os",
+                "-I", Path(__file__).resolve().parents[3] / "Native/CommandMailbox",
+                fixtures / (name + ".m"), "-framework", "Foundation", "-o", binary,
+            ], check=True, timeout=60)
+            subprocess.run([binary], check=True, timeout=10)
+
+
+if __name__ == "__main__":
+    main()

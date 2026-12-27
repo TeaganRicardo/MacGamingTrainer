@@ -1,0 +1,787 @@
+# mgt-test: both
+"""Exercise the pack's real Swift business logic against a deterministic transport."""
+from __future__ import annotations
+
+import json
+import platform
+import plistlib
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+MODULE = Path(__file__).resolve().parents[1]
+ROOT = MODULE.parents[1]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
+from build_support_fixture import compile_build_tool
+from module_contract_helpers import (
+    assert_no_global_defaults_mutation, check_command_contract_codegen,
+    check_module_layout, check_module_localization, check_module_test_isolation,
+    check_single_module_production_isolation,
+)
+from portable_worker_fixture import worker_exchange
+from supported_build import validate_supported_build
+
+
+def read(path: Path):
+    return json.loads(path.read_text())
+
+
+def build(base: Path) -> Path:
+    spec = read(MODULE / "module.json")
+    source = base / spec["id"]
+    source.mkdir()
+    spec.pop("nativeLibraries")
+    # This fake transport can run on either CI host. Keep the real product's
+    # declared arm64 platform intact; only the isolated mock has host arch.
+    spec["buildRequirements"]["architectures"] = [platform.machine()]
+    spec["hostCapabilities"].pop("sidebarIconResource")
+    spec["appResources"] = [f for f in spec["appResources"] if f["destination"] != "SidebarIcon.icns"]
+    (source / "module.json").write_text(json.dumps(spec))
+    (source / spec["supportedBuild"]["referenceDirectory"]).mkdir(parents=True)
+    for relative in ["commands.json", spec["supportedBuild"]["nativeUUIDHeader"],
+                     spec["buildRequirements"]["entitlements"],
+                     *(resource["source"] for resource in spec["appResources"])]:
+        target = source / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(MODULE / relative, target)
+    shutil.copytree(MODULE / "worker", source / "worker", ignore=shutil.ignore_patterns("Transport"))
+    shutil.copyfile(MODULE / "tests/fixtures/WorkerTransport.swift", source / "worker/WorkerTransport.swift")
+    tool = compile_build_tool(base / "mgt-build-tool")
+    pack = base / "pack"
+    subprocess.run([tool, "build-pack", "--module-dir", source, "--output", pack], cwd=ROOT, check=True, timeout=240)
+    subprocess.run([tool, "verify-pack", pack], cwd=ROOT, check=True, timeout=60)
+    return pack
+
+
+def call(command, token=None, **params):
+    request = {"command": command, "params": params}
+    if token is not None:
+        request["id"] = token
+    return request
+
+
+def refused(receipt, code, *, earlier=False):
+    assert receipt["ok"] is False, receipt
+    assert receipt["error"]["code"] == code, receipt
+    assert receipt["error"].get("earlierAction", False) is earlier, receipt
+
+
+def page(receipt):
+    assert receipt["ok"] is True, receipt
+    return receipt["result"]["workbench"]
+
+
+class ModuleContracts(unittest.TestCase):
+    def test_shared_source_contracts(self):
+        # Existing canonical per-module checks, in the existing portable test
+        # entry rather than another job. The stock rules are bound by the
+        # generic supported-build validator, not a synthetic backend/symbols.json
+        # resource: this native module compiles its own build-pinned headers.
+        check_module_layout("lies_of_p", expected_swift_module="LiesOfP", expected_lua=())
+        self.assertEqual(validate_supported_build(MODULE / "module.json"),
+                         read(MODULE / "module.json")["supportedBuild"])
+        check_module_localization("lies_of_p", expected_namespace="liesOfP", check_swift_cjk=True)
+        check_command_contract_codegen("lies_of_p")
+        self.assertEqual(check_module_test_isolation(ROOT, "lies_of_p"), [])
+        self.assertEqual(check_single_module_production_isolation(ROOT, "lies_of_p"), [])
+        assert_no_global_defaults_mutation(MODULE / "tests")
+
+
+class LocalizationContract(unittest.TestCase):
+    def test_bilingual_pack_contract(self):
+        # Pure stdlib contract check within the existing suite; running this
+        # class alone does not invoke Workbench.setUpClass or compile a pack.
+        subprocess.run([sys.executable, MODULE / "tests/fixtures/localization_contract.py"],
+                       cwd=ROOT, check=True)
+
+
+class Workbench(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(prefix="lies-of-p-worker-")
+        cls.addClassCleanup(temp.cleanup)
+        cls.base = Path(temp.name).resolve()
+        cls.pack = build(cls.base)
+
+    def exchange(self, *requests, home=None, scenario=None):
+        worker = self.pack / "worker/lies_of_p-worker"
+        home = home or self.base / self._testMethodName
+        if scenario is not None:
+            data = home / "Library/Application Support/MacGamingTrainer/lies_of_p"
+            data.mkdir(parents=True, exist_ok=True)
+            (data / "worker-fixture-scenario.txt").write_text(scenario)
+        records = [{"id": f"r-{i}", **request} for i, request in enumerate(requests)]
+        result = worker_exchange(worker, self.pack / "pack.json", home, records)
+        self.assertEqual(len(result), len(requests))
+        return result
+
+    def trace(self, home=None):
+        data = (home or self.base / self._testMethodName) / "Library/Application Support/MacGamingTrainer/lies_of_p"
+        return (data / "worker-fixture-trace.txt").read_text().splitlines()
+
+    @staticmethod
+    def connect():
+        return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
+
+    def test_detached(self):
+        initial, selected, disallowed = self.exchange(call("status"), call("set_feature", feature="health", enabled=True),
+                                                      call("refill", player="1"))
+        self.assertEqual(page(initial)["connectionMode"], "launchOwned")
+        self.assertEqual(page(selected)["shortcutFeedback"], "deferred")
+        self.assertFalse(disallowed["ok"])
+
+
+    def test_direct_receipt_fields_keep_exact_omission_and_request_metadata(self):
+        detached, selected, unchanged, launching, available, menu, ready, active, checked, rejected, after = self.exchange(
+            call("status"), call("set_feature", "select-health", feature="health", enabled=True), call("status"),
+            call("launch"), call("status"), call("connect"), call("status"),
+            call("set_feature", "select-stamina", feature="stamina", enabled=True), call("status"),
+            call("set_attribute", "definite-value", attribute="capacity", value=55), call("status"),
+        )
+        ordinary_keys = {"connected", "waiting", "status", "detail", "controls", "settings", "connectionMode", "sessionIssues"}
+        self.assertEqual(set(page(detached)), ordinary_keys)
+        self.assertEqual(set(detached["result"]), {"workbench"})
+        self.assertEqual(page(detached)["controls"]["health"], {"issue": {"key": "liesOfP.status.detail.notRunning"}})
+        chosen = dict(page(selected))
+        self.assertEqual(chosen.pop("shortcutFeedback"), "deferred")
+        self.assertEqual(chosen, page(unchanged), "one-shot metadata leaked into a status receipt")
+        self.assertEqual(page(available)["waiting"], True)
+        self.assertNotIn("value", page(menu)["controls"]["stamina"])
+        self.assertEqual(page(ready)["controls"]["stamina"], {"value": -2, "maximum": 80})
+        self.assertEqual(page(ready)["controls"]["vitality"]["detail"],
+                         {"key": "liesOfP.stat.boost.current", "arguments": ["11"]})
+        self.assertEqual(page(ready)["controls"]["refill"], {"binding": {"player": "1"}})
+        effect = dict(page(active))
+        self.assertEqual(effect.pop("shortcutFeedback"), "enabled")
+        self.assertEqual(effect, page(checked))
+        refused(rejected, "invalid_value")
+        state = dict(rejected["state"]["workbench"])
+        self.assertEqual(state.pop("notice"), {"text": {"key": "liesOfP.error.attribute", "arguments": []}, "tone": "warning"})
+        self.assertEqual(state, page(after), "error metadata leaked or confirmed state changed")
+        self.assertEqual(rejected["targetScope"], {"kind": "process", "pid": 42})
+        self.assertNotIn("shortcutFeedback", state)
+        self.assertNotIn("profiles", rejected["state"])
+
+    def test_worker_debugger_entitlement(self):
+        # Actual packaged fixture Worker, not merely a declaration. The Core
+        # executable is untouched and is not part of this independent pack.
+        expected = {"com.apple.security.cs.debugger": True}
+        manifest = read(MODULE / "module.json")
+        self.assertEqual(plistlib.loads((MODULE / manifest["buildRequirements"]["entitlements"]).read_bytes()), expected)
+        if sys.platform == "darwin":
+            worker = self.pack / "worker/lies_of_p-worker"
+            signed = subprocess.run(["codesign", "--display", "--entitlements", "-", "--xml", worker],
+                                    check=True, capture_output=True)
+            self.assertEqual(plistlib.loads(signed.stdout), expected)
+
+    def test_external_steam_launch_attach(self):
+        # A running eligible copy is discoverable and attachable even though
+        # this Worker did not launch or prepare it; no Trainer backup exists.
+        # Passive discovery reads no
+        # gameplay effect. A fresh default lease needs no redundant apply.
+        status, passive, diagnostics, connected, ready = self.exchange(
+            call("status"), call("passive_status"), call("diagnostics"), call("connect", "external-ready"), call("status"),
+            scenario="external-debug-signed-no-record")
+        for result in (status, passive):
+            report = page(result)
+            self.assertEqual(report["connectionMode"], "attachable")
+            self.assertNotIn("connect", report.get("sessionIssues", {}))
+            self.assertIn("issue", report["controls"]["prepareSignature"])
+            self.assertIn("issue", report["controls"]["restoreSignature"])
+        self.assertTrue(page(connected)["connected"])
+        self.assertTrue(page(ready)["connected"])
+        self.assertTrue(diagnostics["ok"], diagnostics)
+        self.assertEqual(diagnostics["result"]["diagnostics"]["state"]["buildWarnings"],
+                         ["Steam build metadata unavailable; executable UUID and bundle version verified."])
+        self.assertEqual(self.trace(), ["status", "passive", "passive", "connect", "status"])
+
+    def test_externally_signed_without_trainer_backup_cannot_restore(self):
+        status, denied_restore, launched, available, connected = self.exchange(
+            call("status"), call("restore"), call("launch"), call("status"), call("connect"),
+            scenario="stopped-external-debug-signed-no-record")
+        report = page(status)
+        self.assertEqual(report["connectionMode"], "launchOwned")
+        self.assertIn("issue", report["controls"]["prepareSignature"])
+        self.assertEqual(report["controls"]["restoreSignature"]["issue"]["key"],
+                         "liesOfP.manage.signing.conflict")
+        refused(denied_restore, "incompatible")
+        self.assertEqual(page(launched)["status"]["key"], "liesOfP.status.launching")
+        self.assertEqual(page(available)["connectionMode"], "attachable")
+        self.assertTrue(page(connected)["connected"])
+        self.assertEqual(self.trace(), ["status", "restore-attempt", "launch", "status", "connect"])
+
+    def test_external_unsigned_and_incompatible_are_distinct(self):
+        for scenario, reason, error in (("external-stock", "signatureRequired", "attach_denied"),
+                                         ("external-incompatible", "incompatible", "incompatible")):
+            with self.subTest(scenario=scenario):
+                home = self.base / self._testMethodName / scenario
+                status, selected, retry, refused_prepare, after = self.exchange(
+                    call("status"), call("set_feature", feature="health", enabled=True), call("connect"),
+                    call("prepare"), call("status"), home=home, scenario=scenario)
+                refused(retry, error)
+                self.assertEqual(retry["error"].get("code"), error)
+                refused(refused_prepare, "game_running")
+                for report in (page(status), retry["state"]["workbench"], page(after)):
+                    self.assertEqual(report["status"]["key"], "liesOfP.status." + reason)
+                    self.assertEqual(report["connectionMode"], "offlineOnly")
+                    self.assertIn("connect", report["sessionIssues"])
+                    self.assertEqual(report["currentIssues"][0]["text"]["key"], "liesOfP.status.detail." + reason)
+                    self.assertIn("issue", report["controls"]["prepareSignature"])
+                    self.assertIn("issue", report["controls"]["restoreSignature"])
+                self.assertTrue(page(selected)["settings"]["health"])
+                self.assertTrue(page(after)["settings"]["health"])
+                self.assertEqual(self.trace(home), ["status", "connect", "passive", "prepare-attempt", "status"])
+
+    def test_one_time_explicit_preparation_and_ordinary_launch(self):
+        status, chosen, prepared, repeated, refresh, launched, duplicate, available, connected, ready = self.exchange(
+            call("status"), call("set_game_speed", speed=1.5), call("prepare"), call("prepare"), call("status"),
+            call("launch"), call("launch"), call("status"), call("connect", "prepared-connect"), call("status"),
+            scenario="stopped-stock")
+        self.assertNotIn("issue", page(status)["controls"]["prepareSignature"])
+        self.assertIn("issue", page(status)["controls"]["restoreSignature"])
+        self.assertIn("issue", page(prepared)["controls"]["prepareSignature"])
+        self.assertNotIn("issue", page(prepared)["controls"]["restoreSignature"])
+        self.assertEqual(page(prepared)["settings"], page(chosen)["settings"])
+        refused(repeated, "incompatible")
+        self.assertNotIn("issue", page(refresh)["controls"]["restoreSignature"])
+        self.assertEqual(page(launched)["status"]["key"], "liesOfP.status.launching")
+        refused(duplicate, "game_running")
+        self.assertEqual(page(available)["connectionMode"], "attachable")
+        self.assertTrue(page(connected)["connected"])
+        self.assertEqual(page(ready)["controls"]["gameSpeed"]["readback"]["value"], 1.5)
+        trace = self.trace()
+        self.assertEqual(trace.count("prepare-signature"), 1)
+        self.assertEqual(trace.count("prepare-attempt"), 2)
+        self.assertEqual(trace.count("launch"), 1)  # second request refused before dispatch
+        self.assertEqual(trace.count("apply:prepared-connect"), 1)
+        self.assertEqual(trace.count("connect"), 1)
+
+    def test_restore_and_unprepared_or_unsupported_steam_launch(self):
+        for scenario, reason in (("stopped-stock", "signatureRequired"), ("stopped-incompatible", "incompatible")):
+            with self.subTest(scenario=scenario):
+                home = self.base / self._testMethodName / scenario
+                requests = [call("status")]
+                if scenario == "stopped-stock": requests.extend([call("prepare"), call("restore")])
+                results = self.exchange(*requests, call("launch"), call("status"), home=home, scenario=scenario)
+                self.assertEqual(page(results[0])["connectionMode"], "launchOwned")
+                if scenario == "stopped-stock":
+                    self.assertIn("issue", page(results[-3])["controls"]["restoreSignature"])
+                    self.assertNotIn("issue", page(results[-3])["controls"]["prepareSignature"])
+                self.assertEqual(page(results[-2])["status"]["key"], "liesOfP.status.launching")
+                self.assertEqual(page(results[-1])["status"]["key"], "liesOfP.status." + reason)
+                self.assertEqual(page(results[-1])["connectionMode"], "offlineOnly")
+                trace = self.trace(home)
+                self.assertEqual(trace.count("launch"), 1)
+                self.assertEqual(trace.count("prepare-signature"), int(scenario == "stopped-stock"))
+                self.assertEqual(trace.count("restore-signature"), int(scenario == "stopped-stock"))
+                self.assertNotIn("connect", trace)
+
+    def test_connection_and_observed_effects(self):
+        (offline, launching, available, menu, ready, enabled, unconfirmed, dormant,
+         speed, invalid_speed, attribute, other_attribute, fraction, refill, replay,
+         stale, ergo, invalid_ergo, refresh, disabled) = self.exchange(
+            *self.connect(),
+            call("set_feature", "health-on", feature="health", enabled=True),
+            call("set_feature", "legion-on", feature="legion", enabled=True),
+            call("set_feature", "durability-on", feature="durability", enabled=True),
+            call("set_game_speed", "speed", speed=2.75),
+            call("set_game_speed", "invalid-speed", speed=1.234),
+            call("set_attribute", "vitality", attribute="vitality", value=20),
+            call("set_attribute", "vigor", attribute="vigor", value=7),
+            call("set_attribute", "fraction", attribute="vitality", value=3.5),
+            call("refill", "refill", player="1"), call("refill", "refill", player="1"),
+            call("refill", "stale-owner", player="01"),
+            call("set_ergo", "zero-ergo", player="1", value=0),
+            call("set_ergo", "invalid-ergo", player="1", value=-1),
+            call("status"), call("disable_all", "disable"),
+        )
+        self.assertEqual(page(offline)["connectionMode"], "launchOwned")
+        self.assertEqual(page(offline)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
+        self.assertEqual(page(launching)["status"]["key"], "liesOfP.status.launching")
+        self.assertEqual(page(available)["connectionMode"], "attachable")
+        self.assertTrue(page(menu)["connected"])
+        self.assertEqual(page(menu)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
+        for key in ("health", "stamina", "fable", "legion", "ergo", "durability", "refill"):
+            ctl = page(menu)["controls"][key]
+            self.assertNotIn("value", ctl)
+            self.assertNotIn("binding", ctl)
+            self.assertIn("issue", ctl)
+        controls = page(ready)["controls"]
+        self.assertEqual(controls["health"]["value"], 20)
+        self.assertEqual(controls["health"]["maximum"], 100)
+        self.assertEqual(controls["stamina"]["value"], -2)
+        self.assertEqual(controls["fable"]["value"], 0)
+        self.assertEqual(controls["vitality"]["value"], 0)
+        self.assertEqual(controls["vitality"]["readback"]["value"], 11)
+        self.assertEqual(controls["refill"]["binding"], {"player": "1"})
+        self.assertEqual(controls["ergo"]["binding"], {"player": "1"})
+        self.assertNotIn("binding", controls["level"])
+        self.assertEqual(page(enabled)["shortcutFeedback"], "enabled")
+        self.assertTrue(page(enabled)["controls"]["keepHealth"]["active"])
+        self.assertEqual(page(unconfirmed)["shortcutFeedback"], "unconfirmed")
+        self.assertTrue(page(unconfirmed)["controls"]["keepLegion"]["value"])
+        self.assertFalse(page(unconfirmed)["controls"]["keepLegion"]["active"])
+        self.assertEqual(page(dormant)["shortcutFeedback"], "deferred")
+        self.assertTrue(page(dormant)["controls"]["keepDurability"]["dormant"])
+        self.assertFalse(page(dormant)["controls"]["keepDurability"]["active"])
+        control = page(speed)["controls"]["gameSpeed"]
+        self.assertEqual(control["value"], 2.75)
+        self.assertEqual(control["readback"], {"kind": "configured", "value": 2})
+        refused(invalid_speed, "invalid_value")
+        self.assertEqual(page(attribute)["controls"]["vitality"]["readback"]["value"], 20)
+        self.assertEqual(page(attribute)["controls"]["vigor"]["readback"]["value"], 12)
+        attrs = page(other_attribute)["controls"]
+        self.assertEqual(attrs["vitality"]["value"], 20)
+        self.assertEqual(attrs["vigor"]["value"], 7)
+        self.assertEqual(attrs["vigor"]["readback"]["value"], 7)
+        self.assertEqual(attrs["capacity"]["readback"]["value"], 13)
+        refused(fraction, "invalid_value")
+        self.assertEqual(page(refill)["shortcutFeedback"], "completed")
+        for gauge in ("health", "stamina", "fable", "legion"):
+            current = page(refill)["controls"][gauge]
+            self.assertEqual(current["value"], current["maximum"])
+        self.assertEqual(refill, replay)
+        refused(stale, "stale_action")
+        self.assertEqual(page(ergo)["controls"]["ergo"]["value"], 0)
+        refused(invalid_ergo, "invalid_value")
+        self.assertNotIn("shortcutFeedback", page(refresh))
+        self.assertEqual(page(disabled)["shortcutFeedback"], "disabled")
+        self.assertEqual(page(disabled)["controls"]["gameSpeed"]["readback"]["value"], 1)
+        self.assertEqual(page(disabled)["controls"]["ergo"]["value"], 0)
+        self.assertEqual(page(disabled)["controls"]["vitality"]["readback"]["value"], 11)
+        self.assertTrue(all(v == 0 for v in page(disabled)["settings"]["attributes"].values()))
+        trace = self.trace()
+        self.assertEqual(trace.count("refill:refill:1"), 1)
+        self.assertIn("ergo:zero-ergo:1:0", trace)
+        self.assertNotIn("apply:invalid-speed", trace)
+        self.assertNotIn("apply:fraction", trace)
+        self.assertFalse(any("stale-owner" in line or "invalid-ergo" in line for line in trace))
+
+    def test_unsupported_events_fail_closed_without_erasing_intent(self):
+        resources = ("health", "stamina", "fable", "legion", "durability", "invulnerability")
+        attributes = ("vitality", "vigor", "capacity", "motivity", "technique", "advance")
+        retained = dict.fromkeys(resources, True)
+        retained.update(speed=1.5, attributes=dict.fromkeys(attributes, 7))
+        controls = tuple("keep" + field.title() for field in resources[:-1]) + ("preventDamage",) + attributes + ("gameSpeed",)
+        denials = [call("set_feature", feature=field, enabled=False) for field in resources]
+        denials += [call("set_attribute", attribute=field, value=0) for field in attributes]
+        denials += [call("set_game_speed", speed=1)]
+        issue_key = "liesOfP.error.eventUnavailable"
+
+        def unavailable(receipt):
+            report = page(receipt)
+            self.assertEqual(report["settings"], retained)
+            for control in controls:
+                self.assertEqual(report["controls"][control]["issue"]["key"], issue_key)
+                self.assertFalse(report["controls"][control].get("active", False))
+                self.assertFalse(report["controls"][control].get("dormant", False))
+            return report
+
+        replies = self.exchange(
+            call("restore_settings", **retained), call("status"), *denials,
+            call("set_game_speed", speed=0.24), call("status"),
+            *self.connect(), *denials, call("refill", "explicit-refill", player="1"),
+            call("set_ergo", "explicit-ergo", player="1", value=4322), call("status"),
+            scenario="unsupported-events",
+        )
+        n = len(denials)
+        unavailable(replies[0])
+        unavailable(replies[1])
+        for receipt in replies[2:2+n]:
+            refused(receipt, "not_ready")
+            self.assertEqual(receipt["error"]["presentation"], issue_key)
+        refused(replies[2+n], "invalid_value")
+        unavailable(replies[3+n])
+        ready = unavailable(replies[8+n])
+        self.assertTrue(ready["connected"])
+        self.assertEqual(ready["controls"]["health"]["value"], 20)
+        self.assertEqual(ready["controls"]["gameSpeed"]["value"], 1.5)
+        self.assertEqual(ready["controls"]["gameSpeed"]["readback"], {"kind": "configured", "value": 1})
+        for receipt in replies[9+n:9+2*n]:
+            refused(receipt, "not_ready")
+            self.assertEqual(receipt["error"]["presentation"], issue_key)
+        refill, ergo, last = replies[-3:]
+        self.assertEqual(page(refill)["shortcutFeedback"], "completed")
+        self.assertEqual(page(ergo)["controls"]["ergo"]["value"], 4322)
+        unavailable(last)
+        trace = self.trace()
+        self.assertFalse(any(line.startswith("apply:") for line in trace), trace)
+        self.assertEqual(trace.count("refill:explicit-refill:1"), 1)
+        self.assertEqual(trace.count("ergo:explicit-ergo:1:4322"), 1)
+
+    def test_invulnerability_and_keep_health_are_independent(self):
+        # Synthetic capabilities and readback only, not proof that distinct
+        # pre-damage immunity has been qualified in production.
+        (*_, ready, prevention, both, health_only, none, selected, cleared) = self.exchange(
+            *self.connect(), call("set_feature", "prevent-on", feature="invulnerability", enabled=True),
+            call("set_feature", "health-on", feature="health", enabled=True),
+            call("set_feature", "prevent-off", feature="invulnerability", enabled=False),
+            call("set_feature", "health-off", feature="health", enabled=False),
+            call("set_feature", "prevent-again", feature="invulnerability", enabled=True),
+            call("disable_all", "disable-all"),
+        )
+        for receipt, expected in [(ready, (False, False)), (prevention, (True, False)),
+                                  (both, (True, True)), (health_only, (False, True)),
+                                  (none, (False, False)), (selected, (True, False)),
+                                  (cleared, (False, False))]:
+            report = page(receipt)
+            self.assertEqual((report["settings"]["invulnerability"], report["settings"]["health"]), expected)
+            controls = report["controls"]
+            self.assertNotIn("invulnerability", controls, "Prevention must not add a second health metric")
+            self.assertEqual((controls["preventDamage"]["active"], controls["keepHealth"]["active"]), expected)
+            self.assertEqual(controls["health"], {"value": 20, "maximum": 100})
+        self.assertEqual(page(cleared)["shortcutFeedback"], "disabled")
+        # Default shortcuts are stable across installation/update, and the
+        # new shortcut follows the six existing ordinary actions.
+        self.assertEqual(read(MODULE / "workbench.json")["shortcuts"]["slots"], [
+            "keepHealth", "keepStamina", "keepFable", "keepLegion", "keepDurability",
+            "refill", "preventDamage", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"])
+
+    def test_only_admitted_native_preferences_are_projected(self):
+        retained = {"health": True, "stamina": False, "fable": False, "legion": False,
+                    "durability": False, "invulnerability": True, "speed": 1.5,
+                    "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 7)}
+        (*_, ready, denied_invulnerability, denied_speed, off) = self.exchange(
+            call("restore_settings", **retained), *self.connect(),
+            call("set_feature", "unavailable-invulnerability", feature="invulnerability", enabled=False),
+            call("set_game_speed", "unavailable-speed", speed=1),
+            call("set_feature", "disable-health", feature="health", enabled=False),
+            scenario="health-only")
+        report = page(ready)
+        self.assertEqual(report["settings"], retained)
+        self.assertTrue(report["controls"]["keepHealth"]["active"])
+        self.assertNotIn("issue", report["controls"]["keepHealth"])
+        self.assertFalse(report["controls"]["preventDamage"]["active"])
+        self.assertEqual(report["controls"]["preventDamage"]["issue"]["key"], "liesOfP.error.eventUnavailable")
+        refused(denied_invulnerability, "not_ready")
+        refused(denied_speed, "not_ready")
+        self.assertEqual(page(off)["settings"], dict(retained, health=False))
+        self.assertFalse(page(off)["controls"]["keepHealth"]["active"])
+        trace = self.trace()
+        self.assertIn("apply:connect", trace)
+        self.assertIn("apply:disable-health", trace)
+        self.assertNotIn("apply:unavailable-invulnerability", trace)
+        self.assertNotIn("apply:unavailable-speed", trace)
+
+    def test_menu_blocks_one_shots_and_reconnect_restores_only_intent(self):
+        (initial, selected, offline, launching, available, menu, refill, ergo, passive, ready,
+         disconnected, reconnected, next_ready) = self.exchange(
+            call("status"), call("set_feature", "offline-choice", feature="fable", enabled=True),
+            *self.connect()[:-1], call("refill", "menu-refill", player="1"),
+            call("set_ergo", "menu-ergo", player="1", value=5), call("passive_status"),
+            call("status"), call("disconnect", "menu-detach"), call("connect", "menu-reconnect"), call("status"),
+        )
+        self.assertEqual(page(selected)["shortcutFeedback"], "deferred")
+        self.assertTrue(page(menu)["settings"]["fable"])
+        self.assertFalse(page(menu)["controls"]["keepFable"]["active"])
+        refused(refill, "not_ready")
+        refused(ergo, "not_ready")
+        self.assertNotIn("binding", page(passive)["controls"]["refill"])
+        self.assertTrue(page(ready)["controls"]["keepFable"]["active"])
+        self.assertFalse(page(disconnected)["connected"])
+        self.assertTrue(page(reconnected)["settings"]["fable"])
+        self.assertEqual(page(next_ready)["controls"]["refill"]["binding"], {"player": "2"})
+        self.assertEqual(page(next_ready)["controls"]["ergo"]["value"], 4321)
+        trace = self.trace()
+        self.assertNotIn("apply:offline-choice", trace)
+        self.assertTrue(all(not line.startswith(("refill:", "ergo:")) for line in trace))
+        self.assertIn("disconnect:menu-detach", trace)
+        self.assertIn("apply:menu-reconnect", trace)
+
+    def test_unknown_fence_and_process_replacement(self):
+        (*_, selected, performed, lost, denied, fenced, retry, replaced, menu, ready) = self.exchange(
+            *self.connect(), call("set_feature", "confirmed", feature="health", enabled=True),
+            call("refill", "once", player="1"),
+            call("set_feature", "unknown", feature="stamina", enabled=True),
+            call("set_game_speed", "blocked", speed=1.5), call("status"),
+            call("connect", "fenced-connect"), call("status"), call("connect", "new-process"), call("status"),
+        )
+        self.assertTrue(page(selected)["settings"]["health"])
+        self.assertEqual(page(performed)["controls"]["health"]["value"], 100)
+        refused(lost, "outcome_unknown")
+        self.assertEqual(lost["targetScope"], {"kind": "process", "pid": 42})
+        error_page = lost["state"]["workbench"]
+        self.assertTrue(error_page["settings"]["health"])
+        self.assertFalse(error_page["settings"]["stamina"])
+        self.assertNotIn("binding", error_page["controls"]["refill"])
+        self.assertNotIn("shortcutFeedback", error_page)
+        refused(denied, "outcome_unknown", earlier=True)
+        self.assertEqual(page(fenced)["status"]["key"], "host.status.restartRequired")
+        self.assertEqual(page(fenced)["detail"]["key"], "liesOfP.status.detail.restartRequired")
+        # The shared token lets Core de-duplicate its own process fence issue.
+        # The per-game detailed explanation remains in the session state.
+        self.assertEqual(page(fenced)["currentIssues"][0]["text"]["key"], "host.status.restartRequired")
+        self.assertEqual(page(fenced)["controls"]["gameSpeed"]["readback"], {"kind": "setting"})
+        self.assertNotIn("binding", page(fenced)["controls"]["refill"])
+        refused(retry, "outcome_unknown", earlier=True)
+        self.assertEqual(page(replaced)["connectionMode"], "attachable")
+        self.assertTrue(page(menu)["settings"]["health"])
+        self.assertFalse(page(menu)["settings"]["stamina"])
+        self.assertEqual(page(ready)["controls"]["refill"]["binding"], {"player": "2"})
+        self.assertTrue(page(ready)["controls"]["keepHealth"]["active"])
+        self.assertEqual(page(ready)["controls"]["health"]["value"], 20)
+        trace = self.trace()
+        self.assertEqual(trace.count("apply:unknown"), 1)
+        self.assertEqual(trace.count("refill:once:1"), 1)
+        self.assertIn("apply:new-process", trace)
+        self.assertNotIn("apply:blocked", trace)
+        self.assertNotIn("apply:fenced-connect", trace)
+        self.assertEqual(trace.count("status"), 6)  # explicit reads only, never recover an unknown write
+
+    def test_scene_race_preserves_same_lease_and_rejects_old_binding(self):
+        (*_, selected, rejected, stale, proper, observed) = self.exchange(
+            *self.connect(), call("set_feature", "durable", feature="fable", enabled=True),
+            call("refill", "scene-race", player="1"),
+            call("set_ergo", "old-owner", player="1", value=5),
+            call("set_ergo", "new-owner", player="2", value=5), call("status"),
+        )
+        self.assertTrue(page(selected)["settings"]["fable"])
+        refused(rejected, "stale_action")
+        recovered = rejected["state"]["workbench"]
+        self.assertTrue(recovered["connected"])
+        self.assertEqual(recovered["controls"]["refill"]["binding"], {"player": "2"})
+        self.assertTrue(recovered["controls"]["keepFable"]["active"])
+        self.assertEqual(rejected["targetScope"], {"kind": "process", "pid": 42})
+        refused(stale, "stale_action")
+        self.assertEqual(page(proper)["controls"]["ergo"]["value"], 5)
+        self.assertEqual(page(observed)["controls"]["refill"]["binding"], {"player": "2"})
+        trace = self.trace()
+        self.assertIn("stale:scene-race", trace)
+        self.assertNotIn("refill:scene-race:1", trace)
+        self.assertNotIn("ergo:old-owner:1:5", trace)
+        self.assertIn("ergo:new-owner:2:5", trace)
+        self.assertEqual(trace.count("connect"), 1)
+        self.assertEqual(trace[trace.index("stale:scene-race") + 1], "status")
+
+    def test_definite_business_refusals_retain_only_fresh_current_lease(self):
+        (*_, chosen, invalid, invalid_value, unavailable, proper) = self.exchange(
+            *self.connect(), call("set_feature", "chosen", feature="health", enabled=True),
+            call("set_feature", "definite-invalid", feature="stamina", enabled=True),
+            call("set_attribute", "definite-value", attribute="vitality", value=50),
+            call("set_feature", "definite-not-ready", feature="fable", enabled=True),
+            call("set_ergo", "after-refusal", player="1", value=90),
+        )
+        for rejected, code, token in [(invalid, "invalid_request", "definite-invalid"),
+                                      (invalid_value, "invalid_value", "definite-value"),
+                                      (unavailable, "not_ready", "definite-not-ready")]:
+            refused(rejected, code)
+            state = rejected["state"]["workbench"]
+            self.assertTrue(state["connected"])
+            self.assertEqual(state["controls"]["refill"]["binding"], {"player": "1"})
+            self.assertEqual(state["settings"], page(chosen)["settings"])
+            trace = self.trace()
+            self.assertEqual(trace.count("apply:" + token), 1)
+            self.assertEqual(trace[trace.index("apply:" + token) + 1], "status")
+        self.assertEqual(page(proper)["controls"]["ergo"]["value"], 90)
+        self.assertEqual(self.trace().count("connect"), 1)
+
+    def test_refusal_recovery_does_not_retain_replaced_or_poisoned_lease(self):
+        for token, code, status_after, recovery_read in [
+            ("refusal-replaced", "not_ready", "liesOfP.status.unchecked", True),
+            ("refusal-poisoned", "not_ready", "host.status.restartRequired", True),
+            ("refusal-read-unavailable", "not_ready", "liesOfP.status.unchecked", True),
+            ("refusal-read-unknown", "not_ready", "host.status.restartRequired", True),
+            ("target-changed", "target_changed", "liesOfP.status.unchecked", False),
+        ]:
+            with self.subTest(token=token):
+                home = self.base / (self._testMethodName + "-" + token)
+                (*_, rejected, follow) = self.exchange(
+                    *self.connect(), call("set_feature", token, feature="health", enabled=True),
+                    call("set_ergo", "after-retirement", player="1", value=8), home=home,
+                )
+                refused(rejected, code)
+                state = rejected["state"]["workbench"]
+                self.assertFalse(state["connected"])
+                self.assertEqual(state["status"]["key"], status_after)
+                self.assertNotIn("binding", state["controls"]["ergo"])
+                refused(follow, "not_ready")
+                trace = self.trace(home)
+                self.assertEqual(trace[trace.index("apply:" + token) + 1:], ["status"] if recovery_read else [])
+                self.assertEqual(trace.count("connect"), 1)
+                self.assertFalse(any(line.startswith("ergo:") for line in trace))
+
+    def test_refill_requires_all_four_current_gauges(self):
+        (*_, ready, denied, selected) = self.exchange(
+            *self.connect(), call("refill", "missing-legion", player="1"),
+            call("set_feature", "health-still-available", feature="health", enabled=True), scenario="missing-legion",
+        )
+        # A partially observed owner is not permission to advertise a complete
+        # one-shot. Per-gauge settings remain independent and can still work.
+        refused(denied, "not_ready")
+        controls = page(ready)["controls"]
+        self.assertEqual(controls["health"]["value"], 20)
+        self.assertNotIn("value", controls["legion"])
+        self.assertIn("issue", controls["refill"])
+        self.assertNotIn("binding", controls["refill"])
+        self.assertTrue(page(selected)["controls"]["keepHealth"]["active"])
+        self.assertFalse(any(line.startswith("refill:") for line in self.trace()))
+        self.assertIn("apply:health-still-available", self.trace())
+
+    def test_refill_gauge_loss_after_observation_is_a_definite_refusal(self):
+        (*_, ready, rejected, denied) = self.exchange(
+            *self.connect(), call("refill", "gauge-race", player="1"),
+            call("refill", "follow-up", player="1"),
+        )
+        self.assertEqual(page(ready)["controls"]["refill"]["binding"], {"player": "1"})
+        refused(rejected, "not_ready")
+        state = rejected["state"]["workbench"]
+        self.assertTrue(state["connected"])
+        self.assertNotIn("binding", state["controls"]["refill"])
+        self.assertIn("issue", state["controls"]["refill"])
+        self.assertEqual(state["controls"]["health"]["value"], 20)
+        refused(denied, "not_ready")
+        self.assertIn("refused:gauge-race", self.trace())
+        self.assertFalse(any(line.startswith("refill:") for line in self.trace()))
+
+    def test_declared_numeric_boundaries_and_invalid_tokens(self):
+        good = [call("set_game_speed", "speed-normal", speed=1.5),
+                call("set_game_speed", "speed-min", speed=0.25), call("set_game_speed", "speed-max", speed=3),
+                call("set_attribute", "attr-max", attribute="advance", value=100),
+                call("set_attribute", "attr-min", attribute="advance", value=0),
+                call("set_ergo", "ergo-max", player="1", value=999999999), call("set_ergo", "ergo-min", player="1", value=0)]
+        bad = []
+        for i, value in enumerate([0, 0.24, 3.01, 0.251, 150, True, "1.5"]):
+            bad.append(call("set_game_speed", f"bad-speed-{i}", speed=value))
+        for i, value in enumerate([-1, 101, 2.0, True, "2"]):
+            bad.append(call("set_attribute", f"bad-attr-{i}", attribute="advance", value=value))
+        for i, value in enumerate([-1, 1000000000, 2.0, False, "2"]):
+            bad.append(call("set_ergo", f"bad-ergo-{i}", player="1", value=value))
+        replies = self.exchange(*self.connect(), *good, *bad, call("status"))
+        ordinary_speed, min_speed, max_speed, max_attr, min_attr, max_ergo, min_ergo = map(page, replies[5:12])
+        self.assertEqual(ordinary_speed["controls"]["gameSpeed"]["value"], 1.5)
+        self.assertEqual(ordinary_speed["controls"]["gameSpeed"]["readback"]["value"], 1.5)
+        self.assertEqual(min_speed["controls"]["gameSpeed"]["value"], 0.25)
+        self.assertEqual(min_speed["controls"]["gameSpeed"]["readback"]["value"], 0.25)
+        self.assertEqual(max_speed["controls"]["gameSpeed"]["value"], 3)
+        self.assertEqual(max_speed["controls"]["gameSpeed"]["readback"]["value"], 2)
+        self.assertEqual(max_attr["controls"]["advance"]["readback"]["value"], 100)
+        self.assertEqual(min_attr["controls"]["advance"]["value"], 0)
+        self.assertEqual(min_attr["controls"]["advance"]["readback"]["value"], 16)
+        self.assertEqual(max_ergo["controls"]["ergo"]["value"], 999999999)
+        self.assertEqual(min_ergo["controls"]["ergo"]["value"], 0)
+        for result in replies[12:-1]: refused(result, "invalid_value")
+        self.assertEqual(page(replies[-1])["controls"]["ergo"]["value"], 0)
+        self.assertFalse(any("bad-" in line for line in self.trace()))
+
+    def test_default_connect_skips_mutating_apply_only_for_proven_fresh_lease(self):
+        for scenario in ("menu", "ready-on-connect"):
+            with self.subTest(scenario=scenario):
+                home = self.base / (self._testMethodName + "-" + scenario)
+                (*_, ready) = self.exchange(*self.connect(), home=home, scenario=scenario)
+                self.assertTrue(page(ready)["connected"])
+                self.assertEqual(page(ready)["settings"]["speed"], 1)
+                self.assertEqual(self.trace(home), ["status", "launch", "status", "connect", "status"])
+        for scenario in ("unproven-ready", "conflicting-active", "conflicting-attributes", "conflicting-speed"):
+            with self.subTest(scenario=scenario):
+                home = self.base / (self._testMethodName + "-" + scenario)
+                (*_, ready) = self.exchange(*self.connect(), home=home, scenario=scenario)
+                self.assertTrue(page(ready)["connected"])
+                self.assertIn("apply:connect", self.trace(home))
+        home = self.base / (self._testMethodName + "-repeat")
+        (*_, existing) = self.exchange(*self.connect(), call("connect", "existing"), home=home, scenario="ready-on-connect")
+        self.assertTrue(page(existing)["connected"])
+        self.assertNotIn("apply:connect", self.trace(home))
+        self.assertIn("apply:existing", self.trace(home))
+        home = self.base / (self._testMethodName + "-intent")
+        (*_, desired) = self.exchange(call("status"), call("set_feature", "offline", feature="health", enabled=True),
+                                     *self.connect(), home=home, scenario="ready-on-connect")
+        self.assertTrue(page(desired)["controls"]["keepHealth"]["active"])
+        self.assertIn("apply:connect", self.trace(home))
+
+    def test_passive_discovery_does_not_drop_existing_lease(self):
+        (*_, ready, passive, chosen, disconnected) = self.exchange(
+            *self.connect(), call("passive_status"),
+            call("set_feature", "after-passive", feature="health", enabled=True),
+            call("disconnect", "detach"),
+        )
+        # The passive probe must not send native read or change which lease the
+        # next active action is operating against.
+        trace = self.trace()
+        self.assertEqual(trace, ["status", "launch", "status", "connect", "status",
+                                 "passive", "apply:after-passive", "disconnect:detach"])
+        self.assertEqual(page(passive), page(ready))
+        self.assertTrue(page(chosen)["controls"]["keepHealth"]["active"])
+        self.assertFalse(page(disconnected)["connected"])
+
+    def test_durable_settings_and_profile_round_trip(self):
+        home = self.base / self._testMethodName
+        shortcut = {"keyCode": 18, "modifiers": 512, "keyLabel": "1"}
+        initial, selected, prevention, speed, boosted, saved, reset, loaded = self.exchange(
+            call("status"), call("set_feature", feature="health", enabled=True),
+            call("set_feature", feature="invulnerability", enabled=True), call("set_game_speed", speed=1.75),
+            call("set_attribute", attribute="capacity", value=8),
+            call("save_profile", name="Fixture", shortcuts={"keepHealth": shortcut}),
+            call("disable_all"), call("load_profile", name="Fixture"), home=home,
+        )
+        self.assertTrue(saved["ok"], saved)
+        self.assertFalse(page(reset)["settings"]["health"])
+        self.assertFalse(page(reset)["settings"]["invulnerability"])
+        self.assertEqual(page(reset)["shortcutFeedback"], "deferred")
+        self.assertEqual(page(loaded)["settings"], page(boosted)["settings"])
+        self.assertEqual(loaded["result"]["shortcuts"]["keepHealth"], shortcut)
+        self.assertNotIn("shortcutFeedback", page(loaded))
+        self.assertEqual(self.trace(home), ["status"])
+        files = list((home / "Library/Application Support/MacGamingTrainer/lies_of_p/profiles").glob("*.json"))
+        self.assertEqual(len(files), 1)
+        stored = read(files[0])
+        self.assertEqual(stored["settings"], page(boosted)["settings"])
+        self.assertEqual(set(stored["settings"]), {"health", "stamina", "fable", "legion", "durability", "invulnerability", "speed", "attributes"})
+        self.assertTrue(stored["settings"]["invulnerability"])
+        legacy = dict(stored["settings"])
+        legacy.pop("invulnerability")
+        migrated = dict(legacy, invulnerability=False)
+        # Simulate a pre-event profile on the test-owned storage only.
+        files[0].write_text(json.dumps(dict(stored, settings=legacy)))
+        # A new Worker can restore exactly the supported durable fields, but
+        # cannot adopt observed values, malformed count tokens or owner data.
+        bad = dict(stored["settings"], player="1")
+        bad_count = dict(stored["settings"], attributes=dict(stored["settings"]["attributes"], capacity=1.5))
+        valid, old, bad_owner, noninteger, listed, loaded_again, deleted, missing = self.exchange(
+            call("restore_settings", **stored["settings"]), call("restore_settings", **legacy), call("restore_settings", **bad),
+            call("restore_settings", **bad_count), call("list_profiles"), call("load_profile", name="Fixture"),
+            call("delete_profile", name="Fixture"), call("load_profile", name="Fixture"), home=home,
+        )
+        self.assertEqual(page(valid)["settings"], stored["settings"])
+        self.assertEqual(page(old)["settings"], migrated)
+        self.assertFalse(bad_owner["ok"], bad_owner)
+        self.assertFalse(noninteger["ok"], noninteger)
+        self.assertEqual([row["name"] for row in listed["result"]["profiles"]], ["Fixture"])
+        self.assertEqual(page(loaded_again)["settings"], migrated)
+        self.assertEqual(loaded_again["result"]["shortcuts"]["keepHealth"], shortcut)
+        self.assertEqual(deleted["result"]["profiles"], [])
+        refused(missing, "profile_not_found")
+        self.assertFalse(files[0].exists())
+    @unittest.skipUnless(sys.platform == "darwin", "Actual Save Worker probe fixture is macOS-only")
+    def test_structured_save_worker_chain_reuses_pack(self):
+        # The same deterministic Worker already built & verified in setUpClass.
+        # The helper uses unique absent process metadata and a disposable HOME.
+        sys.path[:0] = [str(ROOT / "Tools"), str(MODULE / "tests/fixtures")]
+        from lies_of_p_save_worker import exercise
+        exercise(self.pack, MODULE, self.base / "save-chain")
+
+    def test_newer_profile_is_visible_and_ordinary_edit_preserves_it(self):
+        home = self.base / self._testMethodName
+        saved, = self.exchange(call("save_profile", name="Future"), home=home)
+        self.assertTrue(saved["ok"], saved)
+        path, = (home / "Library/Application Support/MacGamingTrainer/lies_of_p/profiles").glob("*.json")
+        future = dict(read(path), schemaVersion=2, futureData={"opaque": [1, 2, 3]})
+        payload = json.dumps(future, ensure_ascii=False, indent=2).encode()
+        path.write_bytes(payload)
+        listed, load, overwrite, delete = self.exchange(
+            call("list_profiles"), call("load_profile", name="Future"),
+            call("save_profile", name="Future"), call("delete_profile", name="Future"), home=home,
+        )
+        self.assertEqual(listed["result"]["profiles"][0]["name"], "Future")
+        refused(load, "profile_unsupported_schema")
+        refused(overwrite, "profile_unsupported_schema")
+        refused(delete, "profile_unsupported_schema")
+        self.assertEqual(path.read_bytes(), payload)
+        self.assertEqual(self.trace(home), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

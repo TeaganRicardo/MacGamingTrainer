@@ -1,0 +1,229 @@
+# mgt-test: macos
+"""Actual Swift pack channel + a disposable AF_UNIX mailbox peer; no game code."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import contextmanager
+
+MODULE = Path(__file__).resolve().parents[1]
+ROOT = MODULE.parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from build_support_fixture import compile_build_tool  # noqa: E402
+
+
+def build(base: Path) -> tuple[Path, Path, Path]:
+    fixture = MODULE / "tests/fixtures"
+    lib, host = base / "peer.dylib", base / "peer"
+    clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    minimum = json.loads((ROOT / "app.json").read_text())["minimumMacOS"]
+    flags = [clang, "-isysroot", sdk, "-arch", "arm64", f"-mmacosx-version-min={minimum}",
+             "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
+    subprocess.run([*flags, "-dynamiclib", f"-I{ROOT / 'Native/CommandMailbox'}",
+                    fixture / "ReceiptPeer.c", "-o", lib], check=True, timeout=60)
+    subprocess.run([*flags, fixture / "ReceiptPeerHost.c", "-o", host], check=True, timeout=60)
+
+    # The Worker uses the actual pack's session/value types, actual
+    # CommandMailbox and RuntimeRecoveryJournal, and actual receipt channel.
+    # Its other module paths are deliberately absent.
+    source = base / "module"
+    source.mkdir()
+    spec = json.loads((MODULE / "module.json").read_text())
+    spec.pop("nativeLibraries")
+    for key in ("sidebarIconResource", "workbench"):
+        spec["hostCapabilities"].pop(key)
+    # Not a UI-declaration test: omit the workbench and icon from this owned peer.
+    spec["appResources"] = [f for f in spec["appResources"]
+                            if f["destination"] not in {"SidebarIcon.icns", "workbench.json"}]
+    (source / "module.json").write_text(json.dumps(spec))
+    (source / spec["supportedBuild"]["referenceDirectory"]).mkdir(parents=True)
+    for relative in ["commands.json", spec["buildRequirements"]["entitlements"], spec["supportedBuild"]["nativeUUIDHeader"],
+                     *(item["source"] for item in spec["appResources"])]:
+        dest = source / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(MODULE / relative, dest)
+    worker = source / "worker"
+    worker.mkdir()
+    shutil.copyfile(MODULE / "worker/LiesOfPSession.swift", worker / "LiesOfPSession.swift")
+    # Compile the entire production transport too, so its wiring cannot drift
+    # from the channel exercised below. ReceiptFixture never instantiates the
+    # game's installation and cannot launch or discover the game.
+    shutil.copytree(MODULE / "worker/Transport", worker / "Transport")
+    shutil.copyfile(fixture / "ReceiptFixture.swift", worker / "ReceiptFixture.swift")
+    tool = compile_build_tool(base / "mgt-build-tool")
+    pack = base / "pack"
+    subprocess.run([tool, "build-pack", "--module-dir", source, "--output", pack], cwd=ROOT, check=True, timeout=240)
+    subprocess.run([tool, "verify-pack", pack], cwd=ROOT, check=True, timeout=60)
+    return pack, lib, host
+
+
+@contextmanager
+def owned_peer(host: Path, lib: Path, home: Path, journal: Path, trace: Path, mode: str):
+    # The child binds its final PID-scoped name and acknowledges readiness
+    # after listen succeeds. Observing the path alone races socket creation.
+    env = dict(os.environ, MGT_LOP_QA_TRACE=str(trace), MGT_LOP_QA_JOURNAL=str(journal),
+               MGT_LOP_QA_MODE=mode)
+    peer = subprocess.Popen([host, lib, home], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    path = home / f"mgt-r-lopqa-{peer.pid}.sock"
+    try:
+        assert peer.stdout is not None
+        ready, _, _ = select.select([peer.stdout], [], [], 5)
+        assert ready and peer.stdout.readline() == b"READY\n" and path.is_socket(), (mode, peer.poll())
+        yield peer.pid
+        assert peer.poll() is None, (mode, peer.returncode)
+    finally:
+        if peer.poll() is None:
+            peer.terminate()
+        try:
+            _, err = peer.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            peer.kill()
+            _, err = peer.communicate(timeout=3)
+        if err:
+            print(err.decode(errors="replace"), file=sys.stderr)
+        path.unlink(missing_ok=True)
+
+
+class ReceiptTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp", prefix="lopqa-")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.base = Path(tmp.name).resolve()
+        cls.pack, cls.lib, cls.host = build(cls.base)
+
+    def invoke(self, work: Path, journal: Path, pid: int, birth: str | None, mode: str, **extra):
+        home = work / "home"
+        home.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="ipc-", dir=work) as temp:
+            session = Path(temp)
+            (session / "session.json").write_text(json.dumps(
+                {"version": 1, "inlineBytes": 4096, "hostPID": os.getpid()}))
+            env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
+                       MGT_JSONL_SESSION_V1=str(session), MGT_MAILBOX_RENDEZVOUS_DIR=str(work))
+            request = dict(id=mode, command="diagnostics",
+                           params=dict(pid=pid, birth=birth, mode=mode, journal=str(journal), helper=str(self.lib), **extra))
+            result = subprocess.run([self.pack / "worker/lies_of_p-worker", self.pack / "pack.json",
+                                     "--game", "lies_of_p"],
+                                    input=json.dumps(request) + "\n", env=env, capture_output=True,
+                                    text=True, check=True, timeout=8)
+            response, = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(response["ok"], (mode, response, result.stderr))
+            return response["result"]
+
+    def test_descriptor_cache_and_exact_wire_bounds(self):
+        work = self.base / "cache"
+        work.mkdir(mode=0o700)
+        # Apple Silicon's linked fixture executable has an ad-hoc code
+        # signature; never read or modify the user's installed game binary.
+        subprocess.run(["codesign", "--verify", "--strict", self.host], check=True,
+                       capture_output=True, timeout=10)
+        result = self.invoke(work, work / "unused-journal.json", os.getpid(), None,
+                             "verify-cache-and-wire", image=str(self.host))
+        self.assertEqual(result, {"cache": True, "wire": True})
+        self.assertFalse((work / "unused-journal.json").exists())
+
+    def test_bootstrap_admission_and_one_shot_reservation(self):
+        work = self.base / "bootstrap"
+        work.mkdir(mode=0o700)
+        journal = work / "journal.json"
+        result = self.invoke(work, journal, os.getpid(), "birth-fixture", "bootstrap-admission")
+        self.assertEqual(result, {"admission": True, "reservation": True})
+        self.assertTrue(journal.exists())  # only malformed release remains unknown
+
+    def test_refill_requires_exact_all_four_after_delivery(self):
+        for mode, result, trace_rows, pending in (
+            ("refill-confirmed", {"confirmed": True}, ["read", "reserved", "refill", "read"], False),
+            ("refill-not-ready", {"notReady": True}, ["read", "reserved", "not-ready", "read"], False),
+            ("refill-partial", {"unknown": True}, ["read", "reserved", "refill"], True),
+            ("refill-missing", {"unknown": True}, ["read", "reserved", "refill"], True),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), trace_rows)
+                    self.assertEqual(journal.exists(), pending)
+
+    def test_event_policy_capabilities_and_exact_active_receipt(self):
+        for mode, result, rows, pending in (
+            ("event-policy", {"confirmed": True}, ["read", "reserved", "policy", "read", "reserved", "policy"], False),
+            ("event-policy-malformed", {"unknown": True}, ["read", "reserved", "policy"], True),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), rows)
+                    self.assertEqual(journal.exists(), pending)
+
+    def test_exact_speed_ownership_and_restore(self):
+        for mode, result, rows, pending in (
+            ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed"], False),
+            ("event-speed-malformed", {"unknown": True}, ["read", "reserved", "speed"], True),
+        ):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), result)
+                    self.assertEqual(trace.read_text().splitlines(), rows)
+                    self.assertEqual(journal.exists(), pending)
+
+    def test_confirmed_refusal_and_passive_owner(self):
+        work = self.base / "normal"
+        work.mkdir(mode=0o700)
+        journal, trace = work / "journal.json", work / "trace"
+        with owned_peer(self.host, self.lib, work, journal, trace, "normal") as pid:
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", "normal"), {"confirmed": True})
+            self.assertEqual(trace.read_text().splitlines(), [
+                "read", "read", "reserved", "write", "read", "read", "read",
+                "reserved", "refused", "read",
+            ])
+            self.assertFalse(journal.exists())
+
+    def test_unknown_never_replayed_after_worker_restart(self):
+        for mode in ("binding", "value", "badjson", "lost", "retired", "disk-replaced"):
+            with self.subTest(mode=mode):
+                work = self.base / mode
+                work.mkdir(mode=0o700)
+                journal, trace = work / "journal.json", work / "trace"
+                with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode, image=str(self.host)), {"unknown": True})
+                    before = trace.read_text()
+                    self.assertEqual(before.splitlines(), ["read", "reserved", "write"])
+                    saved = journal.read_bytes()
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-A", "same-lifetime"), {"denied": True})
+                    self.assertEqual(self.invoke(work, journal, pid, None, "unverified"), {"denied": True})
+                    self.assertEqual(trace.read_text(), before)
+                    self.assertEqual(journal.read_bytes(), saved)
+                if mode == "retired":
+                    # A known changed start token at the same PID retires the
+                    # old record; it must not contact the former peer.
+                    self.assertEqual(self.invoke(work, journal, pid, "birth-B", "pid-reuse"), {"retired": True})
+                    self.assertEqual(trace.read_text(), before)
+                    self.assertFalse(journal.exists())
+                    continue
+                with owned_peer(self.host, self.lib, work, journal, trace, "fresh") as replacement:
+                    self.assertNotEqual(replacement, pid)
+                    self.assertEqual(self.invoke(work, journal, replacement, "birth-B", "fresh"), {"confirmed": True})
+                    self.assertEqual(trace.read_text().splitlines(), before.splitlines() + [
+                        "read", "read", "reserved", "write"])
+                    self.assertFalse(journal.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,39 @@
+#ifndef MGT_LOP_WIRE_H
+#define MGT_LOP_WIRE_H
+#include <math.h>
+#include <string.h>
+#include "LiesOfPEconomy.h"
+#include "LiesOfPStats.h"
+
+enum { LOP_READ = 1, LOP_APPLY, LOP_REFILL, LOP_ERGO };
+enum { LOP_INVALID = -41, LOP_CHANGED = -42, LOP_UNCONFIRMED = -43, LOP_NOT_READY = -44, LOP_EVENT_UNAVAILABLE = -45 };
+enum { LOP_REPAIR = 1u << 4, LOP_INVULNERABILITY = 1u << 5, LOP_EVENT_MASK = LOP_ALL_STATS, LOP_CAP_SPEED = 1u << 6 };
+
+typedef struct {
+    uint32_t operation;
+    uint32_t mask;
+    float speed;
+    int32_t value;
+    uint64_t binding;
+    int32_t boosts[6];
+} LOPPacket;
+_Static_assert(sizeof(LOPPacket) == 48, "LiesOfPWire word count");
+
+static inline bool lop_decode(const void *bytes, size_t count, LOPPacket *out) {
+    if (!bytes || count != sizeof(*out)) return false;
+    memcpy(out, bytes, count);
+    if (out->operation == LOP_APPLY) {
+        for (int i = 0; i < 6; ++i) if (out->boosts[i] < 0 || out->boosts[i] > 100) return false;
+        return !(out->mask & ~(LOP_EVENT_MASK | LOP_REPAIR | LOP_INVULNERABILITY)) && !out->value
+            && isfinite(out->speed) && out->speed >= 0.25f && out->speed <= 3;
+    }
+    for (int i = 0; i < 6; ++i) if (out->boosts[i]) return false;
+    if (out->mask || out->speed != 1) return false;
+    switch (out->operation) {
+        case LOP_READ: return !out->binding && !out->value;
+        case LOP_REFILL: return out->binding && !out->value;
+        case LOP_ERGO: return out->binding && lop_ergo_valid(out->value);
+        default: return false;
+    }
+}
+#endif

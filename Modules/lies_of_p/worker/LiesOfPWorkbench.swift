@@ -1,0 +1,200 @@
+import Foundation
+
+/// This pack projects only its declared controls. Keep BackendValue numbers,
+/// bindings, omissions and text arguments intact without serializing and
+/// decoding a full, generic WorkbenchState just to add receipt metadata.
+private extension WorkbenchState.Text {
+    var field: BackendValue {
+        var fields: BackendFields = ["key": .string(key)]
+        fields["arguments"] = arguments.map { .array($0.map(BackendValue.string)) }
+        return .object(fields)
+    }
+}
+
+private func control(value: BackendValue? = nil, active: Bool? = nil, dormant: Bool? = nil,
+                     issue: WorkbenchState.Text? = nil, binding: BackendFields? = nil,
+                     maximum: BackendValue? = nil, detail: WorkbenchState.Text? = nil,
+                     readback: WorkbenchState.Readback? = nil) -> BackendValue {
+    var fields: BackendFields = [:]
+    fields["value"] = value
+    fields["active"] = active.map(BackendValue.bool)
+    fields["dormant"] = dormant.map(BackendValue.bool)
+    fields["issue"] = issue?.field
+    fields["binding"] = binding.map(BackendValue.object)
+    fields["maximum"] = maximum
+    fields["detail"] = detail?.field
+    if let readback {
+        var reading: BackendFields = ["kind": .string(readback.kind.rawValue)]
+        reading["value"] = readback.value
+        fields["readback"] = .object(reading)
+    }
+    return .object(fields)
+}
+
+struct LiesOfPWorkbenchPage {
+    let fields: BackendFields
+    var notice: WorkbenchState.ReceiptNotice? = nil
+
+    func receipt(feedback: WorkbenchState.ShortcutFeedback?) -> BackendFields {
+        var report = fields
+        report["shortcutFeedback"] = feedback.map { .string($0.rawValue) }
+        if let notice {
+            report["notice"] = .object(["text": notice.text.field, "tone": .string(notice.tone.rawValue)])
+        }
+        return report
+    }
+}
+
+extension LiesOfPObservation {
+    var connected: Bool { state == .connected }
+    var player: String? {
+        guard connected, let binding, !binding.isEmpty else { return nil }
+        return binding
+    }
+    var scope: BackendTargetScope { pid.map { .process(Int($0)) } ?? .observation }
+
+    /// A verified eligible running target can connect regardless of how Steam started it.
+    var connectionMode: WorkbenchState.ConnectionMode {
+        switch state {
+        case .connected, .available: .attachable
+        case .notRunning: .launchOwned
+        default: .offlineOnly
+        }
+    }
+
+    var status: WorkbenchState.Text {
+        switch state {
+        case .connected: .init(player == nil ? "liesOfP.status.waiting" : "host.connected")
+        case .restartRequired: .init("host.status.restartRequired")
+        default: .init("liesOfP.status." + state.rawValue)
+        }
+    }
+
+    var detail: WorkbenchState.Text {
+        .init("liesOfP.status.detail." + (connected && player == nil ? "waiting" : state.rawValue))
+    }
+
+    var refillIssue: WorkbenchState.Text? {
+        guard player != nil else { return connected ? .init("liesOfP.error.notReady") : detail }
+        // The one-shot promises every gauge, not the subset currently readable.
+        // Independent per-gauge choices still work when another gauge is missing.
+        guard LiesOfPResource.gauges.allSatisfy({ self[keyPath: $0.reading] != nil }) else {
+            return .init("liesOfP.workbench.issue.unavailable")
+        }
+        return nil
+    }
+
+    func workbench(settings: LiesOfPSettings) -> LiesOfPWorkbenchPage {
+        var controls: BackendFields = [:]
+        let blocked = state == .restartRequired ? detail : nil
+        let unavailable = WorkbenchState.Text("liesOfP.error.eventUnavailable")
+        func eventIssue(_ capability: LiesOfPEventCapabilities) -> WorkbenchState.Text? {
+            blocked ?? (eventCapabilities.contains(capability) ? nil : unavailable)
+        }
+        for resource in LiesOfPResource.all {
+            let reading = player == nil ? nil : self[keyPath: resource.reading]
+            let chosen = settings[keyPath: resource.setting]
+            let admitted = eventCapabilities.contains(resource.eventCapability)
+            controls[resource.toggle] = control(value: .bool(chosen), active: admitted && reading != nil && activeMask & resource.bit != 0,
+                                               dormant: admitted && chosen && reading == nil, issue: eventIssue(resource.eventCapability))
+            if resource.id == "invulnerability" { continue }
+            if let reading {
+                // Stamina can go below zero after an attack. Preserve the native integer.
+                controls[resource.id] = control(value: .integer(Int64(reading.current)), maximum: .integer(Int64(reading.maximum)))
+            } else {
+                controls[resource.id] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
+            }
+        }
+        let owner: BackendFields? = player.map { ["player": .string($0)] }
+        let oneShotIssue = refillIssue
+        controls["refill"] = control(issue: oneShotIssue, binding: oneShotIssue == nil ? owner : nil)
+        for (id, reading) in [("ergo", ergo), ("level", level), ("nextLevelErgo", nextLevelErgo),
+                              ("humanity", humanity), ("humanityLevel", humanityLevel)] {
+            if player != nil, let reading {
+                controls[id] = control(value: .integer(Int64(reading)), binding: id == "ergo" ? owner : nil)
+            } else {
+                controls[id] = control(issue: player == nil ? detail : .init("liesOfP.workbench.issue.unavailable"))
+            }
+        }
+        // Attribute targets are durable. Keep the game's reading separate so
+        // a pending target can never appear as a confirmed character stat.
+        for (index, id) in LiesOfPSettings.attributeIDs.enumerated() {
+            let target = settings.boosts[index]
+            let measured = player != nil && attributes?.count == settings.boosts.count ? attributes?[index] : nil
+            let label = measured.map { WorkbenchState.Text("liesOfP.stat.boost.current", arguments: [String($0)]) }
+            controls[id] = control(value: .integer(Int64(target)),
+                                   active: eventCapabilities.contains(.legacyAttributes) && measured != nil && activeAttributes & (1 << index) != 0,
+                                   issue: eventIssue(.legacyAttributes), detail: label ?? .init("liesOfP.stat.boost.noReading"),
+                                   readback: .init(kind: .configured, value: measured.map { .integer(Int64($0)) }))
+        }
+        let coefficient = connected ? speed.flatMap { $0.isFinite ? BackendValue(number: $0) : nil } : nil
+        // Without an observed coefficient this is only a durable setting.
+        // Retain the exact independently reported native value when present,
+        // including a coefficient differing from the selected target.
+        let speedReadback: WorkbenchState.Readback = coefficient.map { .init(kind: .configured, value: $0) }
+            ?? .init(kind: .setting)
+        controls["gameSpeed"] = control(value: .init(number: settings.speed), issue: eventIssue(.gameSpeed), readback: speedReadback)
+
+        // Optional Trainer preparation is an explicit stopped-game action,
+        // not a prerequisite for attaching an externally debug-signed game.
+        // Restore requires the Worker's independently verified backup.
+        let preparationIssue: WorkbenchState.Text = state == .notRunning
+            ? .init("liesOfP.manage.signing." + preparation.rawValue) : detail
+        controls["prepareSignature"] = control(issue: canPrepare && state == .notRunning ? nil : preparationIssue)
+        controls["restoreSignature"] = control(issue: canRestore && state == .notRunning ? nil : preparationIssue)
+
+        var issues: BackendFields = [:]
+        if state != .notRunning { issues["launch"] = detail.field }
+        if state != .available && !connected { issues["connect"] = detail.field }
+        if !connected { issues["disconnect"] = detail.field }
+        issues["disableAll"] = blocked?.field
+        var report: BackendFields = [
+            "connected": .bool(connected), "waiting": .bool(state == .available),
+            "status": status.field, "detail": detail.field, "controls": .object(controls),
+            "settings": .object(settings.fields), "connectionMode": .string(connectionMode.rawValue),
+            "sessionIssues": .object(issues)
+        ]
+        // Core follows a newly available runtime. Once connected, Refresh
+        // reads the current player without acquiring a second native lease.
+        switch state {
+        case .restartRequired:
+            // Core recognizes this shared issue and suppresses it when its own
+            // process fence already presents the same blocker. The detailed
+            // game-specific recovery explanation remains in `detail`.
+            report["currentIssues"] = .array([.object(["id": .string("connection"), "text": status.field])])
+        case .signatureRequired, .incompatible:
+            report["currentIssues"] = .array([.object(["id": .string("connection"), "text": detail.field, "title": status.field])])
+        default: break
+        }
+        if connected {
+            report["gameVersion"] = gameVersion.map(BackendValue.string)
+            report["runtimeRevision"] = runtimeRevision.map(BackendValue.string)
+        }
+        return .init(fields: report)
+    }
+}
+
+/// Shortcut feedback is per request. It must never be repeated by status or
+/// returned as part of the settings a replacement Worker receives.
+struct LiesOfPReceipt: WorkerResponse {
+    let state: LiesOfPWorkbenchPage
+    let target: BackendTargetScope
+    var feedback: WorkbenchState.ShortcutFeedback? = nil
+    var profiles: BackendValue? = nil
+    var shortcuts: BackendValue? = nil
+
+    private var fields: BackendFields {
+        var result: BackendFields = ["workbench": .object(state.receipt(feedback: feedback))]
+        result["profiles"] = profiles
+        result["shortcuts"] = shortcuts
+        return result
+    }
+
+    func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+        try TypedWorkerReply(body: fields, target: target).encode(id: id, identity: identity)
+    }
+
+    var errorObservation: WorkerErrorObservation? {
+        WorkerErrorObservation(fields: fields, target: target)
+    }
+}

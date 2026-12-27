@@ -1,0 +1,131 @@
+/* Disposable mailbox peer: no game/native adapter is loaded here. */
+#include "MailboxExports.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define MGT_MAILBOX_IMAGE_NAME "LopReceiptFixture"
+#define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_RDV_WORK_EXCLUSIVE 1
+#define MGT_SUPPORTED_GAME_UUID_BYTES 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01
+typedef struct {
+    MGTMailboxSlot *slot;
+    uint64_t hi, lo;
+} MailboxLease;
+#include "MailboxConsumer.h"
+
+static int mgtMailboxIsReady(void) { return 1; }
+static int mgtMailboxStatusProvesUnevaluated(int32_t status) { return status == -41 || status == -42 || status == -44; }
+
+static void mark(const char *event) {
+    FILE *file = fopen(getenv("MGT_LOP_QA_TRACE"), "a");
+    if (!file) _exit(71);
+    if (fprintf(file, "%s\n", event) < 0 || fclose(file) != 0) _exit(72);
+}
+
+/* The native peer, not the caller, witnesses the durable reservation before it
+ * touches its synthetic value. Read-only packets must not create a row. */
+static void reservation(const char *method, const char *request_id) {
+    FILE *file = fopen(getenv("MGT_LOP_QA_JOURNAL"), "r");
+    char bytes[4096] = {0};
+    if (!file) _exit(73);
+    size_t length = fread(bytes, 1, sizeof(bytes) - 1, file);
+    fclose(file);
+    if (!length || !strstr(bytes, "\"requestId\"") || !strstr(bytes, "\"unknown\"") ||
+        !strstr(bytes, method) || !strstr(bytes, request_id)) _exit(74);
+    mark("reserved");
+}
+
+static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    uint32_t words[12];
+    if (request->length != sizeof(words)) _exit(75);
+    memcpy(words, request->source, sizeof(words));
+    const char *mode = getenv("MGT_LOP_QA_MODE");
+    bool speed_mode=!strncmp(mode,"event-speed",11);
+    if ((words[0]!=2 && words[1]) ||
+        (words[2]!=UINT32_C(1065353216) && !(speed_mode&&words[0]==2&&words[2]==UINT32_C(1069547520))) || words[5] ||
+        words[6] || words[7] || words[8] || words[9] || words[10] || words[11]) _exit(76);
+    static uint32_t ergo = 90,active=0,dilation=UINT32_C(1065353216);
+    static bool speed_owned=false;
+    uint32_t capabilities=speed_mode?79u:!strncmp(mode,"event-policy",12)?15u:0u;
+    static int32_t health = 20, stamina = -2, fable = 0, legion = 35;
+    uint32_t binding = 17, returned = ergo, valid = 15;
+    if (words[0] == 1) {
+        if (words[3] || words[4] || access(getenv("MGT_LOP_QA_JOURNAL"), F_OK) == 0) _exit(77);
+        mark("read");
+    } else if (words[0] == 2) {
+        bool nondefault=words[1]||words[2]!=UINT32_C(1065353216);
+        if(!capabilities || (words[1]&~capabilities) || words[3] ||
+            (nondefault?words[4]!=binding:words[4]!=0)) _exit(76);
+        reservation("apply",nondefault?(speed_mode?"speed-1":"policy-1"):"disable-1");
+        mark(speed_mode?"speed":"policy");
+        active=words[1];
+        dilation=words[2];speed_owned=dilation!=UINT32_C(1065353216);
+        if(!strcmp(mode,"event-policy-malformed") && active) active=0;
+        if(!strcmp(mode,"event-speed-malformed")&&speed_owned)speed_owned=false;
+    } else if (words[0] == 4) {
+        reservation("ergo", words[4] == binding ? "write-1" : "stale-1");
+        if (words[4] != binding) {
+            mark("refused");
+            finishRequest(lease, request, MGT_MAILBOX_ERROR, -42, "changed", 7, started);
+            return;
+        }
+        mark("write");
+        ergo = words[3];
+        returned = ergo;
+        if (!strcmp(mode, "lost")) usleep(900000);
+        if (!strcmp(mode, "badjson")) {
+            finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{bad", 4, started);
+            return;
+        }
+        if (!strcmp(mode, "binding")) binding = 99;
+        if (!strcmp(mode, "value")) returned++;
+    } else if (words[0] == 3) {
+        if (words[3] || words[4] != binding) _exit(76);
+        reservation("refill", "refill-1");
+        if (!strcmp(mode, "refill-not-ready")) {
+            mark("not-ready");
+            finishRequest(lease, request, MGT_MAILBOX_ERROR, -44, "not ready", 9, started);
+            return;
+        }
+        mark("refill");
+        health = 100; stamina = 80; legion = 100;
+        if (strcmp(mode, "refill-partial")) fable = 300;
+        if (!strcmp(mode, "refill-missing")) valid &= ~UINT32_C(4);
+    } else {
+        _exit(78);
+    }
+    char result[512];
+    int n = snprintf(result, sizeof(result),
+        "{\"binding\":\"%u\",\"vitals\":[[%d,100],[%d,80],[%d,300],[%d,100]],"
+        "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"ergo\":%u,"
+        "\"activeAttributes\":0,\"weapon\":false}", binding, health, stamina, fable, legion, valid, active, capabilities, dilation, speed_owned?"true":"false", returned);
+    if (n < 0 || (size_t)n >= sizeof(result)) _exit(79);
+    finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, result, (size_t)n, started);
+}
+
+static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
+                                           uint32_t owner, char *output, size_t size) {
+    int rc = mgtMailboxBeginInstall(output, size);
+    if (rc) { close(fd); if (wake >= 0) close(wake); return rc; }
+    MGTMailboxSlot *slot = NULL;
+    rc = mgtMailboxMapSlotFd(fd, hi, lo, owner, &slot, output, size);
+    if (rc) { if (wake >= 0) close(wake); return rc; }
+    installing = 1;
+    MailboxLease candidate = {slot, hi, lo};
+    return mgtMailboxFinishInstallWithWake(&candidate, wake, 0);
+}
+#include "MailboxRendezvous.h"
+EXPORT int MGTTestRdvStart(const char *path, char *output, size_t size) {
+    return mgtRdvStart(path, output, size);
+}
+EXPORT void MGTTestRdvPump(void) {
+    // Owned fixture host checks its descriptors, not the game slot. A
+    // command reaches the actual peer only after Swift's reverse wake.
+    if (atomic_load(&mgt_rdv_pending)) { mgtCommandMailboxPump(); return; }
+    if (active_wake_fd < 0) return;
+    uint8_t hint = 0;
+    ssize_t count = recv(active_wake_fd, &hint, sizeof hint, MSG_DONTWAIT);
+    if (count == 1 && hint == 1) mgtCommandMailboxPump();
+}

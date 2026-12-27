@@ -129,14 +129,17 @@ private final class SaveChange {
 }
 
 extension CoreSaveService {
-    func replace(_ edits: [SaveKey: Data], expectedPaths: [SaveKey: String], allowRunning: Bool = true,
+    func replace(_ edits: [SaveKey: Data], expectedPaths: [SaveKey: String],
+                 expectedHashes: [SaveKey: String] = [:], allowRunning: Bool = true,
                  verify: () throws -> Void) throws -> SaveObject {
-        guard !edits.isEmpty, Set(edits.keys) == Set(expectedPaths.keys) else {
+        guard !edits.isEmpty, Set(edits.keys) == Set(expectedPaths.keys),
+              Set(expectedHashes.keys).isSubset(of: Set(edits.keys)) else {
             throw SaveFailure.request("Every replacement needs a selected destination.")
         }
         let hot = try running()
         if hot && !allowRunning { throw SaveFailure.targetRunning }
-        var result = try transact(edits: edits, expectedPaths: expectedPaths, hot: hot, verify: verify)
+        var result = try transact(edits: edits, expectedPaths: expectedPaths,
+                                  expectedHashes: expectedHashes, hot: hot, verify: verify)
         if let id = result["previousSnapshotId"] as? String { result["retention"] = afterSuccessfulEdit(id) }
         return result
     }
@@ -149,6 +152,7 @@ extension CoreSaveService {
 
     func transact(snapshot: SaveSnapshot? = nil, preserve: Bool = true, record: (String) throws -> Void = { _ in },
                   edits: [SaveKey: Data] = [:], expectedPaths: [SaveKey: String] = [:],
+                  expectedHashes: [SaveKey: String] = [:],
                   confirmedSlot: (key: SaveKey, hash: String)? = nil,
                   hot: Bool, verify: () throws -> Void = {}) throws -> SaveObject {
         let owned: Set<SaveKey>? = snapshot == nil ? Set(edits.keys) : nil
@@ -168,6 +172,18 @@ extension CoreSaveService {
             for (key, path) in expectedPaths where try live(key).physicalPath != path {
                 throw SaveFailure.changed("The selected destination changed.")
             }
+        }
+        // Selected destination digests are independent of recovery's
+        // confirmed-slot mode and must not change the pre-edit backup origin.
+        for (key, hash) in expectedHashes {
+            guard let file = files.first(where: { $0.key == key }) else {
+                throw SaveFailure.changed("The selected save is no longer present.")
+            }
+            do {
+                guard try file.digest() == hash else {
+                    throw SaveFailure.changed("The selected save changed.")
+                }
+            } catch POSIXError.ENOENT { throw SaveFailure.changed("The selected save is no longer present.") }
         }
         if let confirmedSlot {
             guard let file = files.first(where: { $0.key == confirmedSlot.key }) else {
@@ -204,6 +220,9 @@ extension CoreSaveService {
         do {
             let capture = try SaveCapture(at: root, files: files, owned: owned) { try self.resolve(owned: owned) }
             baseline = capture.hashes
+            guard expectedHashes.allSatisfy({ baseline[$0.key] == $0.value }) else {
+                throw SaveFailure.changed("The selected save changed during capture.")
+            }
             if let confirmedSlot, baseline[confirmedSlot.key] != confirmedSlot.hash {
                 throw SaveFailure.changed("The confirmed save changed during capture.")
             }

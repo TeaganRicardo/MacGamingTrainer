@@ -1,0 +1,275 @@
+import Foundation
+
+typealias SelectedWorkerAdapter = LiesOfPWorker
+
+final class LiesOfPWorker: WorkerAdapter {
+    private let transport: any LiesOfPTransporting
+    private let saves: WorkerSave<LiesOfPSaveCodec>
+    private let profiles: LiesOfPProfiles
+    private let diagnostics = WorkerDiagnosticsReport()
+    private var observation = LiesOfPObservation(state: .unchecked)
+    private var settings = LiesOfPSettings()
+    private var errorState: WorkerErrorObservation?
+
+    init(dataDirectory: URL) throws {
+        transport = try LiesOfPTransport(dataDirectory: dataDirectory)
+        saves = try WorkerSave(dataDirectory: dataDirectory, codec: LiesOfPSaveCodec())
+        profiles = LiesOfPProfiles(dataDirectory: dataDirectory)
+    }
+
+    static func helper(_ mode: String) -> Int32 { mode == LiesOfPDirect.mode ? LiesOfPDirect.serve() : 64 }
+
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) { diagnostics.configure(identity: identity) }
+    func stateForError() -> WorkerErrorObservation? { errorState }
+    func close() { transport.close(); saves.editor.close() }
+
+    func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
+        errorState = nil
+        if request.command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(request.command, fields: request.params)
+        }
+        if request.command.hasPrefix("save_editor_") {
+            guard SelectedWorkerCommand(rawValue: request.command) != nil else {
+                throw WorkerFailure.invalid("Unknown Save Editor command.")
+            }
+            let params = try LiesOfPSaveAdmission.parameters(request.command, request.moduleParameters())
+            return WorkerReply(try saves.dispatch(request.command, params: params)).wireResponse
+        }
+        guard let command = SelectedWorkerCommand(rawValue: request.command) else {
+            throw WorkerFailure.invalid("unknown command")
+        }
+        let params = request.params
+        switch command {
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
+            return try profile(command, request: request)
+        case .setFeature, .setGameSpeed, .setAttribute, .refill, .setErgo, .restoreSettings: break
+        default:
+            guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
+        }
+
+        var target: BackendTargetScope = observation.connected ? observation.scope : .independent
+        var feedback: WorkbenchState.ShortcutFeedback?
+        switch command {
+        case .diagnostics: return diagnose()
+        case .status, .passiveStatus:
+            observation = try native { try transport.status(passive: command == .passiveStatus) }
+            target = observation.scope
+        case .launch:
+            guard !observation.connected else { throw WorkerFailure.invalid("already connected") }
+            observation = try native {
+                try transport.launch()
+                return .init(state: .launching)
+            }
+        case .connect:
+            let deadline = request.replyDeadline(timeout: command.timeout)
+            observation = try native(refreshConnectionRefusal: true) { try transport.connect(until: deadline) }
+            // A fresh verified mailbox installation resets resident defaults
+            // after releasing the prior lease. Only that one-shot proof can
+            // eliminate a redundant mutation; active bits alone miss dormant
+            // settings. Reapply nondefault intent or any unproven lease.
+            let alreadyDefault = observation.freshDefaultLease &&
+                settings.nativeProjection(observation.eventCapabilities) == LiesOfPSettings()
+                && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned
+                && (observation.speed == nil || observation.speed == 1)
+            observation.freshDefaultLease = false
+            if observation.connected && !alreadyDefault { try apply(settings, requestID: request.id) }
+            target = observation.scope
+        case .prepare, .restore:
+            guard !observation.connected else {
+                throw WorkerFailure("game_running", "host.workbench.quitFirst")
+            }
+            // The transport independently verifies the stopped target and
+            // matching installation proof. Never sign during launch or connect.
+            observation = try native { try transport.prepare(restore: command == .restore) }
+            target = observation.scope
+        case .disconnect, .quit:
+            if command == .quit { settings = .init() }
+            if observation.connected {
+                observation = try native {
+                    try transport.disconnect(requestID: request.id)
+                    return .init(state: .available, pid: observation.pid)
+                }
+            }
+        case .restoreSettings:
+            guard !observation.connected, let restored = LiesOfPSettings(fields: params) else {
+                throw WorkerFailure.invalid("invalid settings or live session")
+            }
+            settings = restored
+        case .setFeature:
+            guard params.count == 2, case .string(let id)? = params["feature"],
+                  case .bool(let enabled)? = params["enabled"],
+                  let resource = LiesOfPResource.all.first(where: { $0.id == id }) else {
+                throw WorkerFailure.invalid("unknown feature or non-Boolean choice")
+            }
+            try requireEvent(resource.eventCapability)
+            var next = settings
+            next[keyPath: resource.setting] = enabled
+            try apply(next, requestID: request.id)
+            let active = observation.player != nil && observation[keyPath: resource.reading] != nil
+                && observation.activeMask & resource.bit != 0
+            if !enabled { feedback = active ? .unconfirmed : .disabled }
+            else if active { feedback = .enabled }
+            else { feedback = observation.player == nil || observation[keyPath: resource.reading] == nil ? .deferred : .unconfirmed }
+        case .setGameSpeed:
+            guard params.count == 1, let speed = params["speed"]?.number, LiesOfPSettings.validSpeed(speed) else {
+                throw WorkerFailure("invalid_value", "liesOfP.error.speed")
+            }
+            try requireEvent(.gameSpeed)
+            var next = settings
+            next.speed = speed
+            try apply(next, requestID: request.id)
+            if observation.speed == nil { feedback = .deferred }
+        case .setAttribute:
+            guard params.count == 2, case .string(let id)? = params["attribute"],
+                  let index = LiesOfPSettings.attributeIDs.firstIndex(of: id),
+                  let value = params["value"]?.liesOfPCount(in: LiesOfPSettings.attributeRange) else {
+                throw WorkerFailure("invalid_value", "liesOfP.error.attribute")
+            }
+            try requireEvent(.legacyAttributes)
+            var next = settings
+            next.boosts[index] = value
+            try apply(next, requestID: request.id)
+        case .setErgo:
+            guard params.count == 2, let value = params["value"]?.liesOfPCount(in: LiesOfPSettings.ergoRange) else {
+                throw WorkerFailure("invalid_value", "liesOfP.error.ergo")
+            }
+            let player = try owner(params, available: observation.ergo != nil)
+            observation = try native(recoverDefiniteRefusal: true) { try transport.setErgo(value, binding: player, requestID: request.id) }
+        case .disableAll:
+            settings = .init() // explicit safety intent survives refusal/lease close
+            try apply(.init(), requestID: request.id)
+            let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned
+            feedback = !observation.connected ? .deferred : released ? .disabled : .unconfirmed
+        case .refill:
+            guard params.count == 1 else { throw WorkerFailure.invalid("unexpected refill parameters") }
+            let player = try owner(params, available: observation.refillIssue == nil)
+            observation = try native(recoverDefiniteRefusal: true) { try transport.refill(binding: player, requestID: request.id) }
+            feedback = .completed
+        default: throw WorkerFailure.invalid("unknown command")
+        }
+        return LiesOfPReceipt(state: observation.workbench(settings: settings), target: target, feedback: feedback)
+    }
+
+    func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
+        transport.makeLifecycleObserver(emit: emit)
+    }
+
+    private func owner(_ params: BackendFields, available: Bool) throws -> String {
+        guard available, let player = observation.player else {
+            throw WorkerFailure("not_ready", "liesOfP.error.notReady")
+        }
+        guard case .string(let binding)? = params["player"], binding.utf8.elementsEqual(player.utf8) else {
+            throw WorkerFailure("stale_action", "liesOfP.error.changed")
+        }
+        return player
+    }
+
+    /// A failed apply leaves both the previous choices and shortcuts intact.
+    /// A confirmed menu command may be dormant until a character is present.
+    private func requireEvent(_ capability: LiesOfPEventCapabilities) throws {
+        if observation.state == .restartRequired {
+            throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
+        }
+        guard observation.eventCapabilities.contains(capability) else {
+            throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
+        }
+    }
+
+    private func apply(_ next: LiesOfPSettings, requestID: String) throws {
+        if observation.state == .restartRequired {
+            throw WorkerFailure("outcome_unknown", "host.status.restartRequired").aboutEarlierAction
+        }
+        if observation.connected {
+            let admitted = next.nativeProjection(observation.eventCapabilities)
+            observation = try native(recoverDefiniteRefusal: true) { try transport.apply(admitted, requestID: requestID) }
+        }
+        settings = next
+    }
+
+    /// Only the explicitly definite business-refusal paths may ask once for
+    /// a fresh read from the already owned lease. Active status never installs
+    /// a lease: it revalidates the existing exact lifetime, journal and receipt
+    /// channel. Never retain a stale player, reconnect or retry the mutation.
+    private func native(recoverDefiniteRefusal: Bool = false, refreshConnectionRefusal: Bool = false, _ work: () throws -> LiesOfPObservation) throws -> LiesOfPObservation {
+        do { return try work() }
+        catch {
+            let failure = (error as? WorkerFailure) ?? (error as? BackendTargetError)?.workerFailure
+                ?? WorkerFailure("operation_failed", "liesOfP.error.connectionFailed", diagnostic: BackendDiagnostic.detail(for: error))
+            let previous = observation
+            var confirmed: LiesOfPObservation?
+            var needsRestart = failure.outcomeUnknown
+            if recoverDefiniteRefusal, previous.connected, let pid = previous.pid,
+               !failure.outcomeUnknown, !failure.earlierAction, !failure.terminal,
+               ["stale_action", "invalid_request", "invalid_value", "not_ready"].contains(failure.code) {
+                do {
+                    let fresh = try transport.status(passive: false)
+                    if fresh.pid == pid {
+                        if fresh.connected { confirmed = fresh }
+                        else if fresh.state == .restartRequired { needsRestart = true }
+                    }
+                } catch let readFailure as WorkerFailure {
+                    // The refused mutation remains definite. A failed read
+                    // must not erase a discovered fence or claim a new live owner.
+                    needsRestart = readFailure.outcomeUnknown
+                } catch { /* No verified observation; retire this lease below. */ }
+            }
+            // A typed, definite attach refusal is not an unknown gameplay
+            // result. Re-read only passive discovery to present the current
+            // reason; never retain a stale player or install a lease here.
+            if refreshConnectionRefusal, !previous.connected, !failure.outcomeUnknown,
+               !failure.earlierAction, !failure.terminal,
+               ["attach_denied", "incompatible"].contains(failure.code) {
+                do {
+                    let fresh = try transport.status(passive: true)
+                    if fresh.state == .signatureRequired || fresh.state == .incompatible { confirmed = fresh }
+                    else if fresh.state == .restartRequired { needsRestart = true }
+                } catch let readFailure as WorkerFailure {
+                    needsRestart = readFailure.outcomeUnknown
+                } catch { /* Never manufacture a reason from a stale observation. */ }
+            }
+            if let confirmed { observation = confirmed }
+            else {
+                transport.close()
+                observation = .init(state: needsRestart ? .restartRequired : .unchecked, pid: previous.pid)
+            }
+            var report = observation.workbench(settings: settings)
+            report.notice = .init(text: .init(failure.presentation, arguments: failure.presentationArguments), tone: .warning)
+            errorState = LiesOfPReceipt(state: report, target: previous.scope).errorObservation
+            throw failure
+        }
+    }
+
+    private func profile(_ command: SelectedWorkerCommand, request: WorkerInvocation) throws -> any WorkerResponse {
+        let action: ProfileCommandAction = switch command {
+        case .saveProfile: .save
+        case .loadProfile: .load
+        case .deleteProfile: .delete
+        case .manageNewerProfile: .manageNewer
+        default: .list
+        }
+        let (result, loaded) = try profiles.run(action, params: request.moduleParameters(), current: settings)
+        guard let loaded else { return WorkerReply(result).wireResponse }
+        let target: BackendTargetScope = observation.connected ? observation.scope : .independent
+        let rows = try result["profiles"].map(BackendValue.init)
+        let shortcuts = try result["shortcuts"].map(BackendValue.init)
+        try apply(loaded, requestID: request.id)
+        return LiesOfPReceipt(state: observation.workbench(settings: settings), target: target,
+                              profiles: rows, shortcuts: shortcuts)
+    }
+
+    private func diagnose() -> any WorkerResponse {
+        let target = (try? transport.status(passive: true)) ?? .init(state: .unchecked)
+        let usable = [.connected, .available, .notRunning].contains(target.state)
+        var checks: [[String: Any]] = [
+            ["id": "game", "name": "liesOfP.diagnostics.game", "ok": usable, "detail": target.detail.key]
+        ]
+        for (name, count) in [("profiles", try? profiles.count()), ("saves", try? saves.service.resolve().count)] {
+            let key = "liesOfP.diagnostics." + name
+            checks.append(["id": name, "name": key, "ok": count != nil,
+                           "detail": count == nil ? "liesOfP.diagnostics.unreadable" : key + ".count",
+                           "detailArguments": count.map { [String($0)] } ?? []])
+        }
+        let state: [String: Any] = ["runtime": target.state.rawValue, "preparation": target.preparation.rawValue, "buildWarnings": target.buildWarnings, "eventCapabilities": target.eventCapabilities.rawValue, "settings": settings.fields.mapValues(\.foundation)]
+        return WorkerReply(["diagnostics": diagnostics.make(checks: checks, state: state)], scope: target.scope).wireResponse
+    }
+}

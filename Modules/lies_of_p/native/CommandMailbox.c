@@ -1,0 +1,453 @@
+#include <mach-o/dyld.h>
+#include <unistd.h>
+#include <libproc.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include "SupportedBuildIdentity.h"
+#include "Unreal/UnrealEventGate.h"
+#include "LiesOfPReport.h"
+#include "MailboxExports.h"
+#include "Arm64BootstrapArgs.h"
+
+static LOPFunctions api;
+static MGTUnrealEventGate events;
+static LOPSession session;
+static uintptr_t resident_image; // published before event_service_enabled, immutable once started
+static atomic_bool leased, event_service_enabled;
+
+// The listener captures the authenticated peer's lifetime before publishing
+// the rendezvous demand. This value is transferred under its work mutex.
+typedef struct { uint32_t pid; uint64_t sec, usec; } LOPProducer;
+static LOPProducer queued_producer;
+static LOPProducer live_producer;
+typedef struct { dispatch_source_t read, exit; uint64_t epoch; } LOPLeaseEvents;
+static LOPLeaseEvents lease_events; // UE game thread only
+static uint64_t next_epoch;       // UE game thread only
+static atomic_uint_fast64_t active_epoch, exited_epoch, broken_epoch;
+static void lop_note_epoch(atomic_uint_fast64_t *value, uint64_t epoch) {
+    uint64_t prior = atomic_load(value);
+    while (prior < epoch && !atomic_compare_exchange_weak(value, &prior, epoch)) {}
+}
+
+static LOPProducer lop_producer(uint32_t pid) {
+    struct proc_bsdinfo info;
+    if (!pid || proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info ||
+        info.pbi_pid != pid || !info.pbi_start_tvsec) return (LOPProducer){0};
+    return (LOPProducer){pid, info.pbi_start_tvsec, info.pbi_start_tvusec};
+}
+static bool lop_producer_current(LOPProducer owner) {
+    LOPProducer now = lop_producer(owner.pid);
+    return owner.pid && owner.pid == now.pid && owner.sec == now.sec && owner.usec == now.usec;
+}
+static void lop_event_request(void) {
+    if (atomic_load(&event_service_enabled)) (void)mgt_unreal_event_request(&events);
+}
+static void lop_rendezvous_queued(uint32_t peer_pid) {
+    queued_producer = lop_producer(peer_pid);
+    // Only enqueue; never inline-drain the rendezvous work mutex.
+    lop_event_request();
+}
+static void lop_discard_events(LOPLeaseEvents watch, bool suspended) {
+    if (watch.read) {
+        dispatch_source_cancel(watch.read);
+        if (suspended) dispatch_resume(watch.read);
+        dispatch_release(watch.read);
+    }
+    if (watch.exit) {
+        dispatch_source_cancel(watch.exit);
+        if (suspended) dispatch_resume(watch.exit);
+        dispatch_release(watch.exit);
+    }
+}
+static void lop_retire_events(void) {
+    atomic_store(&active_epoch, 0);
+    lop_discard_events(lease_events, false);
+    lease_events = (LOPLeaseEvents){0};
+    live_producer = (LOPProducer){0};
+}
+static bool lop_make_events(int fd, LOPProducer owner, LOPLeaseEvents *watch) {
+    if (fd < 0 || !lop_producer_current(owner) || next_epoch == UINT64_MAX) return false;
+    int read_fd = dup(fd);
+    if (read_fd < 0) return false;
+    if (fcntl(read_fd, F_SETFD, FD_CLOEXEC) != 0) { close(read_fd); return false; }
+    uint64_t epoch = ++next_epoch;
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_source_t read = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)read_fd, 0, queue);
+    if (!read) { close(read_fd); return false; }
+    dispatch_source_set_cancel_handler(read, ^{ close(read_fd); });
+    dispatch_source_set_event_handler(read, ^{
+        // Capture only this source's fd and generation; never touch the
+        // game-thread-owned active slot, session, or an old mapped pointer.
+        bool wake = false;
+        for (;;) {
+            uint8_t byte = 0;
+            ssize_t count = recv(read_fd, &byte, sizeof byte, MSG_DONTWAIT);
+            if (count > 0) { if (byte == 1) wake = true; continue; }
+            if (count < 0 && errno == EINTR) continue;
+            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            // Invalid/failed reverse endpoint is a real loss, not an idle
+            // timer. Cancel this source so a persistent error cannot spam
+            // the UE queue while its current generation is being retired.
+            lop_note_epoch(&broken_epoch, epoch);
+            dispatch_source_cancel(read);
+            wake = true; break;
+        }
+        if (wake && atomic_load(&active_epoch) == epoch) lop_event_request();
+    });
+    dispatch_source_t exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, owner.pid, DISPATCH_PROC_EXIT, queue);
+    if (!exit) { lop_discard_events((LOPLeaseEvents){read, NULL, epoch}, true); return false; }
+    dispatch_source_set_event_handler(exit, ^{
+        // A late old-generation event cannot erase a newer exit witness.
+        lop_note_epoch(&exited_epoch, epoch);
+        if (atomic_load(&active_epoch) == epoch) lop_event_request();
+    });
+    *watch = (LOPLeaseEvents){read, exit, epoch};
+    if (!lop_producer_current(owner)) { lop_discard_events(*watch, true); *watch = (LOPLeaseEvents){0}; return false; }
+    return true;
+}
+static void lop_activate_events(LOPLeaseEvents watch, LOPProducer owner) {
+    lop_retire_events();
+    lease_events = watch;
+    live_producer = owner;
+    atomic_store(&active_epoch, watch.epoch);
+    dispatch_resume(watch.read);
+    dispatch_resume(watch.exit);
+    // Process exit before the watch was armed is also a demand.
+    if (!lop_producer_current(owner)) lop_event_request();
+}
+
+#define MGT_MAILBOX_IMAGE_NAME "Lies of P"
+#define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
+#define MGT_MAILBOX_RDV_WORK_QUEUED(peer_pid) lop_rendezvous_queued(peer_pid)
+#define MGT_MAILBOX_RDV_WORK_EXCLUSIVE 1
+#define MGT_MAILBOX_ON_GAME_THREAD() mgt_unreal_is_game_thread(&api.ue)
+typedef struct {
+    MGTMailboxSlot *slot;
+    uint64_t hi, lo;
+} MailboxLease;
+#include "MailboxConsumer.h"
+
+_Static_assert(LOP_REPORT_CAPACITY <= MGT_MAILBOX_RESULT_CAPACITY, "Lies of P report exceeds mailbox result capacity");
+
+#include "LiesOfPStatHooks.h"
+#include "LiesOfPStructural.h"
+#include "LiesOfPWorldSpeed.h"
+#include "LiesOfPLifecycleHooks.h"
+#include "LiesOfPDurabilityHooks.h"
+
+static int mgtMailboxIsReady(void) {
+    // A bounded explicit bootstrap/readiness ping may request the first
+    // game-thread turn if the previous submission was not accepted.
+    if (!atomic_load(&events.ready) && !atomic_load(&events.queued)) lop_event_request();
+    return atomic_load(&events.ready) && mgt_unreal_running(&api.ue);
+}
+static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
+    return status == LOP_INVALID || status == LOP_CHANGED || status == LOP_NOT_READY || status == LOP_EVENT_UNAVAILABLE;
+}
+
+static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    LOPPacket packet;
+    LOPScene scene;
+    char reply[LOP_REPORT_CAPACITY];
+    int status = LOP_INVALID;
+    if (lop_decode(request->source, request->length, &packet)) {
+        // The old maintained settings never reach lop_command. Actual
+        // policy apply is a lease-owned atomic choice, not a game-stat write.
+        const bool apply=packet.operation==LOP_APPLY;
+        uint32_t caps=lop_event_capabilities();
+        bool hooks=lop_hooks_installed();
+        if(apply && ((packet.mask&~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) || lop_combat_requested(&packet))) {
+            status=LOP_EVENT_UNAVAILABLE;
+        } else if(lop_waiting_ready_event && !apply && packet.operation!=LOP_READ) {
+            status=LOP_NOT_READY;
+        } else {
+            if(lop_waiting_ready_event) {
+                // A stale old fb1 is not a post-load ready witness.
+                scene=(LOPScene){.ergo=-1,.speed=0};
+                session.token=0;
+                status=0;
+            } else {
+#if defined(__arm64__) || defined(__aarch64__)
+                // Initial explicit observation may admit an already-playing
+                // owner only once on a fresh lease. An observed replacement
+                // cannot re-admit from an old fb1; await the real ready event.
+                if(hooks && !lop_event_binding.token) {
+                    void *actor=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
+                    if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_ready(actor,true,false);
+                }
+#endif
+                LOPPacket command=apply?(LOPPacket){.operation=LOP_READ,.speed=1}:packet;
+                status=(hooks && !lop_event_binding.token && !apply && packet.operation!=LOP_READ)
+                    ? LOP_NOT_READY:lop_command(&api,&session,&command,&scene);
+                if(lop_event_binding.token && session.token!=lop_event_binding.token) {
+                    lop_waiting_ready_event=true;
+                    lop_lifecycle_reset(true);
+                    if(!status && !apply && packet.operation!=LOP_READ) status=LOP_UNCONFIRMED;
+                    else if(!status) scene=(LOPScene){.ergo=-1,.speed=0};
+                } else if(hooks && !lop_event_binding.token && !status) {
+                    // Hook-qualified connection is not yet owner-ready.
+                    // Do not publish a stale/noninitialized gameplay token.
+                    session.token=0;
+                    scene=(LOPScene){.ergo=-1,.speed=0};
+                }
+            }
+            if(!status && apply) {
+                if((packet.mask || packet.speed!=1) && (packet.binding!=session.token ||
+                    (session.token && lop_event_binding.token!=session.token))) status=LOP_CHANGED;
+                else {
+                    status=lop_world_speed_apply(packet.speed,packet.binding);
+                    if(!status) {
+                    atomic_store(&lop_stat_desired,packet.mask);
+                    uint64_t epoch=atomic_load(&active_epoch);
+                    uint32_t effects=lop_event_binding.epoch==epoch && lop_event_binding.token &&
+                        lop_event_binding.token==session.token && lop_stat_lease_current(epoch)
+                        ? lop_policy_effects(packet.mask):0;
+                    atomic_store(&lop_stat_effects,effects);
+                    }
+                }
+            }
+            if(!status && !lop_world_speed_observe(&scene)) status=LOP_UNCONFIRMED;
+            if(!status) {
+                scene.capabilities=lop_event_capabilities();
+                uint32_t valid=scene.stats.valid|((scene.stats.valid&1)?LOP_INVULNERABILITY:0);
+                scene.active=lop_event_binding.token==session.token && session.token
+                    ? lop_policy_mask(atomic_load(&lop_stat_effects))&valid:0;
+            }
+        }
+        if (!status && !lop_report(&session, &scene, reply, sizeof reply)) status = LOP_UNCONFIRMED;
+    }
+    if (!status) {
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, strlen(reply), started);
+    } else {
+        const char *message = status == LOP_INVALID ? "Invalid command" :
+                              status == LOP_CHANGED ? "Character changed" :
+                              status == LOP_NOT_READY ? "One or more gauges are not ready" :
+                              status == LOP_EVENT_UNAVAILABLE ? "Event effect is not verified" : "Unconfirmed result";
+        finishRequest(lease, request, mgtMailboxStatusProvesUnevaluated(status)
+                      ? MGT_MAILBOX_ERROR : MGT_MAILBOX_UNKNOWN, status, message, strlen(message), started);
+    }
+}
+
+static bool releaseSettings(void) {
+    atomic_store(&lop_stat_effects,0);
+    atomic_store(&lop_stat_desired,0);
+    atomic_store(&lop_structure_validated,false);
+    // Logical pass-through is immediate; only the exact explicitly owned
+    // world coefficient needs restoration, never a legacy stat/buff write.
+    bool restored=lop_world_speed_restore();
+    if(restored) session=(LOPSession){0};
+    lop_lifecycle_reset(false);
+    atomic_store(&leased, false);
+    return restored;
+}
+
+static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
+                                           uint32_t owner, char *output, size_t size) {
+    int rc = mgtMailboxBeginInstall(output, size);
+    if (rc) {
+        close(fd);
+        if (wake >= 0) close(wake);
+        return rc;
+    }
+    MGTMailboxSlot *slot = NULL;
+    rc = mgtMailboxMapSlotFd(fd, hi, lo, owner, &slot, output, size);
+    if (rc) {
+        if (wake >= 0) close(wake);
+        return rc;
+    }
+    installing = 1;
+    MailboxLease candidate = {slot, hi, lo};
+    LOPProducer owner_identity = queued_producer;
+    LOPLeaseEvents watch = {0};
+    if (owner_identity.pid != owner || !lop_make_events(wake, owner_identity, &watch))
+        return mgtMailboxFinishInstallWithWake(&candidate, wake,
+            failure(output, size, INSTALL_FAILURE, "Cannot watch the authenticated mailbox producer lifetime"));
+    if (atomic_load(&leased) && !releaseSettings()) {
+        process_tainted = 1;
+        lop_retire_events();
+        lop_discard_events(watch, true);
+        return mgtMailboxFinishInstallWithWake(&candidate, wake, INSTALL_RESTART_REQUIRED);
+    }
+#if (defined(__arm64__) || defined(__aarch64__)) && !defined(MGT_LOP_DIRECT_FIXTURE)
+    if(resident_image) {
+        // The rendezvous already owns the game thread and the authenticated
+        // explicit connect. Bounded to its 2s server budget, never idle/read.
+        uint64_t deadline=mgt_mailbox_monotonic_ns()+UINT64_C(1200000000);
+        int hooks=lop_install_lifecycle_entries(resident_image,deadline);
+        if(!hooks) hooks=lop_install_consume_entry(resident_image,deadline);
+        if(hooks) {
+            atomic_store(&lop_stat_effects,0);
+            atomic_store(&lop_stat_desired,0);
+            lop_discard_events(watch,true);
+            lop_retire_events();
+            return mgtMailboxFinishInstallWithWake(&candidate,wake,hooks);
+        }
+    }
+#endif
+    session = (LOPSession){0};
+    atomic_store(&lop_structure_validated,false);
+    atomic_store(&lop_stat_desired,0);
+    lop_lifecycle_reset(false);
+    atomic_store(&leased, true);
+    int installed = mgtMailboxFinishInstallWithWake(&candidate, wake, 0);
+    lop_activate_events(watch, owner_identity);
+    return installed;
+}
+
+// The SDK also defines mgtRdvStart for startup-based modules. This pack
+// intentionally uses only mgtRdvStartDirect; keep the shared header unchanged.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#include "MailboxRendezvous.h"
+#pragma clang diagnostic pop
+
+// The slot, owner identity, and game state are examined only on UE's
+// game thread, in response to a real external demand. Unknown/poisoned
+// outcomes immediately withdraw ownership; never attempt a compensating write.
+static void retireClosedLease(void) {
+    if (!atomic_load(&leased)) return;
+    MGTMailboxSlot *slot = active_lease.slot;
+    bool lost = lease_events.epoch && (atomic_load(&exited_epoch) >= lease_events.epoch ||
+                                       atomic_load(&broken_epoch) >= lease_events.epoch ||
+                                       !lop_producer_current(live_producer));
+    if (slot && lost) (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+    if (slot && !process_tainted && !mgt_mailbox_flags(slot)) return;
+    atomic_store(&lop_stat_effects,0);
+    atomic_store(&lop_stat_desired,0);
+    char diagnostic[128];
+    if (!slot || process_tainted || canRetireLease(diagnostic, sizeof diagnostic) != 0) {
+        process_tainted = 1;
+        atomic_store(&leased, false);
+    } else if (!releaseSettings()) {
+        process_tainted = 1;
+    }
+    lop_lifecycle_reset(false);
+    lop_retire_events();
+}
+
+static void gameFrame(void) {
+    if (in_pump || installing || !MGT_MAILBOX_ON_GAME_THREAD()) return;
+    retireClosedLease();
+    mgtCommandMailboxPump();
+    retireClosedLease();
+    // No idle observation or maintenance here. Persistent effects require
+    // their own validated native gameplay-event handlers, not mailbox ticks.
+}
+
+// Same simple arm64 layout as DaveDirect: the shared Core loader hands a
+// validated executable base, helper UUID, fixed private endpoint and deadline.
+// Nothing in a dylib constructor starts a listener, engine task or environment
+// mutation: this library is also opened by the Worker's producer side.
+typedef struct {
+    MGTArm64BootstrapHeader header;
+    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
+    char output[MGT_ARM64_BOOTSTRAP_OUTPUT_CAPACITY];
+} MGTDirectBootstrapArgs;
+
+_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 48, "socket path offset mismatch");
+_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 304, "output offset mismatch");
+_Static_assert(sizeof(MGTDirectBootstrapArgs) == 4400, "direct bootstrap argument size mismatch");
+
+static pthread_mutex_t lop_bootstrap_lock = PTHREAD_MUTEX_INITIALIZER;
+static void unlockLopBootstrap(int *locked) {
+    if (*locked) pthread_mutex_unlock(&lop_bootstrap_lock);
+}
+
+#ifdef MGT_LOP_DIRECT_FIXTURE
+// Owned synthetic target only. Exercises the real entry, listener, timer and
+// UE task predicate with an in-memory exact-shape header and stub functions.
+extern bool fixtureLopBind(MGTUnrealImage image, LOPFunctions *bound);
+#else
+static inline bool lopDirectBind(MGTUnrealImage image, LOPFunctions *bound) {
+    // Core already verified the running main executable path and UUID. Also
+    // require its base to name a real local loaded image, not arbitrary data.
+    for (uint32_t index = 0; index < _dyld_image_count(); ++index) {
+        if ((uintptr_t)_dyld_get_image_header(index) == image) return lop_bind(image, bound);
+    }
+    return false;
+}
+#endif
+
+static int lopDirectBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t capacity) {
+    int locked __attribute__((cleanup(unlockLopBootstrap))) =
+        pthread_mutex_trylock(&lop_bootstrap_lock) == 0;
+    if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox start is underway");
+    if (atomic_load_explicit(&process_tainted, memory_order_acquire))
+        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
+    if (args->header.reserved != 0 || args->socket_path[0] != '/' ||
+        memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
+        return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
+    char expected_name[64];
+    const char *name = strrchr(args->socket_path, '/');
+    if (!name || !mgtRdvSocketName(expected_name, sizeof expected_name, "lop", getpid()) ||
+        strcmp(name + 1, expected_name) != 0 || strlen(args->socket_path) >= sizeof(((struct sockaddr_un *)0)->sun_path))
+        return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap socket does not match this target");
+    if (mgt_mailbox_monotonic_ns() >= args->header.deadline_ns)
+        return failure(output, capacity, INSTALL_NOT_READY, "Direct bootstrap expired before starting");
+
+    uintptr_t image = (uintptr_t)args->header.image_base;
+    int verified = mgtMailboxVerifyImage(image, CPU_TYPE_ARM64, UE_WORLD, mgt_rdv_game_uuid,
+                                         MGT_SUPPORTED_GAME_DESCRIPTION, output, capacity);
+    if (verified) return verified;
+    // Matching resident is reused, even while its first UE turn is pending.
+    // Never create two listeners/timers, reset settings or change a lease.
+    if (atomic_load(&event_service_enabled) || mgt_rdv_socket_path[0] != 0) {
+        if (!atomic_load(&event_service_enabled) || resident_image != image || strcmp(mgt_rdv_socket_path, args->socket_path) != 0 ||
+            memcmp(mgt_rdv_self_uuid, args->header.expected_mailbox_uuid, sizeof mgt_rdv_self_uuid) != 0)
+            return failure(output, capacity, INSTALL_RESTART_REQUIRED, "A different mailbox resident is already active");
+        return 0;
+    }
+    if (!mgtRdvEnsureUuids() || memcmp(mgt_rdv_self_uuid, args->header.expected_mailbox_uuid, sizeof mgt_rdv_self_uuid) != 0)
+        return failure(output, capacity, INSTALL_FAILURE, "Loaded mailbox library UUID does not match the package");
+    LOPFunctions bound;
+#ifdef MGT_LOP_DIRECT_FIXTURE
+    if (!fixtureLopBind(image, &bound))
+#else
+    if (!lopDirectBind(image, &bound))
+#endif
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot bind the verified Unreal executable");
+#ifndef MGT_LOP_DIRECT_FIXTURE
+    bound.admit_owner=lop_admit_live_owner;
+#endif
+    // Binding computes addresses, not engine calls. Prove the pinned readiness
+    // flag bytes are currently readable before observing them.
+    uint8_t readable;
+    if (!readSelf((uintptr_t)bound.ue.running, &readable, sizeof readable) ||
+        !readSelf((uintptr_t)bound.ue.exit_requested, &readable, sizeof readable) ||
+        !readSelf((uintptr_t)bound.ue.thread_initialized, &readable, sizeof readable))
+        return failure(output, capacity, INSTALL_FAILURE, "Cannot read verified Unreal readiness flags");
+    if (!mgt_unreal_running(&bound.ue) || !__atomic_load_n(bound.ue.thread_initialized, __ATOMIC_ACQUIRE))
+        return failure(output, capacity, INSTALL_NOT_READY, "Unreal game thread is not initialized");
+
+    if (mgt_mailbox_monotonic_ns() >= args->header.deadline_ns)
+        return failure(output, capacity, INSTALL_NOT_READY, "Direct bootstrap expired before starting");
+    api = bound;
+    // The listener queues installs; an explicit notification requests their
+    // game-thread task. A failed listener leaves no task or timer running.
+    int result = mgtRdvStartDirect(args->socket_path, output, capacity);
+    if (result) {
+        api = (LOPFunctions){0};
+        return result; // preserve the shared failure/unknown classification
+    }
+    resident_image = image;
+    events.api = &api.ue;
+    events.service = gameFrame;
+    atomic_store(&event_service_enabled, true);
+    lop_event_request();
+    // Resident installed, not necessarily ready yet. Only its first verified
+    // UE callback sets ready; bounded explicit Worker pings can request it.
+    return 0;
+}
+
+EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
+    MGTDirectBootstrapArgs *args = raw_arg;
+    (void)pthread_detach(pthread_self());
+    if (!args) return NULL;
+    args->output[0] = 0;
+    args->header.status = args->header.version == MGT_ARM64_BOOTSTRAP_VERSION
+        ? lopDirectBootstrap(args, args->output, sizeof args->output)
+        : failure(args->output, sizeof args->output, INSTALL_FAILURE, "Direct bootstrap version mismatch");
+    atomic_store_explicit(&args->header.done, 1u, memory_order_release);
+    return NULL; // caller owns the block again; do not access args after done
+}

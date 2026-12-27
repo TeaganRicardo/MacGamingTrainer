@@ -1,0 +1,43 @@
+#ifndef MGT_LOP_REPORT_H
+#define MGT_LOP_REPORT_H
+
+#include "LiesOfPRuntime.h"
+
+// Bounded numeric-only JSON with room for every currently declared field.
+#define LOP_REPORT_CAPACITY 1536u
+
+// Numeric fields and optional readings only. Float bit patterns avoid the
+// decimal separator of the game's current locale and preserve exact speed.
+static inline bool lop_report(const LOPSession *session, const LOPScene *scene, char *output, size_t capacity) {
+    const LOPCombatReport *combat = &scene->combat;
+    const LOPStatValue *v = scene->stats.values;
+    uint32_t speed = 0;
+    memcpy(&speed, &scene->speed, sizeof speed);
+    size_t offset = 0;
+#define LOP_PRINT(...) do { \
+        int n = snprintf(output + offset, capacity - offset, __VA_ARGS__); \
+        if (n < 0 || (size_t)n >= capacity - offset) return false; \
+        offset += (size_t)n; \
+    } while (0)
+    LOP_PRINT("{\"binding\":\"%llu\",\"vitals\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d]],"
+              "\"valid\":%u,\"active\":%u,\"capabilities\":%u,\"dilation\":%u,\"speedOwned\":%s,\"activeAttributes\":%u,\"weapon\":%s",
+              (unsigned long long)session->token, v[0].current, v[0].maximum, v[1].current, v[1].maximum,
+              v[2].current, v[2].maximum, v[3].current, v[3].maximum, scene->stats.valid, scene->active, scene->capabilities,
+              speed, scene->speed_owned?"true":"false", combat->active_attributes, combat->can_repair ? "true" : "false");
+    if (combat->can_repair)
+        LOP_PRINT(",\"sharpness\":%d,\"maxSharpness\":%d", combat->sharpness, combat->max_sharpness);
+    if (lop_ergo_valid(scene->ergo)) LOP_PRINT(",\"ergo\":%d", scene->ergo);
+    if (combat->data_valid) {
+        LOP_PRINT(",\"level\":%d,\"humanity\":%d,\"humanityLevel\":%d",
+                  combat->level, combat->humanity, combat->humanity_level);
+        if (combat->next_level_ergo > 0) LOP_PRINT(",\"nextLevel\":%d", combat->next_level_ergo);
+    }
+    if (combat->attributes_valid) {
+        const int32_t *a = combat->attributes;
+        LOP_PRINT(",\"attributes\":[%d,%d,%d,%d,%d,%d]", a[0], a[1], a[2], a[3], a[4], a[5]);
+    }
+    LOP_PRINT("}");
+#undef LOP_PRINT
+    return true;
+}
+#endif

@@ -1,0 +1,3171 @@
+{
+  "schemaVersion": 1,
+  "items": {
+    "AC_atk_L2_1": {
+      "en": "Veteran’s Amulet",
+      "zh-CN": "老兵护身符"
+    },
+    "AC_atk_L2_2": {
+      "en": "Murderer Puppet’s Amulet",
+      "zh-CN": "杀人人偶护身符"
+    },
+    "AC_atk_L2_3": {
+      "en": "Patience Amulet",
+      "zh-CN": "耐心护身符"
+    },
+    "AC_atk_L2_4": {
+      "en": "Assassin’s Amulet",
+      "zh-CN": "刺客护身符"
+    },
+    "AC_boss_L1_1": {
+      "en": "Dancing One’s Amulet",
+      "zh-CN": "舞者护身符"
+    },
+    "AC_boss_L1_2": {
+      "en": "Extreme Modification Amulet",
+      "zh-CN": "极端改造护身符"
+    },
+    "AC_boss_L1_3": {
+      "en": "Ghost Walk Amulet",
+      "zh-CN": "幽步护身符"
+    },
+    "AC_boss_L1_4": {
+      "en": "Impregnable Fortress Amulet",
+      "zh-CN": "坚不可摧护身符"
+    },
+    "AC_boss_L1_5": {
+      "en": "Awakened God’s Amulet",
+      "zh-CN": "觉醒之神护身符"
+    },
+    "AC_boss_L1_6": {
+      "en": "Piercing Hatred Amulet",
+      "zh-CN": "刺骨仇恨护身符"
+    },
+    "AC_def_L1_3": {
+      "en": "Carrier’s Amulet",
+      "zh-CN": "携带者护身符"
+    },
+    "AC_def_L3_1": {
+      "en": "Iron Wall Amulet",
+      "zh-CN": "铁壁护身符"
+    },
+    "AC_def_L3_1_1": {
+      "en": "Iron Wall Amulet +1",
+      "zh-CN": "铁壁护身符+1"
+    },
+    "AC_mgmt_equip_L1_1": {
+      "en": "Strength Amulet",
+      "zh-CN": "力量护身符"
+    },
+    "AC_mgmt_equip_L1_1_1": {
+      "en": "Strength Amulet +1",
+      "zh-CN": "力量护身符+1"
+    },
+    "AC_mgmt_equip_L1_1_2": {
+      "en": "Strength Amulet +2",
+      "zh-CN": "力量护身符+2"
+    },
+    "AC_mgmt_equip_L1_1_3": {
+      "en": "Strength Amulet +3",
+      "zh-CN": "力量护身符+3"
+    },
+    "AC_mgmt_equip_L1_2": {
+      "en": "Technique Amulet",
+      "zh-CN": "技术护身符"
+    },
+    "AC_mgmt_equip_L1_2_1": {
+      "en": "Technique Amulet +1",
+      "zh-CN": "技术护身符+1"
+    },
+    "AC_mgmt_equip_L1_2_2": {
+      "en": "Technique Amulet +2",
+      "zh-CN": "技术护身符+2"
+    },
+    "AC_mgmt_equip_L1_2_3": {
+      "en": "Technique Amulet +3",
+      "zh-CN": "技术护身符+3"
+    },
+    "AC_mgmt_equip_L1_3": {
+      "en": "Transformation Amulet",
+      "zh-CN": "变化护身符"
+    },
+    "AC_mgmt_equip_L1_3_1": {
+      "en": "Transformation Amulet +1",
+      "zh-CN": "变化护身符+1"
+    },
+    "AC_mgmt_equip_L1_3_2": {
+      "en": "Transformation Amulet +2",
+      "zh-CN": "变化护身符+2"
+    },
+    "AC_mgmt_equip_L1_3_3": {
+      "en": "Transformation Amulet +3",
+      "zh-CN": "变化护身符+3"
+    },
+    "AC_mgmt_equip_L2_4": {
+      "en": "Red Fox’s Amulet",
+      "zh-CN": "赤狐护身符"
+    },
+    "AC_mgmt_equip_L3_10": {
+      "en": "Triumvirate Amulet",
+      "zh-CN": "三位一体护身符"
+    },
+    "AC_mgmt_equip_L3_11": {
+      "en": "Arm of God Amulet",
+      "zh-CN": "神之手臂护身符"
+    },
+    "AC_mgmt_equip_L3_5": {
+      "en": "Black Cat’s Amulet",
+      "zh-CN": "黑猫护身符"
+    },
+    "AC_mgmt_equip_L4_6": {
+      "en": "Carrier’s Amulet +1",
+      "zh-CN": "携带者护身符+1"
+    },
+    "AC_mgmt_stat_L1_1": {
+      "en": "Life Amulet",
+      "zh-CN": "生命护身符"
+    },
+    "AC_mgmt_stat_L1_10": {
+      "en": "Blue Guardianship Amulet",
+      "zh-CN": "蓝色护卫护身符"
+    },
+    "AC_mgmt_stat_L1_10_1": {
+      "en": "Blue Guardianship Amulet +1",
+      "zh-CN": "蓝色护卫护身符+1"
+    },
+    "AC_mgmt_stat_L1_10_2": {
+      "en": "Blue Guardianship Amulet +2",
+      "zh-CN": "蓝色护卫护身符+2"
+    },
+    "AC_mgmt_stat_L1_10_3": {
+      "en": "Blue Guardianship Amulet +3",
+      "zh-CN": "蓝色护卫护身符+3"
+    },
+    "AC_mgmt_stat_L1_11": {
+      "en": "Hunter’s Amulet",
+      "zh-CN": "猎人护身符"
+    },
+    "AC_mgmt_stat_L1_11_1": {
+      "en": "Hunter’s Amulet +1",
+      "zh-CN": "猎人护身符+1"
+    },
+    "AC_mgmt_stat_L1_3": {
+      "en": "Leaping Amulet",
+      "zh-CN": "跳跃护身符"
+    },
+    "AC_mgmt_stat_L2_5": {
+      "en": "Carcass Butcher’s Amulet",
+      "zh-CN": "活尸屠夫护身符"
+    },
+    "AC_mgmt_stat_L2_6": {
+      "en": "Nameless One's Amulet",
+      "zh-CN": "无名者护身符"
+    },
+    "AC_mgmt_stat_L2_7": {
+      "en": "Swordsmanship Master’s Amulet",
+      "zh-CN": "剑术大师护身符"
+    },
+    "AC_mgmt_stat_L2_8": {
+      "en": "Recharged Amulet",
+      "zh-CN": "充能护身符"
+    },
+    "AC_mgmt_stat_L2_8_1": {
+      "en": "Recharged Amulet +1",
+      "zh-CN": "充能护身符+1"
+    },
+    "AC_mgmt_stat_L2_9": {
+      "en": "Puppet Destroyer’s Amulet",
+      "zh-CN": "人偶毁灭者护身符"
+    },
+    "AC_mgmt_stat_L2_9_1": {
+      "en": "Patience Amulet +1",
+      "zh-CN": "耐心护身符+1"
+    },
+    "AC_mgmt_stat_L3_2": {
+      "en": "Life Amulet +1",
+      "zh-CN": "生命护身符+1"
+    },
+    "AC_mgmt_stat_L3_4": {
+      "en": "Leaping Amulet +1",
+      "zh-CN": "跳跃护身符+1"
+    },
+    "AC_resist_L2_1": {
+      "en": "Indomitable Amulet",
+      "zh-CN": "不屈护身符"
+    },
+    "AC_resist_L2_1_1": {
+      "en": "Indomitable Amulet +1",
+      "zh-CN": "不屈护身符+1"
+    },
+    "AC_resist_L3_9": {
+      "en": "Conquering Amulet",
+      "zh-CN": "征服护身符"
+    },
+    "CH00_Boss_Ergo": {
+      "en": "Nameless Puppet's Ergo",
+      "zh-CN": "无名人偶的自我素"
+    },
+    "CH01_Boss_Ergo": {
+      "en": "Parade Leader's Ergo",
+      "zh-CN": "游行大师的自我素"
+    },
+    "CH02_Boss_Ergo": {
+      "en": "Broken Hero's Ergo",
+      "zh-CN": "落魄英雄的自我素"
+    },
+    "CH03_Boss_Ergo": {
+      "en": "King's Flame Ergo",
+      "zh-CN": "王之火焰的自我素"
+    },
+    "CH04_Boss_Ergo": {
+      "en": "Twisted Angel's Ergo",
+      "zh-CN": "扭曲天使的自我素"
+    },
+    "CH06_Boss_Ergo": {
+      "en": "Burnt-White King's Ergo",
+      "zh-CN": "燃烧白王的自我素"
+    },
+    "CH07_Boss_Ergo": {
+      "en": "Reborn Champion's Ergo",
+      "zh-CN": "重生冠军的自我素"
+    },
+    "CH08_Boss_Ergo": {
+      "en": "Puppet-Devouring Green Hunter's Ergo",
+      "zh-CN": "吞噬人偶的绿猎人的自我素"
+    },
+    "CH09_Boss_Ergo": {
+      "en": "Brother Avenger's Ergo",
+      "zh-CN": "兄弟复仇者的自我素"
+    },
+    "CH11_Boss_Ergo": {
+      "en": "Sad Clown's Ergo",
+      "zh-CN": "悲伤小丑的自我素"
+    },
+    "CH12_Boss_Ergo": {
+      "en": "Sad Zealot's Ergo",
+      "zh-CN": "悲伤狂信徒的自我素"
+    },
+    "CH13_Boss_Ergo": {
+      "en": "Fallen One's Ergo",
+      "zh-CN": "堕落者的自我素"
+    },
+    "Collection_CentralStation_03": {
+      "en": "A Letter that cannot arrive",
+      "zh-CN": "一封无法送达的信"
+    },
+    "Collection_CentralStation_05": {
+      "en": "Bloody Letter",
+      "zh-CN": "染血信件"
+    },
+    "Collection_CentralStation_06": {
+      "en": "Lover’s Letter",
+      "zh-CN": "情人的信"
+    },
+    "Collection_CentralStation_07": {
+      "en": "Primer for Workshop Technicians",
+      "zh-CN": "工坊技术员入门手册"
+    },
+    "Collection_CentralStation_11": {
+      "en": "Fairytale of the Three Brothers of the Workshop Tower",
+      "zh-CN": "工坊高塔三兄弟的童话"
+    },
+    "Collection_Core_Electronic": {
+      "en": "Overcharged Storage Battery",
+      "zh-CN": "过度充电的蓄电池"
+    },
+    "Collection_Core_Fire": {
+      "en": "High-powered Flame Amplifier",
+      "zh-CN": "高功率火焰增幅器"
+    },
+    "Collection_Databox_Interpretation_01": {
+      "en": "Crafted Cryptic Vessel Decryption",
+      "zh-CN": "手工加密容器解密"
+    },
+    "Collection_Databox_Interpretation_02": {
+      "en": "Jeweled Cryptic Vessel Decryption",
+      "zh-CN": "宝石加密容器解密"
+    },
+    "Collection_Databox_Interpretation_03": {
+      "en": "Old Cryptic Vessel Decryption",
+      "zh-CN": "古老加密容器解密"
+    },
+    "Collection_Databox_Interpretation_04": {
+      "en": "Rusty Cryptic Vessel Decryption",
+      "zh-CN": "生锈加密容器解密"
+    },
+    "Collection_Databox_Interpretation_05": {
+      "en": "Mechanical Cryptic Vessel Decryption",
+      "zh-CN": "机械加密容器解密"
+    },
+    "Collection_Databox_Interpretation_06": {
+      "en": "Alidoro’s Cryptic Vessel Decryption",
+      "zh-CN": "阿里道罗加密容器解密"
+    },
+    "Collection_Dottedpaper_01": {
+      "en": "Crafted Cryptic Vessel",
+      "zh-CN": "手工加密容器"
+    },
+    "Collection_Dottedpaper_02": {
+      "en": "Jeweled Cryptic Vessel",
+      "zh-CN": "宝石加密容器"
+    },
+    "Collection_Dottedpaper_03": {
+      "en": "Old Cryptic Vessel",
+      "zh-CN": "古老加密容器"
+    },
+    "Collection_Dottedpaper_04": {
+      "en": "Rusty Cryptic Vessel",
+      "zh-CN": "生锈加密容器"
+    },
+    "Collection_Dottedpaper_05": {
+      "en": "Mechanical Cryptic Vessel",
+      "zh-CN": "机械加密容器"
+    },
+    "Collection_Dottedpaper_06": {
+      "en": "Alidoro’s Cryptic Vessel",
+      "zh-CN": "阿里道罗加密容器"
+    },
+    "Collection_Letter_02": {
+      "en": "Miracle Cure",
+      "zh-CN": "奇迹解药"
+    },
+    "Collection_Letter_04": {
+      "en": "Doctor’s Confessions",
+      "zh-CN": "医生的自白"
+    },
+    "Collection_Letter_05": {
+      "en": "Have you seen this eccentric?!",
+      "zh-CN": "你见过这个怪人了吗？!"
+    },
+    "Collection_Letter_08": {
+      "en": "Venigni’s Guide",
+      "zh-CN": "维尼尼的说明"
+    },
+    "Collection_Letter_10": {
+      "en": "Guillaume’s Ballad",
+      "zh-CN": "纪尧姆的歌谣"
+    },
+    "Collection_Letter_11": {
+      "en": "Descartes’s Note",
+      "zh-CN": "笛卡尔的笔记"
+    },
+    "Collection_Letter_12": {
+      "en": "Woman’s Prayer",
+      "zh-CN": "妇女的祈祷"
+    },
+    "Collection_Letter_15": {
+      "en": "Archbishop's Diary",
+      "zh-CN": "大主教的日记"
+    },
+    "Collection_Letter_17": {
+      "en": "Factory Manager’s Report",
+      "zh-CN": "工厂经理的报告"
+    },
+    "Collection_Letter_18": {
+      "en": "Have a taste of La Bleiwies, the greatest wine in the world!",
+      "zh-CN": "尝尝世界上最伟大的葡萄酒拉布雷的味道吧！"
+    },
+    "Collection_Letter_19": {
+      "en": "Sweepers Branch Office Newspaper Archives",
+      "zh-CN": "清扫者分局的新闻档案"
+    },
+    "Collection_Letter_20": {
+      "en": "Cecile’s Written Confession",
+      "zh-CN": "塞西尔的书面忏悔"
+    },
+    "Collection_Letter_21": {
+      "en": "Monad Charity House Guide",
+      "zh-CN": "摩纳德救济院指南"
+    },
+    "Collection_Letter_22": {
+      "en": "Black Rabbit Brotherhood Ledger",
+      "zh-CN": "黑兔帮的账本"
+    },
+    "Collection_Letter_23": {
+      "en": "The Witch's Tower and Princess Poster",
+      "zh-CN": "《女巫塔与公主》海报"
+    },
+    "Collection_Letter_25": {
+      "en": "Rose Estate Incident, left as a mystery",
+      "zh-CN": "玫瑰庄园事件，至今仍是谜团"
+    },
+    "Collection_Letter_26": {
+      "en": "Notes from an Experiment",
+      "zh-CN": "实验笔记"
+    },
+    "Collection_Letter_33": {
+      "en": "Sentry’s Notebook",
+      "zh-CN": "哨兵的笔记"
+    },
+    "Collection_Letter_34": {
+      "en": "Venigni's Krat Landmark Guide IV",
+      "zh-CN": "维尼尼的克拉特景点指南IV"
+    },
+    "Collection_Letter_39": {
+      "en": "Bundle of Old Letters",
+      "zh-CN": "旧书信束"
+    },
+    "Collection_Letter_40": {
+      "en": "Cherry-Scented Letter",
+      "zh-CN": "樱桃味的信"
+    },
+    "Collection_Letter_41": {
+      "en": "So Said Pistris I",
+      "zh-CN": "皮斯特里斯如是说I"
+    },
+    "Collection_Letter_42": {
+      "en": "So Said Pistris II",
+      "zh-CN": "皮斯特里斯如是说II"
+    },
+    "Collection_Letter_43": {
+      "en": "Wanted: Alidoro",
+      "zh-CN": "通缉犯：阿里道罗"
+    },
+    "Collection_Letter_47": {
+      "en": "So Said Pistris III",
+      "zh-CN": "皮斯特里斯如是说III"
+    },
+    "Collection_Letter_49": {
+      "en": "Simon Manus’s Confession",
+      "zh-CN": "西蒙·玛努斯的自白"
+    },
+    "Collection_Letter_50": {
+      "en": "Note Left at the Counter",
+      "zh-CN": "留在柜台的纸条"
+    },
+    "Collection_Letter_51": {
+      "en": "The Great Venigni and Pistris the Submarine",
+      "zh-CN": "伟大的维尼尼和潜水艇皮斯特里斯"
+    },
+    "Collection_Letter_52": {
+      "en": "Wanted: Black Rabbit Brotherhood",
+      "zh-CN": "通缉犯：黑兔帮"
+    },
+    "Collection_Letter_53": {
+      "en": "Geppetto’s Letter",
+      "zh-CN": "吉佩托的信"
+    },
+    "Collection_Letter_54": {
+      "en": "The Blue Butterfly’s Letter",
+      "zh-CN": "蓝色蝴蝶的信"
+    },
+    "Collection_Letter_55": {
+      "en": "The Letter of the Eternal",
+      "zh-CN": "来自永恒的信"
+    },
+    "Collection_Letter_56": {
+      "en": "Crumpled Baptist’s Doodle",
+      "zh-CN": "皱巴巴的施洗者涂鸦"
+    },
+    "Collection_Letter_AlidoroNote": {
+      "en": "Frayed Notebook",
+      "zh-CN": "皱巴巴的笔记本"
+    },
+    "Collection_Letter_Artist_Scribble": {
+      "en": "Artist’s Doodle",
+      "zh-CN": "艺术家的涂鸦"
+    },
+    "Collection_Letter_CatFake": {
+      "en": "Ripped Venigni's Krat Landmark Guide III",
+      "zh-CN": "撕碎的维尼尼的克拉特景点指南III"
+    },
+    "Collection_Letter_Cathedral_Vil_History": {
+      "en": "Moonlight Town Guide",
+      "zh-CN": "月光镇指南"
+    },
+    "Collection_Letter_DearBell": {
+      "en": "Atkinson’s Letter",
+      "zh-CN": "阿特金森的信"
+    },
+    "Collection_Letter_FirstDiscovery": {
+      "en": "First Discovery, Camille",
+      "zh-CN": "初次发现，卡米尔"
+    },
+    "Collection_Letter_Frozenman": {
+      "en": "Frozen Man’s Letter",
+      "zh-CN": "冰冻人的信"
+    },
+    "Collection_Letter_InterviewNote": {
+      "en": "Someone’s Report Notes Notebook",
+      "zh-CN": "某人的报告笔记"
+    },
+    "Collection_Letter_Introduce_ParadeDoll": {
+      "en": "Introducing the Parade Puppet!",
+      "zh-CN": "为您介绍游行人偶！"
+    },
+    "Collection_Letter_KratGrandExposition_SpecialArticle": {
+      "en": "The greatest show on Earth is coming!",
+      "zh-CN": "地球上最伟大的表演要来了！"
+    },
+    "Collection_Letter_KratNotedGuide1": {
+      "en": "Venigni's Krat Landmark Guide I",
+      "zh-CN": "维尼尼的克拉特景点指南I"
+    },
+    "Collection_Letter_KratNotedGuide2": {
+      "en": "Venigni's Krat Landmark Guide II",
+      "zh-CN": "维尼尼的克拉特景点指南II"
+    },
+    "Collection_Letter_KratTimes1124": {
+      "en": "Krat News Issue 1124",
+      "zh-CN": "克拉特市日报第1124期"
+    },
+    "Collection_Letter_KratTimes183": {
+      "en": "Krat Times Issue 183",
+      "zh-CN": "克拉特时报第183期"
+    },
+    "Collection_Letter_MonadCharity": {
+      "en": "Monad Charity House Concert",
+      "zh-CN": "摩纳德救济院音乐会"
+    },
+    "Collection_Letter_MonsterCityLegend": {
+      "en": "Resurrection! Champion Victor has returned!",
+      "zh-CN": "复活了！冠军维克多回来了！"
+    },
+    "Collection_Letter_Remedy_TestRecord": {
+      "en": "Experiment Report of Order - Test Subject 890",
+      "zh-CN": "教团实验报告 - 实验体890"
+    },
+    "Collection_Letter_RiddleKingHint": {
+      "en": "King of Riddles’ Hint",
+      "zh-CN": "谜语之王的提示"
+    },
+    "Collection_Letter_SMMockery": {
+      "en": "Letter from Someone Who Has Gone Ahead",
+      "zh-CN": "先头者的来信"
+    },
+    "Collection_Letter_Score": {
+      "en": "Stained Choir Sheet Music",
+      "zh-CN": "脏兮兮的合唱团乐谱"
+    },
+    "Collection_Letter_SlummerScrawl": {
+      "en": "Scribbles of Slum Resident",
+      "zh-CN": "贫民窟居民的涂鸦"
+    },
+    "Collection_Letter_StalkerMask": {
+      "en": "[This month’s trend: Stalker masks]",
+      "zh-CN": "[本月流行：追迹者面具]"
+    },
+    "Collection_Letter_StrangerConfession": {
+      "en": "Special Report! Foreigner’s Confession",
+      "zh-CN": "特别报道！异乡人的自白"
+    },
+    "Collection_Letter_TragedyofV": {
+      "en": "Scandal! V, the Tragedy Behind the Flamboyance",
+      "zh-CN": "丑闻！第五期：浮华背后的悲剧"
+    },
+    "Collection_Letter_concierge_note": {
+      "en": "Order of Kroud Report",
+      "zh-CN": "克鲁德教团报告"
+    },
+    "Collection_Letter_doodle": {
+      "en": "Torn Doodle",
+      "zh-CN": "撕裂的涂鸦"
+    },
+    "Collection_Letter_passenger_note": {
+      "en": "Passenger’s Note",
+      "zh-CN": "乘客的笔记"
+    },
+    "Collection_Record_10_Normal": {
+      "en": "Proposal, Flower, Wolf Part 1",
+      "zh-CN": "Proposal, Flower, Wolf Part 1"
+    },
+    "Consume_Area_Elec": {
+      "en": "Electric Blitz Canister",
+      "zh-CN": "电闪雷鸣罐"
+    },
+    "Consume_Area_Fire": {
+      "en": "Fire Canister",
+      "zh-CN": "火焰罐"
+    },
+    "Consume_Area_acid": {
+      "en": "Acid Canister",
+      "zh-CN": "酸液罐"
+    },
+    "Consume_Buff_Body_Enhance": {
+      "en": "Miraculous Enhancement Ampoule",
+      "zh-CN": "超凡强化安瓶"
+    },
+    "Consume_Buff_Elemental": {
+      "en": "Attribute Resistance Ampoule",
+      "zh-CN": "属性抗性安瓶"
+    },
+    "Consume_Buff_Frenzy": {
+      "en": "Fable Catalyst",
+      "zh-CN": "虚构催化剂"
+    },
+    "Consume_Buff_Gain_Exp": {
+      "en": "Gemini's Enhanced Detection",
+      "zh-CN": "吉米尼的强化探测"
+    },
+    "Consume_Buff_SlaveMagazine": {
+      "en": "Legion Magazine",
+      "zh-CN": "军团弹匣"
+    },
+    "Consume_Buff_Special": {
+      "en": "Special Resistance Ampoule",
+      "zh-CN": "特殊抗性安瓶"
+    },
+    "Consume_Buff_sharpness_Acid": {
+      "en": "Acid Abrasive",
+      "zh-CN": "酸液研磨剂"
+    },
+    "Consume_Buff_sharpness_Elec": {
+      "en": "Electric Blitz Abrasive",
+      "zh-CN": "电闪雷鸣研磨剂"
+    },
+    "Consume_Buff_sharpness_Fire": {
+      "en": "Fire Abrasive",
+      "zh-CN": "火焰研磨剂"
+    },
+    "Consume_Buff_sharpness_recovery": {
+      "en": "Grinder",
+      "zh-CN": "打磨机"
+    },
+    "Consume_Buff_sharpness_regain": {
+      "en": "Venigni's Urgent Repair Tool",
+      "zh-CN": "维尼尼的紧急修复工具"
+    },
+    "Consume_Buff_stamina_regain": {
+      "en": "Recirculating Catalyst",
+      "zh-CN": "循环式催化剂"
+    },
+    "Consume_CancelBuff_Frozen": {
+      "en": "Anti-freeze Ampoule",
+      "zh-CN": "抗寒安瓶"
+    },
+    "Consume_Cancel_Elemental": {
+      "en": "Attribute Purification Ampoule",
+      "zh-CN": "属性净化安瓶"
+    },
+    "Consume_Cancel_Special": {
+      "en": "Special Purification Ampoule",
+      "zh-CN": "特殊净化安瓶"
+    },
+    "Consume_Drop_Ergo_save": {
+      "en": "Gemini's Iron Protection",
+      "zh-CN": "吉米尼的钢铁守护"
+    },
+    "Consume_Instrument_01": {
+      "en": "Faded Whistle",
+      "zh-CN": "褪色口哨"
+    },
+    "Consume_Monard_Lamp": {
+      "en": "Monad's Lamp",
+      "zh-CN": "摩纳德之灯"
+    },
+    "Consume_Monard_bless": {
+      "en": "Cube",
+      "zh-CN": "立方体"
+    },
+    "Consume_Nabal": {
+      "en": "Daylight-Wreathed Horn",
+      "zh-CN": "晨光环绕之角"
+    },
+    "Consume_ProtectDropErgo_1": {
+      "en": "Dim Ergo Fragment",
+      "zh-CN": "暗淡自我素碎片"
+    },
+    "Consume_ProtectDropErgo_1L": {
+      "en": "Dim Ergo Crystal",
+      "zh-CN": "暗淡自我素晶体"
+    },
+    "Consume_ProtectDropErgo_1M": {
+      "en": "Dim Ergo Chunk",
+      "zh-CN": "暗淡自我素结块"
+    },
+    "Consume_ProtectDropErgo_1MP": {
+      "en": "Vivid Ergo Chunk",
+      "zh-CN": "鲜艳自我素结块"
+    },
+    "Consume_ProtectDropErgo_2": {
+      "en": "Vivid Ergo Fragment",
+      "zh-CN": "鲜艳自我素碎片"
+    },
+    "Consume_ProtectDropErgo_2L": {
+      "en": "Vivid Ergo Crystal",
+      "zh-CN": "鲜艳自我素晶体"
+    },
+    "Consume_ProtectDropErgo_2M": {
+      "en": "Radiant Ergo Chunk",
+      "zh-CN": "明亮自我素结块"
+    },
+    "Consume_ProtectDropErgo_3": {
+      "en": "Radiant Ergo Fragment",
+      "zh-CN": "闪亮自我素碎片"
+    },
+    "Consume_ProtectDropErgo_3L": {
+      "en": "Radiant Ergo Crystal",
+      "zh-CN": "明亮自我素晶体"
+    },
+    "Consume_ProtectDropErgo_3M": {
+      "en": "Resplendent Ergo Chunk",
+      "zh-CN": "璀璨自我素结块"
+    },
+    "Consume_ProtectDropErgo_4": {
+      "en": "Resplendent Ergo Fragment",
+      "zh-CN": "璀璨自我素碎片"
+    },
+    "Consume_ProtectDropErgo_4L": {
+      "en": "Resplendent Ergo Crystal",
+      "zh-CN": "璀璨自我素晶体"
+    },
+    "Consume_ProtectDropErgo_5L": {
+      "en": "Ergo Crystal of the Eternal",
+      "zh-CN": "永恒自我素晶体"
+    },
+    "Consume_ProtectDropErgo_6L": {
+      "en": "Angel's Ergo Crystal",
+      "zh-CN": "天使的自我素晶体"
+    },
+    "Consume_ProtectDropErgo_7L": {
+      "en": "Forgotten God's Ergo Crystal",
+      "zh-CN": "忘却神明的自我素晶体"
+    },
+    "Consume_Rechargeable_1": {
+      "en": "Pulse Cell",
+      "zh-CN": "脉冲电池"
+    },
+    "Consume_Recovery_Full": {
+      "en": "Miraculous Recovery Ampoule",
+      "zh-CN": "超凡恢复安瓶"
+    },
+    "Consume_Recovery_Grinder": {
+      "en": "Grindstone Coating Capsule",
+      "zh-CN": "磨石涂层胶囊"
+    },
+    "Consume_ReturnClock": {
+      "en": "Guide's Hourglass",
+      "zh-CN": "引导沙漏"
+    },
+    "Consume_ReturnClockE": {
+      "en": "Moonphase Pocket Watch",
+      "zh-CN": "月相怀表"
+    },
+    "Consume_Throw_Gear": {
+      "en": "Sawtoothed Wheel",
+      "zh-CN": "锯齿形车轮"
+    },
+    "Consume_Throw_Granade_Acid": {
+      "en": "Carcass Body Fluid Bottle",
+      "zh-CN": "活尸体液瓶"
+    },
+    "Consume_Throw_Granade_Cluster": {
+      "en": "Cluster Grenade",
+      "zh-CN": "集束手榴弹"
+    },
+    "Consume_Throw_Granade_Elec": {
+      "en": "Throwing Cell",
+      "zh-CN": "投掷电池"
+    },
+    "Consume_Throw_Granade_Fire": {
+      "en": "Thermite",
+      "zh-CN": "铝热剂"
+    },
+    "Consume_Throw_bignail": {
+      "en": "Sharp Pipe",
+      "zh-CN": "尖头管子"
+    },
+    "Consume_Throw_sawtooth": {
+      "en": "Saw Blade",
+      "zh-CN": "锯刃"
+    },
+    "Consume_Throw_shotput": {
+      "en": "Shot Put",
+      "zh-CN": "铅球"
+    },
+    "Consume_Throw_toughness_break": {
+      "en": "Chain",
+      "zh-CN": "锁链"
+    },
+    "Consume_cat_dust": {
+      "en": "Cat Dust",
+      "zh-CN": "猫步粉"
+    },
+    "Consume_giveup": {
+      "en": "Last Resort",
+      "zh-CN": "最终手段"
+    },
+    "Costume_01": {
+      "en": "White Shirt",
+      "zh-CN": "白衬衫"
+    },
+    "Costume_02": {
+      "en": "Blue Blood’s Tailcoat",
+      "zh-CN": "贵族燕尾服"
+    },
+    "Costume_03": {
+      "en": "Workshop Master’s Workwear",
+      "zh-CN": "工坊大师工服"
+    },
+    "Costume_Alchemist_Cape": {
+      "en": "Alchemist’s Cape",
+      "zh-CN": "炼金术师斗篷"
+    },
+    "Costume_Alidoro": {
+      "en": "Treasure Hunter’s Hunting Apparel",
+      "zh-CN": "宝藏猎人狩猎服"
+    },
+    "Costume_Factory_Meister": {
+      "en": "Workshop Master’s Workwear",
+      "zh-CN": "工坊大师工服"
+    },
+    "Costume_GuanYu": {
+      "en": "Armor of the Honorable",
+      "zh-CN": "忠烈义士的盔甲"
+    },
+    "Costume_Naughty_Boy": {
+      "en": "Mischievous Puppet’s Clothes",
+      "zh-CN": "恶作剧人偶服装"
+    },
+    "Costume_Prince_Robes": {
+      "en": "Puppet Prince’s Formal Dress",
+      "zh-CN": "人偶王子正式礼服"
+    },
+    "Costume_Someone_Memory": {
+      "en": "Someone’s Memory",
+      "zh-CN": "某人的记忆"
+    },
+    "Costume_Stalker_Army_Surgeon": {
+      "en": "Owl Doctor’s Hunting Apparel",
+      "zh-CN": "猫头鹰医生狩猎服"
+    },
+    "Costume_Stalker_Cat": {
+      "en": "Black Cat’s Hunting Apparel",
+      "zh-CN": "黑猫狩猎服"
+    },
+    "Costume_Stalker_Fox": {
+      "en": "Red Fox’s Hunting Apparel",
+      "zh-CN": "赤狐狩猎服"
+    },
+    "Costume_Stalker_Madman": {
+      "en": "Mad Donkey’s Hunting Apparel",
+      "zh-CN": "疯狂驴子狩猎服"
+    },
+    "Costume_Stalker_Monster_Hunter": {
+      "en": "Monster Sweeper’s Hunting Apparel",
+      "zh-CN": "怪物清扫者狩猎服"
+    },
+    "Costume_Stalker_Pilgrim": {
+      "en": "The Atoned's Hunting Apparel",
+      "zh-CN": "赎罪者狩猎服"
+    },
+    "Costume_Stalker_Survivor": {
+      "en": "Survivor’s Hunting Apparel",
+      "zh-CN": "生还者狩猎服"
+    },
+    "Costume_Stalker_Weasel": {
+      "en": "Robber Weasel’s Hunting Apparel",
+      "zh-CN": "强盗黄鼠狼狩猎服"
+    },
+    "Costume_Stalker_WhiteLady": {
+      "en": "The White Lady’s Hunting Apparel",
+      "zh-CN": "白衣女狩猎服"
+    },
+    "Costume_Venigni_Coat": {
+      "en": "The Great Venigni’s Signature Coat",
+      "zh-CN": "伟大的维尼尼的标志性外套"
+    },
+    "DLC_AC_01": {
+      "en": "Duelist's Amulet",
+      "zh-CN": "决斗者护身符"
+    },
+    "DLC_AC_02": {
+      "en": "Plundering Amulet",
+      "zh-CN": "掠夺护身符"
+    },
+    "DLC_AC_03": {
+      "en": "Survival Amulet",
+      "zh-CN": "生存护身符"
+    },
+    "DLC_AC_04": {
+      "en": "Solutionist's Amulet",
+      "zh-CN": "解答者护身符"
+    },
+    "DLC_AC_07": {
+      "en": "Legion Amulet",
+      "zh-CN": "军团护身符"
+    },
+    "DLC_AC_08": {
+      "en": "Giant's Amulet",
+      "zh-CN": "巨人护身符"
+    },
+    "DLC_AC_09": {
+      "en": "Shepherd's Amulet",
+      "zh-CN": "牧羊人护身符"
+    },
+    "DLC_AC_10": {
+      "en": "Strategist's Amulet",
+      "zh-CN": "战略家护身符"
+    },
+    "DLC_AC_11": {
+      "en": "Courage Amulet",
+      "zh-CN": "勇气护身符"
+    },
+    "DLC_AC_12": {
+      "en": "Frenzied Amulet",
+      "zh-CN": "狂暴护身符"
+    },
+    "DLC_AC_12_1": {
+      "en": "Frenzied Amulet +1",
+      "zh-CN": "狂暴护身符+1"
+    },
+    "DLC_AC_13": {
+      "en": "Winter's Sleep Amulet",
+      "zh-CN": "冬眠护身符"
+    },
+    "DLC_AC_13_1": {
+      "en": "Winter's Sleep Amulet +1",
+      "zh-CN": "冬眠护身符+1"
+    },
+    "DLC_AC_13_2": {
+      "en": "Winter's Sleep Amulet +2",
+      "zh-CN": "冬眠护身符+2"
+    },
+    "DLC_AC_14": {
+      "en": "Whirlwind Amulet",
+      "zh-CN": "旋风护身符"
+    },
+    "DLC_AC_15": {
+      "en": "Storyteller's Amulet",
+      "zh-CN": "说书人护身符"
+    },
+    "DLC_AC_16": {
+      "en": "Tenacious Amulet",
+      "zh-CN": "顽强护身符"
+    },
+    "DLC_AC_Boss_01": {
+      "en": "Morbid Ambition's Amulet",
+      "zh-CN": "扭曲野心护身符"
+    },
+    "DLC_AC_Boss_02": {
+      "en": "Nightmare's Amulet",
+      "zh-CN": "噩梦护身符"
+    },
+    "DLC_CH01_Boss_Ergo": {
+      "en": "Macabre Puppeteer's Ergo",
+      "zh-CN": "恐怖控偶师的自我素"
+    },
+    "DLC_CH03_Boss_Ergo": {
+      "en": "Tortured Guardian's Ergo",
+      "zh-CN": "受难守护者的自我素"
+    },
+    "DLC_Collection_Epic_Beer": {
+      "en": "Old Bottle of Beer",
+      "zh-CN": "旧啤酒瓶"
+    },
+    "DLC_Collection_Epic_Canvas": {
+      "en": "Blank Canvas",
+      "zh-CN": "空白画布"
+    },
+    "DLC_Collection_Epic_Goldeyes": {
+      "en": "Goddard's Art Supplies",
+      "zh-CN": "戈达德的美术用品"
+    },
+    "DLC_Collection_Epic_Painkiller": {
+      "en": "Empty Painkiller Bottle",
+      "zh-CN": "空止痛药瓶"
+    },
+    "DLC_Collection_Epic_Romeo_Locket": {
+      "en": "Bloodstained Locket",
+      "zh-CN": "染血的吊坠"
+    },
+    "DLC_Collection_Letter_Accuse1": {
+      "en": "Accusation Against Simon",
+      "zh-CN": "针对西蒙的指控书"
+    },
+    "DLC_Collection_Letter_Accuse2": {
+      "en": "A Petition to the Order",
+      "zh-CN": "致教团的请愿书"
+    },
+    "DLC_Collection_Letter_Antonia": {
+      "en": "Letter from an Old Friend (Undelivered)",
+      "zh-CN": "故友的来信（未送达）"
+    },
+    "DLC_Collection_Letter_Bear": {
+      "en": "Discover Wildlife: Bears!",
+      "zh-CN": "探索荒野：熊出没！"
+    },
+    "DLC_Collection_Letter_Call": {
+      "en": "Arlecchino's Invitation",
+      "zh-CN": "阿莱基诺的邀请函"
+    },
+    "DLC_Collection_Letter_Camp_Lea": {
+      "en": "Lea's Note",
+      "zh-CN": "蕾娅的笔记"
+    },
+    "DLC_Collection_Letter_Carcass": {
+      "en": "Crumpled Interrogation Log",
+      "zh-CN": "折皱的审讯记录"
+    },
+    "DLC_Collection_Letter_CoolingDevice": {
+      "en": "Frost-covered Instructions",
+      "zh-CN": "覆霜的指令"
+    },
+    "DLC_Collection_Letter_Family": {
+      "en": "A Letter to Family",
+      "zh-CN": "致家人的信"
+    },
+    "DLC_Collection_Letter_Farewell": {
+      "en": "Circus Worker's Letter",
+      "zh-CN": "马戏团员工的信"
+    },
+    "DLC_Collection_Letter_Fisherman": {
+      "en": "Old Fisherman's Letter",
+      "zh-CN": "老渔夫的信"
+    },
+    "DLC_Collection_Letter_Immortal": {
+      "en": "Correspondence from Beyond the Sea",
+      "zh-CN": "远洋的来信"
+    },
+    "DLC_Collection_Letter_InterviewNoteTrue": {
+      "en": "Someone’s Report Notes Notebook",
+      "zh-CN": "某人的报告笔记"
+    },
+    "DLC_Collection_Letter_KratZoo_Guide": {
+      "en": "Colonel Little's Guide to Krat Zoo",
+      "zh-CN": "利特尔上校的克拉特动物园指南"
+    },
+    "DLC_Collection_Letter_Lea": {
+      "en": "Letter to Valentinus",
+      "zh-CN": "致瓦伦廷的信"
+    },
+    "DLC_Collection_Letter_Lea_Friend": {
+      "en": "A Request to a Friend",
+      "zh-CN": "给友人的请求"
+    },
+    "DLC_Collection_Letter_Lea_Memory": {
+      "en": "Lea's Recollection",
+      "zh-CN": "蕾娅的回忆"
+    },
+    "DLC_Collection_Letter_Lea_Will": {
+      "en": "Lea's Will",
+      "zh-CN": "蕾娅的遗言"
+    },
+    "DLC_Collection_Letter_Luggage": {
+      "en": "Letter Delivered to the Garden",
+      "zh-CN": "送至花园的信件"
+    },
+    "DLC_Collection_Letter_Mad_Geppetto_01": {
+      "en": "Another Letter from an Old Friend (Undelivered)",
+      "zh-CN": "故友的另一封来信（未送达）"
+    },
+    "DLC_Collection_Letter_Marciona": {
+      "en": "Announcement for the Brotherhood of Truth",
+      "zh-CN": "给真理会的公告"
+    },
+    "DLC_Collection_Letter_Marciona2": {
+      "en": "Secret Letter with the Uroboros Emblem",
+      "zh-CN": "带有衔尾蛇印章的秘密信件"
+    },
+    "DLC_Collection_Letter_Miner": {
+      "en": "The Misfit's Diary",
+      "zh-CN": "不合群的矿工的日记"
+    },
+    "DLC_Collection_Letter_Order": {
+      "en": "The Order's Letter of Reprimand",
+      "zh-CN": "教团的谴责信"
+    },
+    "DLC_Collection_Letter_PrizeHint": {
+      "en": "Carnival Prize Announcement",
+      "zh-CN": "狂欢节奖品公告"
+    },
+    "DLC_Collection_Letter_Rest_Lea": {
+      "en": "A Warning to Markiona",
+      "zh-CN": "给玛奇奥娜的警告"
+    },
+    "DLC_Collection_Letter_Romeo_Lea": {
+      "en": "Romeo's Letter",
+      "zh-CN": "罗密欧的信"
+    },
+    "DLC_Collection_Letter_Rosaura": {
+      "en": "Rosaura's Treasure: Photo of the Tree of Friendship",
+      "zh-CN": "罗萨拉的宝物：友谊之树的照片"
+    },
+    "DLC_Collection_Letter_RoseCherry": {
+      "en": "Cherry-Scented Letter",
+      "zh-CN": "樱桃味的信"
+    },
+    "DLC_Collection_Letter_Ruin_Angel": {
+      "en": "Forbidden Book: The Wish-Granter",
+      "zh-CN": "禁书：予愿之人"
+    },
+    "DLC_Collection_Letter_Ruin_First_03": {
+      "en": "Rosaura's Treasure: Ruins Secret Gathering Invitation",
+      "zh-CN": "罗萨拉的宝物：遗迹秘密集会邀请函"
+    },
+    "DLC_Collection_Letter_Ruin_Notice": {
+      "en": "Rulebook for the Ruins' Deepest Site - 8th ed.",
+      "zh-CN": "遗迹底部行为准则 - 第8版"
+    },
+    "DLC_Collection_Letter_Sheep_Will": {
+      "en": "Véronique's Will",
+      "zh-CN": "维罗尼可的遗言"
+    },
+    "DLC_Collection_Letter_Snail_Will": {
+      "en": "Lumacchio's Last Letter",
+      "zh-CN": "卢马奇奥的遗书"
+    },
+    "DLC_Collection_Letter_Sophia_Diary": {
+      "en": "Sophia's Diary",
+      "zh-CN": "索菲亚的日记"
+    },
+    "DLC_Collection_Letter_StrangeStory_01_01": {
+      "en": "Bloody Cipher Machine",
+      "zh-CN": "染血密码机"
+    },
+    "DLC_Collection_Letter_StrangeStory_01_02": {
+      "en": "Krat Mysteries: The Vanished Taxidermist",
+      "zh-CN": "克拉特之谜：消失的动物标本师"
+    },
+    "DLC_Collection_Letter_StrangeStory_01_03": {
+      "en": "Confession: Crocodile Necropsy Report",
+      "zh-CN": "自白书：鳄鱼验尸报告"
+    },
+    "DLC_Collection_Letter_StrangeStory_01_photo": {
+      "en": "Decoded Bloody Cipher Machine Text",
+      "zh-CN": "染血密码机的破译文本"
+    },
+    "DLC_Collection_Letter_StrangeStory_02_01": {
+      "en": "Corroded Cipher Machine",
+      "zh-CN": "锈蚀密码机"
+    },
+    "DLC_Collection_Letter_StrangeStory_02_photo": {
+      "en": "Decoded Corroded Cipher Machine Text",
+      "zh-CN": "锈蚀密码机的破译文本"
+    },
+    "DLC_Collection_Letter_StrangeStory_03_01": {
+      "en": "Frosted Cipher Machine",
+      "zh-CN": "结霜密码机"
+    },
+    "DLC_Collection_Letter_StrangeStory_03_photo": {
+      "en": "Decoded Frosted Cipher Machine Text",
+      "zh-CN": "结霜密码机的破译文本"
+    },
+    "DLC_Collection_Letter_StrangeStory_Lighthouse": {
+      "en": "Krat Mysteries: The Haunted Lighthouse",
+      "zh-CN": "克拉特之谜：闹鬼灯塔"
+    },
+    "DLC_Collection_Letter_StrangeStory_RabbitHole": {
+      "en": "Krat Mysteries: The Spider Cave Puppet",
+      "zh-CN": "克拉特之谜：蜘蛛洞人偶"
+    },
+    "DLC_Collection_Letter_Terror": {
+      "en": "Edict: Purification for the Great Truth",
+      "zh-CN": "指令：为了伟大真理，净化一切"
+    },
+    "DLC_Collection_Letter_Warning": {
+      "en": "Great Master's Letter of Excommunication",
+      "zh-CN": "大师的驱逐信"
+    },
+    "DLC_Collection_Letter_Wrinkled": {
+      "en": "Crumpled Letter",
+      "zh-CN": "皱折的信"
+    },
+    "DLC_Collection_Letter_YoungMan": {
+      "en": "Young Fisherman's Letter",
+      "zh-CN": "年轻渔夫的信"
+    },
+    "DLC_Collection_News_Cruise": {
+      "en": "News Clipping",
+      "zh-CN": "新闻剪报"
+    },
+    "DLC_Collection_News_Zoo": {
+      "en": "Krat Zoo Newspaper Advert",
+      "zh-CN": "克拉特动物园报纸广告"
+    },
+    "DLC_Collection_Note_Arlecchino": {
+      "en": "Mad Puppet's Message",
+      "zh-CN": "疯人偶的讯息"
+    },
+    "DLC_Collection_Note_BehindKlaus": {
+      "en": "Collector Klaus's Hotel Review",
+      "zh-CN": "收藏家克劳斯的酒店评价"
+    },
+    "DLC_Collection_Note_Geppetto": {
+      "en": "Madman's Journal",
+      "zh-CN": "疯子的日记"
+    },
+    "DLC_Collection_Note_Godas": {
+      "en": "To the One Within the Darkness",
+      "zh-CN": "致黑暗中的人"
+    },
+    "DLC_Collection_Note_Headman": {
+      "en": "Mayor's Journal",
+      "zh-CN": "村长的日记"
+    },
+    "DLC_Collection_Note_ItemList": {
+      "en": "List of Sent Items",
+      "zh-CN": "发出物品清单"
+    },
+    "DLC_Collection_Note_LighthouseKeeper": {
+      "en": "Lighthouse Keeper's Journal",
+      "zh-CN": "灯塔看守人的日记"
+    },
+    "DLC_Collection_Note_PictureDiary": {
+      "en": "Rosaura's Treasure: Piece of a Drawing",
+      "zh-CN": "罗萨拉的宝物：画作碎片"
+    },
+    "DLC_Collection_Note_PictureDiary_02": {
+      "en": "Rosaura's Treasure: Second Piece of a Drawing",
+      "zh-CN": "罗萨拉的宝物：画作碎片II"
+    },
+    "DLC_Collection_Note_PictureDiary_03": {
+      "en": "Drawing of a Family",
+      "zh-CN": "家庭画像"
+    },
+    "DLC_Collection_Note_PictureDiary_04": {
+      "en": "Rosaura's Treasure: Third Piece of a Drawing",
+      "zh-CN": "罗萨拉的宝物：画作碎片III"
+    },
+    "DLC_Collection_Note_PictureDiary_05": {
+      "en": "Rosaura's Treasure: Last Piece of a Drawing",
+      "zh-CN": "罗萨拉的宝物：画作碎片IV"
+    },
+    "DLC_Collection_Note_Potential": {
+      "en": "On the Potential of the \"Murder Puppet\"",
+      "zh-CN": "论“杀手人偶”的潜在价值"
+    },
+    "DLC_Collection_Note_Rabbit01": {
+      "en": "The Brotherhood's Notes",
+      "zh-CN": "帮会的笔记"
+    },
+    "DLC_Collection_Note_Rabbit02": {
+      "en": "Delivery Receipt",
+      "zh-CN": "配货收据"
+    },
+    "DLC_Collection_Note_Rabbit03": {
+      "en": "Missing Keys Log",
+      "zh-CN": "钥匙丢失记录"
+    },
+    "DLC_Collection_Note_SearchChange": {
+      "en": "Changes to Reconnaissance Orders",
+      "zh-CN": "侦察命令变更通知"
+    },
+    "DLC_Collection_Note_TramReport": {
+      "en": "Routine Tram Operations Report",
+      "zh-CN": "电车运营定期报告"
+    },
+    "DLC_Collection_Note_UrgentOrder": {
+      "en": "Emergency Directive: No. 1",
+      "zh-CN": "紧急命令：第1号"
+    },
+    "DLC_Collection_Note_Warning": {
+      "en": "Alchemist's Orders",
+      "zh-CN": "炼金术师的指令"
+    },
+    "DLC_Collection_Note_Zealot": {
+      "en": "Hymn of the Zealots",
+      "zh-CN": "狂徒圣歌"
+    },
+    "DLC_Collection_Photo_CricketFamilly": {
+      "en": "A Family's Happy Memory",
+      "zh-CN": "一家人的幸福回忆"
+    },
+    "DLC_Collection_Photo_Romeo": {
+      "en": "Blood-Spattered Photo",
+      "zh-CN": "染血的照片"
+    },
+    "DLC_Collection_Poster_Alidoro": {
+      "en": "WANTED by the Order: Alidoro",
+      "zh-CN": "教团通缉犯：阿里道罗"
+    },
+    "DLC_Collection_Poster_Ensemble": {
+      "en": "Memory of Halcyon Days",
+      "zh-CN": "幸福岁月的回忆"
+    },
+    "DLC_Collection_Poster_Rabbit": {
+      "en": "Black Rabbit Brotherhood's Family Photo",
+      "zh-CN": "黑兔帮全家福合照"
+    },
+    "DLC_Collection_Poster_Romeo": {
+      "en": "MISSING: Romeo",
+      "zh-CN": "寻人启事：罗密欧"
+    },
+    "DLC_Collection_Poster_Romeo_damaged": {
+      "en": "Damaged Poster",
+      "zh-CN": "破损的海报"
+    },
+    "DLC_Collection_Poster_SelfPortrait": {
+      "en": "Painter's Sky",
+      "zh-CN": "画家的天空"
+    },
+    "DLC_Collection_Reward_BossChallenge01": {
+      "en": "Badge of Victory: Parade Master",
+      "zh-CN": "胜利徽章：游行大师"
+    },
+    "DLC_Collection_Reward_BossChallenge02": {
+      "en": "Badge of Victory: Scrapped Watchman",
+      "zh-CN": "胜利徽章：废弃的看守者"
+    },
+    "DLC_Collection_Reward_BossChallenge03": {
+      "en": "Badge of Victory: King's Flame, Fuoco",
+      "zh-CN": "胜利徽章：王之火焰佛欧可"
+    },
+    "DLC_Collection_Reward_BossChallenge04": {
+      "en": "Badge of Victory: Fallen Archbishop Andreus",
+      "zh-CN": "胜利徽章：堕落的大主教安德雷乌斯"
+    },
+    "DLC_Collection_Reward_BossChallenge05": {
+      "en": "Badge of Victory: Black Rabbit Brotherhood",
+      "zh-CN": "胜利徽章：黑兔帮"
+    },
+    "DLC_Collection_Reward_BossChallenge06": {
+      "en": "Badge of Victory: Romeo, King of Puppets",
+      "zh-CN": "胜利徽章：人偶之王罗密欧"
+    },
+    "DLC_Collection_Reward_BossChallenge07": {
+      "en": "Badge of Victory: Champion Victor",
+      "zh-CN": "胜利徽章：冠军维克多"
+    },
+    "DLC_Collection_Reward_BossChallenge08": {
+      "en": "Badge of Victory: Green Monster of the Swamp",
+      "zh-CN": "胜利徽章：沼泽绿怪"
+    },
+    "DLC_Collection_Reward_BossChallenge09": {
+      "en": "Badge of Victory: Corrupted Parade Master",
+      "zh-CN": "胜利徽章：堕落的游行大师"
+    },
+    "DLC_Collection_Reward_BossChallenge10": {
+      "en": "Badge of Victory: Black Rabbit Brotherhood Revenge Match",
+      "zh-CN": "胜利徽章：黑兔帮复仇赛"
+    },
+    "DLC_Collection_Reward_BossChallenge11": {
+      "en": "Badge of Victory: Laxasia the Complete",
+      "zh-CN": "胜利徽章：完整者拉克西娅"
+    },
+    "DLC_Collection_Reward_BossChallenge12": {
+      "en": "Badge of Victory: Simon Manus, Arm of God",
+      "zh-CN": "胜利徽章：神之手臂西蒙·玛努斯"
+    },
+    "DLC_Collection_Reward_BossChallenge13": {
+      "en": "Badge of Victory: Nameless Puppet",
+      "zh-CN": "胜利徽章：无名人偶"
+    },
+    "DLC_Collection_Reward_BossChallenge_DLC01": {
+      "en": "Badge of Victory: Markiona, Puppeteer of Death",
+      "zh-CN": "胜利徽章：死亡控偶师玛奇奥娜"
+    },
+    "DLC_Collection_Reward_BossChallenge_DLC02": {
+      "en": "Badge of Victory: Two-faced Overseer",
+      "zh-CN": "胜利徽章：双面监视者"
+    },
+    "DLC_Collection_Reward_BossChallenge_DLC03": {
+      "en": "Badge of Victory: Anguished Guardian of the Ruins",
+      "zh-CN": "胜利徽章：哀怨遗迹守护者"
+    },
+    "DLC_Collection_Reward_BossChallenge_DLC05": {
+      "en": "Badge of Victory: Arlecchino, the Blood Artist",
+      "zh-CN": "胜利徽章：血艺师阿莱基诺"
+    },
+    "DLC_Consume_Carnival_Coin": {
+      "en": "Carnival Coin",
+      "zh-CN": "狂欢币"
+    },
+    "DLC_Costume_Detective": {
+      "en": "Famed Detective's Coat",
+      "zh-CN": "名侦探外套"
+    },
+    "DLC_Costume_Lea": {
+      "en": "Leader's Battle Apparel",
+      "zh-CN": "领袖战斗服"
+    },
+    "DLC_Costume_Rabbit1": {
+      "en": "Black Death's Protective Apparel",
+      "zh-CN": "黑死病防护服"
+    },
+    "DLC_Costume_Rabbit2": {
+      "en": "Blazing Death's Hunting Apparel",
+      "zh-CN": "炽烈死亡狩猎服"
+    },
+    "DLC_Costume_Rabbit3": {
+      "en": "Piercing Death's Hunting Apparel",
+      "zh-CN": "穿透死亡狩猎服"
+    },
+    "DLC_Costume_Rabbit4": {
+      "en": "Permeating Death's Hunting Apparel",
+      "zh-CN": "渗透死亡狩猎服"
+    },
+    "DLC_Costume_Romeo": {
+      "en": "Reddened Tailcoat",
+      "zh-CN": "红色燕尾服"
+    },
+    "DLC_Costume_Stalker_Goat": {
+      "en": "Blue Sheep's Battle Apparel",
+      "zh-CN": "蓝羊战斗服"
+    },
+    "DLC_Costume_Stalker_Snail": {
+      "en": "Golden Snail's Tailcoat",
+      "zh-CN": "金蜗牛燕尾服"
+    },
+    "DLC_Costume_WarmSuit": {
+      "en": "Winter's Hunting Apparel",
+      "zh-CN": "寒冬狩猎服"
+    },
+    "DLC_Exchange_Grinder_01": {
+      "en": "Broken Cutting Grindstone",
+      "zh-CN": "破损的切割磨石"
+    },
+    "DLC_Exchange_Grinder_02": {
+      "en": "Broken Piercing Grindstone",
+      "zh-CN": "破损的穿透磨石"
+    },
+    "DLC_Exchange_SlaveArm_Parts": {
+      "en": "Genius's Legion Plug",
+      "zh-CN": "天才的军团插头"
+    },
+    "DLC_Gesture_Cheer": {
+      "en": "Cheer",
+      "zh-CN": "欢呼"
+    },
+    "DLC_Gesture_Dance": {
+      "en": "Tap Dance",
+      "zh-CN": "踢踏舞"
+    },
+    "DLC_Gesture_DeepBow": {
+      "en": "Deep Bow",
+      "zh-CN": "深鞠躬"
+    },
+    "DLC_Gesture_Doubt": {
+      "en": "Doubt",
+      "zh-CN": "疑惑"
+    },
+    "DLC_Gesture_FeignDeath": {
+      "en": "Play Dead",
+      "zh-CN": "装死"
+    },
+    "DLC_Gesture_Heart": {
+      "en": "Heart",
+      "zh-CN": "比心"
+    },
+    "DLC_Gesture_LookAhead": {
+      "en": "Peer into Distance",
+      "zh-CN": "凝视远方"
+    },
+    "DLC_Gesture_Shivering": {
+      "en": "Shiver",
+      "zh-CN": "颤抖"
+    },
+    "DLC_GodTear": {
+      "en": "Star's Chrysalis",
+      "zh-CN": "星之蝶蛹"
+    },
+    "DLC_Grinder_Unit_01": {
+      "en": "Cutting Grindstone",
+      "zh-CN": "切割磨石"
+    },
+    "DLC_Grinder_Unit_02": {
+      "en": "Piercing Grindstone",
+      "zh-CN": "穿透磨石"
+    },
+    "DLC_HatCostume_Detective": {
+      "en": "Famed Detective's Hat",
+      "zh-CN": "名侦探之帽"
+    },
+    "DLC_HatCostume_Lea": {
+      "en": "Leader's Mask",
+      "zh-CN": "领袖面具"
+    },
+    "DLC_HatCostume_Prince_Crown": {
+      "en": "Puppet Prince's Imperial Crown",
+      "zh-CN": "人偶王子的皇冠"
+    },
+    "DLC_HatCostume_Rabbit1": {
+      "en": "The Eldest's Gas Mask",
+      "zh-CN": "大哥的防毒面具"
+    },
+    "DLC_HatCostume_Rabbit2": {
+      "en": "The Battle Maniac's Mask",
+      "zh-CN": "战狂面具"
+    },
+    "DLC_HatCostume_Rabbit3": {
+      "en": "The Eccentric's Mask",
+      "zh-CN": "怪人面具"
+    },
+    "DLC_HatCostume_Rabbit4": {
+      "en": "The Youngest's Mask",
+      "zh-CN": "小妹的面具"
+    },
+    "DLC_HatCostume_Stalker_Goat": {
+      "en": "Blue Sheep's Mask",
+      "zh-CN": "蓝羊面具"
+    },
+    "DLC_HatCostume_Stalker_Snail": {
+      "en": "Golden Snail's Mask",
+      "zh-CN": "金蜗牛面具"
+    },
+    "DLC_HatCostume_WarmSuit": {
+      "en": "Winter's Hunting Hat",
+      "zh-CN": "寒冬狩猎帽"
+    },
+    "DLC_Head_Glassess_Detective": {
+      "en": "Famous Detective's Mustache",
+      "zh-CN": "名侦探胡须"
+    },
+    "DLC_Head_Glassess_Eyepatch": {
+      "en": "Veteran's Eyepatch",
+      "zh-CN": "老兵眼罩"
+    },
+    "DLC_Head_Glassess_Monocle": {
+      "en": "Genius Meister's Monocle",
+      "zh-CN": "天才大师的单片镜"
+    },
+    "DLC_Head_Glassess_Zoo": {
+      "en": "Great Adventure Mask",
+      "zh-CN": "盛大冒险面具"
+    },
+    "DLC_Klaus_BlackBox_1": {
+      "en": "Klaus's Luxury Bag",
+      "zh-CN": "克劳斯的奢华包"
+    },
+    "DLC_Klaus_BlackBox_2": {
+      "en": "Klaus's Premium Luxury Bag",
+      "zh-CN": "克劳斯的高级奢华包"
+    },
+    "DLC_Quest_CatNecklace": {
+      "en": "Bell Collar",
+      "zh-CN": "铃铛项圈"
+    },
+    "DLC_Quest_EchosPlayer": {
+      "en": "Echo Player",
+      "zh-CN": "回声播放机"
+    },
+    "DLC_Quest_Gold_Rose": {
+      "en": "Golden Rose",
+      "zh-CN": "金玫瑰"
+    },
+    "DLC_Quest_Gold_Seed": {
+      "en": "Golden Seed",
+      "zh-CN": "黄金种子"
+    },
+    "DLC_Quest_Rosaura_Parts_06": {
+      "en": "Rose Shoes",
+      "zh-CN": "玫瑰鞋"
+    },
+    "Drop_Ergo_Protector": {
+      "en": "Gemini's Emergency Protection",
+      "zh-CN": "吉米尼的紧急保护"
+    },
+    "Epic_ArmOfGod": {
+      "en": "Arm of God",
+      "zh-CN": "神之手臂"
+    },
+    "Epic_DiscoloredRemedy": {
+      "en": "A cure no more effective",
+      "zh-CN": "无效的解药"
+    },
+    "Epic_ErgoWave_Interpreter": {
+      "en": "Ergo Wavelength Decoder",
+      "zh-CN": "自我素波长解码器"
+    },
+    "Epic_Glove": {
+      "en": "Four-fingered Glove",
+      "zh-CN": "四指手套"
+    },
+    "Epic_GoldenBattery": {
+      "en": "Golden lead-acid battery",
+      "zh-CN": "金色铅酸电池"
+    },
+    "Epic_GoldenErgo": {
+      "en": "Golden Ergo",
+      "zh-CN": "黄金自我素"
+    },
+    "Epic_OrphanageNecklace": {
+      "en": "Someone’s Necklace",
+      "zh-CN": "某人的项链"
+    },
+    "Epic_Poison_for_rest": {
+      "en": "Archbishop's Holy Mark",
+      "zh-CN": "大主教的圣印"
+    },
+    "Epic_PoliceDoll": {
+      "en": "Small Wooden Officer Puppet",
+      "zh-CN": "小小警官木偶"
+    },
+    "Epic_PuppetKing_Message": {
+      "en": "King of Puppets’ Message",
+      "zh-CN": "人偶之王的讯息"
+    },
+    "Epic_RedApple": {
+      "en": "Bright Red Apple",
+      "zh-CN": "艳红苹果"
+    },
+    "Epic_RedLadyLocket": {
+      "en": "Red Actress’s Locket",
+      "zh-CN": "红衣女演员的吊坠"
+    },
+    "Epic_Remedy": {
+      "en": "A cure for Antonia",
+      "zh-CN": "安东尼娅的解药"
+    },
+    "Epic_Riddleking_Evidence": {
+      "en": "Moon World Warrior Toy",
+      "zh-CN": "月球世界战士玩具"
+    },
+    "Epic_Second_Life": {
+      "en": "Completed Ergo Wavelength Decoder",
+      "zh-CN": "完整的自我素波长解码器"
+    },
+    "Epic_Venigni_Coin": {
+      "en": "Venigni Commemorative Coin",
+      "zh-CN": "维尼尼纪念币"
+    },
+    "Epic_WhiteLadyLocket": {
+      "en": "The White Lady’s Locket",
+      "zh-CN": "白衣女的吊坠"
+    },
+    "Epic_WineCollection": {
+      "en": "La Bleiwies",
+      "zh-CN": "拉布雷"
+    },
+    "Epic_babydoll": {
+      "en": "Broken Baby Puppet",
+      "zh-CN": "破损的婴儿人偶"
+    },
+    "Epic_blackrabbit": {
+      "en": "Smiling Bunny Mark",
+      "zh-CN": "微笑兔子标记"
+    },
+    "Epic_boy_paint": {
+      "en": "Portrait of a Boy",
+      "zh-CN": "男孩画像"
+    },
+    "Epic_key_MonasteryB_6F": {
+      "en": "Arche Abbey Passageway Key",
+      "zh-CN": "原初修道院通道钥匙"
+    },
+    "Epic_key_Monastery_entry": {
+      "en": "High-level Alchemist Badge",
+      "zh-CN": "高级炼金术师徽章"
+    },
+    "Epic_key_RoseGarden": {
+      "en": "Rose Garden Key",
+      "zh-CN": "玫瑰花园钥匙"
+    },
+    "Epic_key_Ruin_BossRoom": {
+      "en": "Secret Ruins Key",
+      "zh-CN": "秘密遗迹钥匙"
+    },
+    "Epic_key_SlumHouse": {
+      "en": "Slum Shack Key",
+      "zh-CN": "贫民窟棚屋钥匙"
+    },
+    "Epic_key_arcade_tunnel": {
+      "en": "Arcade Underground Passage Key",
+      "zh-CN": "拱廊地下通道钥匙"
+    },
+    "Epic_key_arcadecross": {
+      "en": "Lorenzini Arcade 1st Floor Key",
+      "zh-CN": "洛伦齐尼拱廊一楼钥匙"
+    },
+    "Epic_key_cath_funicular": {
+      "en": "Cable Railway Key",
+      "zh-CN": "缆车钥匙"
+    },
+    "Epic_key_cityhall": {
+      "en": "Krat City Hall Key",
+      "zh-CN": "克拉特市政厅钥匙"
+    },
+    "Epic_key_dottedpaper_room_01": {
+      "en": "Letter with the Refuge’s Address",
+      "zh-CN": "附有避难所地址的信件"
+    },
+    "Epic_key_dottedpaper_room_03": {
+      "en": "Robbers’ Shack Key",
+      "zh-CN": "强盗棚屋钥匙"
+    },
+    "Epic_key_factory_to_cath": {
+      "en": "Venigni Works Back Door Key",
+      "zh-CN": "维尼尼工厂后门钥匙"
+    },
+    "Epic_key_ftr": {
+      "en": "Krat City Hall Courtyard Key",
+      "zh-CN": "克拉特市政厅庭院钥匙"
+    },
+    "Epic_key_hidden1": {
+      "en": "Elysion Boulevard Apartment Key",
+      "zh-CN": "极乐大道公寓钥匙"
+    },
+    "Epic_key_hotel_VIP": {
+      "en": "Secret Room Key",
+      "zh-CN": "秘密房间钥匙"
+    },
+    "Epic_key_hotel_to_cult": {
+      "en": "Rosa Isabelle Street Entrance Key",
+      "zh-CN": "罗莎·伊莎贝尔街入口钥匙"
+    },
+    "Epic_key_lab_control_room": {
+      "en": "Coolant Control Room Console Key",
+      "zh-CN": "冷却控制间控制台的钥匙"
+    },
+    "Epic_key_lab_monad": {
+      "en": "Monad Family's Master Key",
+      "zh-CN": "摩纳德家族的主钥匙"
+    },
+    "Epic_key_pieta": {
+      "en": "Saintess of Mercy Statue Gallery Key",
+      "zh-CN": "慈悲圣女像展厅钥匙"
+    },
+    "Epic_key_rabbit": {
+      "en": "Black Rabbit Hole Key",
+      "zh-CN": "黑兔洞钥匙"
+    },
+    "Epic_key_riddle": {
+      "en": "Trinity Key",
+      "zh-CN": "三一钥匙"
+    },
+    "Epic_key_riddle_final": {
+      "en": "The Chosen One’s Trinity Key",
+      "zh-CN": "天选之人的三一钥匙"
+    },
+    "Epic_key_sea_Fisherman": {
+      "en": "Fisherman's Weathered Key",
+      "zh-CN": "渔夫的磨损钥匙"
+    },
+    "Epic_key_zoo_play": {
+      "en": "Markiona's Key",
+      "zh-CN": "玛奇奥娜的钥匙"
+    },
+    "Epic_key_zoo_tram": {
+      "en": "Zoo Tram Station Key",
+      "zh-CN": "动物园车站钥匙"
+    },
+    "Epic_riddle_box_01": {
+      "en": "King of Riddles’ Surprise Box",
+      "zh-CN": "谜语之王的惊喜盒"
+    },
+    "Epic_riddle_box_02": {
+      "en": "King of Riddles’ Surprise Box",
+      "zh-CN": "谜语之王的惊喜盒"
+    },
+    "Epic_ring": {
+      "en": "Wedding Ring",
+      "zh-CN": "婚戒"
+    },
+    "Epic_ring_blood": {
+      "en": "Bloody Wedding Ring",
+      "zh-CN": "染血婚戒"
+    },
+    "Exchange_GoldenFruit": {
+      "en": "Gold Coin Fruit",
+      "zh-CN": "金币果"
+    },
+    "Exchange_SlaveArm_Parts_4": {
+      "en": "Legion Plug",
+      "zh-CN": "军团插头"
+    },
+    "Exchange_SpecialCoin": {
+      "en": "Ancient Disk",
+      "zh-CN": "古老圆盘"
+    },
+    "Gesture_Anger": {
+      "en": "Anger",
+      "zh-CN": "愤怒"
+    },
+    "Gesture_Boast": {
+      "en": "Swagger",
+      "zh-CN": "自负"
+    },
+    "Gesture_Clap": {
+      "en": "Clap",
+      "zh-CN": "鼓掌"
+    },
+    "Gesture_Fear": {
+      "en": "Fear",
+      "zh-CN": "恐惧"
+    },
+    "Gesture_Hi": {
+      "en": "Greet",
+      "zh-CN": "打招呼"
+    },
+    "Gesture_Interaction_Bottom": {
+      "en": "Check Ground",
+      "zh-CN": "看地面"
+    },
+    "Gesture_Joy": {
+      "en": "Happy",
+      "zh-CN": "开心"
+    },
+    "Gesture_Praise": {
+      "en": "Respect",
+      "zh-CN": "致敬"
+    },
+    "Gesture_Pray": {
+      "en": "Pray",
+      "zh-CN": "祈祷"
+    },
+    "Gesture_Provoke": {
+      "en": "Taunt",
+      "zh-CN": "挑衅"
+    },
+    "Gesture_Sad": {
+      "en": "Sad",
+      "zh-CN": "悲伤"
+    },
+    "Gesture_Show_Cloth": {
+      "en": "Show Off Clothes",
+      "zh-CN": "展示服装"
+    },
+    "Gesture_Sitdown": {
+      "en": "Sit",
+      "zh-CN": "坐下"
+    },
+    "Gesture_SwordSalute": {
+      "en": "Stalker's Promise",
+      "zh-CN": "追迹者的承诺"
+    },
+    "Gesture_Test_Apology": {
+      "en": "Remembrance",
+      "zh-CN": "怀念"
+    },
+    "Gesture_Test_Beg1": {
+      "en": "Beg",
+      "zh-CN": "乞求"
+    },
+    "Gesture_Test_Beg2": {
+      "en": "Entreat",
+      "zh-CN": "恳求"
+    },
+    "Grinder_Unit_01": {
+      "en": "Flame Grindstone",
+      "zh-CN": "火焰磨石"
+    },
+    "Grinder_Unit_02": {
+      "en": "Electric Blitz Grindstone",
+      "zh-CN": "电闪雷鸣磨石"
+    },
+    "Grinder_Unit_03": {
+      "en": "Acid Grindstone",
+      "zh-CN": "酸液磨石"
+    },
+    "Grinder_Unit_04": {
+      "en": "Indomitable Grindstone",
+      "zh-CN": "不屈磨石"
+    },
+    "Grinder_Unit_05": {
+      "en": "Destruction Grindstone",
+      "zh-CN": "毁灭磨石"
+    },
+    "Grinder_Unit_06": {
+      "en": "Satisfaction Grindstone",
+      "zh-CN": "如意磨石"
+    },
+    "Grinder_Unit_07": {
+      "en": "Durability Grindstone",
+      "zh-CN": "耐用磨石"
+    },
+    "Grinder_Unit_08": {
+      "en": "Perfection Grindstone",
+      "zh-CN": "完美磨石"
+    },
+    "Grinder_Unit_Unlock": {
+      "en": "Grinder Modification Tool",
+      "zh-CN": "打磨机改造工具"
+    },
+    "Handle_InfusionStone_Type1": {
+      "en": "Motivity Crank",
+      "zh-CN": "动力曲柄"
+    },
+    "Handle_InfusionStone_Type2": {
+      "en": "Technique Crank",
+      "zh-CN": "技术曲柄"
+    },
+    "Handle_InfusionStone_Type3": {
+      "en": "Advance Crank",
+      "zh-CN": "进步曲柄"
+    },
+    "Handle_InfusionStone_Type4": {
+      "en": "Balance Crank",
+      "zh-CN": "平衡曲柄"
+    },
+    "HatCostume_AlchemistHat": {
+      "en": "Alchemist’s Hat",
+      "zh-CN": "炼金术师的帽子"
+    },
+    "HatCostume_Alidoro": {
+      "en": "Treasure Hunter’s Mask",
+      "zh-CN": "宝藏猎人面具"
+    },
+    "HatCostume_GuanYu": {
+      "en": "Bandana of the Honorable",
+      "zh-CN": "忠烈义士的头巾"
+    },
+    "HatCostume_RedHat": {
+      "en": "Winter Festival Peaked Hat",
+      "zh-CN": "冬季节日尖顶帽"
+    },
+    "HatCostume_ReindeerHorn": {
+      "en": "Earnest Reindeer’s Antlers",
+      "zh-CN": "热心驯鹿的鹿角"
+    },
+    "Head_Glassess_Emerald": {
+      "en": "Illusory Emerald Glasses",
+      "zh-CN": "翡翠幻景眼镜"
+    },
+    "Head_Glassess_RudolfNose": {
+      "en": "Midwinter Night’s Red Nose",
+      "zh-CN": "冬至夜的红鼻子"
+    },
+    "Head_Glassess_Venigni": {
+      "en": "The Great Venigni’s Glasses",
+      "zh-CN": "伟大的维尼尼的眼镜"
+    },
+    "Head_Naughty_Boy": {
+      "en": "Mischievous Puppet’s Parade Hat",
+      "zh-CN": "恶作剧人偶的游行帽子"
+    },
+    "Helpmate_Material": {
+      "en": "Star Fragment",
+      "zh-CN": "星星碎片"
+    },
+    "Key_1": {
+      "en": "Krat Central Station Main Entrance Key",
+      "zh-CN": "克拉特中央车站主入口钥匙"
+    },
+    "Krat_BlackBox_2": {
+      "en": "Krat Supply Box",
+      "zh-CN": "克拉特资源箱"
+    },
+    "Krat_BlackBox_3": {
+      "en": "Sturdy Krat Supply Box",
+      "zh-CN": "坚固克拉特资源箱"
+    },
+    "Krat_BlackBox_4": {
+      "en": "Special Krat Supply Box",
+      "zh-CN": "特殊克拉特资源箱"
+    },
+    "Mask_Festival_Eve": {
+      "en": "Mask worn by those preparing for the festival",
+      "zh-CN": "为节日做准备的人们佩戴的面具"
+    },
+    "Mask_Stalker_ArmySurgeon": {
+      "en": "Owl Doctor’s Mask",
+      "zh-CN": "猫头鹰医生面具"
+    },
+    "Mask_Stalker_Cat": {
+      "en": "Black Cat’s Mask",
+      "zh-CN": "黑猫面具"
+    },
+    "Mask_Stalker_Fox": {
+      "en": "Red Fox’s Mask",
+      "zh-CN": "赤狐面具"
+    },
+    "Mask_Stalker_Madman": {
+      "en": "Mad Donkey’s Mask",
+      "zh-CN": "疯狂驴子面具"
+    },
+    "Mask_Stalker_Pilgrim": {
+      "en": "The Atoned's Mask",
+      "zh-CN": "赎罪者面具"
+    },
+    "Mask_Stalker_Survivor": {
+      "en": "Survivor’s Mask",
+      "zh-CN": "生还者面具"
+    },
+    "Mask_Stalker_Weasel": {
+      "en": "Robber Weasel’s Mask",
+      "zh-CN": "强盗黄鼠狼面具"
+    },
+    "Mask_Stalker_WhiteLady": {
+      "en": "The White Lady’s Mask",
+      "zh-CN": "白衣女面具"
+    },
+    "Monad_Unit_01": {
+      "en": "Recovery Wishstone",
+      "zh-CN": "恢复祈愿石"
+    },
+    "Monad_Unit_02": {
+      "en": "Patience Wishstone",
+      "zh-CN": "耐心祈愿石"
+    },
+    "Monad_Unit_03": {
+      "en": "Advance Wishstone",
+      "zh-CN": "进步祈愿石"
+    },
+    "Monad_Unit_04": {
+      "en": "Friendship Wishstone",
+      "zh-CN": "友谊祈愿石"
+    },
+    "Monad_Unit_05": {
+      "en": "Explosive Wishstone",
+      "zh-CN": "爆破祈愿石"
+    },
+    "Monad_Unit_06": {
+      "en": "Protection Wishstone",
+      "zh-CN": "防护祈愿石"
+    },
+    "Monad_Unit_07": {
+      "en": "Frenzy Wishstone",
+      "zh-CN": "疯狂祈愿石"
+    },
+    "Monad_Unit_08": {
+      "en": "Indomitable Wishstone",
+      "zh-CN": "不屈祈愿石"
+    },
+    "Monad_Unit_09": {
+      "en": "Flame Wishstone",
+      "zh-CN": "火焰祈愿石"
+    },
+    "Monad_Unit_10": {
+      "en": "Lightning Wishstone",
+      "zh-CN": "闪电祈愿石"
+    },
+    "Monad_Unit_11": {
+      "en": "Poison Wishstone",
+      "zh-CN": "毒性祈愿石"
+    },
+    "Monad_Unit_12": {
+      "en": "Courage Wishstone",
+      "zh-CN": "勇气祈愿石"
+    },
+    "Monad_Unit_13": {
+      "en": "Provocation Wishstone",
+      "zh-CN": "挑衅祈愿石"
+    },
+    "Overselling_Klaus1": {
+      "en": "Genius Meister's Pocket Watch",
+      "zh-CN": "天才大师的怀表"
+    },
+    "Overselling_Klaus2": {
+      "en": "Genius Meister's Pocket Watch",
+      "zh-CN": "天才大师的怀表"
+    },
+    "Overselling_Klaus3": {
+      "en": "Genius Meister's Pocket Watch",
+      "zh-CN": "天才大师的怀表"
+    },
+    "Overselling_Sea1": {
+      "en": "Broadbay 30 Year",
+      "zh-CN": "布罗德湾30年陈酿"
+    },
+    "Overselling_Sea2": {
+      "en": "Broadbay 30 Year",
+      "zh-CN": "布罗德湾30年陈酿"
+    },
+    "Overselling_Sea3": {
+      "en": "Broadbay 30 Year",
+      "zh-CN": "布罗德湾30年陈酿"
+    },
+    "Overselling_Zoo1": {
+      "en": "Royal Flower Tea Set",
+      "zh-CN": "皇室之花茶具"
+    },
+    "Overselling_Zoo2": {
+      "en": "Royal Flower Tea Set",
+      "zh-CN": "皇室之花茶具"
+    },
+    "Overselling_Zoo3": {
+      "en": "Royal Flower Tea Set",
+      "zh-CN": "皇室之花茶具"
+    },
+    "P_Organ_CorePart": {
+      "en": "Core",
+      "zh-CN": "核心"
+    },
+    "P_Organ_CorePart_Advance": {
+      "en": "Upgrade Core",
+      "zh-CN": "强化核心"
+    },
+    "Reinforce_Blade_Common_G1": {
+      "en": "Hidden Moonstone",
+      "zh-CN": "隐月月光石"
+    },
+    "Reinforce_Blade_Common_G2": {
+      "en": "Crescent Moonstone",
+      "zh-CN": "新月月光石"
+    },
+    "Reinforce_Blade_Common_G3": {
+      "en": "Half Moonstone",
+      "zh-CN": "半月月光石"
+    },
+    "Reinforce_Blade_Common_G4": {
+      "en": "Full Moonstone",
+      "zh-CN": "满月月光石"
+    },
+    "Reinforce_Hero_G1": {
+      "en": "Dark moon Moonstone of the Covenant",
+      "zh-CN": "契约暗月月光石"
+    },
+    "Reinforce_Hero_G2": {
+      "en": "Full Moonstone of the Covenant",
+      "zh-CN": "契约满月月光石"
+    },
+    "Reinforce_SlaveArm_G1": {
+      "en": "Legion Caliber",
+      "zh-CN": "军团口径"
+    },
+    "SlaveArm_AcidLuncher": {
+      "en": "Pandemonium",
+      "zh-CN": "乱魔"
+    },
+    "SlaveArm_Aegis": {
+      "en": "Aegis",
+      "zh-CN": "神盾"
+    },
+    "SlaveArm_Boomerang": {
+      "en": "Icarus",
+      "zh-CN": "伊卡洛斯"
+    },
+    "SlaveArm_ChargeShotGun": {
+      "en": "Cataclysm",
+      "zh-CN": "灾变"
+    },
+    "SlaveArm_Flamberge": {
+      "en": "Flamberge",
+      "zh-CN": "焰刃"
+    },
+    "SlaveArm_Fulminis": {
+      "en": "Fulminis",
+      "zh-CN": "神雷"
+    },
+    "SlaveArm_Normal": {
+      "en": "Left Arm of Steel",
+      "zh-CN": "钢铁左臂"
+    },
+    "SlaveArm_PileBunker": {
+      "en": "Deus Ex Machina",
+      "zh-CN": "神械"
+    },
+    "SlaveArm_PuppetString": {
+      "en": "Puppet String",
+      "zh-CN": "人偶提线"
+    },
+    "SlaveArm_SniperCannon": {
+      "en": "Falcon Eyes",
+      "zh-CN": "鹰眼"
+    },
+    "Venigni_BlackBox_2": {
+      "en": "Incredible Venigni Collection",
+      "zh-CN": "非凡维尼尼收藏"
+    },
+    "Venigni_BlackBox_3": {
+      "en": "Fancy Venigni Collection",
+      "zh-CN": "精巧维尼尼收藏"
+    },
+    "Venigni_BlackBox_4": {
+      "en": "Great Venigni Collection",
+      "zh-CN": "高级维尼尼收藏"
+    },
+    "WP_PC_BLD_AcidGreatsword": {
+      "en": "Acidic Great Curved Sword Blade",
+      "zh-CN": "酸性大弯刀刃"
+    },
+    "WP_PC_BLD_AcidHammer": {
+      "en": "Silent Evangelists' Mace Head",
+      "zh-CN": "无声传道者蛇首锤"
+    },
+    "WP_PC_BLD_Ballista": {
+      "en": "Lorenzini Bolt Blade",
+      "zh-CN": "洛伦齐尼攻城弩箭头"
+    },
+    "WP_PC_BLD_Baton": {
+      "en": "Krat Police Baton Head",
+      "zh-CN": "克拉特警棍打击头"
+    },
+    "WP_PC_BLD_Bayonet": {
+      "en": "Greatsword of Fate Blade",
+      "zh-CN": "命运大剑刃"
+    },
+    "WP_PC_BLD_ChainScythe": {
+      "en": "Puppet Ripper",
+      "zh-CN": "人偶撕裂者"
+    },
+    "WP_PC_BLD_Charkram": {
+      "en": "Uroboros’s Eye",
+      "zh-CN": "衔尾蛇之眼"
+    },
+    "WP_PC_BLD_Cleaver": {
+      "en": "Master Chef’s Knife Blade",
+      "zh-CN": "主厨刀刃"
+    },
+    "WP_PC_BLD_ClockSword": {
+      "en": "Clock Sword Blade",
+      "zh-CN": "时钟剑刃"
+    },
+    "WP_PC_BLD_ClockworkBlunt": {
+      "en": "Big Pipe Wrench Head",
+      "zh-CN": "大管钳钳口"
+    },
+    "WP_PC_BLD_CoilRod": {
+      "en": "Electric Coil Stick Head",
+      "zh-CN": "线圈电棒打击头"
+    },
+    "WP_PC_BLD_CrystalAxe": {
+      "en": "Carcass Crystal Axe Blade",
+      "zh-CN": "活尸水晶斧刃"
+    },
+    "WP_PC_BLD_CrystalSpear": {
+      "en": "Acidic Crystal Spear Blade",
+      "zh-CN": "酸性水晶矛头"
+    },
+    "WP_PC_BLD_CrystalSword": {
+      "en": "Frozen Feast",
+      "zh-CN": "冻结盛宴"
+    },
+    "WP_PC_BLD_Dagger": {
+      "en": "Tyrant Murderer’s Dagger Blade",
+      "zh-CN": "暴君杀人魔匕首刀刃"
+    },
+    "WP_PC_BLD_DragonGlaive": {
+      "en": "Azure Dragon Crescent Glaive",
+      "zh-CN": "青龙偃月刀"
+    },
+    "WP_PC_BLD_ElectricCutter": {
+      "en": "Circular Electric Chainsaw Blade",
+      "zh-CN": "通电圆锯片"
+    },
+    "WP_PC_BLD_ElectricHammer": {
+      "en": "Coil Mjolnir Head",
+      "zh-CN": "线圈雷神之锤打击头"
+    },
+    "WP_PC_BLD_FireAxe": {
+      "en": "Fire Axe Blade",
+      "zh-CN": "火斧刃"
+    },
+    "WP_PC_BLD_FirePickaxe": {
+      "en": "Exploding Pickaxe Blade",
+      "zh-CN": "爆炸镐刃"
+    },
+    "WP_PC_BLD_FireRapier": {
+      "en": "Puppet of the Future's Welder Blade",
+      "zh-CN": "未来人偶焊接剑刃"
+    },
+    "WP_PC_BLD_FlameDagger": {
+      "en": "Salamander Dagger Blade",
+      "zh-CN": "火蜥蜴匕首刀刃"
+    },
+    "WP_PC_BLD_FlameSword": {
+      "en": "Black Steel Cutter Blade",
+      "zh-CN": "黑钢刀刃"
+    },
+    "WP_PC_BLD_GakGung": {
+      "en": "Royal Horn Bow",
+      "zh-CN": "皇家角弓"
+    },
+    "WP_PC_BLD_Glaive": {
+      "en": "Booster Glaive Blade",
+      "zh-CN": "推进宽刀刃"
+    },
+    "WP_PC_BLD_GreatAxe": {
+      "en": "Live Puppet’s Axe Blade",
+      "zh-CN": "活人偶斧刃"
+    },
+    "WP_PC_BLD_GreatSaw": {
+      "en": "Bone-Cutting Sawblade",
+      "zh-CN": "斩骨锯刃"
+    },
+    "WP_PC_BLD_GreatSpear": {
+      "en": "City Longspear Blade",
+      "zh-CN": "城市长矛头"
+    },
+    "WP_PC_BLD_GuardBat": {
+      "en": "La Vendetta Head",
+      "zh-CN": "复仇者之首"
+    },
+    "WP_PC_BLD_GunBlade": {
+      "en": "Pale Knight",
+      "zh-CN": "苍白骑士"
+    },
+    "WP_PC_BLD_Halberd": {
+      "en": "Cursed Knight’s Halberd Blade",
+      "zh-CN": "诅咒骑士戟刃"
+    },
+    "WP_PC_BLD_Hwando": {
+      "en": "Two Dragons Sword",
+      "zh-CN": "双龙剑"
+    },
+    "WP_PC_BLD_IronClaw": {
+      "en": "Death's Talons",
+      "zh-CN": "死亡之爪"
+    },
+    "WP_PC_BLD_KkabiClub": {
+      "en": "Noblesse Oblige",
+      "zh-CN": "贵族义务"
+    },
+    "WP_PC_BLD_Kukri": {
+      "en": "Bramble Curved Sword Blade",
+      "zh-CN": "荆棘弯刀刃"
+    },
+    "WP_PC_BLD_NoseStaff": {
+      "en": "Golden Lie",
+      "zh-CN": "黄金谎言"
+    },
+    "WP_PC_BLD_PinWheel": {
+      "en": "Maniac's Pinwheel Blade",
+      "zh-CN": "狂人旋风刃部"
+    },
+    "WP_PC_BLD_Rapier": {
+      "en": "Wintry Rapier's Blade",
+      "zh-CN": "寒冬长剑刃"
+    },
+    "WP_PC_BLD_RockDrill": {
+      "en": "Pistol Rock Drill Blade",
+      "zh-CN": "手枪岩石钻头"
+    },
+    "WP_PC_BLD_RoseSword": {
+      "en": "Monad's Rose Sword",
+      "zh-CN": "摩纳德玫瑰剑"
+    },
+    "WP_PC_BLD_Saber": {
+      "en": "Puppet’s Saber Blade",
+      "zh-CN": "人偶军刀刃"
+    },
+    "WP_PC_BLD_ScissorSword": {
+      "en": "Proof of Humanity",
+      "zh-CN": "人性的证明"
+    },
+    "WP_PC_BLD_SevenSword": {
+      "en": "Seven-Coil Spring Sword",
+      "zh-CN": "七巧弹簧剑刃"
+    },
+    "WP_PC_BLD_Shamshir": {
+      "en": "Dancer’s Curved Sword Blade",
+      "zh-CN": "舞者弯刀刃"
+    },
+    "WP_PC_BLD_ShieldSpear": {
+      "en": "Blind Man’s Double-Sided Spear Blade",
+      "zh-CN": "盲人双刃矛头"
+    },
+    "WP_PC_BLD_Shovel": {
+      "en": "Military Shovel Blade",
+      "zh-CN": "军用铁锹刃"
+    },
+    "WP_PC_BLD_SwordLance": {
+      "en": "Spear of Honor Blade",
+      "zh-CN": "荣誉之矛矛头"
+    },
+    "WP_PC_BLD_ThunderSword": {
+      "en": "Arche's Guardian Blade",
+      "zh-CN": "原初守护者之刃"
+    },
+    "WP_PC_BLD_TransformGreatSword": {
+      "en": "Holy Sword of the Ark",
+      "zh-CN": "方舟圣剑"
+    },
+    "WP_PC_BLD_Trident": {
+      "en": "Trident of the Covenant",
+      "zh-CN": "契约三叉戟"
+    },
+    "WP_PC_BLD_UmbrellaSword": {
+      "en": "Etiquette",
+      "zh-CN": "礼仪"
+    },
+    "WP_PC_HND_AcidGreatsword": {
+      "en": "Acidic Great Curved Sword Handle",
+      "zh-CN": "酸性大弯刀柄"
+    },
+    "WP_PC_HND_AcidHammer": {
+      "en": "Silent Evangelists' Mace Handle",
+      "zh-CN": "无声传道者蛇尾柄"
+    },
+    "WP_PC_HND_Ballista": {
+      "en": "Lorenzini Bolt Handle",
+      "zh-CN": "洛伦齐尼攻城弩握柄"
+    },
+    "WP_PC_HND_Baton": {
+      "en": "Krat Police Baton Handle",
+      "zh-CN": "克拉特警棍手柄"
+    },
+    "WP_PC_HND_Bayonet": {
+      "en": "Greatsword of Fate Handle",
+      "zh-CN": "命运大剑柄"
+    },
+    "WP_PC_HND_ChainScythe": {
+      "en": "Puppet Ripper",
+      "zh-CN": "人偶撕裂者"
+    },
+    "WP_PC_HND_Charkram": {
+      "en": "Uroboros’s Eye",
+      "zh-CN": "衔尾蛇之眼"
+    },
+    "WP_PC_HND_Cleaver": {
+      "en": "Master Chef’s Knife Handle",
+      "zh-CN": "主厨刀柄"
+    },
+    "WP_PC_HND_ClockSword": {
+      "en": "Clock Sword Handle",
+      "zh-CN": "时钟剑柄"
+    },
+    "WP_PC_HND_ClockworkBlunt": {
+      "en": "Big Pipe Wrench Handle",
+      "zh-CN": "大管钳钳身"
+    },
+    "WP_PC_HND_CoilRod": {
+      "en": "Electric Coil Stick Handle",
+      "zh-CN": "线圈电棒手柄"
+    },
+    "WP_PC_HND_CrystalAxe": {
+      "en": "Carcass Crystal Axe Handle",
+      "zh-CN": "活尸水晶斧手柄"
+    },
+    "WP_PC_HND_CrystalSpear": {
+      "en": "Acidic Crystal Spear Handle",
+      "zh-CN": "酸性水晶矛柄"
+    },
+    "WP_PC_HND_CrystalSword": {
+      "en": "Frozen Feast",
+      "zh-CN": "冻结盛宴"
+    },
+    "WP_PC_HND_Dagger": {
+      "en": "Tyrant Murderer’s Dagger Handle",
+      "zh-CN": "暴君杀人魔匕首手柄"
+    },
+    "WP_PC_HND_DragonGlaive": {
+      "en": "Azure Dragon Crescent Glaive",
+      "zh-CN": "青龙偃月刀"
+    },
+    "WP_PC_HND_ElectricCutter": {
+      "en": "Circular Electric Chainsaw Handle",
+      "zh-CN": "环形电锯手柄"
+    },
+    "WP_PC_HND_ElectricHammer": {
+      "en": "Coil Mjolnir Handle",
+      "zh-CN": "线圈雷神之锤手柄"
+    },
+    "WP_PC_HND_FireAxe": {
+      "en": "Fire Axe Handle",
+      "zh-CN": "火斧手柄"
+    },
+    "WP_PC_HND_FirePickaxe": {
+      "en": "Exploding Pickaxe Handle",
+      "zh-CN": "爆炸镐手柄"
+    },
+    "WP_PC_HND_FireRapier": {
+      "en": "Puppet of the Future's Welder Handle",
+      "zh-CN": "未来人偶焊接握柄"
+    },
+    "WP_PC_HND_FlameDagger": {
+      "en": "Salamander Dagger Handle",
+      "zh-CN": "火蜥蜴匕首手柄"
+    },
+    "WP_PC_HND_FlameSword": {
+      "en": "Black Steel Cutter Handle",
+      "zh-CN": "黑钢刀柄"
+    },
+    "WP_PC_HND_GakGung": {
+      "en": "Royal Horn Bow",
+      "zh-CN": "皇家角弓"
+    },
+    "WP_PC_HND_Glaive": {
+      "en": "Booster Glaive Handle",
+      "zh-CN": "推进宽刀柄"
+    },
+    "WP_PC_HND_GreatAxe": {
+      "en": "Live Puppet’s Axe Handle",
+      "zh-CN": "活人偶斧手柄"
+    },
+    "WP_PC_HND_GreatSaw": {
+      "en": "Bone-Cutting Handle",
+      "zh-CN": "斩骨手柄"
+    },
+    "WP_PC_HND_GreatSpear": {
+      "en": "City Longspear Handle",
+      "zh-CN": "城市长矛柄"
+    },
+    "WP_PC_HND_GuardBat": {
+      "en": "La Vendetta Handle",
+      "zh-CN": "复仇者握柄"
+    },
+    "WP_PC_HND_GunBlade": {
+      "en": "Pale Knight",
+      "zh-CN": "苍白骑士"
+    },
+    "WP_PC_HND_Halberd": {
+      "en": "Cursed Knight’s Halberd Handle",
+      "zh-CN": "诅咒骑士戟手柄"
+    },
+    "WP_PC_HND_Hwando": {
+      "en": "Two Dragons Sword",
+      "zh-CN": "双龙剑"
+    },
+    "WP_PC_HND_IronClaw": {
+      "en": "Death's Talons",
+      "zh-CN": "死亡之爪"
+    },
+    "WP_PC_HND_KkabiClub": {
+      "en": "Noblesse Oblige",
+      "zh-CN": "贵族义务"
+    },
+    "WP_PC_HND_Kukri": {
+      "en": "Bramble Curved Sword Handle",
+      "zh-CN": "荆棘弯刀柄"
+    },
+    "WP_PC_HND_NoseStaff": {
+      "en": "Golden Lie",
+      "zh-CN": "黄金谎言"
+    },
+    "WP_PC_HND_PinWheel": {
+      "en": "Maniac's Pinwheel Handle",
+      "zh-CN": "狂人旋风手柄"
+    },
+    "WP_PC_HND_Rapier": {
+      "en": "Wintry Rapier's Handle",
+      "zh-CN": "寒冬长剑柄"
+    },
+    "WP_PC_HND_RockDrill": {
+      "en": "Pistol Rock Drill Handle",
+      "zh-CN": "手枪岩石钻手柄"
+    },
+    "WP_PC_HND_RoseSword": {
+      "en": "Monad's Rose Sword",
+      "zh-CN": "摩纳德玫瑰剑"
+    },
+    "WP_PC_HND_Saber": {
+      "en": "Puppet's Saber Handle",
+      "zh-CN": "人偶军刀柄"
+    },
+    "WP_PC_HND_ScissorSword": {
+      "en": "Proof of Humanity",
+      "zh-CN": "人性的证明"
+    },
+    "WP_PC_HND_SevenSword": {
+      "en": "Seven-Coil Spring Sword",
+      "zh-CN": "七巧弹簧剑刃"
+    },
+    "WP_PC_HND_Shamshir": {
+      "en": "Dancer’s Curved Sword Handle",
+      "zh-CN": "舞者弯刀柄"
+    },
+    "WP_PC_HND_ShieldSpear": {
+      "en": "Blind Man’s Double-Sided Spear Handle",
+      "zh-CN": "盲人双刃矛柄"
+    },
+    "WP_PC_HND_Shovel": {
+      "en": "Military Shovel Handle",
+      "zh-CN": "军用铁锹手柄"
+    },
+    "WP_PC_HND_SwordLance": {
+      "en": "Spear of Honor Handle",
+      "zh-CN": "荣誉之矛柄"
+    },
+    "WP_PC_HND_ThunderSword": {
+      "en": "Arche's Guardian Handle",
+      "zh-CN": "原初守护者握柄"
+    },
+    "WP_PC_HND_TransformGreatSword": {
+      "en": "Holy Sword of the Ark",
+      "zh-CN": "方舟圣剑"
+    },
+    "WP_PC_HND_Trident": {
+      "en": "Trident of the Covenant",
+      "zh-CN": "契约三叉戟"
+    },
+    "WP_PC_HND_UmbrellaSword": {
+      "en": "Etiquette",
+      "zh-CN": "礼仪"
+    },
+    "Weapon_combine": {
+      "en": "Enigma Assembly Tool",
+      "zh-CN": "谜题组合工具"
+    },
+    "goldTree_Booster1": {
+      "en": "Alchemical Booster",
+      "zh-CN": "炼金术增效剂"
+    },
+    "goldTree_Booster2": {
+      "en": "Stabilized Alchemical Booster",
+      "zh-CN": "稳定炼金术增效剂"
+    },
+    "goldTree_Booster3": {
+      "en": "Enhanced Alchemical Booster",
+      "zh-CN": "加强炼金术增效剂"
+    },
+    "part_assembly_0": {
+      "en": "Workshop Union Cartridge Prototype",
+      "zh-CN": "工坊联合会原型弹药筒"
+    },
+    "part_assembly_all_3": {
+      "en": "Workshop Union Finished Cartridge",
+      "zh-CN": "工坊联合会成品弹药筒"
+    },
+    "part_assembly_all_3_1": {
+      "en": "Workshop Union Finished Cartridge +1",
+      "zh-CN": "工坊联合会成品弹药筒+1"
+    },
+    "part_assembly_all_3_2": {
+      "en": "Workshop Union Finished Cartridge +2",
+      "zh-CN": "工坊联合会成品弹药筒+2"
+    },
+    "part_assembly_break_1": {
+      "en": "Belford Break Cartridge",
+      "zh-CN": "贝尔福德击破弹药筒"
+    },
+    "part_assembly_break_1_1": {
+      "en": "Belford Break Cartridge +1",
+      "zh-CN": "贝尔福德击破弹药筒+1"
+    },
+    "part_assembly_break_1_2": {
+      "en": "Belford Break Cartridge +2",
+      "zh-CN": "贝尔福德击破弹药筒+2"
+    },
+    "part_assembly_break_2": {
+      "en": "Arch Break Cartridge",
+      "zh-CN": "巨弧击破弹药筒"
+    },
+    "part_assembly_break_2_1": {
+      "en": "Arch Break Cartridge +1",
+      "zh-CN": "巨弧击破弹药筒+1"
+    },
+    "part_assembly_break_2_2": {
+      "en": "Arch Break Cartridge +2",
+      "zh-CN": "巨弧击破弹药筒+2"
+    },
+    "part_assembly_break_3": {
+      "en": "LADA Break Cartridge",
+      "zh-CN": "拉达击破弹药筒"
+    },
+    "part_assembly_break_3_1": {
+      "en": "LADA Break Cartridge +1",
+      "zh-CN": "拉达击破弹药筒+1"
+    },
+    "part_assembly_break_3_2": {
+      "en": "LADA Break Cartridge +2",
+      "zh-CN": "拉达击破弹药筒+2"
+    },
+    "part_assembly_curse_1": {
+      "en": "Belford Disruption Cartridge",
+      "zh-CN": "贝尔福德扰乱弹药筒"
+    },
+    "part_assembly_curse_1_1": {
+      "en": "Belford Disruption Cartridge +1",
+      "zh-CN": "贝尔福德扰乱弹药筒+1"
+    },
+    "part_assembly_curse_1_2": {
+      "en": "Belford Disruption Cartridge +2",
+      "zh-CN": "贝尔福德扰乱弹药筒+2"
+    },
+    "part_assembly_curse_2": {
+      "en": "Arch Disruption Cartridge",
+      "zh-CN": "巨弧扰乱弹药筒"
+    },
+    "part_assembly_curse_2_1": {
+      "en": "Arch Disruption Cartridge +1",
+      "zh-CN": "巨弧扰乱弹药筒+1"
+    },
+    "part_assembly_curse_2_2": {
+      "en": "Arch Disruption Cartridge +2",
+      "zh-CN": "巨弧扰乱弹药筒+2"
+    },
+    "part_assembly_curse_3": {
+      "en": "LADA Disruption Cartridge",
+      "zh-CN": "拉达扰乱弹药筒"
+    },
+    "part_assembly_curse_3_1": {
+      "en": "LADA Disruption Cartridge +1",
+      "zh-CN": "拉达扰乱弹药筒+1"
+    },
+    "part_assembly_curse_3_2": {
+      "en": "LADA Disruption Cartridge +2",
+      "zh-CN": "拉达扰乱弹药筒+2"
+    },
+    "part_assembly_impact_1": {
+      "en": "Belford Shock Cartridge",
+      "zh-CN": "贝尔福德震慑弹药筒"
+    },
+    "part_assembly_impact_1_1": {
+      "en": "Belford Shock Cartridge +1",
+      "zh-CN": "贝尔福德震慑弹药筒+1"
+    },
+    "part_assembly_impact_1_2": {
+      "en": "Belford Shock Cartridge +2",
+      "zh-CN": "贝尔福德震慑弹药筒+2"
+    },
+    "part_assembly_impact_2": {
+      "en": "Arch Shock Cartridge",
+      "zh-CN": "巨弧震慑弹药筒"
+    },
+    "part_assembly_impact_2_1": {
+      "en": "Arch Shock Cartridge +1",
+      "zh-CN": "巨弧震慑弹药筒+1"
+    },
+    "part_assembly_impact_2_2": {
+      "en": "Arch Shock Cartridge +2",
+      "zh-CN": "巨弧震慑弹药筒+2"
+    },
+    "part_assembly_impact_3": {
+      "en": "LADA Shock Cartridge",
+      "zh-CN": "拉达震慑弹药筒"
+    },
+    "part_assembly_impact_3_1": {
+      "en": "LADA Shock Cartridge +1",
+      "zh-CN": "拉达震慑弹药筒+1"
+    },
+    "part_assembly_impact_3_2": {
+      "en": "LADA Shock Cartridge +2",
+      "zh-CN": "拉达震慑弹药筒+2"
+    },
+    "part_bone_0": {
+      "en": "Workshop Union Lightweight Frame",
+      "zh-CN": "工坊联合会轻型骨架"
+    },
+    "part_bone_00": {
+      "en": "Workshop Union Basic Frame",
+      "zh-CN": "工坊联合会基础骨架"
+    },
+    "part_bone_0_1": {
+      "en": "Workshop Union Lightweight Frame +1",
+      "zh-CN": "工坊联合会轻型骨架+1"
+    },
+    "part_bone_0_2": {
+      "en": "Workshop Union Lightweight Frame +2",
+      "zh-CN": "工坊联合会轻型骨架+2"
+    },
+    "part_bone_1": {
+      "en": "LADA F150 Frame",
+      "zh-CN": "拉达F150骨架"
+    },
+    "part_bone_1_1": {
+      "en": "LADA F150 Frame +1",
+      "zh-CN": "拉达F150骨架+1"
+    },
+    "part_bone_1_2": {
+      "en": "LADA F150 Frame +2",
+      "zh-CN": "拉达F150骨架+2"
+    },
+    "part_bone_2": {
+      "en": "Workshop Union Strengthening Frame",
+      "zh-CN": "工坊联合会增强骨架"
+    },
+    "part_bone_2_1": {
+      "en": "Workshop Union Strengthening Frame +1",
+      "zh-CN": "工坊联合会增强骨架+1"
+    },
+    "part_bone_2_2": {
+      "en": "Workshop Union Strengthening Frame +2",
+      "zh-CN": "工坊联合会增强骨架+2"
+    },
+    "part_bone_3": {
+      "en": "Arch Heavyweight Frame",
+      "zh-CN": "巨弧重型骨架"
+    },
+    "part_bone_3_1": {
+      "en": "Arch Heavyweight Frame +1",
+      "zh-CN": "巨弧重型骨架+1"
+    },
+    "part_bone_3_2": {
+      "en": "Arch Heavyweight Frame +2",
+      "zh-CN": "巨弧重型骨架+2"
+    },
+    "part_bone_4": {
+      "en": "LADA F250 Frame",
+      "zh-CN": "拉达F250骨架"
+    },
+    "part_bone_4_1": {
+      "en": "LADA F250 Frame +1",
+      "zh-CN": "拉达F250骨架+1"
+    },
+    "part_bone_4_2": {
+      "en": "LADA F250 Frame +2",
+      "zh-CN": "拉达F250骨架+2"
+    },
+    "part_bone_5": {
+      "en": "Arch Extra Heavyweight Frame",
+      "zh-CN": "巨弧超级重型骨架"
+    },
+    "part_bone_5_1": {
+      "en": "Arch Extra Heavyweight Frame +1",
+      "zh-CN": "巨弧超级重型骨架+1"
+    },
+    "part_bone_5_2": {
+      "en": "Arch Extra Heavyweight Frame +2",
+      "zh-CN": "巨弧超级重型骨架+2"
+    },
+    "part_bone_6": {
+      "en": "LADA F350 Frame",
+      "zh-CN": "拉达F350骨架"
+    },
+    "part_bone_6_1": {
+      "en": "LADA F350 Frame +1",
+      "zh-CN": "拉达F350骨架+1"
+    },
+    "part_bone_6_2": {
+      "en": "LADA F350 Frame +2",
+      "zh-CN": "拉达F350骨架+2"
+    },
+    "part_skin_all_4": {
+      "en": "Workshop Union Composite Armor Liner",
+      "zh-CN": "工坊联合会复合装甲内衬"
+    },
+    "part_skin_all_4_1": {
+      "en": "Workshop Union Composite Armor Liner +1",
+      "zh-CN": "工坊联合会复合装甲内衬+1"
+    },
+    "part_skin_all_4_2": {
+      "en": "Workshop Union Composite Armor Liner +2",
+      "zh-CN": "工坊联合会复合装甲内衬+2"
+    },
+    "part_skin_pierce_1": {
+      "en": "Workshop Union Multi-Layer Liner",
+      "zh-CN": "工坊联合会多层内衬"
+    },
+    "part_skin_pierce_1_1": {
+      "en": "Workshop Union Multi-Layer Liner +1",
+      "zh-CN": "工坊联合会多层内衬+1"
+    },
+    "part_skin_pierce_1_2": {
+      "en": "Workshop Union Multi-Layer Liner +2",
+      "zh-CN": "工坊联合会多层内衬+2"
+    },
+    "part_skin_pierce_2": {
+      "en": "Belford Multi-Layer Liner",
+      "zh-CN": "贝尔福德多层内衬"
+    },
+    "part_skin_pierce_2_1": {
+      "en": "Belford Multi-Layer Liner +1",
+      "zh-CN": "贝尔福德多层内衬+1"
+    },
+    "part_skin_pierce_2_2": {
+      "en": "Belford Multi-Layer Liner +2",
+      "zh-CN": "贝尔福德多层内衬+2"
+    },
+    "part_skin_pierce_3": {
+      "en": "Arch Multi-Layer Liner",
+      "zh-CN": "巨弧多层内衬"
+    },
+    "part_skin_pierce_3_1": {
+      "en": "Arch Multi-Layer Liner +1",
+      "zh-CN": "巨弧多层内衬+1"
+    },
+    "part_skin_pierce_3_2": {
+      "en": "Arch Multi-Layer Liner +2",
+      "zh-CN": "巨弧多层内衬+2"
+    },
+    "part_skin_pierce_4": {
+      "en": "LADA Multi-Layer Liner",
+      "zh-CN": "拉达多层内衬"
+    },
+    "part_skin_pierce_4_1": {
+      "en": "LADA Multi-Layer Liner +1",
+      "zh-CN": "拉达多层内衬+1"
+    },
+    "part_skin_pierce_4_2": {
+      "en": "LADA Multi-Layer Liner +2",
+      "zh-CN": "拉达多层内衬+2"
+    },
+    "part_skin_slash_1": {
+      "en": "Workshop Union Fiber-Reinforced Liner",
+      "zh-CN": "工坊联合会纤维强化内衬"
+    },
+    "part_skin_slash_1_1": {
+      "en": "Workshop Union Fiber-Reinforced Liner +1",
+      "zh-CN": "工坊联合会纤维强化内衬+1"
+    },
+    "part_skin_slash_1_2": {
+      "en": "Workshop Union Fiber-Reinforced Liner +2",
+      "zh-CN": "工坊联合会纤维强化内衬+2"
+    },
+    "part_skin_slash_2": {
+      "en": "Belford Fiber-Reinforced Liner",
+      "zh-CN": "贝尔福德纤维强化内衬"
+    },
+    "part_skin_slash_2_1": {
+      "en": "Belford Fiber-Reinforced Liner +1",
+      "zh-CN": "贝尔福德纤维强化内衬+1"
+    },
+    "part_skin_slash_2_2": {
+      "en": "Belford Fiber-Reinforced Liner +2",
+      "zh-CN": "贝尔福德纤维强化内衬+2"
+    },
+    "part_skin_slash_3": {
+      "en": "Arch Fiber-Reinforced Liner",
+      "zh-CN": "巨弧纤维强化内衬"
+    },
+    "part_skin_slash_3_1": {
+      "en": "Arch Fiber-Reinforced Liner +1",
+      "zh-CN": "巨弧纤维强化内衬+1"
+    },
+    "part_skin_slash_3_2": {
+      "en": "Arch Fiber-Reinforced Liner +2",
+      "zh-CN": "巨弧纤维强化内衬+2"
+    },
+    "part_skin_slash_4": {
+      "en": "LADA Fiber-Reinforced Liner",
+      "zh-CN": "拉达纤维强化内衬"
+    },
+    "part_skin_slash_4_1": {
+      "en": "LADA Fiber-Reinforced Liner +1",
+      "zh-CN": "拉达纤维强化内衬+1"
+    },
+    "part_skin_slash_4_2": {
+      "en": "LADA Fiber-Reinforced Liner +2",
+      "zh-CN": "拉达纤维强化内衬+2"
+    },
+    "part_skin_strike_0": {
+      "en": "Workshop Union Certified Liner",
+      "zh-CN": "工坊联合会认证内衬"
+    },
+    "part_skin_strike_1": {
+      "en": "Workshop Union Spaced Armor Liner",
+      "zh-CN": "工坊联合会间隔式装甲内衬"
+    },
+    "part_skin_strike_1_1": {
+      "en": "Workshop Union Spaced Armor Liner +1",
+      "zh-CN": "工坊联合会间隔式装甲内衬+1"
+    },
+    "part_skin_strike_1_2": {
+      "en": "Workshop Union Spaced Armor Liner +2",
+      "zh-CN": "工坊联合会间隔式装甲内衬+2"
+    },
+    "part_skin_strike_2": {
+      "en": "Belford Spaced Armor Liner",
+      "zh-CN": "贝尔福德间隔式装甲内衬"
+    },
+    "part_skin_strike_2_1": {
+      "en": "Belford Spaced Armor Liner +1",
+      "zh-CN": "贝尔福德间隔式装甲内衬+1"
+    },
+    "part_skin_strike_2_2": {
+      "en": "Belford Spaced Armor Liner +2",
+      "zh-CN": "贝尔福德间隔式装甲内衬+2"
+    },
+    "part_skin_strike_3": {
+      "en": "Arch Spaced Armor Liner",
+      "zh-CN": "巨弧间隔式装甲内衬"
+    },
+    "part_skin_strike_3_1": {
+      "en": "Arch Spaced Armor Liner +1",
+      "zh-CN": "巨弧间隔式装甲内衬+1"
+    },
+    "part_skin_strike_3_2": {
+      "en": "Arch Spaced Armor Liner +2",
+      "zh-CN": "巨弧间隔式装甲内衬+2"
+    },
+    "part_skin_strike_4": {
+      "en": "LADA Spaced Armor Liner",
+      "zh-CN": "拉达间隔式装甲内衬"
+    },
+    "part_skin_strike_4_1": {
+      "en": "LADA Spaced Armor Liner +1",
+      "zh-CN": "拉达间隔式装甲内衬+1"
+    },
+    "part_skin_strike_4_2": {
+      "en": "LADA Spaced Armor Liner +2",
+      "zh-CN": "拉达间隔式装甲内衬+2"
+    },
+    "part_underskin_0": {
+      "en": "Workshop Union Old Generation Converter",
+      "zh-CN": "工坊联合会老版转换器"
+    },
+    "part_underskin_acid_1": {
+      "en": "Workshop Union Standard Corrosion Resistance Converter",
+      "zh-CN": "工坊联合会标准腐蚀抗性转换器"
+    },
+    "part_underskin_acid_1_1": {
+      "en": "Workshop Union Standard Corrosion Resistance Converter +1",
+      "zh-CN": "工坊联合会标准腐蚀抗性转换器+1"
+    },
+    "part_underskin_acid_1_2": {
+      "en": "Workshop Union Standard Corrosion Resistance Converter +2",
+      "zh-CN": "工坊联合会标准腐蚀抗性转换器+2"
+    },
+    "part_underskin_acid_2": {
+      "en": "Belford Superior Corrosion Resistance Converter",
+      "zh-CN": "贝尔福德高级腐蚀抗性转换器"
+    },
+    "part_underskin_acid_2_1": {
+      "en": "Belford Superior Corrosion Resistance Converter +1",
+      "zh-CN": "贝尔福德高级腐蚀抗性转换器+1"
+    },
+    "part_underskin_acid_2_2": {
+      "en": "Belford Superior Corrosion Resistance Converter +2",
+      "zh-CN": "贝尔福德高级腐蚀抗性转换器+2"
+    },
+    "part_underskin_acid_3": {
+      "en": "LADA Large Capacity Corrosion Resistance Converter",
+      "zh-CN": "拉达大容量腐蚀抗性转换器"
+    },
+    "part_underskin_acid_3_1": {
+      "en": "LADA Large Capacity Corrosion Resistance Converter +1",
+      "zh-CN": "拉达大容量腐蚀抗性转换器+1"
+    },
+    "part_underskin_acid_3_2": {
+      "en": "LADA Large Capacity Corrosion Resistance Converter +2",
+      "zh-CN": "拉达大容量腐蚀抗性转换器+2"
+    },
+    "part_underskin_all_3": {
+      "en": "Workshop Union Auto-adaptive Converter",
+      "zh-CN": "工坊联合会自适应转换器"
+    },
+    "part_underskin_all_3_1": {
+      "en": "Workshop Union Auto-adaptive Converter +1",
+      "zh-CN": "工坊联合会自适应转换器+1"
+    },
+    "part_underskin_all_3_2": {
+      "en": "Workshop Union Auto-adaptive Converter +2",
+      "zh-CN": "工坊联合会自适应转换器+2"
+    },
+    "part_underskin_electric_1": {
+      "en": "Workshop Union Standard Insulation Converter",
+      "zh-CN": "工坊联合会标准绝缘转换器"
+    },
+    "part_underskin_electric_1_1": {
+      "en": "Workshop Union Standard Insulation Converter +1",
+      "zh-CN": "工坊联合会标准绝缘转换器+1"
+    },
+    "part_underskin_electric_1_2": {
+      "en": "Workshop Union Standard Insulation Converter +2",
+      "zh-CN": "工坊联合会标准绝缘转换器+2"
+    },
+    "part_underskin_electric_2": {
+      "en": "Belford Superior Insulation Converter",
+      "zh-CN": "贝尔福德高级绝缘转换器"
+    },
+    "part_underskin_electric_2_1": {
+      "en": "Belford Superior Insulation Converter +1",
+      "zh-CN": "贝尔福德高级绝缘转换器+1"
+    },
+    "part_underskin_electric_2_2": {
+      "en": "Belford Superior Insulation Converter +2",
+      "zh-CN": "贝尔福德高级绝缘转换器+2"
+    },
+    "part_underskin_electric_3": {
+      "en": "LADA Large Capacity Insulation Converter",
+      "zh-CN": "拉达大容量绝缘转换器"
+    },
+    "part_underskin_electric_3_1": {
+      "en": "LADA Large Capacity Insulation Converter +1",
+      "zh-CN": "拉达大容量绝缘转换器+1"
+    },
+    "part_underskin_electric_3_2": {
+      "en": "LADA Large Capacity Insulation Converter +2",
+      "zh-CN": "拉达大容量绝缘转换器+2"
+    },
+    "part_underskin_fire_1": {
+      "en": "Workshop Union Standard Radiation Converter",
+      "zh-CN": "工坊联合会标准辐射转换器"
+    },
+    "part_underskin_fire_1_1": {
+      "en": "Workshop Union Standard Radiation Converter +1",
+      "zh-CN": "工坊联合会标准辐射转换器+1"
+    },
+    "part_underskin_fire_1_2": {
+      "en": "Workshop Union Standard Radiation Converter +2",
+      "zh-CN": "工坊联合会标准辐射转换器+2"
+    },
+    "part_underskin_fire_2": {
+      "en": "Belford Superior Radiation Converter",
+      "zh-CN": "贝尔福德高级辐射转换器"
+    },
+    "part_underskin_fire_2_1": {
+      "en": "Belford Superior Radiation Converter +1",
+      "zh-CN": "贝尔福德高级辐射转换器+1"
+    },
+    "part_underskin_fire_2_2": {
+      "en": "Belford Superior Radiation Converter +2",
+      "zh-CN": "贝尔福德高级辐射转换器+2"
+    },
+    "part_underskin_fire_3": {
+      "en": "LADA Large Capacity Radiation Converter",
+      "zh-CN": "拉达大容量辐射转换器"
+    },
+    "part_underskin_fire_3_1": {
+      "en": "LADA Large Capacity Radiation Converter +1",
+      "zh-CN": "拉达大容量辐射转换器+1"
+    },
+    "part_underskin_fire_3_2": {
+      "en": "LADA Large Capacity Radiation Converter +2",
+      "zh-CN": "拉达大容量辐射转换器+2"
+    },
+    "quartz": {
+      "en": "Quartz",
+      "zh-CN": "石英"
+    }
+  },
+  "weapons": {
+    "WP_PC_HND_ChainScythe": {
+      "WP_PC_BLD_ChainScythe": {
+        "en": "Puppet Ripper",
+        "zh-CN": "人偶撕裂者"
+      }
+    },
+    "WP_PC_HND_Charkram": {
+      "WP_PC_BLD_Charkram": {
+        "en": "Uroboros’s Eye",
+        "zh-CN": "衔尾蛇之眼"
+      }
+    },
+    "WP_PC_HND_CrystalSword": {
+      "WP_PC_BLD_CrystalSword": {
+        "en": "Frozen Feast",
+        "zh-CN": "冻结盛宴"
+      }
+    },
+    "WP_PC_HND_DragonGlaive": {
+      "WP_PC_BLD_DragonGlaive": {
+        "en": "Azure Dragon Crescent Glaive",
+        "zh-CN": "青龙偃月刀"
+      }
+    },
+    "WP_PC_HND_GakGung": {
+      "WP_PC_BLD_GakGung": {
+        "en": "Royal Horn Bow",
+        "zh-CN": "皇家角弓"
+      }
+    },
+    "WP_PC_HND_GunBlade": {
+      "WP_PC_BLD_GunBlade": {
+        "en": "Pale Knight",
+        "zh-CN": "苍白骑士"
+      }
+    },
+    "WP_PC_HND_Hwando": {
+      "WP_PC_BLD_Hwando": {
+        "en": "Two Dragons Sword",
+        "zh-CN": "双龙剑"
+      }
+    },
+    "WP_PC_HND_IronClaw": {
+      "WP_PC_BLD_IronClaw": {
+        "en": "Death's Talons",
+        "zh-CN": "死亡之爪"
+      }
+    },
+    "WP_PC_HND_KkabiClub": {
+      "WP_PC_BLD_KkabiClub": {
+        "en": "Noblesse Oblige",
+        "zh-CN": "贵族义务"
+      }
+    },
+    "WP_PC_HND_NoseStaff": {
+      "WP_PC_BLD_NoseStaff": {
+        "en": "Golden Lie",
+        "zh-CN": "黄金谎言"
+      }
+    },
+    "WP_PC_HND_RoseSword": {
+      "WP_PC_BLD_RoseSword": {
+        "en": "Monad's Rose Sword",
+        "zh-CN": "摩纳德玫瑰剑"
+      }
+    },
+    "WP_PC_HND_ScissorSword": {
+      "WP_PC_BLD_ScissorSword": {
+        "en": "Proof of Humanity",
+        "zh-CN": "人性的证明"
+      }
+    },
+    "WP_PC_HND_SevenSword": {
+      "WP_PC_BLD_SevenSword": {
+        "en": "Seven-Coil Spring Sword",
+        "zh-CN": "七巧弹簧剑刃"
+      }
+    },
+    "WP_PC_HND_TransformGreatSword": {
+      "WP_PC_BLD_TransformGreatSword": {
+        "en": "Holy Sword of the Ark",
+        "zh-CN": "方舟圣剑"
+      }
+    },
+    "WP_PC_HND_Trident": {
+      "WP_PC_BLD_Trident": {
+        "en": "Trident of the Covenant",
+        "zh-CN": "契约三叉戟"
+      }
+    },
+    "WP_PC_HND_UmbrellaSword": {
+      "WP_PC_BLD_UmbrellaSword": {
+        "en": "Etiquette",
+        "zh-CN": "礼仪"
+      }
+    }
+  }
+}
