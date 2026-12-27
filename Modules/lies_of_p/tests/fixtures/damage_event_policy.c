@@ -12,7 +12,7 @@ typedef struct Actor {
 typedef struct {
     bool current, retire_on_original, retire_on_hp, change_on_hp, phase_on_hp;
     unsigned checks, retire_at, original_calls, hp_reads, enemy_calls, change_hp_on_read;
-    int32_t original_total;
+    int32_t original_total, result;
     void *original_receiver, *original_attacker, *original_victim;
     int32_t *original_out;
 } Witness;
@@ -82,14 +82,14 @@ static LOPDamageOwner reset(bool incoming, bool use_projectile) {
 }
 static int32_t run(LOPDamageOwner owner, LOPDamageAdmission admission, int32_t value,
                    double attack, double defense, bool kill) {
-    int32_t result=12345; // original, not our code, replaces the value
+    witness.result = 12345; // The original call must replace the sentinel.
     witness.original_total=value;
     lop_damage_dispatch_total(original,&api,owner,admission,owner.victim,owner.attacker,
-                              owner.victim,&result,attack,defense,kill);
+                              owner.victim,&witness.result,attack,defense,kill);
     assert(witness.original_calls==1 && witness.original_receiver==owner.victim &&
            witness.original_attacker==owner.attacker && witness.original_victim==owner.victim &&
-           witness.original_out==&result);
-    return result;
+           witness.original_out==&witness.result);
+    return witness.result;
 }
 #define TOTAL LOP_DAMAGE_ORDINARY_TOTAL
 #define DEFEAT LOP_DAMAGE_ORDINARY_DEFEAT_TOTAL
