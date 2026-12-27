@@ -16,9 +16,18 @@ enum LiesOfPPackParity: MountedPackParityOwner {
             }
             return row
         }
+        func metric(_ id: String) -> GamePackWorkbench.Metric {
+            for section in workbench.sections {
+                for group in section.groups {
+                    if case .metrics(let metrics, _, _) = group,
+                       let metric = metrics.first(where: { $0.id == id }) { return metric }
+                }
+            }
+            journey.fail("missing Lies of P metric " + id)
+        }
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
 
-        journey.require(workbench.sections.map(\.id) == ["values", "common", "selectedInventory", "acquisition", "attributes", "management"],
+        journey.require(workbench.sections.map(\.id) == ["values", "common", "combat", "selectedInventory", "acquisition", "attributes", "management"],
                         "Lies of P declared section order changed")
         journey.require(!model.connected && context.canOpenSaveManagementFromHost,
                         "stopped Save management depends on the live game")
@@ -35,10 +44,14 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                             model.unavailableReason(row(id)) != nil,
                             "unqualified native capability became active or available: " + id)
         }
-        for id in ["gameSpeed", "ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
+        journey.require(value("gameSpeed")?.number == 1 && model.state?.controls["gameSpeed"]?.readback?.value == nil &&
+                        model.unavailableReason(row("gameSpeed")) != nil, "detached speed appeared confirmed")
+        for id in ["ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
                    "movementSpeedMultiplier", "attackSpeedMultiplier", "perfectGuardMultiplier", "enemyAnimationMultiplier"] {
-            journey.require(value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
-                            model.unavailableReason(row(id)) != nil,
+            let card = metric(id)
+            journey.require(card.style == .percent && card.resetTitle == "liesOfP.stat.resetMultiplier" &&
+                            value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
+                            model.unavailableReason(card) != nil,
                             "the detached desired setting became a confirmed native coefficient: " + id)
         }
         journey.require(model.state?.controls["consumables"] == nil && model.state?.controls["pulseCells"] == nil &&
@@ -73,32 +86,34 @@ enum LiesOfPPackParity: MountedPackParityOwner {
             journey.fail("no Lies of P Workbench catalog")
         }
         let expectedTitles: [(TrainerPresentationLanguage, [(String, String)])] = [
-            (.en, [("keepHealth", "Keep Health Full"), ("preventDamage", "Invulnerability"), ("refill", "Restore All Now"),
-                   ("keepDurability", "Weapon Durability Protection"), ("keepConsumables", "Consumables Do Not Decrease"),
-                   ("keepPulseCells", "Pulse Cells Do Not Decrease"), ("ergoGainMultiplier", "Ergo Gain Multiplier"),
+            (.en, [("keepHealth", "Keep Health"), ("preventDamage", "Invincibility"), ("refill", "Restore All Now"),
+                   ("keepDurability", "Weapon Durability Protection"), ("keepConsumables", "Keep Consumables"),
+                   ("keepPulseCells", "Keep Pulse Cells"), ("ergoGainMultiplier", "Ergo Gain Multiplier"),
                    ("damageMultiplier", "Damage Multiplier"), ("defenseMultiplier", "Defense Multiplier"),
-                   ("movementSpeedMultiplier", "Movement Speed Multiplier"), ("attackSpeedMultiplier", "Attack Speed Multiplier"),
+                   ("movementSpeedMultiplier", "Move Speed Multiplier"), ("attackSpeedMultiplier", "Attack Speed Multiplier"),
                    ("perfectGuardMultiplier", "Perfect Guard Window Multiplier"), ("removeWeightPenalty", "Remove Weight Penalty"),
-                   ("visualConcealment", "Suppress New Visual Detection"), ("retainDeathErgo", "Retain Ergo on Death"),
+                   ("visualConcealment", "Visual Concealment (Unalerted Enemies)"), ("retainDeathErgo", "Retain Ergo on Death"),
                    ("oneHitOrdinary", "One-Hit Defeat (Ordinary Enemies)"), ("lightDash", "Light Dodge"),
-                   ("preventEnvironmentalBuildup", "Prevent Environmental Buildup"), ("holdConsumableBuffs", "Hold Selected Consumable Buffs"),
-                   ("ordinaryStagger", "Increase Ordinary Stagger Buildup"), ("enemyAnimationMultiplier", "Ordinary Enemy Animation Speed"),
-                   ("keepReinforcementMaterials","Preserve Blade Reinforcement Materials"),
-                   ("keepSpecialGrindstone","Preserve Special Grindstone Charges"),
-                   ("querySelectedItem", "Read Selected Item"), ("selectedItemCount", "Captured Item Count"),
+                   ("preventEnvironmentalBuildup", "Environmental Buildup Protection"), ("holdConsumableBuffs", "Freeze Certain Consumable Buff Timers"),
+                   ("ordinaryStagger", "Increase Stagger Buildup (Ordinary Enemies)"), ("enemyAnimationMultiplier", "Ordinary Enemy Animation Speed"),
+                   ("keepReinforcementMaterials","Keep Blade Reinforcement Materials"),
+                   ("keepSpecialGrindstone","Keep Special Grindstone Charges"),
+                   ("querySelectedItem", "Read Selected Item"), ("selectedItemCount", "Selected Item Count"),
+                   ("humanityIncreaseAmount","Humanity Increase"), ("wheelGrantAmount","Sawtoothed Wheel Increase"),
                    ("increaseHumanity","Increase Humanity"),("grantWheel","Increase Sawtoothed Wheel Count")]),
-            (.zhCN, [("keepHealth", "保持满血"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
+            (.zhCN, [("keepHealth", "生命不减"), ("preventDamage", "无敌模式"), ("refill", "立即恢复全部"),
                      ("keepDurability", "武器耐久保护"), ("keepConsumables", "消耗品不减"), ("keepPulseCells", "脉冲电池不减"),
                      ("ergoGainMultiplier", "自我素获取倍率"), ("damageMultiplier", "伤害倍率"), ("defenseMultiplier", "防御倍率"),
                      ("movementSpeedMultiplier", "移动速度倍率"), ("attackSpeedMultiplier", "攻击速度倍率"),
                      ("perfectGuardMultiplier", "完美格挡判定窗口倍率"), ("removeWeightPenalty", "消除负重惩罚"),
-                     ("visualConcealment", "抑制新视觉侦测"), ("retainDeathErgo", "死亡保留自我素"),
+                     ("visualConcealment", "视觉隐蔽（未警觉敌人）"), ("retainDeathErgo", "死亡保留自我素"),
                      ("oneHitOrdinary", "普通敌人一击击败"), ("lightDash", "轻负重闪避"),
-                     ("preventEnvironmentalBuildup", "防止环境异常累积"), ("holdConsumableBuffs", "保持特定消耗品增益"),
+                     ("preventEnvironmentalBuildup", "环境异常防护"), ("holdConsumableBuffs", "冻结特定消耗品增益时长"),
                      ("ordinaryStagger", "增强普通敌人失衡累积"), ("enemyAnimationMultiplier", "普通敌人动画速度"),
                      ("keepReinforcementMaterials","刀刃强化材料不减"),
                      ("keepSpecialGrindstone","特殊研磨石使用次数不减"),
-                     ("querySelectedItem", "读取选中物品"), ("selectedItemCount", "已读取的物品数量"),
+                     ("querySelectedItem", "读取选中物品"), ("selectedItemCount", "选中物品数量"),
+                     ("humanityIncreaseAmount","人性增加量"), ("wheelGrantAmount","锯齿形车轮增加量"),
                      ("increaseHumanity","增加人性"),("grantWheel","增加锯齿形车轮数量")])
         ]
         for (language, titles) in expectedTitles {
@@ -111,6 +126,13 @@ enum LiesOfPPackParity: MountedPackParityOwner {
             }
         }
         journey.changeLanguage(.en)
+        guard let factor = search.search("", journey.localization).first(where: { $0.id == "control.damageMultiplier" }) else {
+            journey.fail("missing multiplier search destination")
+        }
+        model.expandedSections.remove("values")
+        search.reveal(factor, navigate: { _ in })
+        journey.require(model.expandedSections.contains("values"), "search did not reveal collapsed values")
+        model.expandedSections.remove("values")
         guard let refill = search.search("", journey.localization).first(where: { $0.id == "control.refill" }) else {
             journey.fail("missing game-owned refill destination")
         }

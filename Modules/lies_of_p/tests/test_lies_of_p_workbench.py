@@ -472,7 +472,7 @@ class Workbench(unittest.TestCase):
     def test_invulnerability_is_independent_pure_pre_reaction_policy(self):
         # An old explicit preference can be admitted by a newly verified
         # lease, but remains pure dormant intent until a genuine owner.
-        # Keep Health Full is a different debit policy; the mock has no hits.
+        # Keep Health is a different debit policy; the mock has no hits.
         retained = {"health": False, "stamina": False, "fable": False, "legion": False,
                     "durability": False, "invulnerability": True, "speed": 1,
                     "attributes": dict.fromkeys(("vitality", "vigor", "capacity", "motivity", "technique", "advance"), 7)}
@@ -1449,6 +1449,27 @@ class Workbench(unittest.TestCase):
         workbench = read(MODULE / "workbench.json")
         sections = workbench["sections"]
         rows = {row["id"]: row for section in sections for group in section["groups"] for row in group.get("rows", [])}
+        self.assertEqual([s["id"] for s in sections], ["values","common","combat","selectedInventory","acquisition","attributes","management"])
+        by_section = {s["id"]:s for s in sections}
+        value_groups = by_section["values"]["groups"]
+        self.assertEqual(len(value_groups),2)
+        self.assertFalse(value_groups[0].get("collapsed",False))
+        self.assertEqual(value_groups[0].get("columns",4),4)
+        self.assertEqual([m["id"] for m in value_groups[0]["metrics"]],["health","stamina","fable","legion"])
+        self.assertTrue(value_groups[1]["collapsed"])
+        metrics = {m["id"]:m for m in value_groups[1]["metrics"]}
+        common = by_section["common"]["groups"]
+        self.assertEqual([r["id"] for r in common[-1]["rows"]],["gameSpeed"])
+        self.assertEqual([r["id"] for r in common[0]["rows"] if r.get("shortcut")],
+                         ["keepHealth","keepStamina","keepFable","keepLegion","keepDurability","refill","preventDamage","keepConsumables","keepPulseCells"])
+        self.assertEqual([r["id"] for r in by_section["combat"]["groups"][0]["rows"]],
+                         ["oneHitOrdinary","ordinaryStagger","removeWeightPenalty","lightDash","visualConcealment","preventEnvironmentalBuildup"])
+        self.assertEqual([r["id"] for r in by_section["selectedInventory"]["groups"][0]["rows"]],
+                         ["holdConsumableBuffs","keepReinforcementMaterials","keepSpecialGrindstone"])
+        self.assertEqual([r["id"] for g in by_section["selectedInventory"]["groups"][1:] for r in g.get("rows",[])],
+                         ["querySelectedItem","queryWheel","grantWheel"])
+        self.assertEqual([r["id"] for g in by_section["acquisition"]["groups"] for r in g.get("rows",[])],
+                         ["queryHumanity","increaseHumanity"])
         for control, feature in (("keepConsumables", "consumables"), ("keepPulseCells", "pulseCells")):
             self.assertEqual(rows[control]["action"], {"command": "set_feature", "params": {"feature": feature}, "valueParam": "enabled"})
             self.assertTrue(rows[control]["shortcut"])
@@ -1457,24 +1478,30 @@ class Workbench(unittest.TestCase):
             self.assertEqual(rows[feature]["action"], {"command": "set_feature", "params": {"feature": feature}, "valueParam": "enabled"})
             self.assertFalse(rows[feature].get("shortcut", False))
             self.assertNotIn(feature, workbench["shortcuts"]["slots"])
-        gain = rows["ergoGainMultiplier"]
-        self.assertEqual(gain["kind"], "percent")
-        self.assertEqual(gain["action"], {"command": "set_ergo_gain", "valueParam": "factor"})
-        self.assertEqual(gain["percent"], {"meaning": "relativeScale", "minimum": 100, "maximum": 1000,
-                                          "step": 1, "factor": True, "reset": 1})
+        gain = metrics["ergoGainMultiplier"]
+        self.assertEqual(gain["style"], "percent")
+        self.assertEqual(gain["edit"]["action"], {"command": "set_ergo_gain", "valueParam": "factor"})
+        self.assertEqual(gain["edit"]["percent"], {"meaning": "relativeScale", "minimum": 100, "maximum": 1000,
+                                                  "step": 1, "factor": True, "reset": 1})
         for control, command in (("damageMultiplier", "set_damage_multiplier"), ("defenseMultiplier", "set_defense_multiplier"),
                                  ("movementSpeedMultiplier", "set_movement_multiplier"), ("perfectGuardMultiplier", "set_perfect_guard_multiplier"),
                                  ("attackSpeedMultiplier", "set_attack_speed_multiplier")):
-            factor = rows[control]
-            self.assertEqual(factor["kind"], "percent")
-            self.assertEqual(factor["action"], {"command": command, "valueParam": "factor"})
-            self.assertEqual(factor["percent"], {"meaning": "relativeScale", "minimum": 25, "maximum": 300,
-                                                "step": 1, "factor": True, "reset": 1})
-        enemy = rows["enemyAnimationMultiplier"]
-        self.assertEqual(enemy["kind"], "percent")
-        self.assertEqual(enemy["action"], {"command": "set_enemy_animation_multiplier", "valueParam": "factor"})
-        self.assertEqual(enemy["percent"], {"meaning": "relativeScale", "minimum": 25, "maximum": 100, "step": 1, "factor": True, "reset": 1})
-        self.assertFalse(enemy.get("shortcut", False))
+            factor = metrics[control]
+            self.assertEqual(factor["style"], "percent")
+            self.assertEqual(factor["edit"]["action"], {"command": command, "valueParam": "factor"})
+            self.assertEqual(factor["edit"]["percent"], {"meaning": "relativeScale", "minimum": 25, "maximum": 300,
+                                                        "step": 1, "factor": True, "reset": 1})
+        enemy = metrics["enemyAnimationMultiplier"]
+        self.assertEqual(enemy["style"], "percent")
+        self.assertEqual(enemy["edit"]["action"], {"command": "set_enemy_animation_multiplier", "valueParam": "factor"})
+        self.assertEqual(enemy["edit"]["percent"], {"meaning": "relativeScale", "minimum": 25, "maximum": 100, "step": 1, "factor": True, "reset": 1})
+        self.assertEqual({id for id,m in metrics.items() if m.get("style")=="percent"},
+                         {"ergoGainMultiplier","damageMultiplier","defenseMultiplier","movementSpeedMultiplier","perfectGuardMultiplier","attackSpeedMultiplier","enemyAnimationMultiplier"})
+        for metric in metrics.values():
+            if metric.get("style")=="percent":
+                self.assertEqual(metric["resetTitle"],"liesOfP.stat.resetMultiplier")
+                self.assertNotIn(metric["id"],workbench["shortcuts"]["slots"])
+                self.assertNotIn(metric["id"],rows)
         weight = rows["removeWeightPenalty"]
         self.assertEqual(weight["kind"], "toggle")
         self.assertEqual(weight["action"], {"command": "set_weight_penalty", "valueParam": "enabled"})
