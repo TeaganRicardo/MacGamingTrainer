@@ -253,9 +253,10 @@ struct DeadCellsLiveRequest {
     let payload: Data
     /// The Host's ID, when a later worker can settle this command from its receipt.
     let recoverableID: String?
+    let recoveryContext: Data?
 
     init(method: String, operation: Int32, value: Int32 = 0, run: Int32, target: Int32 = 0,
-         payload: Data = Data(), recoverableID: String? = nil) {
+         payload: Data = Data(), recoverableID: String? = nil, recoveryContext: Data? = nil) {
         self.method = method
         self.operation = operation
         self.value = value
@@ -263,6 +264,7 @@ struct DeadCellsLiveRequest {
         self.target = target
         self.payload = payload
         self.recoverableID = recoverableID
+        self.recoveryContext = recoveryContext
     }
 }
 

@@ -108,8 +108,8 @@ struct Hades2Connection {
             guard warm.ready else { throw MailboxFailure.rejected(Int32(MGT_RDV_WAITING), "Game mailbox is not ready") }
             let checkCurrent = peer.currentProvider
             return try peer.acquire(until: deadline, isCurrent: { checkCurrent()?.same(owner) == true }).recoveryLease
-        }, prove: { method, receipt in
-            Hades2SnapshotReader.provenRetainedReceipt(receipt.bytes, method: method, requestID: requestID)
+        }, prove: { row, receipt in
+            Hades2SnapshotReader.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID)
         })
     }
 

@@ -33,7 +33,7 @@ extension RuntimeRecoveryJournal {
     func recoverOutcome(
         _ owner: ProcessLifetime, requestID: String, now: () -> ContinuousClock.Instant = { .now },
         acquire: (ContinuousClock.Instant) throws -> (any RetainedReceiptLease)?,
-        prove: (_ method: String, _ receipt: MailboxRetainedReceipt) -> [String: Any]?
+        prove: (_ row: RecoveryDocument.Entry, _ receipt: MailboxRetainedReceipt) -> [String: Any]?
     ) throws -> Bool {
         let deadline = now().advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline))
         guard let row = try ownedMailboxRow(owner, requestID: requestID), let key = row.ownedMailbox,
@@ -44,7 +44,7 @@ extension RuntimeRecoveryJournal {
         do { receipt = try Self.unsettled { try lease.readRetained(key.retained) } }
         catch MailboxFailure.receiptMismatch { return false }
         if receipt.key == key.retained, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
-           let proven = prove(row.method, receipt),
+           let proven = prove(row, receipt),
            try settleOwnedMailbox(owner, key: key, receipt: proven, release: {
                try Self.accept(key.retained, on: lease, until: deadline, now: now)
            }) {
