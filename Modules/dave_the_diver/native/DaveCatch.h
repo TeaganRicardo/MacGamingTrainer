@@ -56,6 +56,25 @@ static const DaveRule rules[] = {
     {DAVE_MENU, 0x220c4a8, 0x7100055f, 0xb9001909}, // str w9, [x8, #0x18]
     {DAVE_MENU, 0x220c4ac, 0x7a400920, 0x7a41d940}, // ccmp w10, #1, #0, le
     {DAVE_MENU, 0x220c4b0, 0x5400024c, 0x54000241}, // b.ne past AddMenu
+    // GunWeaponHandler.DecreaseBullet: skip `sub w8, w8, #1` while keeping
+    // the clamp, store, fire eligibility, and UI notification native.
+    {DAVE_AMMO, 0x1bd82a0, 0x51000508, 0xd503201f}, // sub w8, w8, #1 -> nop
+    // Inlined PlayerCharacter.AvailableLiftDroneCount decrements (`sub w9, w9, #1`).
+    {DAVE_DRONES, 0x1e6e0c0, 0x51000529, 0xd503201f},
+    {DAVE_DRONES, 0x1e6ec5c, 0x51000529, 0xd503201f},
+    {DAVE_DRONES, 0x1e97048, 0x51000529, 0xd503201f},
+    {DAVE_DRONES, 0x216f480, 0x51000529, 0xd503201f},
+    // Inlined PlayerCharacter.AvailableCrabTrapCount decrement (`sub w9, w9, #1`).
+    {DAVE_TRAPS, 0x1d87844, 0x51000529, 0xd503201f},
+    // Common.Contents.DaveMoveValue.Update: after `fsub s0, s1, s0` (s1=old, s0=new),
+    // floor new stamina at old stamina (`fmaxnm s0, s0, s1`) so sprinting does not
+    // debit stamina while ordinary recovery (`rate < 0`) and max/zero clamps remain native.
+    {DAVE_STAMINA, 0x1025d04, 0xbd402501, 0x1e216800}, // fmaxnm s0, s0, s1
+    {DAVE_STAMINA, 0x1025d08, 0x1e212000, 0xbd402501}, // ldr s1, [x8, #0x24]
+    {DAVE_STAMINA, 0x1025d0c, 0x1e20cc21, 0x1e217800}, // fminnm s0, s0, s1
+    {DAVE_STAMINA, 0x1025d10, 0x1e202008, 0x6f00e401}, // movi.2d v1, #0
+    {DAVE_STAMINA, 0x1025d14, 0x6f00e400, 0x1e216800}, // fmaxnm s0, s0, s1
+    {DAVE_STAMINA, 0x1025d18, 0x1e214c00, 0xd503201f}, // nop
     // SushiBarAnalyticsTodayData.CalcRating averages its running sum in place.
     // Store the finished five-star rating there, exactly as the game would.
     {DAVE_PERFECT_SERVICE, 0x21a9b3c, 0xbd402401, 0x1e229000}, // fmov s0, #5

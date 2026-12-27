@@ -13,9 +13,9 @@ enum {
     PROTECTION = DAVE_OXYGEN | DAVE_DAMAGE,
     PERIODIC = DAVE_PATIENCE | DAVE_HARPOON | DAVE_FREEZE,
     EFFECTS = DAVE_WEIGHT | DAVE_TOOLS | DAVE_STEALTH | DAVE_CATCH | DAVE_WASABI |
-              DAVE_MENU | DAVE_PERFECT_SERVICE | PERIODIC,
+              DAVE_MENU | DAVE_PERFECT_SERVICE | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA | PERIODIC,
     // Owned by one scene, and released with it.
-    SCENE_TOGGLES = PROTECTION | EFFECTS | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS | DAVE_STAMINA,
+    SCENE_TOGGLES = PROTECTION | EFFECTS,
     // Owned by the process. Never part of `active`.
     SHARED = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY,
     ACTIONS = DAVE_CROPS | DAVE_BREEDING | DAVE_STORAGE,
@@ -37,11 +37,7 @@ static uint64_t actor, weapon;
 static DaveRegion region;
 static uint32_t ownerProfile, buffs;
 static uintptr_t ownerSaveObject;
-// Only the first activation in a service may refill an empty grater. If a
-// script subsequently clears it, wait for a refill or an explicit off/on.
-static uint64_t wasabiService;
-static uint32_t wasabiProfile;
-static float minimum[METRIC_COUNT], ownedRate, ownedPower;
+static float ownedRate, ownedPower;
 static const struct { DaveFlags bit; DaveMetric field; } supplies[] = {
     {DAVE_AMMO, ROUNDS}, {DAVE_DRONES, DRONES}, {DAVE_TRAPS, TRAPS},
     {DAVE_STAMINA, STAMINA}
@@ -104,7 +100,6 @@ static DaveFlags sceneControls(DaveFrame f) {
     DaveFlags mask = f.region == DIVING ? PROTECTION & (~f.protected | active) & ~f.blockedProtection : 0;
     if (runtime.effects) mask |= f.supported & EFFECTS;
     if (f.region != RESTAURANT || !(f.metrics & (1u << WASABI)) ||
-        (!f.value[WASABI] && wasabiService == f.actor && wasabiProfile == f.profile) ||
         f.max_wasabi < 1 || f.max_wasabi > 999 || !(f.value[WASABI] >= 0 && f.value[WASABI] <= f.max_wasabi))
         mask &= ~DAVE_WASABI;
     if (metrics(f) & (1u << SPEED)) mask |= DAVE_SPEED;
@@ -116,12 +111,10 @@ static DaveFlags sceneControls(DaveFrame f) {
     bool stocked = tool == (1u << ITEMS) && f.value[ITEMS] > 0;
     bool charged = tool == (1u << BATTERY) && f.value[BATTERY] > 0;
     if (f.region != DIVING || !f.accessory || !(stocked || charged)) mask &= ~DAVE_TOOLS;
-    for (size_t i = 0; i < SUPPLY_COUNT; i++) {
-        DaveMetric key = supplies[i].field;
-        DaveFlags bit = supplies[i].bit;
-        if (key == ROUNDS && !f.weapon) continue;
-        if ((f.metrics & (1u << key)) && (f.value[key] > 0 || (active & bit))) mask |= bit;
-    }
+    if (f.region != DIVING || !f.weapon || !(f.metrics & (1u << ROUNDS))) mask &= ~DAVE_AMMO;
+    if (f.region != DIVING || !(f.metrics & (1u << DRONES))) mask &= ~DAVE_DRONES;
+    if (f.region != DIVING || !(f.metrics & (1u << TRAPS))) mask &= ~DAVE_TRAPS;
+    if (f.region != RESTAURANT || !(f.metrics & (1u << STAMINA))) mask &= ~DAVE_STAMINA;
     return mask;
 }
 
@@ -167,7 +160,6 @@ static bool reset(void) {
     requested = 0;
     requestedLocks = 0;
     pausedLocks = 0;
-    wasabiService = 0;
     requestedRate = 1;
     releases = 0;
     if (runtime.share) runtime.share(0, 1, 1);
@@ -200,26 +192,8 @@ static bool toggle(DaveFlags bit, bool enable, DaveFrame f) {
     if (bit & PROTECTION) {
         if (!runtime.protect(f.actor, bit, enable)) return false;
     } else if (bit & EFFECTS) {
-        // An empty kitchen cannot start cooking. Refill once through the
-        // normal UI-aware game method. Never repeat an unconfirmed edit.
-        if (enable && bit == DAVE_WASABI) {
-            wasabiService = f.actor;
-            wasabiProfile = f.profile;
-        }
-        if (enable && bit == DAVE_WASABI && f.value[WASABI] == 0) {
-            if (!runtime.edit(f, WASABI, f.max_wasabi)) return false;
-            DaveFrame after = runtime.read(DAVE_WASABI);
-            if (!sameScene(after, f) || !(after.supported & DAVE_WASABI) ||
-                after.max_wasabi != f.max_wasabi || after.value[WASABI] != f.max_wasabi) return false;
-            f = after;
-        }
+        if (enable && bit == DAVE_AMMO) weapon = f.weapon;
         if (!runtime.effects(f, next & EFFECTS)) return false;
-    } else if (enable) {
-        if (bit == DAVE_AMMO) weapon = f.weapon;
-        for (size_t i = 0; i < SUPPLY_COUNT; i++) {
-            DaveMetric key = supplies[i].field;
-            if (bit == supplies[i].bit) minimum[key] = f.value[key];
-        }
     }
     active = next;
     return true;
@@ -277,8 +251,6 @@ static bool edit(DaveFrame f, DaveMetric key, float value) {
         return true;
     }
     if (!matches(key, f.value[key], value) && !runtime.edit(f, key, value)) return false;
-    for (size_t i = 0; i < SUPPLY_COUNT; i++)
-        if (key == supplies[i].field && (active & supplies[i].bit)) minimum[key] = value;
     return true;
 }
 
@@ -463,7 +435,7 @@ static bool maintain(void) {
     }
     if (active & PROTECTION & (~f.protected | f.blockedProtection)) releases |= LOST_PROTECTION;
     active &= ~PROTECTION | (f.protected & ~f.blockedProtection);
-    if ((active & DAVE_AMMO) && (f.weapon != weapon || minimum[ROUNDS] > f.value[MAGAZINE])) {
+    if ((active & DAVE_AMMO) && f.weapon != weapon) {
         active &= ~DAVE_AMMO;
         releases |= LOST_WEAPON;
     }
@@ -475,18 +447,6 @@ static bool maintain(void) {
     DaveFlags remaining = active & EFFECTS;
     if ((effects != remaining || (remaining & PERIODIC)) &&
         !runtime.effects(f, remaining)) return false;
-    for (size_t i = 0; i < SUPPLY_COUNT; i++) {
-        DaveMetric key = supplies[i].field;
-        if (!(active & supplies[i].bit) || f.value[key] >= minimum[key] ||
-            matches(key, f.value[key], minimum[key])) continue;
-        if (!runtime.edit(f, key, minimum[key])) return false;
-        DaveFrame after = runtime.read(supplies[i].bit);
-        if (!sameScene(after, f) || !sameSource(key, after, f) ||
-            !(after.metrics & (1u << key)) || !matches(key, after.value[key], minimum[key])) {
-            active &= ~supplies[i].bit;
-            return false;
-        }
-    }
     if (!keepValues(f)) return false;
     if ((active & DAVE_SPEED) && f.renewSpeed && requestedRate == ownedRate && !runtime.scale(ownedRate)) return false;
     if ((requested & mask & ~active) || (requestedRate != 1 && !(active & DAVE_SPEED)) ||
@@ -626,7 +586,6 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         ok = reset();
     } else if (plan) {
         requested = action & TOGGLES;
-        if (!(requested & DAVE_WASABI)) wasabiService = 0;
         requestedRate = value;
         moneyRate = fromBits(first);
         itemRate = fromBits(second);

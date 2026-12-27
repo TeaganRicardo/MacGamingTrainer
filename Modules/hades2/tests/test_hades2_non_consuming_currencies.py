@@ -201,6 +201,100 @@ CurrentRun = { Hero = { ObjectId = 2, Traits = {}, TraitDictionary = {}, Element
 eq(status().rerolls, 3, "a replacement run must not inherit the old balance")
 assert(reroll(1))
 eq(status().rerolls, 3, "non-consuming mode must remount on the new run")
+
+-- Native debit interception for Hex Always Ready, Infinite Mana, and Infinite Ammo:
+-- enabling must not fabricate charge/mana/ammo, and native debits are intercepted in place.
+local hexWeaponDisabled = 0
+local hexSpellTrait = { Slot = "Spell", Name = "SpellPotionTrait", PreEquipWeapons = { "WeaponSpellPotion" }, RemainingUses = 2 }
+CurrentRun.Hero.Traits = { hexSpellTrait }
+CurrentRun.SpellCharge = 15
+function GetHeroTrait(name) if name == "SpellPotionTrait" then return hexSpellTrait end end
+function GetWeaponData(hero, name) return { Name = name } end
+function GetManaSpendCost(data) return 50 end
+function SetWeaponProperty(args)
+  if args.Property == "Enabled" and args.Value == false then hexWeaponDisabled = hexWeaponDisabled + 1 end
+end
+function SpellFire(owner, weaponData)
+  CurrentRun.SpellCharge = 0
+  SetWeaponProperty({ WeaponName = weaponData.Name, DestinationId = CurrentRun.Hero.ObjectId, Property = "Enabled", Value = false })
+end
+function SpellPotion(owner, weaponData)
+  if hexSpellTrait.RemainingUses > 0 then
+    hexSpellTrait.RemainingUses = hexSpellTrait.RemainingUses - 1
+    CurrentRun.SpellCharge = 0
+  end
+  if hexSpellTrait.RemainingUses <= 0 then
+    SetWeaponProperty({ WeaponName = weaponData.Name, DestinationId = CurrentRun.Hero.ObjectId, Property = "Enabled", Value = false })
+  end
+end
+function LaserHoldClear()
+  CurrentRun.SpellCharge = 0
+  SetWeaponProperty({ WeaponName = "WeaponSpellLaser", DestinationId = CurrentRun.Hero.ObjectId, Property = "Enabled", Value = false })
+end
+function SpellMultiuseExpire(weaponName)
+  CurrentRun.SpellCharge = 0
+  SetWeaponProperty({ WeaponName = weaponName, DestinationId = CurrentRun.Hero.ObjectId, Property = "Enabled", Value = false })
+end
+function MoonBeamSpellFire(unit, weaponData)
+  CurrentRun.SpellCharge = 0
+end
+
+local hexOn = feature("hexAlwaysReady", true)
+assert(hexOn.activeFeatures.hexAlwaysReady, "hexAlwaysReady did not activate")
+eq(CurrentRun.SpellCharge, 15, "enabling hexAlwaysReady fabricated SpellCharge")
+UpdateTimers(0)
+eq(CurrentRun.SpellCharge, 15, "UpdateTimers fabricated SpellCharge")
+CurrentRun.SpellCharge = 50
+SpellFire(CurrentRun.Hero, { Name = "WeaponSpellPotion" })
+eq(CurrentRun.SpellCharge, 50, "SpellFire charge debit was not intercepted")
+eq(hexWeaponDisabled, 0, "SpellFire weapon disable was not intercepted")
+SpellPotion(CurrentRun.Hero, { Name = "WeaponSpellPotion" })
+eq(CurrentRun.SpellCharge, 50, "SpellPotion charge debit was not intercepted")
+eq(hexSpellTrait.RemainingUses, 2, "SpellPotion RemainingUses debit was not intercepted")
+eq(hexWeaponDisabled, 0, "SpellPotion weapon disable was not intercepted")
+LaserHoldClear()
+eq(CurrentRun.SpellCharge, 50, "LaserHoldClear charge debit was not intercepted")
+eq(hexWeaponDisabled, 0, "LaserHoldClear weapon disable was not intercepted")
+SpellMultiuseExpire("WeaponSpellLeap")
+eq(CurrentRun.SpellCharge, 50, "SpellMultiuseExpire charge debit was not intercepted")
+eq(hexWeaponDisabled, 0, "SpellMultiuseExpire weapon disable was not intercepted")
+MoonBeamSpellFire(CurrentRun.Hero, { Name = "WeaponSpellMoonBeam" })
+eq(CurrentRun.SpellCharge, 50, "MoonBeamSpellFire charge debit was not intercepted")
+feature("hexAlwaysReady", false)
+SpellFire(CurrentRun.Hero, { Name = "WeaponSpellPotion" })
+eq(CurrentRun.SpellCharge, 0, "disabling hexAlwaysReady did not restore native SpellFire debit")
+eq(hexWeaponDisabled, 1, "disabling hexAlwaysReady did not restore native SpellFire weapon disable")
+
+-- Infinite Mana: no activation fill, zeroes negative ManaDelta, preserves positive gains.
+CurrentRun.Hero.Mana = 18
+CurrentRun.Hero.MaxMana = 60
+function GetHeroMaxAvailableMana() return 60 end
+function ManaDelta(delta) CurrentRun.Hero.Mana = CurrentRun.Hero.Mana + delta end
+feature("infiniteMana", true)
+eq(CurrentRun.Hero.Mana, 18, "enabling infiniteMana fabricated mana")
+assert(not SessionState.UnlimitedMana, "enabling infiniteMana must not set UnlimitedMana")
+ManaDelta(-10)
+eq(CurrentRun.Hero.Mana, 18, "infiniteMana did not zero negative ManaDelta")
+ManaDelta(7)
+eq(CurrentRun.Hero.Mana, 25, "infiniteMana blocked ordinary positive ManaDelta")
+feature("infiniteMana", false)
+ManaDelta(-5)
+eq(CurrentRun.Hero.Mana, 20, "disabling infiniteMana did not restore native ManaDelta")
+
+-- Infinite Ammo: no activation refill, zeroes negative UpdateWeaponAmmo, preserves positive gains.
+CurrentRun.Hero.Ammo = { WeaponSkull = 1 }
+function GetMaxAmmo() return 4 end
+function UpdateWeaponAmmo(weaponName, delta) CurrentRun.Hero.Ammo[weaponName] = CurrentRun.Hero.Ammo[weaponName] + delta end
+feature("infiniteAmmo", true)
+eq(CurrentRun.Hero.Ammo.WeaponSkull, 1, "enabling infiniteAmmo fabricated ammo")
+UpdateWeaponAmmo("WeaponSkull", -1)
+eq(CurrentRun.Hero.Ammo.WeaponSkull, 1, "infiniteAmmo did not zero negative ammo delta")
+UpdateWeaponAmmo("WeaponSkull", 1)
+eq(CurrentRun.Hero.Ammo.WeaponSkull, 2, "infiniteAmmo blocked positive ammo gain")
+feature("infiniteAmmo", false)
+UpdateWeaponAmmo("WeaponSkull", -1)
+eq(CurrentRun.Hero.Ammo.WeaponSkull, 1, "disabling infiniteAmmo did not restore native ammo debit")
+
 print("non_consuming_currencies_ok")
 '''
 

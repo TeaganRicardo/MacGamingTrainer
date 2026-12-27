@@ -69,17 +69,18 @@ function AssignRoomToExitDoor(door, room)
 end
 local runtime = assert(load(SOURCE))()
 local unit = CurrentRun.Hero
+local preEnableHealth = unit.Health
 runtime.set_feature("fullHealth", true)
-assert(unit.Health == unit.MaxHealth and runtime.status().activeFeatures.fullHealth)
+assert(unit.Health == preEnableHealth and runtime.status().activeFeatures.fullHealth)
 local args = { DamageAmount = 1000, MinHealth = 0 }
 Damage(unit, args)
-assert(unit.Health == unit.MaxHealth and updates.damageRecorded == 1000 and args.MinHealth == 0)
+assert(unit.Health == preEnableHealth and updates.damageRecorded == 1000 and args.MinHealth == 0)
 local enemy = { Health = 20 }
 Damage(enemy, { DamageAmount = 5 })
 assert(enemy.Health == 15, "life lock leaked to another unit")
 runtime.set_feature("fullHealth", false)
 Damage(unit, { DamageAmount = 10 })
-assert(unit.Health == unit.MaxHealth - 10)
+assert(unit.Health == preEnableHealth - 10)
 unit.IncomingDamageModifiers = { { Name = "NativeProtection", GlobalMultiplier = 0.7 } }
 local function effectiveIncoming(base)
   for _, modifier in ipairs(unit.IncomingDamageModifiers) do base = base * modifier.GlobalMultiplier end
@@ -109,17 +110,19 @@ runtime.set_feature("attackSpeedMultiplier", 4)
 expectPeriods(0.5, 0.1)
 runtime.set_feature("attackSpeedMultiplier", 1)
 expectPeriods(2, 0.4)
+local callsBefore = ammoCalls
 runtime.set_feature("infiniteAmmo", true)
+assert(unit.properties.MaxAmmo == -1, "infiniteAmmo did not mount native GunWeapon MaxAmmo = -1")
+assert(ammoCalls == callsBefore, "infiniteAmmo must not call RefillAmmo on activation")
 ammo.RangedWeapon, ammo.GunWeapon = 0, 0
 UpdateAmmoUI({ Ammo = 0 }); UpdateGunUI({ Ammo = 0 })
-assert(updates.castAmmo == 3 and updates.gunAmmo == 3)
+assert(ammoCalls == callsBefore, "UpdateAmmoUI/UpdateGunUI must not call RefillAmmo")
 assert(CurrentRun.CurrentRoom.LoadedAmmo == 2 and CurrentRun.CurrentRoom.ValidVolleys.native
-  and unit.StoredAmmo.native, "ammo refill erased native projectile/load bookkeeping")
+  and unit.StoredAmmo.native, "infiniteAmmo disturbed native projectile/load bookkeeping")
 runtime.set_feature("infiniteAmmo", false)
-local calls = ammoCalls
-ammo.RangedWeapon = 0
+assert(unit.properties.MaxAmmo == 12, "disabling infiniteAmmo did not restore native GunWeapon MaxAmmo")
 UpdateAmmoUI({ Ammo = 0 })
-assert(ammoCalls == calls and updates.castAmmo == 0)
+assert(ammoCalls == callsBefore and updates.castAmmo == 0)
 
 assert(not CreateBoonLootButtons({}), "default boon permission ignored native Mirror selection")
 assert(not CreateStoreButtons(), "default store permission ignored native Mirror selection")
@@ -326,12 +329,12 @@ assert(unit.SuperMeter == 10 and runtime.status().features.fullGodGauge
 assert(runtime.status().dormantFeatures.fullGodGauge, "unavailable Aid intent was not observed as dormant")
 unit.hasCall = true
 runtime.configure({ fullGodGauge = true })
-assert(unit.SuperMeter == 100 and runtime.status().activeFeatures.fullGodGauge,
-  "reconciling eligible Aid intent did not fill the native meter")
+assert(unit.SuperMeter == 10 and runtime.status().activeFeatures.fullGodGauge,
+  "reconciling eligible Aid intent must activate without fabricating gauge")
 assert(not runtime.status().dormantFeatures.fullGodGauge, "an active Aid intent stayed dormant")
 unit.SuperActive = true
-assert(not runtime.status().activeFeatures.fullGodGauge and runtime.status().dormantFeatures.fullGodGauge,
-  "an Aid in use was not observed as the gauge intent's dormant environment")
+assert(runtime.status().activeFeatures.fullGodGauge and not runtime.status().dormantFeatures.fullGodGauge,
+  "an active Aid should keep fullGodGauge active to intercept DecrementSuperMeter")
 unit.SuperActive = false
 runtime.set_feature("fullGodGauge", false)
 gauge = runtime.set_value("godGauge", 50)
@@ -345,11 +348,11 @@ unit.superCap = nil
 expectError("invalidValue", function() runtime.set_value("godGauge", 101) end)
 runtime.set_feature("fullGodGauge", true)
 gauge = runtime.set_value("godGauge", 50)
-assert(unit.SuperMeter == 100 and gauge.features.fullGodGauge and gauge.activeFeatures.fullGodGauge,
-  "a direct edit removed durable full-gauge intent")
+assert(unit.SuperMeter == 50 and gauge.features.fullGodGauge and gauge.activeFeatures.fullGodGauge,
+  "a direct edit removed durable full-gauge intent or refilled gauge")
 unit.SuperActive = true
-expectError("invalidValue", function() runtime.set_value("godGauge", 50) end)
-assert(unit.SuperMeter == 100, "rejected active-Aid edit mutated its meter")
+expectError("invalidValue", function() runtime.set_value("godGauge", 75) end)
+assert(unit.SuperMeter == 50, "rejected active-Aid edit mutated its meter")
 unit.SuperActive = false
 runtime.disable_all()
 runtime.set_value("godGauge", 50)

@@ -601,6 +601,16 @@ class DirectOverlayTests(unittest.TestCase):
         self.assertEqual(vm.globals[update.resp_seq], 4)
         self.assertEqual(profile_gen, profile_gen)  # referenced register sanity
 
+    def test_life_lock_uses_native_debit_guard_not_frame_refill(self):
+        """lifeLock must intercept Entity.applyAttackResult debits instead of healing in Boot.update."""
+        import json
+        from life_lock import ENTITY_APPLY_ATTACK
+
+        overlay = json.loads((ROOT / "Modules" / "deadcells" / "data" / "direct_overlay_patch.json").read_text())
+        patched_findexes = set(overlay["patchedFindexes"])
+        self.assertIn(ENTITY_APPLY_ATTACK, patched_findexes)
+        self.assertFalse(hasattr(LiveUpdate, "keep_hero_healed"))
+
     def test_optional_real_hlboot_jit_smoke(self):
         hlboot = os.environ.get("MGT_DEADCELLS_HLBOOT")
         hl_src = os.environ.get("MGT_HASHLINK110_SRC")

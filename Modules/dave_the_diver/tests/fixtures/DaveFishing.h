@@ -138,7 +138,7 @@ static void wasabiBindings(void) {
     Scene emptyKitchen = {.locks = DAVE_WASABI};
     DaveFrame early = {.region = RESTAURANT, .profile = 1};
     readRestaurant(&emptyKitchen, &early);
-    assert((early.metrics & (1u << WASABI)) && !(available(early) & DAVE_WASABI));
+    assert((early.metrics & (1u << WASABI)) && (available(early) & DAVE_WASABI));
     tutorialDone = true;
     // A full grater, and any stock above a single grind, must remain usable.
     for (portions = 0; portions <= 21; ++portions) {

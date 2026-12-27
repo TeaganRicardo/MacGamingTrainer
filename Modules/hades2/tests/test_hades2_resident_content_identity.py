@@ -670,44 +670,44 @@ class DirectMutationOutcomeTests(unittest.TestCase):
         for phase in ("feature", "synchronize"):
             with self.subTest(phase=phase):
                 lua = self.spawn()
-                lua.evaluate("ManaDelta = function() end")
-                if phase == "synchronize":
-                    lua.dispatch("set_feature", {"feature": "infiniteMana", "value": True})
                 lua.evaluate(
                     """
-                    CurrentRun.Hero.Mana = 12
-                    ManaDelta = function(delta, args)
-                      fixtureNativeDelta = delta
-                      fixtureNativeDeltaArgs = args
-                      return 'native-delta', nil, 17
+                    GetWeaponDataValue = function() return false end
+                    fixtureWeaponCalls = 0
+                    fixtureEffectCalls = 0
+                    SetWeaponProperty = function(args)
+                      fixtureWeaponCalls = fixtureWeaponCalls + 1
                     end
-                    fixtureRefreshCalls = 0
-                    UpdateWeaponMana = function()
-                      fixtureRefreshCalls = fixtureRefreshCalls + 1
-                      error('fixture feature refresh failed after refill')
+                    SetEffectProperty = function(args)
+                      fixtureEffectCalls = fixtureEffectCalls + 1
+                      if fixtureFailEffect then
+                        error('fixture cast effect failed after native weapon property mutation')
+                      end
                     end
                     """
                 )
+                if phase == "synchronize":
+                    lua.dispatch("set_feature", {"feature": "instantCastCooldown", "value": True})
+                    lua.evaluate(
+                        """
+                        fixtureWeaponCalls = 0
+                        fixtureEffectCalls = 0
+                        SetWeaponProperty = function(args)
+                          fixtureWeaponCalls = fixtureWeaponCalls + 1
+                        end
+                        fixtureFailEffect = true
+                        """
+                    )
+                else:
+                    lua.evaluate("fixtureFailEffect = true")
                 operation = (
                     (lambda: lua.dispatch("status", {"includeCatalogs": False}))
                     if phase == "synchronize"
-                    else (lambda: lua.dispatch("set_feature", {"feature": "infiniteMana", "value": True}))
+                    else (lambda: lua.dispatch("set_feature", {"feature": "instantCastCooldown", "value": True}))
                 )
                 self.assert_terminal_unknown(lua, operation)
-                self.assertEqual(lua.scalar("CurrentRun.Hero.Mana"), 50)
-                self.assertEqual(lua.scalar("fixtureRefreshCalls"), 1)
-                lua.evaluate(
-                    """
-                    fixtureDeltaArgs = { Fixture = true }
-                    fixtureDeltaResult = table.pack(ManaDelta(-7, fixtureDeltaArgs))
-                    assert(fixtureNativeDelta == -7, 'terminal mana hook suppressed native spending')
-                    assert(fixtureNativeDeltaArgs == fixtureDeltaArgs, 'terminal mana hook rewrote native arguments')
-                    assert(fixtureDeltaResult.n == 3 and fixtureDeltaResult[1] == 'native-delta'
-                      and fixtureDeltaResult[2] == nil and fixtureDeltaResult[3] == 17,
-                      'terminal mana hook changed the native return tuple')
-                    """
-                )
-                self.assertEqual(lua.scalar("fixtureRefreshCalls"), 1)
+                self.assertGreaterEqual(lua.scalar("fixtureWeaponCalls"), 1)
+                self.assertEqual(lua.scalar("fixtureEffectCalls"), 1)
 
     def test_vital_lock_refresh_failure_retains_terminal_unknown(self):
         lua = self.spawn()

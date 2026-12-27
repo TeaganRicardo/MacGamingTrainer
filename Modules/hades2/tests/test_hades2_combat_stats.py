@@ -1108,7 +1108,7 @@ for _, pair in ipairs({ { "health", "infiniteHealth" }, { "mana", "infiniteMana"
     assert(state[vital .. "Locked"] and state.activeFeatures[feature])
     UpdateTimers(0)
     local captured = observe()[vital]
-    local expected = (vital == "mana" and not lock_first) and 50 or 31
+    local expected = 31
     assert(captured == expected, vital .. " lock_first=" .. tostring(lock_first) .. " got " .. tostring(captured))
 
     state = send("set_vital", { vital = vital, field = "current", value = 19 })
@@ -1118,7 +1118,7 @@ for _, pair in ipairs({ { "health", "infiniteHealth" }, { "mana", "infiniteMana"
       assert(CurrentRun.Hero.Health == 19)
     else
       ManaDelta(-8)
-      assert(CurrentRun.Hero.Mana == 50)
+      assert(CurrentRun.Hero.Mana == 19)
     end
     UpdateTimers(0)
     assert(observe()[vital] == 19, "timer did not reapply the fixed target")

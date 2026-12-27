@@ -474,10 +474,13 @@ check(resumedHub.capabilities.traitMutation and resumedHub.capabilities.setEleme
   "post-death reattached Hub Hero lost independent Trait/Element owners")
 check(resumedHub.activeFeatures.infiniteMana,
   "post-death Hub Hero kept infinite mana dormant despite native reattachment")
-eq(CurrentRun.Hero.Mana, 50, "reattached infinite mana did not replenish the live Hero")
+eq(CurrentRun.Hero.Mana, 20, "reattached infinite mana must not fabricate mana")
 ManaDelta(-8)
-eq(CurrentRun.Hero.Mana, 50,
-  "post-death Hub infinite-mana hook silently called native without refilling")
+eq(CurrentRun.Hero.Mana, 20,
+  "post-death Hub infinite-mana hook did not zero negative ManaDelta")
+ManaDelta(5)
+eq(CurrentRun.Hero.Mana, 25,
+  "post-death Hub infinite-mana hook blocked ordinary positive ManaDelta")
 lastAmmoDelta = nil
 UpdateWeaponAmmo("WeaponSkull", -2)
 eq(lastAmmoDelta, 0,

@@ -96,7 +96,7 @@ local function newHero(id)
     SuperMeter = 20, SuperMeterLimit = 100,
     LastStands = { { Name = "NativeDeathDefiance" } }, MaxLastStands = 1,
     properties = { Speed = 540, ClipSize = 2, ChargeTime = 2, Duration = 0.4,
-      DodgeChance = 0.15, ClipRegenInterval = 0.74 },
+      DodgeChance = 0.15, ClipRegenInterval = 0.74, MaxAmmo = 12 },
   }
 end
 CurrentRun = { Hero = newHero(10), Money = 100, NumRerolls = 3, InvulnerableFlags = { NativeMenu = true }, CurrentRoom = {} }
@@ -105,6 +105,12 @@ MapState = {}
 local things = {}
 function GetThingDataValue(args)
   return things[args.Id] and things[args.Id][args.Property] or false
+end
+function GetWeaponDataValue(args)
+  local hero = CurrentRun and CurrentRun.Hero
+  if hero and hero.ObjectId == args.Id and hero.properties then
+    return hero.properties[args.Property]
+  end
 end
 function SetThingProperty(args)
   local id = args.DestinationId
@@ -127,6 +133,7 @@ function ApplyUnitPropertyChanges(unit, changes)
     assert(previous ~= nil, property)
     if change.ChangeType == "Multiply" then unit.properties[property] = previous * change.ChangeValue
     elseif change.ChangeType == "Add" then unit.properties[property] = previous + change.ChangeValue
+    elseif change.ChangeType == "Absolute" and property == "MaxAmmo" then unit.properties[property] = change.ChangeValue
     else error("unexpected property replacement") end
   end
 end
@@ -145,6 +152,7 @@ function SetupHeroObject(run, binding)
     ChargeTime = 2 * (run.Hero.nativeAttack or 1), Duration = 0.4 * (run.Hero.nativeAttack or 1),
     DodgeChance = binding == "preserveCombat" and oldProperties.DodgeChance or 0.15,
     ClipRegenInterval = binding == "preserveCombat" and oldProperties.ClipRegenInterval or 0.74,
+    MaxAmmo = binding == "preserveCombat" and oldProperties.MaxAmmo or 12,
   }
   return "room", nil, 7
 end
@@ -184,6 +192,16 @@ function BuildSuperMeter(run, amount)
   if not IsSuperValid() or run.Hero.SuperActive then return end
   run.Hero.SuperMeter = math.min(run.Hero.SuperMeter + amount, run.Hero.SuperMeterLimit, run.Hero.superCap or math.huge)
   UpdateSuperMeterUI()
+end
+function DecrementSuperMeter(run, decrement, duration, isFullSuper)
+  run.Hero.CurrentSuperMeterDecrement = 0
+  run.Hero.SuperMeterDecrement = decrement
+  while run.Hero.CurrentSuperMeterDecrement < run.Hero.SuperMeterDecrement do
+    run.Hero.CurrentSuperMeterDecrement = run.Hero.CurrentSuperMeterDecrement + 1
+    run.Hero.SuperMeter = math.max(0, run.Hero.SuperMeter - 1)
+    UpdateSuperMeterUI()
+    if duration and duration > 0 then wait(duration / decrement) end
+  end
 end
 function StopSuper() CurrentRun.Hero.SuperActive = false end
 function thread() end
@@ -461,8 +479,10 @@ for _, lockFirst in ipairs({true, false}) do
   runtime.set_value("health", 37)
   if lockFirst then runtime.lock_vital("health", true) end
   runtime.set_feature("fullHealth", true)
+  -- Enabling Keep Health must not heal current health up to MaxHealth.
+  assert(unit.Health == 37, "fullHealth fabricated health on enable")
   if not lockFirst then runtime.lock_vital("health", true) end
-  assert(runtime.status().healthLock.current == (lockFirst and 37 or unit.MaxHealth))
+  assert(runtime.status().healthLock.current == 37)
   local edited = runtime.set_value("health", 23)
   assert(edited.healthLocked and edited.healthLock.current == 23 and edited.features.fullHealth)
   local _, floor = Damage(unit, { DamageAmount = 12 })
@@ -474,8 +494,10 @@ for _, lockFirst in ipairs({true, false}) do
   else
     local unlocked = runtime.lock_vital("health", false)
     assert(not unlocked.healthLocked and unlocked.features.fullHealth)
-    Damage(unit, { DamageAmount = 12 })
-    assert(unit.Health == unit.MaxHealth, "the remaining effect did not fill health on damage")
+    local _, keptFloor = Damage(unit, { DamageAmount = 12 })
+    assert(keptFloor == 23 and unit.Health == 23, "fullHealth must hold pre-hit health without healing to MaxHealth")
+    Heal(unit, { HealAmount = 10, Silent = true })
+    assert(unit.Health == 33, "ordinary healing must still work while fullHealth is active")
     runtime.set_feature("fullHealth", false)
   end
 end
@@ -882,37 +904,38 @@ expectError("invalidValue", function() runtime.lock_rerolls(true) end)
 assert(runtime.set_value("rerolls", 4).rerolls == 4)
 assert(not runtime.set_feature("rerollsNoDecrease", false).rerollsLocked, "disabling Infinite restored the old lock")
 
-unit.hasCall, unit.SuperMeter = true, 10
-local existingDrain = coroutine.create(PostEncounterDrainSuper)
-assert(coroutine.resume(existingDrain))
-assert(unit.SuperMeter == 9)
+unit.hasCall, unit.SuperMeter = true, 40
 runtime.set_feature("fullGodGauge", true)
-assert(unit.SuperMeter == 100)
-assert(coroutine.resume(existingDrain))
-assert(unit.SuperMeter == 100 and updates.gauge == 100, "already-running native drain bypassed full gauge")
-unit.SuperActive, unit.SuperMeter = true, 30
-assert(coroutine.resume(existingDrain))
-assert(unit.SuperMeter == 29 and updates.gauge == 29, "active Call's native drain was refilled")
-unit.SuperActive, unit.SuperMeter = false, 0
+assert(unit.SuperMeter == 40, "enabling fullGodGauge must not fabricate gauge")
+-- Ordinary gains remain native (no inflation to SuperMeterLimit).
+BuildSuperMeter(CurrentRun, 5)
+assert(unit.SuperMeter == 45, "BuildSuperMeter must preserve ordinary gain amount")
+-- PostEncounterDrainSuper is blocked while enabled.
+PostEncounterDrainSuper()
+assert(unit.SuperMeter == 45, "PostEncounterDrainSuper drained gauge while fullGodGauge was enabled")
+-- DecrementSuperMeter preserves SuperMeter across active Call ticks while advancing native counter.
+unit.SuperActive = true
+local activeCall = coroutine.create(function() DecrementSuperMeter(CurrentRun, 3, 0.3, false) end)
+assert(coroutine.resume(activeCall))
+assert(unit.SuperMeter == 45 and unit.CurrentSuperMeterDecrement == 1)
+assert(coroutine.resume(activeCall))
+assert(unit.SuperMeter == 45 and unit.CurrentSuperMeterDecrement == 2)
+-- Turning off mid-Call immediately restores native decrement on remaining ticks.
 runtime.set_feature("fullGodGauge", false)
-assert(coroutine.resume(existingDrain) and coroutine.status(existingDrain) == "dead")
+assert(coroutine.resume(activeCall))
+assert(unit.SuperMeter == 44 and unit.CurrentSuperMeterDecrement == 3)
+assert(coroutine.resume(activeCall) and coroutine.status(activeCall) == "dead")
+StopSuper()
+assert(unit.SuperMeter == 44, "StopSuper must not refill gauge")
 unit.hasCall, unit.SuperMeter = nil, 20
 runtime.set_feature("fullGodGauge", true)
-assert(unit.SuperMeter == 20, "unavailable Call was fabricated")
+assert(unit.SuperMeter == 20 and runtime.status().dormantFeatures.fullGodGauge, "unavailable Call was fabricated")
 unit.hasCall = true
-BuildSuperMeter(CurrentRun, 1)
-assert(unit.SuperMeter == 100)
-unit.SuperActive, unit.SuperMeter = true, 30
-BuildSuperMeter(CurrentRun, 1)
-assert(unit.SuperMeter == 30, "active native Call drain was overridden")
-StopSuper()
-assert(unit.SuperMeter == 100)
-PostEncounterDrainSuper()
-assert(unit.SuperMeter == 100)
 unit.superCap, unit.SuperMeter = 25, 0
-BuildSuperMeter(CurrentRun, 1)
-assert(unit.SuperMeter == 25, "native Call cap was discarded")
+BuildSuperMeter(CurrentRun, 10)
+assert(unit.SuperMeter == 10, "ordinary BuildSuperMeter gain was altered")
 unit.superCap = nil
+runtime.set_feature("fullGodGauge", false)
 
 runtime.set_value("health", 75)
 unit.MaxHealth = 60

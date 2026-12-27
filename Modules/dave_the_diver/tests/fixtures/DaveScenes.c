@@ -140,7 +140,7 @@ static void observe(void) { command(0, false, 0, true); }
 
 static DaveFrame diving(unsigned owner, unsigned rounds) {
     DaveFrame dive = {.region = DIVING, .actor = owner, .profile = 11, .saveObject = 1, .weapon = owner + 42,
-                      .base_rounds = 6, .supported = DAVE_FREEZE | DAVE_CATCH | DAVE_HARPOON};
+                      .base_rounds = 6, .supported = DAVE_FREEZE | DAVE_CATCH | DAVE_HARPOON | DAVE_AMMO | DAVE_DRONES | DAVE_TRAPS};
     daveRecord(&dive, AIR, 46);
     daveRecord(&dive, CAPACITY, 110);
     daveRecord(&dive, GOLD, 17);
@@ -586,41 +586,43 @@ int main(void) {
     observe();
     world.removedStops = 0;
     world.protected = 0;
-    CHECK(maintain() && active == (dive | DAVE_SPEED) && starts == 1 && !writes);
-    CHECK(running == (dive & EFFECTS) && world.value[GOLD] == 17);
+    const DaveFlags diveAll = dive | DAVE_DRONES | DAVE_TRAPS;
+    CHECK(maintain() && active == (diveAll | DAVE_SPEED) && starts == 1 && !writes);
+    CHECK(running == (diveAll & EFFECTS) && world.value[GOLD] == 17);
+    CHECK(!world.value[DRONES] && !world.value[TRAPS]);
     observe();
 
-    // A successful refill can satisfy an armed switch in its own receipt.
+    // Explicit edits still update the balance without triggering periodic writes.
     command(DAVE_EDIT | DRONES, false, 3, true);
-    CHECK((active & DAVE_DRONES) && !(active & DAVE_TRAPS) && writes == 1);
+    CHECK((active & DAVE_DRONES) && (active & DAVE_TRAPS) && writes == 1);
     command(DAVE_EDIT | TRAPS, false, 2, true);
     CHECK((active & DAVE_TRAPS) && writes == 2);
     world.value[DRONES] = 2;
-    CHECK(maintain() && writes == 3 && world.value[DRONES] == 3);
+    CHECK(maintain() && writes == 2 && world.value[DRONES] == 2);
     command(DAVE_LOCK | GOLD, true, 0, true);
     command(DAVE_LOCK | GOLD, false, 0, true);
 
     // A scene can change directly between two valid observations, including
-    // a replacement player within the same region. No old floor may follow.
+    // a replacement player within the same region. No old rule state may follow.
     world = diving(22, 1);
     world.value[GOLD] = 3;
-    CHECK(maintain() && active == (dive | DAVE_SPEED) && starts == 2 && stops == 1);
-    CHECK(!locked && writes == 3 && minimum[ROUNDS] == 1 && world.value[GOLD] == 3);
+    CHECK(maintain() && active == (diveAll | DAVE_SPEED) && starts == 2 && stops == 1);
+    CHECK(!locked && writes == 2 && world.value[ROUNDS] == 1 && world.value[GOLD] == 3);
     command(DAVE_EDIT | GOLD, false, 999, false);
-    CHECK(writes == 3 && world.value[GOLD] == 3);
+    CHECK(writes == 2 && world.value[GOLD] == 3);
     observe();
     world = (DaveFrame){.region = RESTAURANT, .actor = 31, .profile = 11, .saveObject = 1, .report = 1,
-                        .max_wasabi = 20, .supported = DAVE_PATIENCE | DAVE_WASABI};
+                        .max_wasabi = 20, .supported = DAVE_PATIENCE | DAVE_WASABI | DAVE_STAMINA};
     daveRecord(&world, TIPS, 123);
     daveRecord(&world, WASABI, 8);
     daveRecord(&world, STAMINA, 0.5f);
-    CHECK(maintain() && active == (service | DAVE_SPEED) && running == (DAVE_PATIENCE | DAVE_WASABI));
-    CHECK(writes == 3 && stops == 2 && requested == preset);
+    CHECK(maintain() && active == (service | DAVE_SPEED) && running == (DAVE_PATIENCE | DAVE_WASABI | DAVE_STAMINA));
+    CHECK(writes == 2 && stops == 2 && requested == preset);
     observe();
     command(DAVE_LOCK | TIPS, true, 0, true);
     world.report++;
     world.value[TIPS] = 0;
-    CHECK(maintain() && !locked && writes == 3 && (releases & LOST_REPORT));
+    CHECK(maintain() && !locked && writes == 2 && (releases & LOST_REPORT));
     observe();
 
     world = (DaveFrame){0};
@@ -628,8 +630,8 @@ int main(void) {
     CHECK(maintain() && !active && !running && !locked);
     observe();
     world = diving(35, 2);
-    CHECK(maintain() && active == (dive | DAVE_SPEED) && starts == 3 && writes == 3);
-    CHECK(minimum[ROUNDS] == 2 && !world.value[DRONES] && !world.value[TRAPS]);
+    CHECK(maintain() && active == (diveAll | DAVE_SPEED) && starts == 3 && writes == 2);
+    CHECK(world.value[ROUNDS] == 2 && !world.value[DRONES] && !world.value[TRAPS]);
     observe();
     command(DAVE_RESET, false, 0, true);
     CHECK(!hasSettings() && !running && clockRate == 1 && stops == 3);
@@ -637,29 +639,21 @@ int main(void) {
     CHECK(maintain() && !active && !world.protected);
     observe();
 
-    // Empty at opening: refill once and verify before enabling. Subsequent
-    // reads must never write a stale floor, even after an external change.
+    // Empty at opening: enabling DAVE_WASABI installs the debit guard without
+    // conjuring wasabi. Ordinary gains and explicit edits remain native.
     world = (DaveFrame){.region = RESTAURANT, .actor = 41, .profile = 11, .saveObject = 1,
                         .max_wasabi = 20, .supported = DAVE_WASABI};
     daveRecord(&world, WASABI, 0);
     observe();
     unsigned previous = writes;
     command(DAVE_PLAN | DAVE_WASABI, false, 1, true);
-    CHECK(writes == previous + 1 && world.value[WASABI] == 20 && running == DAVE_WASABI);
+    CHECK(writes == previous && world.value[WASABI] == 0 && running == DAVE_WASABI && active == DAVE_WASABI);
     world.value[WASABI] = 7;
-    CHECK(maintain() && writes == previous + 1 && world.value[WASABI] == 7);
+    CHECK(maintain() && writes == previous && world.value[WASABI] == 7);
     world.value[WASABI] = 0;
-    CHECK(maintain() && !active && !running && writes == previous + 1);
-    observe();
-    CHECK(maintain() && !active && writes == previous + 1);
-    world.value[WASABI] = 3;
-    CHECK(maintain() && active == DAVE_WASABI && writes == previous + 1);
+    CHECK(maintain() && active == DAVE_WASABI && running == DAVE_WASABI && writes == previous);
     command(DAVE_RESET, false, 0, true);
     CHECK(!running && !active);
-    world.value[WASABI] = 0;
-    refuseRefill = true;
-    CHECK(!toggle(DAVE_WASABI, true, world) && writes == previous + 2 && !active);
-    CHECK(!(available(world) & DAVE_WASABI));
     CHECK(reset());
     sharedRules();
     oneShots();
