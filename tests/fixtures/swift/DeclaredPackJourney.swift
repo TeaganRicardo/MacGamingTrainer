@@ -113,10 +113,17 @@ private func verifyUnselectedEditor(_ model: TrainerPackModel, _ localization: T
         return view.subviews.lazy.compactMap { popup(id, in: $0) }.first
     }
     func pick(_ id: String, _ value: String) {
-        wait("enabled native picker " + id) { popup(id, in: page)?.isEnabled == true }
-        guard let item = popup(id, in: page)?.itemArray.flatMap({ [$0] + ($0.submenu?.items ?? []) })
-                .first(where: { $0.representedObject as? String == value }),
-              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+        // State changes before SwiftUI updates the native menu. Wait for the
+        // actual enabled choice, not merely the previous menu's enabled button.
+        var ready: NSMenuItem?
+        wait("enabled native choice " + value + " in " + id) {
+            page.layoutSubtreeIfNeeded()
+            guard let button = popup(id, in: page), button.isEnabled else { return false }
+            ready = button.itemArray.flatMap { [$0] + ($0.submenu?.items ?? []) }
+                .first { $0.representedObject as? String == value && $0.isEnabled }
+            return ready != nil
+        }
+        guard let item = ready, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
             fail("Could not pick " + value + " in " + id)
         }
     }
