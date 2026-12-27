@@ -1,0 +1,20 @@
+{
+  "release": "v0.6.1",
+  "revision": "b3b66c4a63ebda92693b17345a877ed612568bd1",
+  "archiveSHA256": "22a11c8009bc5edaea58e5b195f49bac7dbfcefc6efc46179a26d0cc474c46f0",
+  "savePath": "Library/Application Support/com.nexon.dave/SteamSData/90001/GameSave_00_GD.sav",
+  "shortcutLayoutVersion": 1,
+  "shortcutSuffix": "oxygen",
+  "expected": {
+    "shortcut": "oxygen",
+    "initialSpeed": 1,
+    "initialToggle": false,
+    "presetSpeed": null,
+    "settingsFile": "dave-settings.json"
+  },
+  "files": {
+    "Library/Application Support/MacGamingTrainer/dave_the_diver/dave-settings.json": "eyJkZXNpcmVkIjpbIm94eWdlbiJdLCJkZXNpcmVkTG9ja3MiOnt9LCJkZXNpcmVkUmF0ZXMiOnsiaXRlbU11bHRpcGxpZXIiOjIsIm1vbmV5TXVsdGlwbGllciI6Mn0sImRlc2lyZWRTcGVlZCI6MS41LCJzY2hlbWFWZXJzaW9uIjo1LCJ0cmFpbmVyIjoiMTQxNzlcL3BzLXV0Yy12MTpTdW4gRGVjIDI3IDE0OjIxOjAxIDIwMjYifQ==",
+    "Library/Application Support/MacGamingTrainer/dave_the_diver/saves/snapshots/snap-20261227-142102-9efaa7ed/files/local/90001/GameSave_00_GD.sav": "cmVsZWFzZWQtb3BhcXVlLWRhdmUtc2F2ZQ==",
+    "Library/Application Support/MacGamingTrainer/dave_the_diver/saves/snapshots/snap-20261227-142102-9efaa7ed/manifest.json": "ewogICJhdXRvbWF0aWNOYW1lIiA6IGZhbHNlLAogICJjcmVhdGVkQXQiIDogIjIwMjYtMTItMjdUMTQ6MjE6MDIiLAogICJjcmVhdGVkQXROcyIgOiAiMTc5ODM4MTI2MjA1Nzg0NzAwMCIsCiAgImRpc3BsYXlOYW1lIiA6ICJSZWxlYXNlZCBiYWNrdXAiLAogICJmaWxlcyIgOiBbCiAgICB7CiAgICAgICJyZWxhdGl2ZVBhdGgiIDogIjkwMDAxL0dhbWVTYXZlXzAwX0dELnNhdiIsCiAgICAgICJyb290SWQiIDogImxvY2FsIiwKICAgICAgInNoYTI1NiIgOiAiNzE2NGZiOTA3NDBmOTczYmEwYTJmMDY1ZTgyNjg3NzVjMjE2NjkyOGVmMDE3NTBkMjI3OGNiOGZiYmY3NDZkNiIsCiAgICAgICJzaXplIiA6IDI1CiAgICB9CiAgXSwKICAiZ2FtZUlkIiA6ICJkYXZlX3RoZV9kaXZlciIsCiAgImhvdCIgOiBmYWxzZSwKICAibG9jYWxpemVkUHJlc2VudGF0aW9uIiA6IHsKICAgICJlbiIgOiB7CiAgICAgICJkZXRhaWxzIiA6IFsKICAgICAgICAiTG9jYWwgc2F2ZXMgwrcgMSBmaWxlIMK3IDEgYWNjb3VudCBmb2xkZXIiCiAgICAgIF0sCiAgICAgICJuYW1lIiA6ICIyMDI2LTEyLTI3IDE0OjIxIMK3IExvY2FsIHNhdmVzIgogICAgfSwKICAgICJ6aC1DTiIgOiB7CiAgICAgICJkZXRhaWxzIiA6IFsKICAgICAgICAi5pys5Zyw5a2Y5qGjIMK3IDEg5Liq5paH5Lu2IMK3IDEg5Liq6LSm5Y+355uu5b2VIgogICAgICBdLAogICAgICAibmFtZSIgOiAiMjAyNi0xMi0yNyAxNDoyMSDCtyDmnKzlnLDlrZjmoaMiCiAgICB9CiAgfSwKICAibmFtZURldGFpbHMiIDogWwogICAgIkxvY2FsIHNhdmVzIMK3IDEgZmlsZSDCtyAxIGFjY291bnQgZm9sZGVyIgogIF0sCiAgIm5hbWluZ1dhcm5pbmciIDogIiIsCiAgIm9yaWdpbiIgOiAibWFudWFsIiwKICAicHJvdGVjdGVkIiA6IHRydWUsCiAgInJldGVudGlvbkVsaWdpYmxlIiA6IGZhbHNlLAogICJzY2hlbWFWZXJzaW9uIiA6IDEsCiAgInNuYXBzaG90SWQiIDogInNuYXAtMjAyNjEyMjctMTQyMTAyLTllZmFhN2VkIgp9Cg=="
+  }
+}
