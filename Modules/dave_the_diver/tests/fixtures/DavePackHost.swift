@@ -456,8 +456,17 @@ private struct DavePackHost {
             waitForPack("release after loading") { model.active.isEmpty && model.ready }
             // The engine changes scale but returns after the worker deadline.
             precondition(step(5) == 200110)
+            let readsBeforeUnknown = try requestCount(log, "status")
             model.setValue(.gameSpeed, 0.5)
-            waitForPack("unknown blocks writes") { model.backendStatus.requiresTargetRestart && !model.connected }
+            // The new outcome first retires old native readings. Wait for
+            // the single passive reconciliation to restore independent intent,
+            // not just the earlier disconnected/fenced status transition.
+            waitForPack("unknown blocks writes and reconciles independent intent") {
+                model.backendStatus.requiresTargetRestart && !model.connected && model.canRefreshFromHost &&
+                    model.actual.unavailableReason(oxygen) == nil && !model.desired("oxygen")
+            }
+            let readsAfterUnknown = try requestCount(log, "status")
+            precondition(readsAfterUnknown == readsBeforeUnknown + 1)
             let restartToken = TrainerTextToken(key: "host.backend.admission.targetRestartRequired")
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken])
             precondition(model.actual.sessionIssue(.connect, afterBarrier: true) != nil && model.backendStatus.requiresTargetRestart)
@@ -485,7 +494,9 @@ private struct DavePackHost {
             model.actual.runDiagnostics()
             waitForPack("inventory after unknown") { model.actual.management.checks.count == 2 }
             waitForPack("persisted restart block") {
-                model.actual.canRefreshFromHost && model.actual.management.checks.count == 2
+                model.actual.canRefreshFromHost && model.actual.management.checks.count == 2 &&
+                    model.backendStatus.requiresTargetRestart && !model.connected &&
+                    model.desired("oxygen") && model.actual.unavailableReason(oxygen) == nil
             }
             precondition(model.backendStatus.requiresTargetRestart)
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken],
