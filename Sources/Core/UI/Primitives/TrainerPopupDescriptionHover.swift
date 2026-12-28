@@ -2,18 +2,9 @@ import AppKit
 
 /// Only one pending dwell is tracked, regardless of menu size. Selection,
 /// keyboard navigation and hit-testing stay owned by AppKit.
-struct TrainerPopupDescriptionDwell {
+enum TrainerPopupDescriptionDwell {
     static let delay: TimeInterval = 0.200
-    private var target: ObjectIdentifier?
-    private var since: TimeInterval = 0
-
-    mutating func isReady(for target: ObjectIdentifier?, at time: TimeInterval) -> Bool {
-        if self.target != target {
-            self.target = target
-            since = time
-        }
-        return target != nil && time - since >= Self.delay
-    }
+    static let duration: Duration = .milliseconds(200)
 }
 
 @MainActor
@@ -25,20 +16,29 @@ package final class TrainerPopupDescriptionButton: NSPopUpButton {
     package override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let descriptionTracking { removeTrackingArea(descriptionTracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                                  owner: self, userInfo: nil)
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
         addTrackingArea(area)
         descriptionTracking = area
     }
 
     package override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        descriptionHover?.closedPointer(inside: true)
+        descriptionHover?.closedPointerEntered()
+    }
+
+    package override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        descriptionHover?.closedPointerMoved()
     }
 
     package override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        descriptionHover?.closedPointer(inside: false)
+        descriptionHover?.closedPointerExited()
     }
 }
 
@@ -115,6 +115,25 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         let opened: Bool
     }
 
+    private enum Pending {
+        case closed
+        case menuItem(menu: NSMenu, item: TrainerPopupDescriptionItem, text: String)
+
+        var key: ObjectIdentifier? {
+            switch self {
+            case .closed: return nil
+            case let .menuItem(_, item, _): return ObjectIdentifier(item)
+            }
+        }
+
+        var menu: NSMenu? {
+            switch self {
+            case .closed: return nil
+            case let .menuItem(menu, _, _): return menu
+            }
+        }
+    }
+
     private final class DescriptionPanel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
@@ -125,59 +144,117 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     var closedText: String? {
         didSet {
             if closedText != oldValue {
-                panel?.orderOut(nil)
-                dwell = TrainerPopupDescriptionDwell()
-                presented = nil
-                if closedHovered && closedText != nil { startTracking() } else { stopTrackingIfIdle() }
+                cancelAndHide()
+                if closedHovered, trackedMenus.isEmpty, let closedText, !closedText.isEmpty {
+                    scheduleDwell(for: .closed)
+                }
             }
         }
     }
     private var closedHovered = false
     private var trackedMenus: [NSMenu] = []
-    private var timer: Timer?
-    private var dwell = TrainerPopupDescriptionDwell()
+    private var dwellTask: Task<Void, Never>?
+    private var dwellGeneration: UInt64 = 0
+    private var pending: Pending?
+    private weak var presentedMenu: NSMenu?
     private var panel: DescriptionPanel?
     private var presented: ObjectIdentifier?
-    private var shownAnchor: NSRect = .zero
+    private var shownFrame: NSRect = .zero
+    private var resignActiveObserver: NSObjectProtocol?
 
-    func closedPointer(inside: Bool) {
+    override init() {
+        super.init()
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reset() }
+        }
+    }
+
+    isolated deinit {
+        dwellTask?.cancel()
+        if let resignActiveObserver {
+            NotificationCenter.default.removeObserver(resignActiveObserver)
+        }
+        panel?.orderOut(nil)
+    }
+
+    func closedPointerEntered() {
         guard trackedMenus.isEmpty else { return }
-        closedHovered = inside
-        if inside && closedText != nil { startTracking() } else { stopTrackingIfIdle() }
+        closedHovered = true
+        guard NSApp.isActive, ownerIsVisible, let closedText, !closedText.isEmpty else {
+            cancelAndHide()
+            return
+        }
+        if let button, presented == ObjectIdentifier(button) { return }
+        if case .closed = pending, dwellTask != nil { return }
+        scheduleDwell(for: .closed)
+    }
+
+    func closedPointerMoved() {
+        guard trackedMenus.isEmpty, closedHovered else { return }
+        guard NSApp.isActive, ownerIsVisible, let button, let closedText, !closedText.isEmpty,
+              let frame = visibleFrame, frame.contains(NSEvent.mouseLocation) else {
+            cancelAndHide()
+            return
+        }
+        if presented == ObjectIdentifier(button) {
+            if shownFrame != frame {
+                show(Target(key: ObjectIdentifier(button), text: closedText, frame: frame, anchor: frame, opened: false))
+            }
+            return
+        }
+        if case .closed = pending, dwellTask != nil { return }
+        scheduleDwell(for: .closed)
+    }
+
+    func closedPointerExited() {
+        closedHovered = false
+        guard trackedMenus.isEmpty else { return }
+        cancelAndHide()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         closedHovered = false
-        hide()
+        cancelAndHide()
         trackedMenus.removeAll { $0 === menu }
         trackedMenus.append(menu)
-        startTracking()
     }
 
     func menuDidClose(_ menu: NSMenu) {
         if let index = trackedMenus.firstIndex(where: { $0 === menu }) {
             trackedMenus.removeSubrange(index...)
         }
-        hide()
-        stopTrackingIfIdle()
+        cancelAndHide()
     }
 
-    // A native menu hit-test includes disabled leaves, unlike highlightedItem.
-    // Search active submenus first, without examining the underlying catalog.
-    private func target(at point: NSPoint) -> Target? {
-        for menu in trackedMenus.reversed() {
-            let frame = menu.accessibilityFrame()
-            guard frame.contains(point) else { continue }
-            guard let item = menu.accessibilityHitTest(point) as? TrainerPopupDescriptionItem, item.menu === menu,
-                  let text = item.descriptionText, !text.isEmpty else { return nil }
-            return Target(key: ObjectIdentifier(item), text: text, frame: item.accessibilityFrame(),
-                          anchor: frame, opened: true)
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        guard trackedMenus.contains(where: { $0 === menu }) else { return }
+        guard NSApp.isActive, ownerIsVisible else {
+            reset()
+            return
         }
-        guard trackedMenus.isEmpty, closedHovered, let button,
-              let closedText, !closedText.isEmpty,
-              let frame = visibleFrame, frame.contains(point) else { return nil }
-        return Target(key: ObjectIdentifier(button), text: closedText, frame: frame,
-                      anchor: frame, opened: false)
+        guard let item = item as? TrainerPopupDescriptionItem, item.menu === menu,
+              let text = item.descriptionText, !text.isEmpty else {
+            if menu === pending?.menu || menu === presentedMenu || trackedMenus.last === menu {
+                cancelAndHide()
+            }
+            return
+        }
+        let key = ObjectIdentifier(item)
+        if presented == key {
+            let itemFrame = item.accessibilityFrame()
+            let menuFrame = menu.accessibilityFrame()
+            if !itemFrame.isEmpty, !menuFrame.isEmpty, shownFrame != itemFrame {
+                show(Target(key: key, text: text, frame: itemFrame, anchor: menuFrame, opened: true))
+            }
+            return
+        }
+        if pending?.key == key, dwellTask != nil { return }
+        cancelAndHide()
+        scheduleDwell(for: .menuItem(menu: menu, item: item, text: text))
     }
 
     /// The part of the closed control the player can see and point at.
@@ -193,34 +270,59 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         return pageVisibility?.isVisible != false && !button.isHiddenOrHasHiddenAncestor
     }
 
-    private func startTracking() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self else { timer.invalidate(); return }
-                self.update()
+    private func scheduleDwell(for target: Pending) {
+        dwellTask?.cancel()
+        dwellGeneration &+= 1
+        let generation = dwellGeneration
+        pending = target
+        dwellTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: TrainerPopupDescriptionDwell.duration)
+            } catch {
+                return
             }
+            guard let self, self.dwellGeneration == generation else { return }
+            self.dwellTask = nil
+            self.presentPending()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        RunLoop.main.add(timer, forMode: .eventTracking)
-        self.timer = timer
-        update()
     }
 
-    private func update() {
+    private func presentPending() {
+        guard let pending else { return }
+        self.pending = nil
         guard NSApp.isActive, ownerIsVisible else {
             reset()
             return
         }
-        let target = target(at: NSEvent.mouseLocation)
-        let ready = dwell.isReady(for: target?.key, at: ProcessInfo.processInfo.systemUptime)
-        guard let target, ready else {
-            panel?.orderOut(nil)
-            presented = nil
-            return
+        switch pending {
+        case .closed:
+            guard trackedMenus.isEmpty, closedHovered, let button,
+                  let closedText, !closedText.isEmpty,
+                  let frame = visibleFrame, frame.contains(NSEvent.mouseLocation) else {
+                hidePanel()
+                return
+            }
+            let key = ObjectIdentifier(button)
+            guard presented != key || shownFrame != frame else { return }
+            presentedMenu = nil
+            show(Target(key: key, text: closedText, frame: frame, anchor: frame, opened: false))
+        case let .menuItem(menu, item, text):
+            guard trackedMenus.contains(where: { $0 === menu }),
+                  menu.highlightedItem === item else {
+                hidePanel()
+                return
+            }
+            let itemFrame = item.accessibilityFrame()
+            let menuFrame = menu.accessibilityFrame()
+            guard !itemFrame.isEmpty, !menuFrame.isEmpty else {
+                hidePanel()
+                return
+            }
+            let key = ObjectIdentifier(item)
+            guard presented != key || shownFrame != itemFrame else { return }
+            presentedMenu = menu
+            show(Target(key: key, text: text, frame: itemFrame, anchor: menuFrame, opened: true))
         }
-        guard presented != target.key || shownAnchor != target.frame else { return }
-        show(target)
     }
 
     private func show(_ target: Target) {
@@ -274,26 +376,27 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         panel.orderFrontRegardless()
         self.panel = panel
         presented = target.key
-        shownAnchor = target.frame
+        shownFrame = target.frame
     }
 
-    private func hide() {
+    private func hidePanel() {
         panel?.orderOut(nil)
         presented = nil
-        dwell = TrainerPopupDescriptionDwell()
+        presentedMenu = nil
+        shownFrame = .zero
     }
 
-    private func stopTrackingIfIdle() {
-        if trackedMenus.isEmpty && (!closedHovered || closedText == nil) {
-            timer?.invalidate()
-            timer = nil
-            hide()
-        }
+    private func cancelAndHide() {
+        dwellGeneration &+= 1
+        dwellTask?.cancel()
+        dwellTask = nil
+        pending = nil
+        hidePanel()
     }
 
     func reset() {
         trackedMenus.removeAll()
         closedHovered = false
-        stopTrackingIfIdle()
+        cancelAndHide()
     }
 }
