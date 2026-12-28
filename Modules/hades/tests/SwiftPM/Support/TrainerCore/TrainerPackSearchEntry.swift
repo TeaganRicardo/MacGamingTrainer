@@ -1,1 +1,0 @@
-../../../../../../Sources/Core/Pack/TrainerPackSearchEntry.swift

@@ -5,8 +5,7 @@ import XCTest
 
 final class DeadCellsPreferenceTests: XCTestCase {
     private var root: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_XCTEST_ROOT"]!, isDirectory: true)
     }
 
     private func declaration() throws -> GamePackWorkbench {

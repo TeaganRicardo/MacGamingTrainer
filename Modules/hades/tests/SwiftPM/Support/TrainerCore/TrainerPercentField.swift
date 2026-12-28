@@ -1,1 +1,0 @@
-../../../../../../Sources/Core/Input/TrainerPercentField.swift

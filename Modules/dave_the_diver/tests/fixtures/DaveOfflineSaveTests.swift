@@ -4,8 +4,8 @@ import XCTest
 final class DaveOfflineSaveTests: XCTestCase {
     func testSyntheticSnapshotLabelsAndRestore() throws {
         struct Manifest: Decodable { let saveManagement: SaveManagement }
-        let module = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_MODULE"]),
+                         isDirectory: true)
         // The launcher owns TMPDIR so it can still remove this fixture if it
         // has to kill XCTest before the test's defer runs.
         let scratch = ProcessInfo.processInfo.environment["TMPDIR"].map {
