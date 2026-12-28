@@ -159,6 +159,19 @@ func verifyRetainedHostPages() {
     check(!first.canBecomeKeyView, "keyboard focus could enter an unselected page")
     check(!second.isHiddenOrHasHiddenAncestor && secondPopup.descriptionHover?.visibleFrame != nil,
           "the selected page lost its hover descriptions")
+    // A description floats outside the scroll view. Use its actual panel
+    // presentation path without moving the system pointer. Changing pages
+    // must close it synchronously, even before the queued native viewport hide.
+    guard let hover = secondPopup.descriptionHover, let frame = hover.visibleFrame,
+          let description = hover.show(.init(key: ObjectIdentifier(secondPopup),
+              text: b + ".description", frame: frame, anchor: frame, opened: false)),
+          description.isVisible else { fail("Could not present the popup's actual description panel") }
+    application.selectedGameID = a
+    check(!description.isVisible, "unselected page left its floating description panel visible")
+    application.selectedGameID = b
+    waitWindow(host, message: "description owner reselected") {
+        secondPopup.descriptionHover?.visibleFrame != nil && reachableHelp(in: host) == [b + ".help"]
+    }
     // Relayout must not reveal the retained page again.
     window.setContentSize(NSSize(width: 1200, height: 820))
     pump(0.1)

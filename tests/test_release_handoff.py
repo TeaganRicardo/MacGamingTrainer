@@ -1,6 +1,7 @@
 """The release handoff matches the tested ZIP, not just a version or commit."""
 import hashlib
 import json
+import os
 import plistlib
 import subprocess
 import tempfile
@@ -101,6 +102,184 @@ def test_handoff():
         check(write(modules=[], MGTBuildIdentity=core_identity | {"moduleIDs": ["one"]}), "moduleIDs", source=core_revision)
 
 
+def test_release_dispatch():
+    """Exercise the actual shell dispatch with local, inert artifacts and fake GitHub CLI."""
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary).resolve()
+        repo, artifacts, bin_dir = root / "source", root / "artifacts", root / "bin"
+        repo.mkdir(); artifacts.mkdir(); bin_dir.mkdir()
+        (repo / "app.json").write_text('{"modules":["alpha","beta"]}')
+        subprocess.run(["git", "init", "-q", repo], check=True)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+        git("add", "app.json")
+        git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "old", "--no-gpg-sign")
+        git("tag", "v0.6.1")
+        (repo / "app.json").write_text('{"modules":[]}')
+        for game in ("alpha", "beta"):
+            module = repo / "Modules" / game
+            module.mkdir(parents=True)
+            (module / "module.json").write_text(json.dumps(dict(id=game, packVersion="1.0.0")))
+        git("add", ".")
+        git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "candidate", "--no-gpg-sign")
+        revision = git("rev-parse", "HEAD")
+        short = revision[:8]
+        core_folder, pack_folder = artifacts / "core", artifacts / "packs"
+        core_folder.mkdir(); pack_folder.mkdir()
+        digests = {}
+        for game in ("core", "alpha", "beta"):
+            name = "MacGamingTrainer.zip" if game == "core" else f"MacGamingTrainer-{game}-1.0.0-{short}.zip"
+            path = (core_folder if game == "core" else pack_folder) / name
+            with ZipFile(path, "w") as archive:
+                archive.writestr("fixture", game)
+            digests[game] = hashlib.sha256(path.read_bytes()).hexdigest()
+            if game != "core":
+                path.with_name(name + ".sha256").write_text(f"{digests[game]}  {name}\n")
+
+        journal = root / "journal.jsonl"
+        fake = root / "fake.py"
+        fake.write_text(r"""
+import hashlib, json, os, pathlib, shutil, sys
+cmd, *args = sys.argv[1:]
+mode = os.environ.get("MODE", "")
+def log(*row):
+    with open(os.environ["JOURNAL"], "a") as out: out.write(json.dumps(row) + "\n")
+sha = os.environ["GITHUB_SHA"]
+if cmd == "gh":
+    if args[0] == "api":
+        log("run", args[-1])
+        value = dict(head_sha=sha, head_branch="main", repository=dict(full_name=os.environ["GITHUB_REPOSITORY"]),
+                     path=".github/workflows/build2-macos.yml@main", event="workflow_dispatch", status="completed", conclusion="success")
+        if mode == "wrong-sha": value["head_sha"] = "1" * 40
+        if mode == "wrong-workflow": value["path"] = ".github/workflows/release.yml@main"
+        if mode == "wrong-repo": value["repository"]["full_name"] = "other/repo"
+        if mode == "wrong-event": value["event"] = "pull_request"
+        if mode == "failed-run": value["conclusion"] = "failure"
+        print(json.dumps(value))
+    elif args[:2] == ["run", "download"]:
+        name, out = args[args.index("--name") + 1], pathlib.Path(args[args.index("--dir") + 1])
+        assert args[2] == os.environ["CANDIDATE_RUN"]
+        assert args[args.index("--repo") + 1] == os.environ["GITHUB_REPOSITORY"]
+        kind = "core" if name == "MacGamingTrainer-" + sha else "packs"
+        assert name == ("MacGamingTrainer-" if kind == "core" else "MGT-pack-candidates-") + sha
+        log("download", kind)
+        for path in (pathlib.Path(os.environ["ARTIFACTS"]) / kind).iterdir():
+            if mode == "missing-beta" and "-beta-" in path.name: continue
+            shutil.copy2(path, out / path.name)
+    elif args[:2] == ["release", "view"]:
+        log("prior-pack", args[2])
+        if mode == "missing-prior": sys.exit(1)
+        game = args[2].split("-")[1]
+        name = f"MacGamingTrainer-{game}-1.0.0-{sha[:8]}.zip"
+        if mode == "wrong-prior-assets": name = "unrelated.zip"
+        print(json.dumps(dict(isDraft=False, isPrerelease=False, assets=[{"name": name}, {"name": name + ".sha256"}])))
+    elif args[:2] == ["release", "download"]:
+        game = args[2].split("-")[1]
+        name = f"MacGamingTrainer-{game}-1.0.0-{sha[:8]}.zip"
+        assert [args[i + 1] for i, arg in enumerate(args) if arg == "--pattern"] == [name, name + ".sha256"]
+        out = pathlib.Path(args[args.index("--dir") + 1])
+        for asset in (name, name + ".sha256"):
+            shutil.copy2(pathlib.Path(os.environ["ARTIFACTS"]) / "packs" / asset, out / asset)
+        if mode == "wrong-prior-bytes":
+            with open(out / name, "ab") as changed: changed.write(b"changed")
+        if mode == "wrong-prior-sidecar":
+            (out / (name + ".sha256")).write_text(f"{'0' * 64}  {name}\n")
+        log("prior-bytes", game)
+    else: raise AssertionError(args)
+elif cmd == "verifier":
+    op, *target = args
+    if op == "plan-independent-release":
+        game = "core" if target == ["core"] else target[1]
+        print(json.dumps(dict(version="0.7.0" if game == "core" else "1.0.0", build="13", shortRevision=sha[:8])))
+    elif op in ("verify-tested-independent-release", "publish-independent-release"):
+        game = "core" if target[0] == "core" else target[1]
+        path, expected = pathlib.Path(target[-2]), target[-1]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
+        assert path.with_name(path.name + ".sha256").read_text() == expected + "  " + path.name + "\n"
+        log("check" if op.startswith("verify") else "publish", game, expected)
+        if op.startswith("publish") and game == "beta" and mode == "publish-failed": sys.exit(2)
+    elif op == "verify-module-build":
+        assert "--archive" not in target and "--linked-sdk" in target and "--require-python-free" in target
+        log("native", "core")
+        if mode == "invalid-native": sys.exit(2)
+    elif op == "verify-pack":
+        assert "--archive" not in target and "--module-dir" in target and "--probe-local-worker" in target
+        assert os.environ["MGT_LUA52"] == str(pathlib.Path(os.environ["RUNNER_TEMP"]) / "ci-prerequisites/lua-5.2.4/src/lua")
+        log("native", pathlib.Path(target[0]).stem)
+    else: raise AssertionError(args)
+elif cmd == "ditto":
+    assert args[:2] == ["-x", "-k"] and pathlib.Path(args[2]).is_file()
+    log("extract", pathlib.Path(args[2]).name)
+else: raise AssertionError(cmd)
+""")
+        for command in ("gh", "ditto", "verifier"):
+            executable = bin_dir / command
+            executable.write_text(f'#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_SCRIPT" {command} "$@"\n')
+            executable.chmod(0o755)
+        tools = repo / "Tools"
+        (tools / "BuildSupport").mkdir(parents=True)
+        (tools / "ci_prerequisites").mkdir()
+        (tools / "BuildSupport/compile.sh").write_text('cp "$FIXTURE_VERIFIER" "$1"\nchmod +x "$1"\n')
+        (tools / "ci_prerequisites/lua52.sh").write_text('exit 0\n')
+        import sys
+        env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+               "FIXTURE_PYTHON": sys.executable, "FIXTURE_SCRIPT": str(fake), "FIXTURE_VERIFIER": str(bin_dir / "verifier"),
+               "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_SHA": revision, "GITHUB_REPOSITORY": "example/repo", "CANDIDATE_RUN": "12345",
+               "ARTIFACTS": str(artifacts), "JOURNAL": str(journal), "MGT_PACKAGING_SDK": "27.2"}
+
+        def run(mode="", *, target="all", pack="", expected=digests, succeeds=False, attempted=()):
+            journal.write_text("")
+            with tempfile.TemporaryDirectory(dir=root) as runner:
+                result = subprocess.run(["bash", str(TOOL.parent / "publish_tested_release.sh")], cwd=repo,
+                    env={**env, "MODE": mode, "RELEASE_TARGET": target, "PACK_ID": pack,
+                         "TESTED_SHA256": json.dumps(expected), "RUNNER_TEMP": runner}, capture_output=True, text=True)
+                assert (result.returncode == 0) == succeeds, result
+                rows = [json.loads(row) for row in journal.read_text().splitlines()]
+                if not succeeds:
+                    assert tuple(row[1] for row in rows if row[0] == "publish") == attempted, rows
+                return rows
+
+        for mode in ("wrong-sha", "wrong-workflow", "wrong-repo", "wrong-event", "failed-run"):
+            rows = run(mode)
+            assert [row[0] for row in rows] == ["run"], rows
+        run(expected={"core": digests["core"]})
+        run("missing-beta")
+        run(expected=digests | {"core": "0" * 64})
+        run("invalid-native")
+        # Once a Pack upload fails, the actual all-products dispatch must
+        # stop before claiming or publishing Core as the repository latest.
+        run("publish-failed", attempted=("alpha", "beta"))
+        rows = run(succeeds=True)
+        assert [row[1] for row in rows if row[0] == "publish"] == ["alpha", "beta", "core"], rows
+        assert [row[1] for row in rows if row[0] == "native"] == ["alpha", "beta", "core"], rows
+        assert max(i for i, row in enumerate(rows) if row[0] == "native") < min(i for i, row in enumerate(rows) if row[0] == "publish"), rows
+        rows = run(target="pack", pack="alpha", expected={"alpha": digests["alpha"]}, succeeds=True)
+        assert [row[1] for row in rows if row[0] == "download"] == ["packs"]
+        assert [row[1] for row in rows if row[0] == "publish"] == ["alpha"]
+        git("remote", "add", "origin", str(repo))
+        git("tag", "pack-alpha-v1.0.0", "v0.6.1")
+        git("tag", "pack-beta-v1.0.0")
+        run(target="core", expected={"core": digests["core"]})  # incomplete accepted cohort
+        run("missing-prior", target="core")
+        run("wrong-prior-assets", target="core")
+        run(target="core")  # tag points at old source
+        git("tag", "-f", "pack-alpha-v1.0.0")
+        run("wrong-prior-bytes", target="core")
+        run("wrong-prior-sidecar", target="core")
+        run(target="core", expected=digests | {"beta": "0" * 64})
+        rows = run(target="core", succeeds=True)
+        assert [row[1] for row in rows if row[0] == "download"] == ["core"]
+        assert [row[1] for row in rows if row[0] == "prior-bytes"] == ["alpha", "beta"]
+        assert [row[1] for row in rows if row[0] == "publish"] == ["core"]
+        git("tag", "v0.7.0")
+        rows = run(target="core", expected={"core": digests["core"]}, succeeds=True)
+        assert not any(row[0] in ("prior-pack", "prior-bytes") for row in rows)
+
+
 if __name__ == "__main__":
     test_handoff()
+    test_release_dispatch()
     print("release_handoff_ok")

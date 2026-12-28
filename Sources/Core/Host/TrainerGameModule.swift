@@ -70,6 +70,7 @@ package final class TrainerModuleServices: ObservableObject {
     package let logSink: TrainerLogSink
     package let feedback: TrainerFeedbackCenter
     package let diagnostics: TrainerDiagnosticsService
+    let saveManager: TrainerSaveManagerModel
     /// Take one observation through the Host's process monitor on demand.
     package let refreshTargetPresence: @MainActor () -> Void
     package let launch: TrainerGameLaunch
@@ -96,6 +97,7 @@ package final class TrainerModuleServices: ObservableObject {
         self.logSink = logSink
         self.feedback = resolvedFeedback
         self.diagnostics = resolvedDiagnostics
+        saveManager = TrainerSaveManagerModel(session: session)
         self.refreshTargetPresence = refreshTargetPresence
         launch = TrainerGameLaunch(expired: refreshTargetPresence)
         self.targetObservation = targetObservation

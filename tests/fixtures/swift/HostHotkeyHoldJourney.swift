@@ -77,6 +77,28 @@ enum HostHotkeyHoldJourney {
         precondition(edge(down, 1) == noErr && edge(up, 2) == noErr)
         pump()
         precondition(peer.writes == [110] && ordinaryPresses == 1)
+
+        // An ordinary one-shot edge was valid when received. Removing its
+        // registration before the main-queue delivery must retire that tap.
+        precondition(edge(down, 3) == noErr)
+        adapter.remove(3)
+        var ordinaryRetirementDrained = false
+        DispatchQueue.main.async { ordinaryRetirementDrained = true }
+        waitFor("ordinary retirement did not cross main-queue barrier") { ordinaryRetirementDrained }
+        precondition(ordinaryPresses == 1, "ordinary action ran after unregister")
+
+        // Reusing an ID must not forward an earlier edge to a replacement.
+        var replacementPresses = 0
+        adapter.add(3, action: { ordinaryPresses += 1 }, hold: nil)
+        precondition(edge(down, 3) == noErr)
+        adapter.remove(3)
+        adapter.add(3, action: { replacementPresses += 1 }, hold: nil)
+        var ordinaryReplacementDrained = false
+        DispatchQueue.main.async { ordinaryReplacementDrained = true }
+        waitFor("ordinary replacement did not cross main-queue barrier") { ordinaryReplacementDrained }
+        precondition(ordinaryPresses == 1 && replacementPresses == 0, "retired tap reached old or replacement registration")
+        precondition(edge(down, 3) == noErr && edge(up, 3) == OSStatus(eventNotHandledErr))
+        waitFor("replacement did not receive a new tap") { replacementPresses == 1 }
         peer.occupied = true
         peer.acknowledge()
         pump()

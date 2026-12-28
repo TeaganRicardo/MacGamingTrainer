@@ -30,10 +30,12 @@ extension HadesColdConnect {
             }
             values["target"] = target
         }
+        var saveOwner: String?
         func send(_ validate: (Observation) -> Bool) throws -> Observation {
             try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
                         validate: { row in
-                            row.hasValidLocks && (action != .setValue || row.metricTargetMatches(target)) && validate(row)
+                            row.hasValidLocks && (action != .setValue || row.metricTargetMatches(target)) &&
+                            (saveOwner == nil || row.resourceOwnerMatches(saveOwner)) && validate(row)
                         },
                         dispatch: { try dispatch($0, action.rawValue, values) })
         }
@@ -44,8 +46,16 @@ extension HadesColdConnect {
                   resource == "Money" || HadesPreferences.resources.contains(resource),
                   let amount = try? HadesPreferences.number(params["amount"], 1...1_000_000, integral: true)
             else { throw invalid }
-            if resource != "Money", before.fields["resourcesReady"] as? Bool != true {
-                throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
+            if resource != "Money" {
+                guard before.hasLoadedResources else {
+                    throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
+                }
+                let supplied = params["expectedResourceOwner"] as? String
+                guard before.resourceOwnerMatches(supplied) else {
+                    throw WorkerFailure("stale_target", "hades.error.staleTarget")
+                }
+                saveOwner = supplied
+                values["expectedResourceOwner"] = supplied
             }
             values["resource"] = resource
             values["amount"] = Int(amount)
@@ -81,7 +91,10 @@ extension HadesColdConnect {
             values["field"] = field
             values["value"] = Int(value)
             let lock = vital ? "healthLock" : field + "Lock"
-            if field == "godGauge" { return try send { Self.observedCount($0.fields[field]) != nil } }
+            if field == "godGauge" {
+                let result = try send { Self.observedCount($0.fields[field]) != nil }
+                return try Self.confirmAdjustedValue(result, field: field, requested: value)
+            }
             let previous = try HadesPreferences.load(from: preferences)
             let locked = !(previous[lock] is NSNull)
             guard before.fields[lock + "ed"] as? Bool == locked else {
@@ -90,8 +103,8 @@ extension HadesColdConnect {
             var next = previous
             let result = try send { row in
                 let fields = row.fields
-                guard fields[lock + "ed"] as? Bool == locked, let count = Self.observedCount(fields[field])
-                else { return false }
+                guard fields[lock + "ed"] as? Bool == locked, let count = Self.observedCount(fields[field]),
+                      (!locked && field == "maxHealth") || count == value else { return false }
                 if vital {
                     guard let health = Self.observedCount(fields["health"]),
                           let max = Self.observedCount(fields["maxHealth"]), health >= 1, max >= health else { return false }
@@ -110,14 +123,32 @@ extension HadesColdConnect {
                 catch {
                     // Only a confirmed edit reaches this branch. Restore the
                     // preceding durable locks once, never repeat the edit.
-                    _ = try restoreLocks(previous, deadline: deadline, current: current) {
-                        try dispatch($0, "configure_locks", $1)
+                    _ = try restoreLocks(previous, deadline: deadline, current: current,
+                                         validate: { $0.metricTargetMatches(target) }) { id, params in
+                        var scoped = params
+                        scoped["target"] = target
+                        return try dispatch(id, "configure_locks", scoped)
                     }
                     throw error
                 }
             }
-            return result
+            return try Self.confirmAdjustedValue(result, field: field, requested: value)
         default: throw invalid
+        }
+    }
+
+    /// Native Aid rules and unlocked maximum-health calculation can return a
+    /// different authoritative value. The completed receipt remains usable;
+    /// only the requested value is not confirmed.
+    private static func confirmAdjustedValue(_ result: Observation, field: String, requested: Double) throws -> Observation {
+        try requireValueReadback(actual: observedCount(result.fields[field])!, requested: requested)
+        return result
+    }
+
+    static func requireValueReadback(actual: Double, requested: Double) throws {
+        guard actual == requested else {
+            throw WorkerFailure("value_adjusted", "hades.error.valueAdjusted",
+                                arguments: [String(Int(requested)), Int(exactly: actual).map { String($0) } ?? String(actual)])
         }
     }
 

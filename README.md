@@ -1,17 +1,29 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, and **DAVE THE DIVER** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, and **Lies of P** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
 
 ## Download and system requirements
 
-Download the App ZIP and its SHA-256 file from [GitHub Releases](https://github.com/TeaganRicardo/MacGamingTrainer/releases). Check the ZIP against that release's checksum before extracting it.
+For the independent product, download the Core App and the packs you want from [GitHub Releases](https://github.com/TeaganRicardo/MacGamingTrainer/releases). The App contains no game Workers.
 
-| Package | Mac requirements | Games |
-| --- | --- | --- |
-| Published [v0.6.1 (build 12)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.6.1) | Apple silicon, macOS 26.0 or later | Hades, Hades II, Dead Cells, DAVE THE DIVER |
-| Builds from current source | Apple silicon, macOS 26.0 or later ([Core build manifest](app.json)) | Four independently built, installed packs |
+| Product | First independent release tag |
+| --- | --- |
+| Core App | [v0.7.0 (build 13)](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.7.0) |
+| Hades II | [pack-hades2-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades2-v1.0.0) |
+| Hades | [pack-hades-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-hades-v1.0.0) |
+| Dead Cells | [pack-deadcells-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-deadcells-v1.0.0) |
+| DAVE THE DIVER | [pack-dave_the_diver-v1.0.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-dave_the_diver-v1.0.0) |
+| Lies of P | [pack-lies_of_p-v1.1.0](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/pack-lies_of_p-v1.1.0) |
 
-The published v0.6.1 ZIP is the earlier bundle; the module notes below describe the independent-pack source build. Core and packs ship Swift/native Workers only, with no Python runtime or LLDB client. Python remains in test and maintenance tooling. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
+These tags are the first independent release set; a product is available only once its Release has been published. Core remains the repository's latest release. Game Packs can receive later versions independently. All five require a compatible Core (first release: 0.7.0), Apple silicon and macOS 26.0 or later. The earlier [v0.6.1 build 12](https://github.com/TeaganRicardo/MacGamingTrainer/releases/tag/v0.6.1) is a separate historical App with four games bundled and cannot install the new standalone Packs.
+
+1. Download each ZIP and its matching `.sha256` file from the same Release. In the download directory, run `shasum -a 256 -c NAME.zip.sha256` and check that it reports OK.
+2. Open the ZIPs in Finder. Start the extracted Core App, then drop each extracted `.pack` folder onto its window. Do not drop the ZIP itself.
+3. To update Core, quit it and replace only the App. To update a game, drop its new extracted pack onto Core. The Modules sheet reports when its own game or operation must finish before replacement; other games stay available. Settings, presets and backups live outside the packs. For the 0.6.1 migration, keep a copy of your previous data and App before replacing it.
+
+The App and packs are ad-hoc signed, not Developer ID notarized. macOS may ask for approval or refuse a browser-downloaded executable. Verify the checksums and record any actual security prompt; locally copied CI artifacts do not prove a clean downloaded first start.
+
+Core and packs ship Swift/native Workers only, with no Python runtime or LLDB client. Python remains in test and maintenance tooling. CI artifacts are test builds, not Releases, even if they display the same version and build number. Xcode and Lua in the build instructions are for building from source, not for opening an extracted App. Rosetta is needed for Intel game builds, not to open the arm64 App.
 
 An unconfirmed game change is never blindly repeated. The trainer retains its original evidence and keeps independently available operations usable. Disconnect and Disable All remain available for local release or clearing enable settings, even if game-side cleanup cannot be confirmed. Restart a game when its actual connection or affected operation requires it, not merely because a previous change is uncertain.
 
@@ -38,6 +50,10 @@ On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or 
 The DAVE THE DIVER pack uses the Swift Worker and Direct for the [supported ARM64 Steam build](Modules/dave_the_diver/module.json). Connection requires the game's compatible debug signature, not a previous MGT Prepare action. If the game lacks that signature, use Prepare Debug Signature while it is stopped. An already attachable game can connect regardless of whether Steam, Finder, or MGT launched it. Diving and restaurant controls become available in their respective scenes on the next confirmed observation.
 
 Disable All releases switches and numeric locks. Completed catches and one-time edits may persist in game saves. Close the game before restoring its files or restoring a save. See [connection and recovery](Modules/dave_the_diver/evidence/native-direct.md) and [gameplay checks](Modules/dave_the_diver/evidence/v1.0.6.790.mac-27054572/acceptance.md).
+
+## Lies of P
+
+The independent Lies of P pack supports the native arm64 Steam build declared in [module.json](Modules/lies_of_p/module.json) (1.14.0, Steam build 25227444). Connect to a compatible game; if its executable signature prevents attachment, use Prepare while the game is stopped. Save editing uses the Pack's own GVAS data and stopped-game ownership. See the [supported-build evidence](Modules/lies_of_p/evidence/1.14.0-25227444/README.md) for what has actually been verified.
 
 ## Build
 

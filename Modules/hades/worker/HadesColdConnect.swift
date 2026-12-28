@@ -34,12 +34,19 @@ final class HadesColdConnect {
         /// New raw cards carry the precise native scope in their existing
         /// opaque binding. Older Hero-scoped operations keep their own ABI.
         func metricTargetMatches(_ target: HadesPreferences.Fields) -> Bool {
-            guard let hero = target["heroId"] as? String, !hero.isEmpty, hero.utf8.elementsEqual(heroID.utf8) else { return false }
-            return target["metricOwner"] as? String == metricOwner
+            guard let hero = target["heroId"] as? String, !hero.isEmpty, hero.utf8.elementsEqual(heroID.utf8),
+                  let owner = metricOwner, let supplied = target["metricOwner"] as? String else { return false }
+            return supplied.utf8.elementsEqual(owner.utf8)
         }
 
         var hasLoadedResources: Bool {
             fields["resourcesReady"] as? Bool == true && ["house", "courtyard", "run", "loading"].contains(scene)
+        }
+
+        func resourceOwnerMatches(_ supplied: String?) -> Bool {
+            guard hasLoadedResources, let owner = fields["resourceOwnerToken"] as? String, !owner.isEmpty,
+                  let supplied else { return false }
+            return supplied.utf8.elementsEqual(owner.utf8)
         }
 
         init(_ bytes: Data, id: String, read: Exchange, pid: Int32) throws {

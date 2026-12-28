@@ -17,7 +17,7 @@
     "liesOfP.metric.humanity.help": "Preview and add Humanity in Items & Progression. Quit the game to set the total in the Save Editor.",
     "liesOfP.metric.humanityLevel": "Humanity Level",
     "liesOfP.feature.keepHealth": "Infinite Health",
-    "liesOfP.feature.keepHealth.help": "Fills health once when enabled for a character. Supported hits still cause a reaction but cost no health. Use Invincibility for falls and instant death.",
+    "liesOfP.feature.keepHealth.help": "Supported hits still cause a reaction but cost no health. Enabling this does not heal. Use Invincibility for supported falls and instant-death routes.",
     "liesOfP.feature.keepStamina": "Infinite Stamina",
     "liesOfP.feature.keepStamina.help": "Attacks, sprints and dodges cost no stamina.",
     "liesOfP.feature.keepFable": "Infinite Fable",

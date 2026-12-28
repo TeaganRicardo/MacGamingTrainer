@@ -114,7 +114,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
             // then the next status observes convergence with the old document.
             let locked = [2, 3, 6].contains(seq)
             result = ["scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
-                      "resourcesReady": true, "resources": ["Gems": 3],
+                      "resourcesReady": true, "resources": ["Gems": 3], "resourceOwnerToken": "fixture/save-A",
                       "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
                       "resourceLocks": locked ? ["Gems": 3] : [String: Int]()]
         }
@@ -185,8 +185,9 @@ private final class OwnedMailbox: HadesDirectMailbox {
             let result: [String: Any] = [
                 "scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
                 "features": HadesPreferences.residentFeatures(HadesPreferences.defaults),
-                "activeFeatures": Dictionary(uniqueKeysWithValues: HadesPreferences.metricGates.map { ($0, false) }),
-                "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
+                "activeFeatures": Dictionary(uniqueKeysWithValues:
+                    HadesPreferences.residentFeatures(HadesPreferences.defaults).keys.map { ($0, false) }),
+                "invincible": false, "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
                 "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
                 "resourceLocks": [String: Int](),
             ]

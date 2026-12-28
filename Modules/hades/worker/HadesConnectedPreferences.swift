@@ -8,6 +8,8 @@ extension HadesPreferences {
         for (legacy, current) in aliases { features[legacy] = features.removeValue(forKey: current) }
         return features
     }
+
+
 }
 
 extension HadesColdConnect {
@@ -22,15 +24,23 @@ extension HadesColdConnect {
             try perform(method, scope: action == .disableAll ? .session : .hero,
                         deadline: deadline, current: current, validate: { row in
                             guard row.hasResidentPreferences else { return false }
-                            if method == "configure" || method == "disable_all" {
-                                return row.matchesMetricConfiguration(action == .disableAll ? HadesPreferences.defaults : desired)
+                            if method == "configure" {
+                                return row.matchesMetricConfiguration(desired)
                             }
                             return true
                         },
                         dispatch: { try dispatch($0, method, params) })
         }
 
-        if action == .disableAll { return try send(action.rawValue, [:]) }
+        if action == .disableAll {
+            let result = try send(action.rawValue, [:])
+            guard HadesPreferences.residentEffectsCleared(result.fields) else {
+                // The command finished and its authenticated observation is
+                // still usable. Do not claim release or poison the lease.
+                throw WorkerFailure("effects_unconfirmed", "host.backend.error.effectsUnconfirmed")
+            }
+            return result
+        }
         guard action == .connect || action == .loadProfile,
               let values = try? HadesPreferences.normalize(desired, HadesPreferences.versions.upperBound)
         else { throw WorkerFailure("invalid_value", "hades.error.invalidValue") }

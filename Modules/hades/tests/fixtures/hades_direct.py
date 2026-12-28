@@ -374,11 +374,12 @@ def live_changes(session, binary, *, loading=False):
 
         seq = 0
         first = send("connect")
+        resource_owner = first["resourceOwnerToken"]
         if loading:
             assert not first["heroReady"] and first["resourcesReady"]
             assert send("set_feature", feature="gameSpeed", value=2)["features"]["gameSpeed"]["actual"] == 2
-            assert send("lock_resource", resource="MetaPoints", locked=True)["resourceLocks"]["MetaPoints"] == 5
-            assert send("set_resource", resource="MetaPoints", value=310)["resources"]["MetaPoints"] == 310
+            assert send("lock_resource", resource="MetaPoints", locked=True, expectedResourceOwner=resource_owner)["resourceLocks"]["MetaPoints"] == 5
+            assert send("set_resource", resource="MetaPoints", value=310, expectedResourceOwner=resource_owner)["resources"]["MetaPoints"] == 310
             assert send("set_feature", feature="invincibility", value=True)["features"]["invincibility"]
             assert not send("disable_all")["features"]["invincibility"]
             send("disconnect")
@@ -386,7 +387,34 @@ def live_changes(session, binary, *, loading=False):
             send("disconnect")
             session.assert_running()
             return
-        target = first["target"]
+        target = dict(first["target"], metricOwner=first["metricOwner"])
+        # The real Worker must reject a Hero-only raw target before enqueueing
+        # either an edit or a lock. The native observation remains usable.
+        for index, (command, params) in enumerate((
+            ("set_value", {"field": "money", "value": 999}),
+            ("lock_resource", {"resource": "Money", "locked": True}),
+            ("lock_vital", {"vital": "health", "locked": True}),
+            ("lock_rerolls", {"locked": True}),
+        )):
+            refusal, _ = session.request(worker, command, f"unscoped-{index}",
+                                         params=dict(params, target=first["target"]))
+            assert refusal["error"]["code"] == "stale_target" and not session.marker.exists(), refusal
+        unchanged = send("status")
+        assert unchanged["money"] == first["money"]
+        assert not any(unchanged[key] for key in ("moneyLocked", "healthLocked", "rerollsLocked"))
+        # Swap only the loaded save while the game and resident Hero survive.
+        # The Worker still knows the old owner; the native preflight must refuse.
+        replacement = session.root / "replace-save"
+        replacement.touch()
+        session.wait(lambda: not replacement.exists(), "native save replacement")
+        refusal, _ = session.request(worker, "set_resource", "stale-save-edit", params={
+            "resource": "MetaPoints", "value": 999, "expectedResourceOwner": resource_owner})
+        assert refusal["error"]["code"] == "runtime_not_ready" and not session.marker.exists(), refusal
+        fresh = send("connect")
+        assert fresh["target"] == first["target"] and fresh["resources"]["MetaPoints"] == 900
+        assert fresh["resourceOwnerToken"] != resource_owner
+        resource_owner = fresh["resourceOwnerToken"]
+        target = dict(fresh["target"], metricOwner=fresh["metricOwner"])
         assert send("set_feature", feature="invincibility", value=True)["features"]["invincibility"]
         send("save_profile", name="Direct")
         assert send("set_value", target=target, field="money", value=556)["money"] == 556
@@ -395,9 +423,9 @@ def live_changes(session, binary, *, loading=False):
         assert not send("lock_resource", target=target, resource="Money", locked=False)["moneyLocked"]
         assert send("lock_vital", target=target, vital="health", locked=True)["healthLocked"]
         assert send("lock_rerolls", target=target, locked=True)["rerollsLocked"]
-        assert send("set_resource", resource="MetaPoints", value=310)["resources"]["MetaPoints"] == 310
-        assert send("lock_resource", resource="MetaPoints", locked=True)["resourceLocks"]["MetaPoints"] == 310
-        assert "MetaPoints" not in send("lock_resource", resource="MetaPoints", locked=False)["resourceLocks"]
+        assert send("set_resource", resource="MetaPoints", value=310, expectedResourceOwner=resource_owner)["resources"]["MetaPoints"] == 310
+        assert send("lock_resource", resource="MetaPoints", locked=True, expectedResourceOwner=resource_owner)["resourceLocks"]["MetaPoints"] == 310
+        assert "MetaPoints" not in send("lock_resource", resource="MetaPoints", locked=False, expectedResourceOwner=resource_owner)["resourceLocks"]
         assert send("set_feature", feature="gameSpeed", value=2.25)["features"]["gameSpeed"]["actual"] == 2.25
         send("set_boon_rarity", target="Epic", forceLegendary=True, forceDuo=False)
         assert send("set_fishing_chance", chance=0)["fishingChance"] == 0
@@ -408,7 +436,7 @@ def live_changes(session, binary, *, loading=False):
         send("lock_vital", target=target, vital="health", locked=True)
         send("lock_resource", target=target, resource="Money", locked=True)
         send("lock_rerolls", target=target, locked=True)
-        send("lock_resource", resource="MetaPoints", locked=True)
+        send("lock_resource", resource="MetaPoints", locked=True, expectedResourceOwner=resource_owner)
         preferences = session.root / "Library/Application Support/MacGamingTrainer/hades/preferences.json"
         kept = preferences.read_bytes()
         send("disconnect")
@@ -455,7 +483,7 @@ def reload_world(session, binary):
         assert ready["connected"] and ready["heroReady"] and ready["scene"] == "house", ready
         assert ready["features"]["invincibility"] and ready["invincible"]
         assert send("status")["target"] == ready["target"]
-        send("set_value", target=ready["target"], field="money", value=555)
+        send("set_value", target=dict(ready["target"], metricOwner=ready["metricOwner"]), field="money", value=555)
         send("disconnect")
         reload()
         rejoined = send("connect")
@@ -463,7 +491,7 @@ def reload_world(session, binary):
         assert rejoined["invincible"] and rejoined["money"] != 555
         reload()
         refused, _ = session.request(worker, "set_value", "old-hero", params={
-            "target": rejoined["target"], "field": "money", "value": 777,
+            "target": dict(rejoined["target"], metricOwner=rejoined["metricOwner"]), "field": "money", "value": 777,
         })
         assert refused["error"]["code"] == "runtime_not_ready" and not session.marker.exists(), refused
         assert session.line() == "declined -1000"

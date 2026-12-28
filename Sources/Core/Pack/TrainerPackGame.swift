@@ -118,9 +118,15 @@ package struct TrainerGamePack {
     let identity: TrainerGameIdentity
     let workbench: GamePackWorkbench
     let commands: TrainerCommandAdmissionTable
+    let versionLease: TrainerPackStore.VersionLease?
 
     /// `name` tells two builds with the same pack version apart.
     package init(verifying directory: URL, name: String? = nil) throws {
+        try self.init(verifying: directory, name: name, versionLease: nil)
+    }
+
+    init(verifying directory: URL, name: String?, versionLease: TrainerPackStore.VersionLease?) throws {
+        self.versionLease = versionLease
         location = try GamePackLocation.loadStandalonePack(at: directory)
         guard let manifest = location.manifest else {
             throw GamePackValidationError.missingFile(GamePackManifest.fileName)
@@ -145,6 +151,7 @@ extension TrainerGameContext where Module == TrainerPackGame {
                                            admission: pack.commands,
                                            recoversLostOutcomes: pack.identity.recoversLostOutcomes),
             startsBackendOnDemand: true,
+            packVersionLease: pack.versionLease,
             makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults,
                                           shortcutStorageAllowed: shortcutStorageAllowed, allowShortcutPersistence: allowShortcutPersistence) }
         )

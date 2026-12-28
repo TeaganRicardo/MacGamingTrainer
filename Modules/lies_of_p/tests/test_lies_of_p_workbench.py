@@ -231,7 +231,7 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("value", controls["health"])
         self.assertEqual(self.trace(), ["status", "status"])
 
-    def test_infinite_choices_are_independent_and_only_health_initializes_a_gauge(self):
+    def test_infinite_choices_are_independent_and_never_initialize_a_gauge(self):
         # Exercise actual Worker inputs, settings, and receipt projection. The
         # in-memory target deliberately cannot prove what happens during a
         # commercial-game action; it returns no observed Legion effect.
@@ -265,7 +265,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(original["controls"]["durability"], {"value": 30, "maximum": 50})
         states = set()
 
-        def check(receipt, *, health_initialized):
+        def check(receipt):
             report = page(receipt)
             for feature, toggle in features:
                 selected = feature in states
@@ -275,27 +275,25 @@ class Workbench(unittest.TestCase):
             self.assertFalse(report["controls"]["preventDamage"]["active"])
             for gauge in gauges:
                 expected = original["controls"][gauge]
-                if gauge == "health" and health_initialized:
-                    expected = {"value": 100, "maximum": 100}
                 self.assertEqual(report["controls"][gauge], expected, gauge)
             for pseudo_gauge in ("consumables", "pulseCells", "buffDuration",
                                  "reinforcementMaterials", "specialGrindstoneCharges", "refill"):
                 self.assertNotIn(pseudo_gauge, report["controls"])
 
-        check(replies[len(opening) - 1], health_initialized=False)
+        check(replies[len(opening) - 1])
         for (feature, _), receipt in zip(features, enabled):
             states.add(feature)
-            check(receipt, health_initialized="health" in states)
+            check(receipt)
             self.assertEqual(page(receipt)["shortcutFeedback"],
                              "unconfirmed" if feature == "legion" else "enabled")
         self.assertEqual(enabled[-1], replay)
         for receipt in (passive, refreshed):
-            check(receipt, health_initialized=True)
+            check(receipt)
         for (feature, _), receipt in zip(reversed(features), disabled):
             states.remove(feature)
-            check(receipt, health_initialized=True)
+            check(receipt)
             self.assertEqual(page(receipt)["shortcutFeedback"], "disabled")
-        check(replies[-1], health_initialized=True)
+        check(replies[-1])
         self.assertEqual(self.trace(), ["status", "launch", "status", "connect", "status"] +
                          ["apply:" + request["id"] for request in on] + ["passive", "status"] +
                          ["apply:" + request["id"] for request in off] + ["status"])
@@ -530,7 +528,7 @@ class Workbench(unittest.TestCase):
             self.assertEqual(attrs["capacity"], {"value": 13})
         self.assertEqual(page(wallet)["shortcutFeedback"], "completed")
         self.assertEqual(page(wallet)["controls"]["ergo"]["value"], 123)
-        self.assertEqual(page(enabled)["controls"]["health"], {"value": 100, "maximum": 100})
+        self.assertEqual(page(enabled)["controls"]["health"], {"value": 20, "maximum": 100})
         for gauge in ("stamina", "fable", "legion"):
             self.assertEqual(page(enabled)["controls"][gauge], controls[gauge])
         self.assertEqual(wallet, replay)
@@ -678,9 +676,8 @@ class Workbench(unittest.TestCase):
             self.assertNotIn("readback", controls["preventDamage"])
             self.assertNotIn("maximum", controls["preventDamage"])
             self.assertEqual(controls["keepHealth"]["active"], health)
-            expected_hp = 20 if receipt is ready else 100
-            self.assertEqual(controls["health"], {"value": expected_hp, "maximum": 100},
-                             "Only enabling Infinite Health should fill HP. Invincibility leaves it unchanged.")
+            self.assertEqual(controls["health"], {"value": 20, "maximum": 100},
+                             "Neither Infinite Health nor Invincibility should heal HP.")
         self.assertEqual(page(prevent_only)["shortcutFeedback"], "enabled")
         self.assertEqual(page(health_only)["shortcutFeedback"], "disabled")
         self.assertEqual(page(cleared)["shortcutFeedback"], "disabled")
@@ -1016,6 +1013,41 @@ class Workbench(unittest.TestCase):
                 trace = self.trace(home)
                 self.assertEqual(trace[trace.index("apply:unknown")+1:], ["passive", "passive"])
 
+    def test_unrelated_policy_preserves_exact_owned_clamped_speed(self):
+        (*_, rejected, observed, toggle, explicit, cleared) = self.exchange(
+            *self.connect(), call("set_game_speed", "speed-clamp", speed=3),
+            call("status"), call("set_feature", "independent-toggle", feature="stamina", enabled=True),
+            call("set_game_speed", "explicit-speed", speed=1.5), call("disable_all"))
+        refused(rejected, "outcome_unknown")
+        self.assertTrue(rejected["error"]["completedUnconfirmed"])
+        self.assertEqual(page(observed)["controls"]["gameSpeed"]["readback"]["value"], 2)
+        self.assertEqual(page(observed)["settings"]["speed"], 1)
+        self.assertEqual(page(toggle)["controls"]["gameSpeed"]["readback"]["value"], 2)
+        self.assertTrue(page(toggle)["controls"]["keepStamina"]["active"])
+        self.assertEqual(page(explicit)["controls"]["gameSpeed"]["readback"]["value"], 1.5)
+        self.assertEqual(page(cleared)["controls"]["gameSpeed"]["readback"]["value"], 1)
+
+    def test_completed_edit_receipt_does_not_publish_retired_scene(self):
+        (*_, completed, denied, passive, observed, stale, updated) = self.exchange(
+            *self.connect(), call("set_ergo", "retired-success", player="1", value=100),
+            call("set_ergo", "before-read", player="1", value=101),
+            call("passive_status"), call("status"),
+            call("set_ergo", "old-player", player="1", value=102),
+            call("set_ergo", "new-player", player="2", value=103))
+        self.assertEqual(page(completed)["shortcutFeedback"], "completed")
+        for receipt in (completed, passive):
+            report = page(receipt)
+            self.assertEqual(report["status"]["key"], "liesOfP.status.awaitingObservation")
+            self.assertNotIn("binding", report["controls"]["ergo"])
+            self.assertNotIn("value", report["controls"]["ergo"])
+        refused(denied, "not_ready")
+        self.assertEqual(page(observed)["controls"]["ergo"]["binding"], {"player": "2"})
+        self.assertEqual(page(observed)["controls"]["ergo"]["value"], 4321)
+        refused(stale, "stale_action")
+        self.assertEqual(page(updated)["controls"]["ergo"]["value"], 103)
+        self.assertEqual([r for r in self.trace() if r.startswith("ergo:")],
+                         ["ergo:retired-success:1:100", "ergo:new-player:2:103"])
+
     def test_loading_stops_new_writes_until_a_fresh_read(self):
         (*_, rejected, blocked, status, edited) = self.exchange(
             *self.connect(), call("set_feature", "loading-write", feature="stamina", enabled=True),
@@ -1063,7 +1095,7 @@ class Workbench(unittest.TestCase):
         self.assertFalse(page(menu)["settings"]["stamina"])
         self.assertEqual(page(ready)["controls"]["ergo"]["binding"], {"player": "2"})
         self.assertTrue(page(ready)["controls"]["keepHealth"]["active"])
-        self.assertEqual(page(ready)["controls"]["health"]["value"], 100)
+        self.assertEqual(page(ready)["controls"]["health"]["value"], 20)
         self.assertEqual(page(ready)["controls"]["ergo"]["value"], 4321)
         trace = self.trace()
         self.assertEqual(trace.count("apply:unknown"), 1)
@@ -1159,7 +1191,7 @@ class Workbench(unittest.TestCase):
         self.assertNotIn("value", controls["legion"])
         self.assertNotIn("refill", controls)
         self.assertTrue(page(selected)["controls"]["keepHealth"]["active"])
-        self.assertEqual(page(selected)["controls"]["health"]["value"], 100)
+        self.assertEqual(page(selected)["controls"]["health"]["value"], 20)
         self.assertNotIn("value", page(selected)["controls"]["legion"])
         self.assertIn("apply:health-still-available", self.trace())
 
@@ -1759,10 +1791,12 @@ class Workbench(unittest.TestCase):
         self.assertEqual({name for name, row in commands.items() if row.get("pureObservation")}, {
             "status", "passive_status", "diagnostics", "list_profiles",
             "query_selected_item", "query_humanity", "query_wheel",
+            "stage_humanity_increase", "stage_wheel_grant",
             "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_detail",
             "save_editor_review",
         })
-        for name in ("query_selected_item", "query_humanity", "query_wheel"):
+        for name in ("query_selected_item", "query_humanity", "query_wheel",
+                     "stage_humanity_increase", "stage_wheel_grant"):
             self.assertTrue(commands[name]["requiresTrustedTarget"] and commands[name]["requiresTargetOwnership"])
         self.assertTrue(commands["status"]["requiresTargetOwnership"])
         for name in ("passive_status", "diagnostics"):

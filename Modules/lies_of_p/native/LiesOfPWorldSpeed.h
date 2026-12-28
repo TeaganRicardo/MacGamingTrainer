@@ -75,12 +75,16 @@ static int lop_world_speed_apply(float requested,uint64_t token) {
     lop_world_speed_busy=true;
     api.ue.set_dilation(world,requested);
     float readback=mgt_unreal_speed(&api.ue,world);
-    bool accepted=readback==requested && lop_speed_exact(world,world_id,settings_id) &&
+    bool observed=isfinite(readback) && lop_speed_exact(world,world_id,settings_id) &&
         lop_event_binding_current(binding)&&lop_stat_lease_flags_current(binding.epoch);
     lop_world_speed_busy=false;
-    if(!accepted){lop_speed_uncertain();return LOP_UNCONFIRMED;}
-    lop_world_speed=(LOPWorldSpeed){world_id,settings_id,baseline,readback,true,false};
-    return 0;
+    if(!observed){lop_speed_uncertain();return LOP_UNCONFIRMED;}
+    // The native setter can clamp a coefficient. Exact current ownership
+    // and a finite observed value preserve restoration evidence even though
+    // the requested business result did not match. Never claim success.
+    lop_world_speed=readback==baseline ? (LOPWorldSpeed){0} :
+        (LOPWorldSpeed){world_id,settings_id,baseline,readback,true,false};
+    return readback==requested ? 0 : LOP_UNCONFIRMED;
 }
 static inline bool lop_world_speed_observe(LOPScene *scene) {
     scene->speed_owned=false;
@@ -98,6 +102,9 @@ static inline bool lop_world_speed_observe(LOPScene *scene) {
     float actual=mgt_unreal_speed(&api.ue,world);
     if(!isfinite(actual)||!lop_speed_exact(world,world_id,settings_id))return false;
     if(actual!=lop_world_speed.written){lop_world_speed=(LOPWorldSpeed){0};return true;}
+    // A retained restoration obligation is not an admitted live owner.
+    // Only an explicit cleanup or genuine lifecycle callback may restore it.
+    if(!scene->player || !session.token)return false;
     scene->speed=actual;scene->speed_owned=true;return true;
 }
 #endif

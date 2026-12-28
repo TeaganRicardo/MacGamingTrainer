@@ -1,12 +1,32 @@
 name: Release
 
-# Manual: build main, verify the extracted ZIP, and publish a GitHub release whose
-# tag comes from Info.plist (vX.Y.Z, or vX.Y.Z+bN for a later build of X.Y.Z).
+# Publish only the exact signed inner ZIPs accepted from a successful main
+# Build 2 macOS run. Core and each Pack have independent immutable tags.
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Product to publish (all for the first independent release)
+        type: choice
+        options: [all, core, pack]
+        default: all
+        required: true
+      pack_id:
+        description: Game ID when target is pack
+        type: string
+        required: false
+      candidate_run:
+        description: Successful Build 2 macOS run ID for this exact main SHA
+        type: string
+        required: true
+      tested_sha256:
+        description: JSON map of recorded inner ZIP SHA-256 by product ID (all IDs for first Core recovery)
+        type: string
+        required: true
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release
@@ -16,64 +36,33 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: mgt-bitrise-mac
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.0.app/Contents/Developer
       MGT_PACKAGING_SDK: "27.2"
       GH_TOKEN: ${{ github.token }}
+      RELEASE_TARGET: ${{ inputs.target }}
+      PACK_ID: ${{ inputs.pack_id }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run }}
+      TESTED_SHA256: ${{ inputs.tested_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
-      # The owner has not yet decided how game packs are published. Until then an
-      # App without games would leave players without any game, so nothing is released.
-      - name: Refuse an App without games
-        run: |
-          if [ "$(jq '.modules | length' app.json)" -eq 0 ]; then
-            echo "app.json lists no games, and there is no agreed way to publish the game packs. Nothing was released." >&2
-            exit 1
-          fi
+      - name: Verify tested candidates and publish
+        run: bash Tools/publish_tested_release.sh
 
-      - name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Build, verify and publish
-        run: |
-          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
-          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist)"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid CFBundleShortVersionString: $version" >&2; exit 1; }
-          [[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid CFBundleVersion: $build" >&2; exit 1; }
-          check_release_build() {
-            git fetch --tags origin
-            for released in $(git tag -l 'v[0-9]*.[0-9]*.[0-9]*'); do
-              released_build="$(git show "$released:Info.plist" | plutil -extract CFBundleVersion raw -o - -)"
-              [[ "$released_build" =~ ^[0-9]+$ ]] || { echo "Invalid CFBundleVersion in $released: $released_build" >&2; exit 1; }
-              if [ "$build" -le "$released_build" ]; then
-                echo "CFBundleVersion $build is not higher than $released (build $released_build)" >&2; exit 1
-              fi
-            done
-          }
-          check_release_build
-          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
-          trap 'rm -f "$verifier"' EXIT
-          bash Tools/BuildSupport/compile.sh "$verifier"
-          MGT_BUILD_TOOL="$verifier" ./build.sh --all
-          zip="MacGamingTrainer-$version-b$build-${GITHUB_SHA:0:8}.zip"
-          # Verify a fresh extraction of the ZIP; the release publishes this file unchanged.
-          MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build all --archive "$zip" --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-swift-workers --require-python-free --require-lldb-free
-          shasum -a 256 "$zip" > "$zip.sha256"
-          check_release_build
-          tag="v$version"
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then tag="v$version+b$build"; fi
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then echo "$tag already exists" >&2; exit 1; fi
-          # Generated notes list every PR and can exceed GitHub's 125,000-character limit.
-          previous="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
-          notes="$RUNNER_TEMP/release-notes.md"
-          {
-            jq -r '"Requires macOS \(.minimumMacOS) or later (\(.architectures | join(", "))).\n"' app.json
-            echo "This App contains no games. Each game is a separate pack that you add to the running App."
-            printf '\nSource: %s\n\nFull changelog: %s\n' "$GITHUB_SHA" \
-              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$tag"
-          } > "$notes"
-          gh release create "$tag" "$zip" "$zip.sha256" --target "$GITHUB_SHA" --title "$tag" --notes-file "$notes"
+      # The original Build 2 artifacts remain available too. On a failed
+      # publication retain these exact versioned files for same-tag recovery.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: tested-release-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/tested-release/core/*.zip
+            ${{ runner.temp }}/tested-release/core/*.sha256
+            ${{ runner.temp }}/tested-release/packs/*.zip
+            ${{ runner.temp }}/tested-release/packs/*.sha256
+          if-no-files-found: ignore
+          retention-days: 14

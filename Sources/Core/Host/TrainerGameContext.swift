@@ -96,7 +96,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     var feedback: TrainerFeedbackCenter { services.feedback }
     var diagnostics: TrainerDiagnosticsService { services.diagnostics }
     let targetMonitor: TrainerTargetProcessMonitor
-    let saveManager: TrainerSaveManagerModel
+    var saveManager: TrainerSaveManagerModel { services.saveManager }
     let toolWindows = TrainerToolWindowStore()
     let navigation = TrainerSectionNavigation()
     let pageVisibility = TrainerGamePageVisibility()
@@ -111,6 +111,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     private var terminationRequested = false
     private let backendScriptURL: URL?
     private var backendStartAttempted = false
+    private var packVersionLease: TrainerPackStore.VersionLease?
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
     init(
@@ -121,9 +122,11 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         targetMonitor: TrainerTargetProcessMonitor? = nil,
         localization: TrainerLocalizationStore? = nil,
         startsBackendOnDemand: Bool = false,
+        packVersionLease: TrainerPackStore.VersionLease? = nil,
         makeModel: (TrainerModuleServices) -> Module.Model
     ) {
         self.identity = identity
+        self.packVersionLease = packVersionLease
         let descriptor = identity.descriptor
         self.backendScriptURL = backendScriptURL
         let monitor = targetMonitor ?? TrainerTargetProcessMonitor(
@@ -133,7 +136,6 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         )
         self.targetMonitor = monitor
         self.session = session
-        saveManager = TrainerSaveManagerModel(session: session)
         services = TrainerModuleServices(
             descriptor: descriptor, session: session,
             logSink: logSink ?? TrainerLogSink(gameID: descriptor.id),
@@ -519,6 +521,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     func release(_ localization: TrainerLocalizationStore) {
         subscriptions.removeAll()
         session.releaseTargetOwnership()
+        packVersionLease = nil
         services.logSink.flush()
         guard registeredStores.contains(localization) else { return }
         registeredStores.remove(localization)
@@ -1052,7 +1055,10 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             changingGames = false
             let quit = quitAfterChange
             quitAfterChange = nil
-            objectWillChange.send()
+            // A failed durable record did not change the installed game.
+            // Publishing it as progress would immediately retry the same
+            // failed rollback on the library's next reconciliation.
+            if refusal != .notRecorded { objectWillChange.send() }
             completion(refusal)
             quit?()
         }

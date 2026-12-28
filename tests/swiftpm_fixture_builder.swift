@@ -43,6 +43,7 @@ private struct GraphExecution {
     let methods: [String]?
     let testClass: String?
     let buildTestsOnly: Bool
+    let testOutputDirectory: String?
 }
 
 private struct DriverError: Error { let message: String }
@@ -231,25 +232,46 @@ private func build(_ request: GraphExecution) throws {
         guard candidates.count == 1 else {
             throw DriverError(message: "Expected one XCTest bundle in \(binaries.path), found \(candidates.count)")
         }
-        FileHandle.standardOutput.write(Data((candidates[0].path + "\n").utf8))
+        let artifact = candidates[0]
         #else
         guard fm.fileExists(atPath: aggregate.path) else {
             throw DriverError(message: "XCTest executable was not built: \(aggregate.path)")
         }
-        FileHandle.standardOutput.write(Data((aggregate.path + "\n").utf8))
+        let artifact = aggregate
         #endif
+        guard let output = request.testOutputDirectory else {
+            throw DriverError(message: "Specify the caller-owned XCTest artifact directory")
+        }
+        let directory = URL(fileURLWithPath: output, isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(artifact.lastPathComponent)
+        // Publish while the workspace and its lease still exist. The caller
+        // runs the artifact after the driver returns, including with no cache.
+        try fm.copyItem(at: artifact, to: destination)
+        FileHandle.standardOutput.write(Data((destination.path + "\n").utf8))
         return
     }
     if let methods = request.methods {
         let testClass = request.testClass ?? "FixtureContracts"
-        let filter = "\(testClass)/(" + methods.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")$"
+        let escapedClass = NSRegularExpression.escapedPattern(for: testClass)
+        let filter = methods.isEmpty ? "(?:^|\\.)\(escapedClass)/.+$"
+            : "\(escapedClass)/(" + methods.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")$"
         let command = ["test"] + base + ["--manifest-cache", "none", "--filter", filter] + testFlags + sdk
         let result = try run(swift, command, cwd: request.workingDirectory, capture: true, combine: true)
         FileHandle.standardOutput.write(result)
         let transcript = String(decoding: result, as: UTF8.self)
-        for method in methods {
-            let pattern = #"Test Case '[^'\n]*\b"# + NSRegularExpression.escapedPattern(for: method) + #"\]?' passed"#
-            guard transcript.range(of: pattern, options: .regularExpression) != nil else { throw MissingCase(testClass: testClass, method: method) }
+        if methods.isEmpty {
+            let pattern = #"Test Case '[^'\n]*\b"# + escapedClass + #"[. ]test[^\s'\]]+\]?' passed"#
+            guard transcript.range(of: pattern, options: .regularExpression) != nil else {
+                throw MissingCase(testClass: testClass, method: "<any test>")
+            }
+        } else {
+            for method in methods {
+                let pattern = #"Test Case '[^'\n]*\b"# + NSRegularExpression.escapedPattern(for: method) + #"\]?' passed"#
+                guard transcript.range(of: pattern, options: .regularExpression) != nil else {
+                    throw MissingCase(testClass: testClass, method: method)
+                }
+            }
         }
         return
     }
@@ -427,7 +449,11 @@ private func stagePlan(_ recipe: Recipe) throws -> Graph {
                      testMethods: nil, testClass: nil, buildTestsOnly: false)
     case "xctest", "xctest-build":
         let buildOnly = recipe.kind == "xctest-build"
-        if !buildOnly { guard !recipe.methods.isEmpty else { throw DriverError(message: "Specify the XCTest methods to run") } }
+        if buildOnly {
+            guard recipe.output != nil else { throw DriverError(message: "Specify the caller-owned XCTest artifact directory") }
+        } else {
+            guard !recipe.methods.isEmpty || recipe.testClass != nil else { throw DriverError(message: "Specify the XCTest class or methods to run") }
+        }
         let flags = supportFlags(recipe.flags)
         var targets = try recipe.modules.map {
             GraphExecution.Target(name: $0.name, dependencies: $0.dependencies, sources: try frozenSources($0.sources),
@@ -511,7 +537,7 @@ private func execute(_ recipe: Recipe) throws {
                           workspace: root.path, packageName: recipe.packageName,
                           targets: graph.targets, diagnostic: recipe.diagnostic,
                           workingDirectory: recipe.workingDirectory, methods: graph.testMethods,
-                          testClass: graph.testClass, buildTestsOnly: graph.buildTestsOnly))
+                          testClass: graph.testClass, buildTestsOnly: graph.buildTestsOnly, testOutputDirectory: recipe.output))
     }
 }
 

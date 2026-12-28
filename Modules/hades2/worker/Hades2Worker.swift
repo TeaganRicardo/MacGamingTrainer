@@ -1211,7 +1211,7 @@ final class Hades2Worker: WorkerAdapter {
             if declaredWorkbench && (action == .setResource || action == .lockResource),
                let resource = commandParams["resource"] as? String, resource != "Money" {
                 let version = commandParams.removeValue(forKey: "expectedResourceVersion") as? String
-                guard workbenchMaterials.admits(resource, version: version, ownerToken: workbenchMaterialOwner) else {
+                guard workbenchMaterials.admits(resource, version: version, ownerToken: workbenchMaterialOwner, profileToken: metricOwner) else {
                     throw WorkerFailure("stale_action", "host.workbench.unavailable")
                 }
             }
@@ -1238,7 +1238,7 @@ final class Hades2Worker: WorkerAdapter {
                 throw WorkerFailure("disconnected", "hades2.error.notConnected", diagnostic: "The game is not connected.")
             }
             let rawReply: WorkerReply
-            if action == .setResource && profiles == nil {
+            if action == .setResource && profiles == nil && !declaredWorkbench {
                 rawReply = try reader.setResource(
                     validated["resource"] as! String,
                     amount: BackendFiles.integer(validated["amount"])!,

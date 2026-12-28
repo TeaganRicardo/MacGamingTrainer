@@ -3,7 +3,9 @@
 // Included after stat hooks: lifecycle owns a lease-scoped identity, not
 // an engine pointer or a periodically maintained effect.
 static bool lop_waiting_ready_event; // game-thread only
-static void lop_lifecycle_reset(bool hint) {
+static bool lop_ready_observed; // marker-only admission, not a native ready event
+static bool lop_speed_cleanup_pending; // an observed retirement cannot execute a setter
+static void lop_lifecycle_retire(bool hint, bool restore_speed) {
     lop_balance_release();
     if (lop_event_binding.token) lop_retire_unlocked_factors();
     lop_query_retire();
@@ -15,27 +17,35 @@ static void lop_lifecycle_reset(bool hint) {
     (void)lop_weight_suspend(); // retain exact pending cleanup, no native dead/loading write
     (void)lop_item_ergo_factor_set(1);
     lop_damage_clear();lop_p1_clear();lop_p2_clear();
-    if(!lop_world_speed_restore())lop_speed_uncertain();
+    if(restore_speed) {
+        if(!lop_world_speed_restore())lop_speed_uncertain();
+        lop_speed_cleanup_pending=false;
+    } else if(lop_world_speed.owned) lop_speed_cleanup_pending=true;
     bool had_owner=lop_event_binding.token!=0;
     lop_event_binding=(LOPEventBinding){0};
-    session.world=session.player=session.save=session.component=session.list=session.token=0;
+    session=(LOPSession){0};
+    lop_ready_observed=false;
     if(hint && had_owner && lop_stat_lease_current(atomic_load(&active_epoch)))
         (void)mgtMailboxSignalEvent(3);
 }
 
-// Only invoked on the UE game thread by a verified post-init event/explicit
-// observation. The caller must prove the exact native ready marker; never
-// treat the mere existence of a pawn or a map-postload callback as ready.
-static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint) {
+static void lop_lifecycle_reset(bool hint) {lop_lifecycle_retire(hint,true);}
+static void lop_lifecycle_invalidate(bool hint) {lop_lifecycle_retire(hint,false);}
+
+// An explicit observation can prove an already-ready owner. Only the real
+// native ready event (or an explicit effect command) may execute activation
+// or retained cleanup. Reading the marker does not recreate that event.
+static inline bool lop_lifecycle_acquire(void *actor,bool verified_ready,bool hint,bool native_ready) {
     uint64_t epoch=atomic_load(&active_epoch);
     if(!verified_ready || !actor || !lop_stat_lease_current(epoch)) return false;
     void *world=mgt_unreal_world(&api.ue);
     if(actor!=mgt_unreal_player(&api.ue,world,api.stats.player_class)) return false;
     LOPScene scene;
     lop_resolve(&api,&session,&scene);
-    if(!session.token || scene.world!=world || scene.player!=actor) {lop_lifecycle_reset(hint);return false;}
+    if(session.sample_missing) return false;
+    if(!session.token || scene.world!=world || scene.player!=actor) {lop_lifecycle_retire(hint,native_ready);return false;}
     LOPExecutionScope scope=lop_scope(&api,&session,&scene);
-    if(!lop_scope_stats(&scope) || !lop_scope_current(&scope) || scope.component_identity!=session.component || scope.list_identity!=session.list || !lop_stat_lease_flags_current(epoch)) {lop_lifecycle_reset(hint);return false;}
+    if(!lop_scope_stats(&scope) || !lop_scope_current(&scope) || scope.component_identity!=session.component || scope.list_identity!=session.list || !lop_stat_lease_flags_current(epoch)) {lop_lifecycle_retire(hint,native_ready);return false;}
     LOPEventBinding next={epoch,scope.world_identity,scope.player_identity,scope.save_identity,
         scope.component_identity,scope.list_identity,session.token};
     bool same=lop_event_binding.epoch==next.epoch && lop_event_binding.world==next.world &&
@@ -44,44 +54,47 @@ static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint
         lop_event_binding.token==next.token;
     if(lop_hooks_installed() && (!same || !atomic_load(&lop_structure_validated)) && !lop_first_live_invariants(&scope)) {
         atomic_store(&lop_structure_validated,false);
-        lop_lifecycle_reset(hint);
+        lop_lifecycle_retire(hint,native_ready);
         return false;
     }
     if(lop_hooks_installed()) atomic_store(&lop_structure_validated,true);
-    if(same) return true;
-    lop_balance_release();
-    if (lop_event_binding.token) lop_retire_unlocked_factors();
-    lop_query_retire();
-    lop_health_source_invalidate();lop_reinforce_invalidate();lop_grindstone_invalidate();
-    lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
-    lop_death_ergo_invalidate();lop_light_dash_clear();lop_p2_clear();
-    if(lop_event_binding.token)(void)lop_weight_suspend();
-    // The prior effect admission is no longer current. Never replay a
-    // command or carry a prior object's ownership into a replacement.
-    atomic_store(&lop_stat_effects,0);
-    if(hint && lop_event_binding.token) (void)mgtMailboxSignalEvent(3);
-    lop_event_binding=next;
-    // The same owner returned above. A new ready pawn can inherit the policy
-    // once. Never run recovery from a periodic read or against an old pawn.
+    if(same && (!native_ready || !lop_ready_observed)) return true;
+    if(!same) {
+        lop_balance_release();
+        if (lop_event_binding.token) lop_retire_unlocked_factors();
+        lop_query_retire();
+        lop_health_source_invalidate();lop_reinforce_invalidate();lop_grindstone_invalidate();
+        lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
+        lop_death_ergo_invalidate();lop_light_dash_clear();lop_p2_clear();
+        if(lop_event_binding.token)(void)lop_weight_suspend();
+        // The prior effect admission is no longer current. Never replay a
+        // command or carry a prior object's ownership into a replacement.
+        atomic_store(&lop_stat_effects,0);
+        bool replaced=lop_event_binding.token!=0;
+        if(hint && replaced) (void)mgtMailboxSignalEvent(3);
+        lop_event_binding=next;
+        if(replaced && lop_world_speed.owned)lop_speed_cleanup_pending=true;
+    }
+    if(!native_ready) {lop_ready_observed=true;return true;}
+    lop_ready_observed=false;
+    if(lop_speed_cleanup_pending) {
+        if(!lop_world_speed_restore()) {lop_speed_uncertain();return false;}
+        lop_speed_cleanup_pending=false;
+        if(!lop_event_binding_current(next) || !lop_stat_lease_flags_current(epoch))return false;
+    }
+    // Only the proven event activates the dormant policy, once per owner.
     uint32_t caps=lop_event_capabilities(), desired=atomic_load(&lop_stat_desired);
     if(caps && lop_stat_lease_current(epoch)) {
-        if(desired & caps & 1u) {
-            int status=lop_activate_health(&api,&session,&scene);
-            if(status || !lop_event_binding_current(next) || !lop_stat_lease_current(epoch)) {
-                if(status!=LOP_NOT_READY) {
-                    atomic_store(&lop_stat_desired,0);
-                    process_tainted=1;
-                    if(active_lease.slot)(void)mgt_mailbox_poison(active_lease.slot,active_lease.hi,active_lease.lo);
-                    lop_event_request();
-                    return false;
-                }
-                desired &= ~1u;
-            }
-        }
         lop_event_admit_policy(desired,lop_ergo_desired(),true);
     }
     if(hint && lop_stat_lease_flags_current(epoch)) (void)mgtMailboxSignalEvent(2);
     return true;
+}
+static inline bool lop_lifecycle_ready(void *actor,bool verified_ready,bool hint) {
+    return lop_lifecycle_acquire(actor,verified_ready,hint,true);
+}
+static inline bool lop_lifecycle_observe_ready(void *actor) {
+    return lop_lifecycle_acquire(actor,true,false,false);
 }
 typedef void (*LOPEndPlay)(void *,uint32_t);
 typedef void (*LOPLifecycleCall)(void *);

@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     folder = Path(scratch)
     artifact = build_offline_xctest(
         "dave_the_diver_offline_save",
+        output_directory=folder,
         modules=[portable_save_support_module(ROOT)],
         test_sources=[
             MODULE / "worker/Save/DaveTheDiverSaves.swift",

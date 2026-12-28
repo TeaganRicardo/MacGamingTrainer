@@ -133,7 +133,7 @@ jobs:
           # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
           MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build core-only --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
-          shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$archive" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save compiled App assets
         if: github.ref == 'refs/heads/main' && steps.app-assets.outputs.cache-hit != 'true'

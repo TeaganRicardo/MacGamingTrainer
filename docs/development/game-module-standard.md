@@ -267,9 +267,9 @@ The module supplies the codec ([Save worker](swift-save-worker.md)). Everything 
 - **Add a new test to Git before running the check scripts.** They list tests with `git ls-files` and skip an untracked one without a word.
 - A test runs on Linux unless its first line, after an optional shebang, is `# mgt-test: macos` or `# mgt-test: both`. Use macOS only for AppKit, signing or real native code.
 - Automated tests use fixtures and the temporary home that the check scripts set.
-- Test behavior: transitions, receipts, round trips, refusals. Tests that match source text, repeat constants or measure offscreen layouts broke on harmless changes and were removed ([#1193](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1193)).
+- Test behavior: transitions, receipts, round trips, refusals. Avoid source-text checks and copied constants. Offscreen Core views can prove native control geometry; they are not a foreground interaction or retail game acceptance.
 - **Numbers.** `commandContract.portableNumericTest` names a tracked Linux test, and the checks refuse a pack with a workbench that has none. Send edits through the Worker, read them back, and cover the unit that is stored for 150%, the game's own value against `0%`, both bounds, and an unchanged value that writes nothing.
-- **The page.** `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` drives the built pack in the real App on macOS ([how it runs](../../tests/fixtures/swift/pack_parity/README.md)).
+- **The page.** `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` drives the signed pack and its actual Worker through mounted production Core views on macOS ([how it runs](../../tests/fixtures/swift/pack_parity/README.md)).
 
 [AGENTS.md](../../AGENTS.md#verify-and-merge) says which commands to run and what a merge needs.
 

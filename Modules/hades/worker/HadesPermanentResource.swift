@@ -24,7 +24,7 @@ extension HadesColdConnect {
     /// Validate the resident delta against its own snapshot, but apply just the
     /// selected key to durable intent after acknowledgement.
     func changePermanentLock(
-        resource: String, locked: Bool, requestID: String, preferences: VersionedDocumentStore,
+        resource: String, locked: Bool, expectedOwner: String?, requestID: String, preferences: VersionedDocumentStore,
         deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
         onPersistenceFailure: (WorkerFailure) -> Void,
         dispatch: (String, String, HadesPreferences.Fields) throws -> Receipt
@@ -35,6 +35,9 @@ extension HadesColdConnect {
         guard let before = observed, before.hasLoadedResources else {
             throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
         }
+        guard let expectedOwner, before.resourceOwnerMatches(expectedOwner) else {
+            throw WorkerFailure("stale_target", "hades.error.staleTarget")
+        }
         guard before.hasValidLocks, let previous = try? HadesPreferences.resourceLocks(before.fields["resourceLocks"]) else {
             throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
@@ -43,7 +46,8 @@ extension HadesColdConnect {
         let method = SelectedWorkerCommand.lockResource.rawValue
         let result = try perform(method, scope: .loadedSave, requestID: requestID, deadline: deadline, current: current,
             validate: { row in
-                guard row.hasValidLocks, let actual = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
+                guard row.resourceOwnerMatches(expectedOwner), row.hasValidLocks,
+                      let actual = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
                       (actual[resource] != nil) == locked else { return false }
                 var expected = previous
                 expected[resource] = actual[resource]
@@ -55,7 +59,8 @@ extension HadesColdConnect {
                 }
                 locks[resource] = actual[resource]
                 return true
-            }, dispatch: { try dispatch($0, method, ["resource": resource, "locked": locked]) })
+            }, dispatch: { try dispatch($0, method, ["resource": resource, "locked": locked,
+                                                    "expectedResourceOwner": expectedOwner]) })
         desired["resourceLocks"] = locks
         do { try HadesPreferences.save(desired, to: preferences) }
         catch let failure as WorkerFailure {
@@ -69,8 +74,8 @@ extension HadesColdConnect {
         return result
     }
 
-    /// Like the resident, this uses the loaded GameState, not a Hero target.
-    /// The status protocol does not identify individual save slots.
+    /// Permanent balances belong to the exact observed loaded save, not a Hero
+    /// or a run. The same resident can adopt another GameState/inventory.
     func editPermanentResource(
         params: HadesPreferences.Fields, requestID: String, preferences: VersionedDocumentStore,
         deadline: ContinuousClock.Instant, current: () -> ProcessLifetime?,
@@ -87,6 +92,10 @@ extension HadesColdConnect {
         guard before.hasLoadedResources else {
             throw WorkerFailure("runtime_not_ready", "hades.error.resourcesNotReady")
         }
+        let expectedOwner = params["expectedResourceOwner"] as? String
+        guard let expectedOwner, before.resourceOwnerMatches(expectedOwner) else {
+            throw WorkerFailure("stale_target", "hades.error.staleTarget")
+        }
         let previous = try HadesPreferences.load(from: preferences)
         guard before.hasValidLocks, let locks = try? HadesPreferences.resourceLocks(before.fields["resourceLocks"]),
               let durable = try? HadesPreferences.resourceLocks(previous["resourceLocks"]), locks == durable,
@@ -96,11 +105,13 @@ extension HadesColdConnect {
             throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         let method = SelectedWorkerCommand.setResource.rawValue
-        let arguments: HadesPreferences.Fields = ["resource": resource, "value": Int(value), "requestId": requestID]
+        let arguments: HadesPreferences.Fields = ["resource": resource, "value": Int(value), "requestId": requestID,
+                                                 "expectedResourceOwner": expectedOwner]
         let locked = locks[resource] != nil
         var next = previous
         let result = try perform(method, scope: .loadedSave, requestID: requestID, deadline: deadline, current: current, validate: { row in
-            guard row.hasValidLocks, let observed = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
+            guard row.resourceOwnerMatches(expectedOwner), row.hasValidLocks,
+                  let observed = try? HadesPreferences.resourceLocks(row.fields["resourceLocks"]),
                   let balances = row.fields["resources"] as? HadesPreferences.Fields,
                   let balance = try? HadesPreferences.number(balances[resource], 0...1_000_000_000, integral: true),
                   !locked || balance == value else { return false }
@@ -117,16 +128,25 @@ extension HadesColdConnect {
             catch {
                 // Never send a Hero-wide rollback to a missing or different
                 // Hero. Reconnect can reconcile the durable document later.
-                guard before.ready, result.ready, before.heroID.utf8.elementsEqual(result.heroID.utf8) else {
+                guard before.ready, result.ready, before.heroID.utf8.elementsEqual(result.heroID.utf8),
+                      let metricOwner = result.metricOwner else {
                     detach()
                     throw error
                 }
-                _ = try restoreLocks(previous, deadline: deadline, current: current) {
-                    try dispatch($0, "configure_locks", $1)
+                let rollbackTarget: HadesPreferences.Fields = ["heroId": result.heroID, "metricOwner": metricOwner]
+                _ = try restoreLocks(previous, deadline: deadline, current: current, validate: { row in
+                    row.resourceOwnerMatches(expectedOwner) && row.metricTargetMatches(rollbackTarget)
+                }) { id, params in
+                    var scoped = params
+                    scoped["target"] = rollbackTarget
+                    scoped["expectedResourceOwner"] = expectedOwner
+                    return try dispatch(id, "configure_locks", scoped)
                 }
                 throw error
             }
         }
+        let actual = (result.fields["resources"] as! HadesPreferences.Fields)[resource] as! NSNumber
+        try Self.requireValueReadback(actual: actual.doubleValue, requested: value)
         return result
     }
 }

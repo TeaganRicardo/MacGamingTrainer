@@ -172,7 +172,8 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
                 timeoutSeconds: 15.0,
                 requiresTrustedTarget: false,
                 requiresTargetOwnership: false,
-                supportsOfflineIntent: false
+                supportsOfflineIntent: false,
+                pureObservation: command == "core.save.list" || command == "core.save.open_folder"
             )
         }
         return entries

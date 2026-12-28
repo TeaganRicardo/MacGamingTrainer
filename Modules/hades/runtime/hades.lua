@@ -1466,10 +1466,10 @@ function runtime.status()
   local heroId = ready and (runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":" .. instanceId(unit) .. ":" .. tostring(unit.ObjectId)) or ""
   -- A raw numeric edit belongs to this resident, loaded save, run, Hero,
   -- room and physical map. The same Hero/ObjectId can survive a map load.
-  local metricContext
-  if resourcesReady and type(GameState) == "table" then
-    metricContext = runtime.generationId .. ":save:" .. instanceId(GameState) .. ":" .. instanceId(resourceOwner())
-      .. (type(CurrentRun) == "table" and (":run:" .. instanceId(CurrentRun)) or "")
+  local resourceOwnerToken, metricContext
+  if resourcesReady then
+    resourceOwnerToken = runtime.generationId .. ":save:" .. instanceId(GameState) .. ":" .. instanceId(resourceOwner())
+    metricContext = resourceOwnerToken .. (type(CurrentRun) == "table" and (":run:" .. instanceId(CurrentRun)) or "")
   end
   local metricOwner
   if status == "ready" and alive and metricContext and type(room) == "table" and type(MapState) == "table" then
@@ -1483,6 +1483,7 @@ function runtime.status()
     status = status, scene = scene, roomName = roomName,
     heroReady = ready, resourcesReady = resourcesReady, heroId = heroId,
     metricGeneration = runtime.generationId, metricContext = metricContext, metricOwner = metricOwner,
+    resourceOwnerToken = resourceOwnerToken,
     metricGaugeReady = ready and not unit.SuperActive and finite(unit.SuperMeterLimit) and unit.SuperMeterLimit >= 0 or false,
     invincible = invincible,
     health = heroNumber(ready and unit.Health), maxHealth = heroNumber(ready and unit.MaxHealth),

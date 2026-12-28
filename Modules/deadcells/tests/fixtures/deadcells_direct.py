@@ -178,7 +178,7 @@ class Session(OwnedDirectSession):
         owner = {"pid": self.peer.pid, "runId": live["runId"]}
         metric_owner = dict(owner, metricOwner=live["metricOwner"])
         assert isinstance(live["metricOwner"], int) and live["metricOwner"] > 0, live
-        scoped = {"gold", "cells", "health", "flasks", "curse", "levelTime"}
+        scoped = {"gold", "cells", "health", "flasks", "curse", "levelTime", "malaise"}
         for control, field in (("gold", "money"), ("cells", "cells"), ("health", "life"),
                                ("flasks", "healings"), ("curse", "curseCounter"), ("malaise", "heroInfection"),
                                ("levelTime", "gameTimeS"), ("freezeTimer", "stopGameTime"), ("gameSpeed", "gameSpeed")):

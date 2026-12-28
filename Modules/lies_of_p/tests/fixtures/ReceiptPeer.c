@@ -264,7 +264,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // then the next explicit read witnesses native readiness. No replay.
         static bool chosen=false;
         static const char menu[]="{\"binding\":\"0\",\"vitals\":[[0,0],[0,0],[0,0],[0,0]],\"valid\":0,\"active\":0,\"capabilities\":0,\"intentCapabilities\":271,\"dilation\":0,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
-        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[100,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
+        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
         const char *reply=menu;
         if(words[0]==1) {
             if(words[1]||words[3]||words[4]||words[5]||hasActiveReservation()) _exit(77);
@@ -276,9 +276,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         finishRequest(lease,request,MGT_MAILBOX_SUCCESS,0,reply,strlen(reply),started);return;
     }
     bool speed_mode=!strncmp(mode,"event-speed",11),p0_mode=!strncmp(mode,"event-p0",8),damage_mode=!strncmp(mode,"event-damage",12),p1_mode=!strncmp(mode,"event-p1",8),vd_mode=!strncmp(mode,"event-sight-death",17),ordinary_mode=!strncmp(mode,"event-ordinary",14),p2_mode=!strncmp(mode,"event-p2",8),invul_mode=!strcmp(mode,"event-invul"),reinforcement_mode=!strncmp(mode,"event-reinforcement",19),grindstone_mode=!strncmp(mode,"event-grindstone",16);
+    const bool preserve_speed=speed_mode&&words[0]==2&&words[19]==1&&words[2]==UINT32_C(1065353216);
     if ((words[0]!=2 && words[1]) ||
         (words[2]!=UINT32_C(1065353216) && !(speed_mode&&words[0]==2&&words[2]==UINT32_C(1069547520))) || words[5] ||
-        words[6] || words[7] || words[8] || words[9] || words[10] || words[11] || words[19] || words[20] || words[21] ||
+        words[6] || words[7] || words[8] || words[9] || words[10] || words[11] || (words[19]&&!preserve_speed) || words[20] || words[21] ||
         (words[13]!=UINT32_C(1065353216) && !(damage_mode&&words[0]==2&&words[13]==UINT32_C(1073741824))) ||
         (words[14]!=UINT32_C(1065353216) && !(damage_mode&&words[0]==2&&words[14]==UINT32_C(1056964608))) ||
         (words[15]!=UINT32_C(1065353216) && !(p1_mode&&words[0]==2&&words[15]==UINT32_C(1069547520))) ||
@@ -307,16 +308,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         bool nondefault=words[1]||words[2]!=UINT32_C(1065353216)||words[12]!=UINT32_C(1065353216)||words[13]!=UINT32_C(1065353216)||words[14]!=UINT32_C(1065353216)||words[15]!=UINT32_C(1065353216)||words[16]!=UINT32_C(1065353216)||words[17]!=UINT32_C(1065353216)||words[18]!=UINT32_C(1065353216);
         if(!capabilities || (words[1]&~capabilities) || words[3] ||
             (nondefault?words[4]!=binding:words[4]!=0)) _exit(76);
-        reservation(words[0]==6?"disableAll":"apply",nondefault?(grindstone_mode?(words[1]==UINT32_C(536870912)?"grindstone-1":words[1]==UINT32_C(805306368)?"grindstone-both":"grindstone-other"):reinforcement_mode?"reinforcement-1":invul_mode?(words[1]==32?"invul-only":words[1]==33?"invul-both":"health-only"):p2_mode?"p2-1":ordinary_mode?"ordinary-1":vd_mode?"vd-1":p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
-        mark(grindstone_mode?"grindstone":reinforcement_mode?"reinforcement":invul_mode?"invul":p2_mode?"p2":ordinary_mode?"ordinary":vd_mode?"sight-death":p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
-        if ((words[1] & 1) && !(active & 1)) health = 100;
+        reservation(words[0]==6?"disableAll":"apply",preserve_speed?"preserve-1":nondefault?(grindstone_mode?(words[1]==UINT32_C(536870912)?"grindstone-1":words[1]==UINT32_C(805306368)?"grindstone-both":"grindstone-other"):reinforcement_mode?"reinforcement-1":invul_mode?(words[1]==32?"invul-only":words[1]==33?"invul-both":"health-only"):p2_mode?"p2-1":ordinary_mode?"ordinary-1":vd_mode?"vd-1":p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
+        mark(preserve_speed?"speed-preserved":grindstone_mode?"grindstone":reinforcement_mode?"reinforcement":invul_mode?"invul":p2_mode?"p2":ordinary_mode?"ordinary":vd_mode?"sight-death":p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
         active=words[1];
         if(!strcmp(mode,"event-grindstone-malformed")&&nondefault)active&=~UINT32_C(536870912);
         if(!strcmp(mode,"event-reinforcement-malformed")&&nondefault)active&=~UINT32_C(268435456);
         if(ordinary_mode){ordinary_applied=nondefault;light_observed=false;}
         if(!strcmp(mode,"event-ordinary-malformed")&&nondefault){active&=~UINT32_C(1048576);light_observed=true;}
         if(!strcmp(mode,"event-sight-death-malformed")&&nondefault)active&=~UINT32_C(262144);
-        dilation=words[2];speed_owned=dilation!=UINT32_C(1065353216);
+        if(!preserve_speed){dilation=words[2];speed_owned=dilation!=UINT32_C(1065353216);}
         gain=words[12];damage=words[13];defense=words[14];movement=words[15];guard=words[16];attack_speed=words[17];enemy_animation=words[18];
         if(!strcmp(mode,"event-p2-malformed")&&nondefault)enemy_animation=UINT32_C(1069547520);
         if(!strcmp(mode,"event-p1-malformed")&&nondefault)attack_speed=UINT32_C(1065353216);
@@ -328,7 +328,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     } else if (words[0] == 4) {
         bool afterLoading = !strcmp(mode, "loading-write") || !strcmp(mode, "loading-read") ||
                             !strcmp(mode, "read-malformed");
-        reservation("ergo", afterLoading ? "new-after-reading" : words[4] == binding ? "write-1" : "stale-1");
+        static unsigned terminalWrites;
+        const bool terminalMode=!strcmp(mode,"terminal-error");
+        reservation("ergo", afterLoading ? "new-after-reading" : terminalMode&&terminalWrites ?
+            "new-after-terminal" : words[4] == binding ? "write-1" : "stale-1");
         if (words[4] != binding) {
             mark("refused");
             finishRequest(lease, request, MGT_MAILBOX_ERROR, -42, "changed", 7, started);
@@ -337,6 +340,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         mark("write");
         ergo = words[3];
         returned = ergo;
+        if(terminalMode && terminalWrites++==0) {
+            finishRequest(lease,request,MGT_MAILBOX_ERROR,-43,"unconfirmed",11,started);return;
+        }
         if (!strcmp(mode, "lost")) usleep(900000);
         if (!strcmp(mode, "badjson")) {
             finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{bad", 4, started);

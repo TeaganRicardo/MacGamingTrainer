@@ -164,7 +164,7 @@ SET_METRIC_LOCK = 173
 RUN_LOCKS = (*SCROLL_ITEMS, "curseCounter", "scrollFragments")
 # Ordinary values with one current run/actor/inventory owner. The static edit
 # uses expected_target; a RUN_LOCKS command carries the same token as four bytes.
-METRIC_OWNER_FIELDS = ("life", "cells", "money", "healings", *RUN_LOCKS, "gameTimeS", "extraJumps")
+METRIC_OWNER_FIELDS = ("life", "cells", "money", "healings", *RUN_LOCKS, "gameTimeS", "extraJumps", "heroInfection")
 FACTOR_LOCKS = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
 # APPLY_PREFERENCES uses three more bits after the three loot percentages
 # to distinguish explicitly pinned neutral factors from released controls.

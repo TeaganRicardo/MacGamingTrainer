@@ -56,7 +56,6 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as tempora
     module = ROOT / "Modules/hades"
     run_offline_xctest(
         "hades_save_value_wire",
-        methods=["testWirePrecision", "testDeepDetails"],
         modules=[portable_save_support_module(ROOT)],
         test_sources=[
             module / "worker/HadesSavePack.swift",

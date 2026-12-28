@@ -11,11 +11,12 @@ import select
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import swiftpm_offline_fixture
-from offline_xctest import run_offline_xctest
+from offline_xctest import build_offline_xctest, run_offline_xctest
 from swiftpm_offline_fixture import _driver, _fixture_command, _fixture_recipe, _module_input
 from swift_fixture_layout import SWIFT_PACKAGE_NAME, SwiftModule
 
@@ -140,7 +141,9 @@ def verify_offline_xctest_graph_and_runner():
             failed = io.StringIO()
             try:
                 with redirect_stdout(failed):
-                    run("testAExpectedFailure", "testZLaterSentinel")
+                    # The class, not a parallel list of methods, owns all
+                    # cases. An added failure cannot disappear from CI.
+                    run_offline_xctest("native_runner_probe", modules=modules, test_sources=[probe])
             except subprocess.CalledProcessError as error:
                 assert error.returncode == 1, failed.getvalue()
             else:
@@ -213,6 +216,25 @@ def verify_offline_xctest_graph_and_runner():
                 raise AssertionError("A zero-case XCTest run was accepted")
             assert set(cache.glob("xctest-*")) == versions
         print("offline_xctest_failure_sentinel_and_empty_selection_ok")
+
+        # A no-cache workspace is deleted before the build driver returns.
+        # Exercise the published artifact afterwards, as the Dave watchdog
+        # does, with the same actual XCTest and its execution sentinel.
+        with patch.object(swiftpm_offline_fixture, "CORE_CACHE", cache), patch.dict(os.environ, {"MGT_SWIFT_TEST_CACHE": "0"}):
+            artifact = build_offline_xctest("native_runner_probe", modules=modules, test_sources=[probe],
+                                            output_directory=folder / "owned-test")
+            assert artifact.exists() and artifact.parent == (folder / "owned-test").resolve()
+            selector = "OfflineFixtureTests.FixtureContracts/testZLaterSentinel"
+            if sys.platform == "darwin":
+                xctest = subprocess.check_output(["xcrun", "--find", "xctest"], text=True).strip()
+                command = [xctest, "-XCTest", selector, artifact]
+            else:
+                command = [artifact, selector]
+            output = subprocess.check_output(command, text=True, stderr=subprocess.STDOUT, timeout=20)
+            assert "offline_native_sentinel_ok support_a" in output, output
+            assert re.search(r"Test Case '[^'\n]*\btestZLaterSentinel\]?' passed", output), output
+            assert set(cache.glob("xctest-*")) == versions
+        print("offline_xctest_caller_artifact_survives_no_cache_workspace_ok")
 
 
 if __name__ == "__main__":
