@@ -429,9 +429,13 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             let receipt = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "write-1", current: {
                 ownerChecks += 1
                 if ownerChecks == 2 { listener(3) }
-                if mailbox.receiptPending, let row = try journal.read()?.requests.first, row.outcome == .confirmed {
-                    try require(row.requestID == "write-1" && row.receipt?["binding"] as? String == "17" &&
-                                (row.receipt?["ackSequence"] as? Int ?? 0) > 0)
+                // Admission is first, business proof is second, and the
+                // current-owner guard inside the physical ACK is third.
+                if ownerChecks == 3 {
+                    let row = try journal.read()?.requests.first
+                    try require(row?.outcome == .confirmed && row?.requestID == "write-1" &&
+                                row?.receipt?["binding"] as? String == "17" &&
+                                (row?.receipt?["ackSequence"] as? Int ?? 0) > 0)
                     provedBeforeACK = true
                 }
                 return current()
