@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(MachO)
+import Darwin
 import MachO
 import MachO.dyld.utils
 #endif
@@ -262,16 +263,74 @@ struct SteamBundleInstall {
 }
 
 #if canImport(MachO)
-extension SteamBundleInstall {
-    // Let dyld select slices, including universal files. Read only the requested
-    // load commands without executing the image or opening a debugger session.
-    func sliceUUID(cpu: cpu_type_t) -> String? {
-        var id: String?
-        _ = macho_for_each_slice(executable.path) { header, _, size, stop in
+/// The legacy on-disk stamp is a contract. Keep its field order and units;
+/// current in-memory comparisons additionally distinguish changes in mode.
+struct RegularFileIdentity: Equatable {
+    let persistedStamp: String
+    let size: off_t
+    private let mode: mode_t
+
+    private init?(_ info: stat) {
+        guard info.st_mode & S_IFMT == S_IFREG else { return nil }
+        size = info.st_size
+        mode = info.st_mode
+        persistedStamp = [String(info.st_dev), String(info.st_ino), String(info.st_gen), String(info.st_size),
+                          String(info.st_birthtimespec.tv_sec), String(info.st_birthtimespec.tv_nsec),
+                          String(info.st_ctimespec.tv_sec), String(info.st_ctimespec.tv_nsec),
+                          String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)].joined(separator: ":")
+    }
+
+    static func at(_ url: URL) -> Self? {
+        var info = stat()
+        return lstat(url.path, &info) == 0 ? Self(info) : nil
+    }
+
+    static func of(_ fd: Int32) -> Self? {
+        var info = stat()
+        return fstat(fd, &info) == 0 ? Self(info) : nil
+    }
+}
+
+/// The UUID is evidence about one regular file, not an identity for every copy.
+/// Read only the requested Mach-O executable slice, through the observed fd.
+struct ExecutableUUIDProof: Equatable {
+    let url: URL
+    let uuid: UUID
+    private let cpu: cpu_type_t
+    private let identity: RegularFileIdentity
+
+    private static func canonical(_ url: URL) -> URL { url.resolvingSymlinksInPath().standardizedFileURL }
+
+    func isCurrent(at requested: URL) -> Bool {
+        Self.canonical(requested) == url && RegularFileIdentity.at(url) == identity
+    }
+
+    static func read(_ requested: URL, cpu: cpu_type_t, reusing previous: Self? = nil) -> Self? {
+        let url = canonical(requested)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        guard let identity = RegularFileIdentity.of(fd), identity.size > 0,
+              identity == RegularFileIdentity.at(url), canonical(requested) == url else { return nil }
+        let proof: Self
+        if let previous, previous.url == url, previous.cpu == cpu, previous.identity == identity {
+            proof = previous
+        } else {
+            guard let uuid = readUUID(fd, cpu: cpu) else { return nil }
+            proof = Self(url: url, uuid: uuid, cpu: cpu, identity: identity)
+        }
+        guard RegularFileIdentity.of(fd) == identity, proof.isCurrent(at: requested) else { return nil }
+        return proof
+    }
+
+    private static func readUUID(_ fd: Int32, cpu: cpu_type_t) -> UUID? {
+        var id: UUID?
+        let status = macho_for_each_slice_in_fd(fd) { header, _, size, stop in
             var cursor = MemoryLayout<mach_header_64>.size
             guard size >= cursor, header.pointee.magic == MH_MAGIC_64,
                   header.pointee.cputype == cpu else { return }
             stop.pointee = true
+            guard header.pointee.filetype == MH_EXECUTE else { return }
             let end = cursor + Int(header.pointee.sizeofcmds)
             guard end <= size else { return }
             let bytes = UnsafeRawPointer(header)
@@ -281,13 +340,19 @@ extension SteamBundleInstall {
                 let length = Int(command.cmdsize)
                 guard length >= MemoryLayout<load_command>.size, cursor + length <= end else { return }
                 if command.cmd == LC_UUID, length == MemoryLayout<uuid_command>.size {
-                    id = UUID(uuid: bytes.loadUnaligned(fromByteOffset: cursor, as: uuid_command.self).uuid).uuidString
+                    id = UUID(uuid: bytes.loadUnaligned(fromByteOffset: cursor, as: uuid_command.self).uuid)
                     return
                 }
                 cursor += length
             }
         }
-        return id
+        return status == 0 ? id : nil
+    }
+}
+
+extension SteamBundleInstall {
+    func sliceUUID(cpu: cpu_type_t) -> String? {
+        ExecutableUUIDProof.read(executable, cpu: cpu)?.uuid.uuidString
     }
 }
 #endif

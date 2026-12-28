@@ -49,6 +49,7 @@ final class DaveDirect {
     private(set) var isWarmReady = false
     private(set) var retainedReceiptPending = false
     #if canImport(Darwin)
+    private var verifiedFile: (lifetime: ProcessLifetime, proof: ExecutableUUIDProof)?
     private var activeTarget: BackendTarget?
     private var endpoint: MailboxEndpoint?
     private var mailbox: CommandMailbox?
@@ -98,8 +99,14 @@ final class DaveDirect {
             state = .unsupported
             throw DaveLive.unavailable
         }
-        guard verified?.same(target.lifetime) != true else { return }
-        do { try verifyFiles(target.executable.url) } catch {
+        do {
+            if let verifiedFile, verifiedFile.lifetime.same(target.lifetime) {
+                // A copy with the same bytes and UUID is not this process's verified file.
+                guard verifiedFile.proof.isCurrent(at: target.executable.url) else { throw DaveLive.unavailable }
+            } else {
+                verifiedFile = (target.lifetime, try verifyFiles(target.executable.url))
+            }
+        } catch {
             state = .incompatible
             throw error
         }
@@ -107,10 +114,8 @@ final class DaveDirect {
     }
 
     #if canImport(Darwin)
-    private func verifyFiles(_ executable: URL) throws {
-        let uuidProbe = SteamBundleInstall(bundle: executable, executable: executable, manifest: executable)
-        guard let slice = uuidProbe.sliceUUID(cpu: CPU_TYPE_ARM64),
-              slice.uppercased() == uuid.uuidString.uppercased() else {
+    @discardableResult private func verifyFiles(_ executable: URL) throws -> ExecutableUUIDProof {
+        guard let proof = ExecutableUUIDProof.read(executable, cpu: CPU_TYPE_ARM64), proof.uuid == uuid else {
             throw DaveLive.unavailable
         }
         let evidence = module.appendingPathComponent("dave_the_diver.installed_source_hashes.json")
@@ -126,6 +131,8 @@ final class DaveDirect {
             let data = try Data(contentsOf: candidate, options: .mappedIfSafe)
             guard saveHash(data) == expected else { throw DaveLive.unavailable }
         }
+        guard proof.isCurrent(at: executable) else { throw DaveLive.unavailable }
+        return proof
     }
 
     private func installation(verifyUniqueness: Bool = false) -> SteamBundleInstall? {
@@ -218,15 +225,7 @@ final class DaveDirect {
     }
 
     func currentTarget(_ target: BackendTarget) -> ProcessLifetime? {
-        #if canImport(Darwin)
-        let owner = target.lifetime
-        guard let live = ProcessLifetime.identify(owner.pid), live.same(owner),
-              let path = TrainerTargetExecutable.path(for: live.pid),
-              TrainerTargetExecutable(path).url == target.executable.url else { return nil }
-        return live
-        #else
-        nil
-        #endif
+        target.currentLifetime()
     }
 
     /// Verify the already-connected mailbox still belongs to the sole matching

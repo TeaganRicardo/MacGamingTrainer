@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(MachO)
+import MachO
+#endif
 
 enum WorkerConfiguration {
     static let identity = BackendProtocolExpectation(gameID: "sample", hostProtocolVersion: 1, moduleProtocolVersion: 1)
@@ -77,6 +80,54 @@ private func checkLaunchAndTarget() throws {
     try refuses("locate", "target_unidentified", "gameProcessUnidentified")
     check(worker.opened == ["steam://run/42"], "a refused launch opened Steam: \(worker.opened)")
 }
+
+private func checkTargetIdentity() {
+    let owner = ProcessLifetime(pid: 7, identity: "first")
+    let target = BackendTarget(lifetime: owner, executable: TrainerTargetExecutable(SampleWorker.program))
+    var current = owner
+    let identify: (pid_t) -> ProcessLifetime? = { _ in current }
+    check(target.currentLifetime(identify: identify, path: { _ in SampleWorker.program }) == owner, "same owner")
+    check(target.currentLifetime(identify: identify, path: { _ in "/other/sample" }) == nil, "changed path")
+    check(target.currentLifetime(identify: identify, path: { _ in
+        current = ProcessLifetime(pid: 7, identity: "second")
+        return SampleWorker.program
+    }) == nil, "owner changed during path observation")
+    check(target.currentLifetime(identify: identify, path: { _ in SampleWorker.program }) == nil, "recycled pid")
+}
+
+#if canImport(MachO)
+private func checkExecutableProof(_ directory: URL) throws {
+    let files = FileManager.default
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let image = URL(fileURLWithPath: CommandLine.arguments[0])
+    let selected = directory.appendingPathComponent("selected"), other = directory.appendingPathComponent("other")
+    let alias = directory.appendingPathComponent("alias")
+    try files.copyItem(at: image, to: selected)
+    try files.copyItem(at: image, to: other)
+    try files.createSymbolicLink(at: alias, withDestinationURL: selected)
+    #if arch(arm64)
+    let cpu = CPU_TYPE_ARM64
+    #else
+    let cpu = CPU_TYPE_X86_64
+    #endif
+    guard let original = ExecutableUUIDProof.read(alias, cpu: cpu),
+          let copy = ExecutableUUIDProof.read(other, cpu: cpu) else { fatalError("fixture UUID unreadable") }
+    check(original != copy && original.uuid == copy.uuid, "equal bytes are not proof of the same file")
+    check(ExecutableUUIDProof.read(selected, cpu: cpu, reusing: original) == original, "unchanged canonical file")
+    try files.removeItem(at: alias)
+    try files.createSymbolicLink(at: alias, withDestinationURL: other)
+    check(!original.isCurrent(at: alias), "symlink retarget")
+    try files.removeItem(at: selected)
+    try files.moveItem(at: other, to: selected)
+    check(!original.isCurrent(at: selected), "same pathname, different inode")
+    guard let replacement = ExecutableUUIDProof.read(selected, cpu: cpu, reusing: original) else { fatalError("replacement") }
+    check(replacement != original && replacement.uuid == original.uuid, "replacement cannot inherit cached proof")
+    let empty = directory.appendingPathComponent("empty")
+    try Data().write(to: empty)
+    check(ExecutableUUIDProof.read(empty, cpu: cpu) == nil, "empty is not an executable")
+    check(ExecutableUUIDProof.read(directory, cpu: cpu) == nil, "directory is not an executable")
+}
+#endif
 
 /// A game folder without an application bundle, in any Steam library.
 private func checkInstalledFile(_ home: URL) throws {
@@ -210,7 +261,11 @@ private func checkMetricPreEntryAuthority() {
 enum WorkerGameTargetTest {
     static func main() throws {
         try checkLaunchAndTarget()
+        checkTargetIdentity()
         let home = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+        #if canImport(MachO)
+        try checkExecutableProof(home.appendingPathComponent("proof"))
+        #endif
         try checkInstalledFile(home)
         let uniqueHome = home.appendingPathComponent("unique")
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)

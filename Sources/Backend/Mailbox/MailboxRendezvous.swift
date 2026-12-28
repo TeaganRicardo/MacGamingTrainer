@@ -91,12 +91,8 @@ struct MailboxEndpoint {
     static func forTarget(
         _ target: BackendTarget, tag: String, game: UUID, helperFile: URL, cpu: cpu_type_t
     ) throws -> MailboxEndpoint {
-        let owner = target.lifetime
-        let executable = target.executable.url
-        return try MailboxEndpoint(tag: tag, pid: owner.pid, game: game, helperFile: helperFile, cpu: cpu) {
-            guard let live = ProcessLifetime.identify(owner.pid), live.same(owner),
-                  let path = TrainerTargetExecutable.path(for: live.pid) else { return false }
-            return TrainerTargetExecutable(path).url == executable
+        try MailboxEndpoint(tag: tag, pid: target.lifetime.pid, game: game, helperFile: helperFile, cpu: cpu) {
+            target.currentLifetime() != nil
         }
     }
 
