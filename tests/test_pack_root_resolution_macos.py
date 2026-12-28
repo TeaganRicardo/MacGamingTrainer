@@ -55,7 +55,9 @@ class PackRootResolutionTests(unittest.TestCase):
                 # the production reference_pack stays small and unchanged.
                 declaration = module / "commands.json"
                 commands = json.loads(declaration.read_bytes())
-                next(row for row in commands if row["name"] == "status")["pureObservation"] = True
+                for row in commands:
+                    if row["name"] in {"status", "diagnostics"}:
+                        row["pureObservation"] = True
                 for command, trusted, ownership in (
                     ("fixture_connect", True, True), ("fixture_disconnect", True, True),
                     ("fixture_local_disconnect", False, False),
@@ -147,6 +149,7 @@ class PackRootResolutionTests(unittest.TestCase):
             let pendingRead = fixtureDirectory.appendingPathComponent("fixture-terminal-read-crash")
             if FileManager.default.fileExists(atPath: pendingRead.path) {
                 try FileManager.default.removeItem(at: pendingRead)
+                try trace("fixture_pure_read_lost")
                 exit(7)
             }
         case .fixtureConnect:
@@ -188,7 +191,8 @@ class PackRootResolutionTests(unittest.TestCase):
             }
             if gold == 17 {
                 try Data(request.id.utf8).write(to: blocked, options: .atomic)
-                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
+                try trace("fixture_live_write_lost:" + request.id)
+                exit(9) // The live write ran; its Worker actually lost the reply.
             }
 """
             desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'

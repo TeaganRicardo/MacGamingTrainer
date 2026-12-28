@@ -798,6 +798,12 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             # A read-only refresh failure retains the native reason in the
             # exported report, but the diagnostics row shows localized copy.
             run1.set_scene("lua-fail-once")
+            row, _ = client.call("diagnostics_passive")
+            assert row["ok"] is True and row["targetScope"] == {"kind": "observation"}, row
+            passive_refresh = next(c for c in assert_diagnostic_report(row)["checks"] if c["id"] == "runtimeRefresh")
+            assert passive_refresh["status"] == "unknown", passive_refresh
+            assert passive_refresh["detail"] == "hades2.diagnostics.detail.residentDisconnected", passive_refresh
+            # The passive diagnostic must not consume the next resident request's one-shot error.
             row, _ = client.call("diagnostics")
             assert row["ok"] is True, row
             refresh_check = next(c for c in assert_diagnostic_report(row)["checks"] if c["id"] == "runtimeRefresh")

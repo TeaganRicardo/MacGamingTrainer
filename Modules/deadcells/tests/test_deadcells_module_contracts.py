@@ -91,7 +91,7 @@ assert not {"status", "set_desired", "restore_desired", "disable_all"} & command
 assert not any(name.startswith("live_") for name in commands)
 assert {name for name, row in commands.items() if row.get("pureObservation")} == {
     "pack_status", "diagnostics", "list_profiles", "item_description_catalog", "workshop_catalog",
-    "save_editor_inventory", "save_editor_query", "save_editor_detail", "save_editor_review",
+    "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_detail", "save_editor_review",
 }
 assert {name for name in commands if name.startswith("pack_")} == {
     "pack_status", "pack_connect", "pack_launch", "pack_disconnect", "pack_quit",

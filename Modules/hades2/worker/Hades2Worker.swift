@@ -342,7 +342,7 @@ final class Hades2Worker: WorkerAdapter {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
         case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
-        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
+        case .diagnostics, .diagnosticsPassive: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
     }
@@ -797,13 +797,13 @@ final class Hades2Worker: WorkerAdapter {
             return try configuration(action, params)
         case .disableAll:
             return try dispatchDisableAll(params)
-        case .diagnostics:
+        case .diagnostics, .diagnosticsPassive:
             previous = nil
             guard let profiles, let saves else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
             return profiles.scan.diagnostics(
                 diagnosticReport: diagnosticReport, installation: saves.codec.installation,
                 service: saves.worker.service,
-                liveRefresh: reader.map { activeReader in
+                liveRefresh: action == .diagnosticsPassive ? nil : reader.map { activeReader in
                     {
                         let raw = try activeReader.status()
                         if activeReader.lastGenerationReset {
