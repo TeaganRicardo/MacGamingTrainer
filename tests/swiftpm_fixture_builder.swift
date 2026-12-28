@@ -149,21 +149,33 @@ private func stage(_ target: GraphExecution.Target, package: URL) throws -> [Str
     return order
 }
 
-private func declaration(_ target: GraphExecution.Target, files: [String]) throws -> String {
-    let name = literal(target.name)
-    let common = ".\(target.kind)(name: \(name), dependencies: \(literals(target.dependencies)), path: \(name), sources: \(literals(files))"
-    if target.kind == "testTarget" {
-        if target.flags.isEmpty { return common + ")" }
-        return common + ", swiftSettings: [.unsafeFlags(\(literals(target.flags)))])"
-    }
+private func splitFlags(_ rawFlags: [String]) throws -> (swift: [String], link: [String]) {
     var swift: [String] = [], link: [String] = []
-    var flags = target.flags.makeIterator()
+    var flags = rawFlags.makeIterator()
     while let flag = flags.next() {
         if flag == "-Xlinker" {
             guard let next = flags.next() else { throw DriverError(message: "Missing fixture linker argument") }
             link.append(next)
         } else { swift.append(flag) }
     }
+    return (swift, link)
+}
+
+private func cliFlags(_ rawFlags: [String]) throws -> [String] {
+    let (swift, link) = try splitFlags(rawFlags)
+    return swift.flatMap { ["-Xswiftc", $0] } + link.flatMap { ["-Xlinker", $0] }
+}
+
+private func declaration(_ target: GraphExecution.Target, files: [String]) throws -> String {
+    let name = literal(target.name)
+    let common = ".\(target.kind)(name: \(name), dependencies: \(literals(target.dependencies)), path: \(name), sources: \(literals(files))"
+    if target.kind == "testTarget" {
+        // Test target flags are passed on the swift test / swift build --build-tests
+        // CLI so Linux's synthesized *PackageDiscoveredTests target and test
+        // binary linker receive the same module search paths and linker flags.
+        return common + ")"
+    }
+    let (swift, link) = try splitFlags(target.flags)
     let linker = link.isEmpty ? "" : ", linkerSettings: [.unsafeFlags(\(literals(link)))]"
     return common + ", swiftSettings: [.unsafeFlags(\(literals(swift)))]\(linker))"
 }
@@ -186,8 +198,11 @@ private func build(_ request: GraphExecution) throws {
     try write(Data(manifest.utf8), to: package.appendingPathComponent("Package.swift"))
     let base = ["--build-system", "native", "--package-path", package.path,
                 "--scratch-path", root.appendingPathComponent("build").path]
+    let testFlags = try request.targets
+        .filter { $0.kind == "testTarget" }
+        .flatMap { try cliFlags($0.flags) }
     if request.buildTestsOnly {
-        let command = ["build"] + base + ["--manifest-cache", "local", "--build-tests"] + sdk
+        let command = ["build"] + base + ["--manifest-cache", "local", "--build-tests"] + testFlags + sdk
         try run(swift, command, cwd: request.workingDirectory)
         let bin = try run(swift, ["build"] + base + ["--manifest-cache", "local", "--show-bin-path"] + sdk, cwd: request.workingDirectory, capture: true)
         let binaries = URL(fileURLWithPath: String(decoding: bin, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
@@ -213,7 +228,7 @@ private func build(_ request: GraphExecution) throws {
     if let methods = request.methods {
         let testClass = request.testClass ?? "FixtureContracts"
         let filter = "\(testClass)/(" + methods.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")$"
-        let command = ["test"] + base + ["--manifest-cache", "none", "--filter", filter] + sdk
+        let command = ["test"] + base + ["--manifest-cache", "none", "--filter", filter] + testFlags + sdk
         let result = try run(swift, command, cwd: request.workingDirectory, capture: true, combine: true)
         FileHandle.standardOutput.write(result)
         let transcript = String(decoding: result, as: UTF8.self)
