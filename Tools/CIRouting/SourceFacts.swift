@@ -7,6 +7,42 @@ extension Router {
         return owner(path) != nil && p.count == 4 && p[2] == "tests" && p[3].hasPrefix("test_") && p[3].hasSuffix(".py")
     }
 
+    func mountedOwners(_ path: String) -> Set<String> {
+        if path == "tests/stage5_pack_parity.py" || path.hasPrefix("tests/fixtures/swift/pack_parity/") {
+            return modules
+        }
+        if let id = owner(path), path.hasPrefix("Modules/\(id)/tests/pack_parity/") { return [id] }
+        return []
+    }
+
+    func testInput(_ path: String) -> Bool {
+        if path.hasPrefix("tests/") { return true }
+        guard let id = owner(path) else { return false }
+        return path.hasPrefix("Modules/\(id)/tests/")
+    }
+
+    func mountedConsumers(_ paths: [String]) throws -> Set<String> {
+        var pending = paths.filter { testInput($0) && !$0.hasSuffix(".md") }
+        var packs = Set<String>(), seen = Set<String>()
+        while let path = pending.popLast() {
+            guard seen.insert(path).inserted else { continue }
+            // The mounted harness is a terminal consumer. Its entrypoint name
+            // (e.g. prepare.py) is not a dependency of unrelated test suites.
+            let direct = mountedOwners(path)
+            if !direct.isEmpty { packs.formUnion(direct); continue }
+            let index = try sourceIndex.get()
+            guard let consumers = index.testConsumers(path) else {
+                // An implicit input can reach every mounted entry in its tree.
+                for entry in index.entries where owner(path) == nil || owner(entry.path) == owner(path) {
+                    packs.formUnion(mountedOwners(entry.path))
+                }
+                continue
+            }
+            pending.append(contentsOf: consumers)
+        }
+        return packs
+    }
+
     func facts(base: String, paths: [String], macos: Bool) -> RoutingFacts {
         let candidates = macos ? paths.filter { testEntrypoint($0) && !buildInput($0) } : []
         // A Core App-only input no longer selects all module tests. Still
@@ -14,14 +50,16 @@ extension Router {
         let relevant = paths.filter { !coreAppInput($0) }
         let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
             relevant.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
-        guard shared || !candidates.isEmpty else { return .empty }
+        let owned = relevant.filter { owner($0) != nil && testInput($0) && mountedOwners($0).isEmpty }
+        guard shared || !candidates.isEmpty || !owned.isEmpty else { return .empty }
         do {
-            let index = try SourceIndex(router: self)
+            let index = try sourceIndex.get()
             let analysis = try index.macosImpacts(base: base, candidates: candidates)
             let remaining = relevant.filter { !analysis.excluded.contains($0) }
+            let extra = index.ownedConsumers(owned.filter { !analysis.excluded.contains($0) }, macos: macos)
             let uses = analysis.unknown == nil && remaining.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
                 ? index.sharedImpacts(remaining.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }) : (nil, nil)
-            return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.sorted(),
+            return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.union(extra).sorted(),
                                 macosUncertainty: analysis.unknown, sharedScopes: uses.0?.sorted(),
                                 sharedUncertainty: uses.1, scopeError: nil)
         } catch {
@@ -31,7 +69,7 @@ extension Router {
     }
 }
 
-private struct SourceIndex {
+struct SourceIndex {
     struct Entry {
         let path: String
         let folded: String
@@ -39,7 +77,7 @@ private struct SourceIndex {
         let platform: String
     }
 
-    let router: Router
+    unowned let router: Router
     let entries: [Entry]
     static let implicit: Set<String> = ["__init__.py", "__main__.py", "conftest.py", "sitecustomize.py", "usercustomize.py"]
     static let pathPart = try! NSRegularExpression(pattern: #"\A[A-Za-z0-9_-]+\z"#)
@@ -123,6 +161,33 @@ private struct SourceIndex {
                 options: .caseInsensitive)
             return (parts[i].lowercased(), regex)
         }
+    }
+
+    func testConsumers(_ path: String) -> [String]? {
+        guard let (stem, _, pattern) = query(path) else { return nil }
+        return entries.compactMap { entry in
+            guard entry.path != path, router.testInput(entry.path) else { return nil }
+            if entry.directories.contains(where: { path.hasPrefix($0 + "/") }) { return entry.path }
+            guard entry.folded.contains(stem), Self.matches(pattern, entry.folded) else { return nil }
+            return entry.path
+        }
+    }
+
+    func ownedConsumers(_ paths: [String], macos: Bool) -> Set<String> {
+        var pending = paths, seen = Set<String>(), scopes = Set<String>()
+        while let path = pending.popLast() {
+            guard seen.insert(path).inserted, router.mountedOwners(path).isEmpty else { continue }
+            for consumer in testConsumers(path) ?? [] {
+                if !router.mountedOwners(consumer).isEmpty || router.testEntrypoint(consumer) {
+                    let platform = entries.first { $0.path == consumer }?.platform
+                    if platform != (macos ? "linux" : "macos") {
+                        scopes.insert(router.owner(consumer) ?? "core")
+                    }
+                }
+                pending.append(consumer)
+            }
+        }
+        return scopes
     }
 
     func sharedImpacts(_ paths: [String]) -> (Set<String>?, String?) {
@@ -255,16 +320,22 @@ private struct SourceIndex {
                     let named = entry.folded.contains(stem) && Self.matches(pattern, entry.folded)
                     let directory = path.hasPrefix("tests/") && entry.directories.contains { path.hasPrefix($0 + "/") }
                     guard named || directory else { continue }
-                    if router.testEntrypoint(entry.path) {
+                    if !router.mountedOwners(entry.path).isEmpty {
+                        excludedCandidate = false
+                        consumers.insert(router.owner(entry.path) ?? "core")
+                    } else if router.testEntrypoint(entry.path) {
                         if entry.platform == "linux" { pending.append(entry.path) }
                         else {
                             excludedCandidate = false
                             consumers.insert(router.owner(entry.path) ?? "core")
                         }
-                    } else if entry.path.hasPrefix("tests/") ||
-                        (router.owner(entry.path) != nil && entry.path.components(separatedBy: "/").dropFirst(2).first == "tests"
-                         && entry.path.components(separatedBy: "/").count > 3) {
+                    } else if router.testInput(entry.path) {
                         pending.append(entry.path)
+                    } else if let owner = router.owner(entry.path) {
+                        // A module tool or resource can require its own tests
+                        // without making ownership of the entire tree unknown.
+                        excludedCandidate = false
+                        consumers.insert(owner)
                     } else { return ([], [], "\(entry.path) refers to \(path)") }
                 }
             }

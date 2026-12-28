@@ -1150,6 +1150,28 @@ def check_independent_pack_routes(root: Path) -> None:
     commit()
     check(ordinary, scopes=("alpha",))
 
+    # A Linux entry is also imported by the mounted fixture. Unrelated
+    # business commands with the same name as its entrypoint aren't edges.
+    live = "Modules/alpha/tests/test_live_commands.py"
+    helper = "Modules/alpha/tests/fixtures/live_fixture.py"
+    write(live, "from fixtures.live_fixture import peer")
+    write(helper, "peer = 1")
+    write("Modules/alpha/tests/pack_parity/prepare.py", "from test_live_commands import peer")
+    write("Modules/beta/worker/Actions.swift", 'let command = "prepare"')
+    write("Modules/alpha/tools/fields.py", '"""See test_live_commands.py"""')
+    before = commit()
+    write(live, "from fixtures.live_fixture import peer as other")
+    changed = commit()
+    check(before, packs=("alpha",), scopes=("alpha",))
+    write(helper, "peer = 2")
+    local = commit()
+    check(changed, packs=("alpha",), scopes=("alpha",))
+    write("Modules/gamma/tests/pack_parity/prepare.py", "from test_live_commands import peer")
+    cross = commit()
+    write(live, "from fixtures.live_fixture import peer")
+    commit()
+    check(cross, packs=("alpha", "gamma"), scopes=("alpha", "gamma"))
+
 
 def check_linux_event_policy(root: Path) -> None:
     """Run the workflow's actual shell with the real router over whole Git ranges."""
