@@ -154,6 +154,41 @@ final class Router {
             ["name": scopes.joined(separator: "+"), "scopes": scopes]
         }
         if active.count == 1 || active.reduce(0, { $0 + $1.1 }) <= 600 { return [lane(scopes)] }
+        // Non-core-only lanes restore/install Lua 5.2 (~5s observed setup delta).
+        func setupDelta(_ list: [String]) -> Int { list == ["core"] ? 0 : 5 }
+        if active.count <= 16 {
+            let rest = Array(active.dropFirst())
+            let limit = (1 << rest.count) - 1
+            var best: (peak: Int, gap: Int, left: [String], right: [String])?
+            for mask in 0..<limit {
+                var left = [active[0].0], right: [String] = []
+                var leftLoad = active[0].1, rightLoad = 0
+                for (bit, item) in rest.enumerated() {
+                    if (mask & (1 << bit)) != 0 {
+                        left.append(item.0)
+                        leftLoad += item.1
+                    } else {
+                        right.append(item.0)
+                        rightLoad += item.1
+                    }
+                }
+                let lCost = leftLoad + setupDelta(left)
+                let rCost = rightLoad + setupDelta(right)
+                let peak = max(lCost, rCost)
+                let gap = abs(lCost - rCost)
+                let better: Bool
+                if let current = best {
+                    if peak != current.peak { better = peak < current.peak }
+                    else if gap != current.gap { better = gap < current.gap }
+                    else if left != current.left { better = left.lexicographicallyPrecedes(current.left) }
+                    else { better = right.lexicographicallyPrecedes(current.right) }
+                } else {
+                    better = true
+                }
+                if better { best = (peak, gap, left, right) }
+            }
+            if let best { return [lane(best.left), lane(best.right)] }
+        }
         var buckets = [Set<String>(), Set<String>()], totals = [0, 0]
         for (scope, weight) in active.sorted(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }) {
             let i = totals[0] <= totals[1] ? 0 : 1

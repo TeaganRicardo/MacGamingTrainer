@@ -1300,6 +1300,76 @@ def check_linux_event_policy(root: Path) -> None:
     run(unrelated, all_scopes)  # A valid but nonancestor event range is not trusted.
 
 
+
+
+def check_lane_bipartition(root: Path) -> None:
+    """Whole-scope bipartition is deterministic on ties, beats greedy, and covers every ordered subset once."""
+    import itertools
+    git, write, commit = fixture_repository(root)
+    scopes = ("core", "dave_the_diver", "deadcells", "hades", "hades2", "lies_of_p")
+    write("app.json", json.dumps({"modules": []}))
+    write("tests/test_core.py", MAC)
+    for mod in scopes[1:]:
+        write(f"Modules/{mod}/module.json", json.dumps(pack_declaration(mod)))
+        write(f"Modules/{mod}/workbench.json", "{}")
+        write(f"Modules/{mod}/tests/test_{mod}.py", MAC)
+    base = commit()
+
+    def run_with_weights(weight_map: dict[str, int], *, base_ref: str = base, full: bool = True) -> list[dict]:
+        script = root / "custom_weights.sh"
+        script.write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\n' " + shlex.quote(json.dumps(weight_map, sort_keys=True)) + "\n"
+        )
+        script.chmod(0o755)
+        return planned(root, base_ref, "--macos-plan", full=full, discovery=script)["macos_jobs"]
+
+    # Exact bipartition beats greedy on [500, 400, 300, 300, 300]: {500, 400}=900 vs {300, 300, 300}=900.
+    opt_lanes = run_with_weights({
+        "core": 500, "dave_the_diver": 400, "deadcells": 300, "hades": 300, "hades2": 300,
+    })
+    assert opt_lanes == [
+        {"name": "core+dave_the_diver", "scopes": ["core", "dave_the_diver"]},
+        {"name": "deadcells+hades+hades2", "scopes": ["deadcells", "hades", "hades2"]},
+    ], opt_lanes
+
+    # Deterministic tie-breaking on equal weights: input order preserved and repeated calls match.
+    tie_weights = {"dave_the_diver": 350, "deadcells": 350, "hades": 350, "hades2": 350}
+    tie_lanes = run_with_weights(tie_weights)
+    assert tie_lanes == run_with_weights(tie_weights), tie_lanes
+    assert tie_lanes == [
+        {"name": "dave_the_diver+deadcells", "scopes": ["dave_the_diver", "deadcells"]},
+        {"name": "hades+hades2", "scopes": ["hades", "hades2"]},
+    ], tie_lanes
+
+    # Every non-empty ordered subset of the current 6 scopes using checked-in observed weights.
+    repo_weights = {s: json.loads((REPO / "Tools/test_platform_weights.json").read_text())[s] for s in scopes}
+    for size in range(1, len(scopes) + 1):
+        for subset in itertools.combinations(scopes, size):
+            sub_weights = {s: repo_weights[s] for s in subset}
+            lanes = run_with_weights(sub_weights)
+            total = sum(sub_weights.values())
+            if size == 1 or total <= 600:
+                assert lanes == [{"name": "+".join(subset), "scopes": list(subset)}], (subset, lanes)
+            else:
+                assert len(lanes) == 2, (subset, lanes)
+                assert all(lane["scopes"] for lane in lanes), (subset, lanes)
+                assert all(lane["name"] == "+".join(lane["scopes"]) for lane in lanes), (subset, lanes)
+                flat = [s for lane in lanes for s in lane["scopes"]]
+                assert sorted(flat) == sorted(subset) and len(flat) == len(subset), (subset, lanes)
+                # Each lane preserves the canonical scope ordering.
+                for lane in lanes:
+                    assert lane["scopes"] == [s for s in subset if s in lane["scopes"]], (subset, lane)
+                assert lanes[0]["scopes"][0] == subset[0], (subset, lanes)
+
+    # Full 6-scope placement matches the post-#2308 refit (core+deadcells vs remaining four).
+    full_lanes = run_with_weights(repo_weights)
+    assert full_lanes == [
+        {"name": "core+deadcells", "scopes": ["core", "deadcells"]},
+        {"name": "dave_the_diver+hades+hades2+lies_of_p", "scopes": ["dave_the_diver", "hades", "hades2", "lies_of_p"]},
+    ], full_lanes
+
+
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
     modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
@@ -1334,7 +1404,7 @@ def check_repository() -> None:
     owned = {scope: [path for path in macos if path.startswith("tests/" if scope == "core" else f"Modules/{scope}/")]
              for scope in scopes}
     assert weights(REPO, *scopes) == {
-        scope: sum(seconds.get(path, 5) for path in tests) for scope, tests in owned.items() if tests
+        scope: seconds.get(scope, sum(seconds.get(path, 5) for path in tests)) for scope, tests in owned.items() if tests
     }
     coverage = []
     for scope, tests in owned.items():
@@ -1387,6 +1457,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-declared-module-") as temporary:
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-independent-packs-") as temporary:
     check_independent_pack_routes(Path(temporary))
+
+with tempfile.TemporaryDirectory(prefix="mgt-ci-lane-bipartition-") as temporary:
+    check_lane_bipartition(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     check_discovery(Path(temporary))

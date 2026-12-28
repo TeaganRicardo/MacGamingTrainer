@@ -149,7 +149,7 @@ private func macOSWeights(scopes: [String]) throws -> String {
     for scope in scopes {
         let options = try Options(["macos", "--scope", scope])
         let paths = try tracked(options.scope).filter { $0.platform != "linux" }
-        if !paths.isEmpty { totals[scope] = paths.reduce(0) { $0 + (weights[$1.path] ?? 5) } }
+        if !paths.isEmpty { totals[scope] = weights[scope] ?? paths.reduce(0) { $0 + (weights[$1.path] ?? 5) } }
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
