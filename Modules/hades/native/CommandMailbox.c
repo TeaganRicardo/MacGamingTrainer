@@ -14,7 +14,8 @@
 #include <math.h>
 #if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST)
 #include <dlfcn.h>
-#include <sys/event.h>
+#include <dispatch/dispatch.h>
+#include <stdlib.h>
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #endif
@@ -164,22 +165,46 @@ static int writeSelfChecked(uintptr_t address, const void *source, size_t size) 
 }
 
 /* Only a speed receipt durably acknowledged by its producer authorizes
- * cleanup on that process's exit. The one-shot kernel watch identifies the
- * original process even after its numeric PID is reused. */
+ * cleanup on that process's exit. The DISPATCH_SOURCE_TYPE_PROC watch
+ * identifies the original process even after its numeric PID is reused. */
+typedef struct { uint64_t epoch; } H1ClockExitCtx;
+
 static struct {
-    int exit_watch;
+    dispatch_source_t exit_source;
+    uint64_t epoch;
     uint32_t pid;
     uint64_t hi;
     uint64_t lo;
-    uint64_t next_check;
     uint32_t pending_receipt;
     int acknowledged;
-} h1_clock_owner = { .exit_watch = -1 };
+} h1_clock_owner;
 static uint32_t h1_clock_receipt;
+static uint64_t h1_clock_next_epoch;
+static atomic_uint_fast64_t h1_clock_active_epoch, h1_clock_exited_epoch;
+
+static void h1NoteExitedEpoch(uint64_t epoch) {
+    uint64_t prior = atomic_load_explicit(&h1_clock_exited_epoch, memory_order_relaxed);
+    while (prior < epoch && !atomic_compare_exchange_weak_explicit(
+               &h1_clock_exited_epoch, &prior, epoch, memory_order_release, memory_order_relaxed)) {}
+}
+
+static void h1ClockExitEventHandler(void *context) {
+    H1ClockExitCtx *ctx = (H1ClockExitCtx *)context;
+    h1NoteExitedEpoch(ctx->epoch);
+}
+
+static void h1ClockExitCancelHandler(void *context) {
+    free(context);
+}
 
 static void releaseH1ClockOwner(void) {
-    if (h1_clock_owner.exit_watch >= 0) close(h1_clock_owner.exit_watch);
-    h1_clock_owner.exit_watch = -1;
+    atomic_store_explicit(&h1_clock_active_epoch, 0, memory_order_release);
+    if (h1_clock_owner.exit_source) {
+        dispatch_source_cancel(h1_clock_owner.exit_source);
+        dispatch_release(h1_clock_owner.exit_source);
+        h1_clock_owner.exit_source = NULL;
+    }
+    h1_clock_owner.epoch = 0;
     h1_clock_owner.pid = 0;
     h1_clock_owner.acknowledged = 0;
     h1_clock_owner.pending_receipt = 0;
@@ -193,21 +218,39 @@ static int currentH1ClockOwner(void) {
 
 static void prepareH1ClockOwner(void) {
     if (currentH1ClockOwner()) return;
-    int fd = kqueue();
-    if (fd >= 0) {
-        struct kevent change;
-        EV_SET(&change, mgt_rdv_control_owner_pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
-        if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || kevent(fd, &change, 1, NULL, 0, NULL) != 0) {
-            close(fd);
-            fd = -1;
+    uint32_t pid = mgt_rdv_control_owner_pid;
+    uint64_t epoch = h1_clock_next_epoch < UINT64_MAX ? ++h1_clock_next_epoch : 0;
+    dispatch_source_t source = NULL;
+    if (pid != 0 && epoch != 0) {
+        H1ClockExitCtx *ctx = (H1ClockExitCtx *)malloc(sizeof(*ctx));
+        if (ctx) {
+            source = dispatch_source_create(
+                DISPATCH_SOURCE_TYPE_PROC,
+                (uintptr_t)pid,
+                DISPATCH_PROC_EXIT,
+                dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)
+            );
+            if (source) {
+                ctx->epoch = epoch;
+                dispatch_set_context(source, ctx);
+                dispatch_source_set_cancel_handler_f(source, h1ClockExitCancelHandler);
+                dispatch_source_set_event_handler_f(source, h1ClockExitEventHandler);
+            } else {
+                free(ctx);
+            }
         }
     }
     releaseH1ClockOwner();
-    h1_clock_owner.exit_watch = fd;
-    h1_clock_owner.pid = mgt_rdv_control_owner_pid;
+    h1_clock_owner.exit_source = source;
+    h1_clock_owner.epoch = source ? epoch : 0;
+    h1_clock_owner.pid = pid;
     h1_clock_owner.hi = active_lease.hi;
     h1_clock_owner.lo = active_lease.lo;
-    h1_clock_owner.next_check = 0;
+    if (source) {
+        atomic_store_explicit(&h1_clock_active_epoch, epoch, memory_order_release);
+        dispatch_resume(source);
+        if (!producerAlive(pid)) h1NoteExitedEpoch(epoch);
+    }
 }
 
 static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uint8_t *payload,
@@ -414,23 +457,14 @@ static void mgtHadesCheckExitedClockOwner(void) {
         releaseH1ClockOwner();
         return;
     }
-    uint64_t now = mgt_mailbox_monotonic_ns();
-    if (now < h1_clock_owner.next_check) return;
-    h1_clock_owner.next_check = now + UINT64_C(50000000);
-    if (h1_clock_owner.exit_watch >= 0) {
-        struct kevent event;
-        const struct timespec immediate = {0};
-        int changed = kevent(h1_clock_owner.exit_watch, NULL, 0, &event, 1, &immediate);
-        if (changed == 0 || (changed < 0 && errno == EINTR)) return;
-        if (changed != 1 || event.filter != EVFILT_PROC
-            || (event.flags & EV_ERROR) || !(event.fflags & NOTE_EXIT)) {
-            close(h1_clock_owner.exit_watch);
-            h1_clock_owner.exit_watch = -1;
-        }
+    if (h1_clock_owner.exit_source != NULL) {
+        if (atomic_load_explicit(&h1_clock_exited_epoch, memory_order_acquire) < h1_clock_owner.epoch)
+            return;
+    } else if (producerAlive(h1_clock_owner.pid)) {
+        // Fallback only if DISPATCH_SOURCE_TYPE_PROC creation failed: require a
+        // confirmed absent PID rather than guessing on a reused PID.
+        return;
     }
-    // If the kernel watch is unavailable, only a confirmed absent PID is
-    // enough. A reused PID then delays cleanup; it does not authorize a write.
-    if (h1_clock_owner.exit_watch < 0 && producerAlive(h1_clock_owner.pid)) return;
     int can_reset = h1_clock_owner.acknowledged && mgtHadesExitAllowsSpeedReset(active_lease.slot);
     releaseH1ClockOwner();
     if (can_reset) {

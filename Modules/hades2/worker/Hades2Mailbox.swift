@@ -222,7 +222,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         self.speedHelper = speedHelper
         self.resident = resident
         self.connectDeadline = connectDeadline
-        mailbox = try CommandMailbox(endpoint)
+        mailbox = try CommandMailbox(endpoint, wakeConsumer: true)
     }
 
     private func ensureMailbox() throws -> CommandMailbox {
@@ -230,7 +230,7 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         guard !stickyTainted else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         guard endpoint.isCurrent() else { throw WorkerFailure("disconnected", "hades2.error.notAttached") }
         do {
-            let fresh = try CommandMailbox(endpoint)
+            let fresh = try CommandMailbox(endpoint, wakeConsumer: true)
             mailbox = fresh
             return fresh
         } catch MailboxFailure.rejected(let status, let detail) where status == MGT_RDV_WAITING {
