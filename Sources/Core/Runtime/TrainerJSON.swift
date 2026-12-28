@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// The operator output boundary never asks Foundation to localize a system error.
@@ -438,10 +439,21 @@ package enum TrainerJSON {
         }
     }
 
-    private enum RewriteMode { case witness, bareIndices, strictIndex, request }
+    private enum RewriteMode { case witness, bareIndices, strictIndex, request, scalarSpans }
+
+    fileprivate static func scalarIndex(_ data: Data, onField: @escaping () -> Void,
+                                        _ index: (String, Range<Int>) throws -> Int) throws -> Data {
+        try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: false, mode: .scalarSpans,
+                           fieldSeparator: onField, indexNumber: index)
+    }
+
+    fileprivate static func validNumberToken(_ token: String) -> Bool {
+        token.wholeMatch(of: #/-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/#) != nil
+    }
 
     private static func rewriteNumbers(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
                                        mode: RewriteMode = .witness,
+                                       fieldSeparator: (() -> Void)? = nil,
                                        indexNumber: (String, Range<Int>) throws -> Int) throws -> Data {
         let bytes = Array(data)
         var result: [UInt8] = []
@@ -491,22 +503,31 @@ package enum TrainerJSON {
                     keyStates[top] = false
                 }
                 index += 1
-            } else if byte == 45 || (48...57).contains(byte) {
+            } else if mode == .scalarSpans && (byte == 73 || byte == 78) {
+                throw LosslessJSONScalars.Failure.nonFinite
+            } else if byte == 45 || (48...57).contains(byte) ||
+                        (mode == .scalarSpans && [116, 102, 110].contains(byte)) {
                 let start = index
-                while index < bytes.count {
-                    let byte = bytes[index]
-                    guard [UInt8(45), 43, 46, 69, 101].contains(byte) || (48...57).contains(byte) else { break }
-                    index += 1
+                if mode == .scalarSpans {
+                    // Index an entire literal; adjacency must stay invalid
+                    // even when rewriting two ordinals could form a number.
+                    while index < bytes.count, ![9, 10, 13, 32, 44, 93, 125].contains(bytes[index]) { index += 1 }
+                } else {
+                    while index < bytes.count {
+                        let byte = bytes[index]
+                        guard [UInt8(45), 43, 46, 69, 101].contains(byte) || (48...57).contains(byte) else { break }
+                        index += 1
+                    }
                 }
                 let token = String(decoding: bytes[start..<index], as: UTF8.self)
-                guard token.range(of: #"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"#,
-                                  options: .regularExpression) != nil else {
+                if mode != .scalarSpans, !validNumberToken(token) {
                     throw BackendDiagnostic.fixedError("Invalid JSON number.", domain: NSCocoaErrorDomain, code: 3840)
                 }
                 let slot = try indexNumber(token, start..<index)
                 if mode == .witness { result.append(contentsOf: "{\"n\":\"\(slot)\"}".utf8) }
                 else { result.append(contentsOf: String(slot).utf8) }
             } else {
+                if byte == 58 { fieldSeparator?() }
                 if uniqueKeys {
                     switch byte {
                     case 123: scopes.append([])  // object
@@ -705,5 +726,118 @@ package enum RuntimePackJSON {
         if let invalid = slots.compactMap(token).filter({ !exactInteger($0.text) }).min(by: { $0.offset < $1.offset }) {
             throw .invalidField("Expected exact integer JSON token, found '\(invalid.text)'.")
         }
+    }
+}
+
+/// Preserve unknown fields, numeric spellings and document order when editing
+/// a JSON document. Foundation decodes structure; numeric/Boolean/null
+/// leaves become offsets into the original byte spans.
+package struct LosslessJSONScalars {
+    package enum Failure: Error { case invalid, nonFinite, duplicate }
+    package let root: Any
+    private let source: [UInt8]
+    private let ranges: [Range<Int>]
+    private var values: [NSNumber?]
+    private var changed = Set<Int>()
+    private var wideEdits = [Int: String]()
+
+    package init(_ data: Data, requireUniqueFields: Bool) throws {
+        let bytes = Array(data)
+        var fields = 0
+        var numbers = [NSNumber?]()
+        var spans = [Range<Int>]()
+        let tree: Data
+        do {
+            tree = try TrainerJSON.scalarIndex(data, onField: { fields += 1 }) { token, range in
+                let number: NSNumber?
+                if token == "true" || token == "false" {
+                    number = NSNumber(value: token == "true")
+                } else if token == "null" {
+                    number = nil
+                } else if let integer = Int(token), token == String(integer) || token == "-0" {
+                    number = NSNumber(value: integer)
+                } else if token.wholeMatch(of: #/-?[1-9][0-9]{18,}/#) != nil {
+                    // An oversized integer remains an opaque span, not a rounded Double.
+                    number = nil
+                } else if let real = Double(token), TrainerJSON.validNumberToken(token) {
+                    guard real.isFinite else { throw Failure.nonFinite }
+                    number = NSNumber(value: real)
+                } else if token == "-Infinity" { throw Failure.nonFinite }
+                else { throw Failure.invalid }
+                let index = numbers.count
+                spans.append(range)
+                numbers.append(number)
+                return index
+            }
+        } catch let failure as Failure { throw failure }
+        catch { throw Failure.invalid }
+        source = bytes
+        ranges = spans
+        values = numbers
+        do { root = try JSONSerialization.jsonObject(with: tree, options: .fragmentsAllowed) }
+        catch { throw Failure.invalid }
+        // JSONSerialization collapses duplicate keys. A mismatch catches these
+        // even inside unknown records and when a spelling uses an escape.
+        if requireUniqueFields, fields != Self.fieldCount(root) { throw Failure.duplicate }
+    }
+
+    private static func fieldCount(_ node: Any) -> Int {
+        if let object = node as? [String: Any] {
+            return object.values.reduce(object.count) { $0 + fieldCount($1) }
+        }
+        if let array = node as? [Any] { return array.reduce(0) { $0 + fieldCount($1) } }
+        return 0
+    }
+
+    package subscript(_ index: Int) -> NSNumber? { values[index] }
+
+    /// Exact digits for an oversized integer remain distinct from null.
+    package func wideInteger(_ index: Int) -> String? {
+        guard values[index] == nil, source[ranges[index].lowerBound] != 110 else { return nil }
+        return wideEdits[index] ?? String(decoding: source[ranges[index]], as: UTF8.self)
+    }
+
+    package func comparedToZero(_ index: Int) -> ComparisonResult? {
+        if let number = values[index] { return number.compare(0) }
+        return wideInteger(index).map { $0.hasPrefix("-") ? .orderedAscending : .orderedDescending }
+    }
+
+    package mutating func replace(_ index: Int, withInteger token: String) {
+        if let n = Int(token) {
+            replace(index, with: NSNumber(value: n))
+        } else {
+            values[index] = nil
+            wideEdits[index] = token
+            changed.insert(index)
+        }
+    }
+
+    package mutating func replace(_ index: Int, with value: NSNumber) {
+        changed.insert(index)
+        values[index] = value
+        wideEdits[index] = nil
+    }
+
+    package func encoded() -> Data {
+        var result = Data()
+        var start = 0
+        for index in changed.sorted() {
+            let range = ranges[index]
+            result.append(contentsOf: source[start..<range.lowerBound])
+            start = range.upperBound
+            if let wide = wideEdits[index] {
+                result.append(contentsOf: wide.utf8)
+                continue
+            }
+            let value = values[index]!
+            // NSNumber.stringValue rounds floating-point output and drops integral ".0".
+            let token: String
+            if CFGetTypeID(value) == CFBooleanGetTypeID() { token = String(value.boolValue) }
+            else if ["d", "f"].contains(String(cString: value.objCType)) { token = String(value.doubleValue) }
+            else { token = value.stringValue }
+            result.append(contentsOf: token.utf8)
+        }
+        result.append(contentsOf: source[start...])
+        return result
     }
 }

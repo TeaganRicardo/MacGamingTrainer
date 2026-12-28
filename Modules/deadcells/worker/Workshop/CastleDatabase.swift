@@ -3,10 +3,10 @@ import Foundation
 struct CastleDatabase {
     typealias Object = [String: Any]
     private let sheets: [String: [Object]]
-    private var values: DeadCellsJSON
+    private var values: LosslessJSONScalars
 
     init(_ data: Data) throws {
-        do { values = try DeadCellsJSON(data, requireUniqueFields: false) }
+        do { values = try LosslessJSONScalars(data, requireUniqueFields: false) }
         catch { throw WorkshopError("Invalid Dead Cells CastleDB JSON.") }
         sheets = try Self.sheets(in: values.root)
     }

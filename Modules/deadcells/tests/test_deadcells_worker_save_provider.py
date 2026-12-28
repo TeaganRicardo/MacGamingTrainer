@@ -57,7 +57,6 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
             "DeadCellsOfflineSaveProvider",
             Path(scratch.name) / "swiftpm",
             sources=[
-                MODULE / "worker/DeadCellsJSON.swift",
                 MODULE / "worker/DeadCellsSaveProvider.swift",
                 *sorted((MODULE / "worker/Save").glob("*.swift")),
                 Path(__file__).with_name("fixtures") / "OfflineSaveProbe.swift",

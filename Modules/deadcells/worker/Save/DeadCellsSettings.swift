@@ -41,15 +41,15 @@ struct DeadCellsSettings {
 
     private let fields: Fields
     private let family: Family
-    private let storage: DeadCellsJSON
+    private let storage: LosslessJSONScalars
     let entries: [Entry]
     var bytes: Data { storage.encoded() }
 
     init(_ data: Data, family: Family, fields: Fields) throws {
-        let json: DeadCellsJSON
-        do { json = try DeadCellsJSON(data, requireUniqueFields: true) }
-        catch DeadCellsJSON.Failure.duplicate { throw DeadCellsSaveError("Dead Cells settings contain duplicate fields.") }
-        catch DeadCellsJSON.Failure.nonFinite { throw DeadCellsSaveError("Dead Cells settings contain a non-finite number.") }
+        let json: LosslessJSONScalars
+        do { json = try LosslessJSONScalars(data, requireUniqueFields: true) }
+        catch LosslessJSONScalars.Failure.duplicate { throw DeadCellsSaveError("Dead Cells settings contain duplicate fields.") }
+        catch LosslessJSONScalars.Failure.nonFinite { throw DeadCellsSaveError("Dead Cells settings contain a non-finite number.") }
         catch { throw DeadCellsSaveError("Invalid Dead Cells settings JSON.") }
         guard let root = json.root as? [String: Any] else {
             throw DeadCellsSaveError("Dead Cells settings must contain an object.")

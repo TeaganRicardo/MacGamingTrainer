@@ -581,7 +581,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         archive_sources = sources + [WORKSHOP / name for name in (
             "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
             "CastleDatabase.swift", "WorkshopRule.swift",
-        )] + [WORKER / "DeadCellsJSON.swift"]
+        )]
         build_offline_fixture("deadcells_observation_decoder", modules=[], flags=(),
                               harness_sources=[main, *archive_sources], output=binary)
         for version in (0, 1):
