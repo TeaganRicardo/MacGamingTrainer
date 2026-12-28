@@ -38,6 +38,9 @@ final class ValuePeer: WorkerAdapter {
                 throw POSIXError(.ETIMEDOUT)
             }
             if fault == "replacement" { selected = ProcessLifetime(pid: owner.pid, identity: "replacement") }
+            if fault == "rollbackStaleSave" && method == "configure_locks" {
+                throw HadesColdConnect.Refusal(id: id, reason: .staleTarget)
+            }
             if fault == "unloaded" { throw HadesColdConnect.Refusal(id: id, reason: .resourcesNotReady) }
             if fault == "refused" { throw HadesColdConnect.Refusal(id: id, reason: .invalidValue) }
             var raw = rows.removeFirst()
@@ -51,7 +54,7 @@ final class ValuePeer: WorkerAdapter {
                 if method == command && command != "connect" && command != "status" {
                     precondition(id != requestID && marker.receipt?["requestId"] as? String == requestID)
                 }
-                if ["set_value", "set_resource", "lock_resource"].contains(method) && (fault == "storage" || fault == "rollbackLost") {
+                if ["set_value", "set_resource", "lock_resource"].contains(method) && (fault == "storage" || fault == "rollbackLost" || fault == "rollbackStaleSave") {
                     try Data(#"{"schemaVersion":99}"#.utf8).write(to: settings.path)
                 }
                 if fault == "ack" { throw POSIXError(.ETIMEDOUT) }
@@ -80,7 +83,7 @@ final class ValuePeer: WorkerAdapter {
                 precondition(failureCode == expected)
             }
             return try connection.changePermanentLock(resource: params["resource"] as! String, locked: params["locked"] as! Bool,
-                requestID: requestID, preferences: settings, deadline: deadline, current: { selected },
+                expectedOwner: params["expectedResourceOwner"] as? String, requestID: requestID, preferences: settings, deadline: deadline, current: { selected },
                 onPersistenceFailure: { failure in
                     failureCode = failure.code
                     let recovery = HadesLockRecovery()

@@ -9,6 +9,11 @@ final class LiesOfPLifecycle: WorkerLifecycleObserver, @unchecked Sendable {
     private var request: BackendLifecycleRequest?
     private var sequence: UInt64 = 0
     private var generation = UUID()
+    private var sceneRevision = UUID()
+
+    // Lease hints invalidate receipt-backed readings even when no Host
+    // subscription is currently registered. They never become readings.
+    func observationRevision() -> UUID { queue.sync { sceneRevision } }
 
     func configure(_ emitter: @escaping Emitter) { queue.sync { emit = emitter } }
 
@@ -24,19 +29,20 @@ final class LiesOfPLifecycle: WorkerLifecycleObserver, @unchecked Sendable {
     }
 
     func stop() {
-        queue.sync { request = nil; emit = nil; generation = UUID() }
+        queue.sync { request = nil; emit = nil; generation = UUID(); sceneRevision = UUID() }
     }
 
-    func retire() { queue.sync { generation = UUID() } }
+    func retire() { queue.sync { generation = UUID(); sceneRevision = UUID() } }
 
     func listener(for pid: Int32) -> @Sendable (UInt8) -> Void {
         let owner = UUID()
-        queue.sync { generation = owner }
+        queue.sync { generation = owner; sceneRevision = UUID() }
         return { [weak self] event in
             guard event == 2 || event == 3 else { return }
             self?.queue.async { [weak self] in
-                guard let self, generation == owner, request?.running == true,
-                      request?.pid == nil || request?.pid == pid else { return }
+                guard let self, generation == owner else { return }
+                sceneRevision = UUID()
+                guard request?.running == true, request?.pid == nil || request?.pid == pid else { return }
                 publish(event == 2 ? .runtimeReady : .mainMenu)
             }
         }

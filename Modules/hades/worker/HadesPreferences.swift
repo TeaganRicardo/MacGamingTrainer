@@ -145,6 +145,38 @@ enum HadesPreferences {
         return BackendFiles.number(receipt[String(id.dropLast(4))]) == value
     }
 
+    /// Native configuration and the actual reported release are separate.
+    /// Accept either resident alias spelling or its canonical projection.
+    static func residentEffectsCleared(_ receipt: Fields) -> Bool {
+        guard let features = receipt["features"] as? Fields,
+              let active = receipt["activeFeatures"] as? Fields,
+              let locks = try? resourceLocks(receipt["resourceLocks"]), locks.isEmpty,
+              receiptBool(receipt["invincible"]) == false,
+              receipt["boonRarityTarget"] as? String == "Heroic",
+              receiptBool(receipt["boonForceLegendary"]) == false,
+              receiptBool(receipt["boonForceDuo"]) == false,
+              ["fishingChance", "chaosGateChance"].allSatisfy({ receipt[$0] == nil || receipt[$0] is NSNull }),
+              ["healthLock", "moneyLock", "rerollsLock"].allSatisfy({
+                  matchesRawLock($0, locked: false, receipt: receipt)
+              }) else { return false }
+        let neutral = defaults
+        for name in featureKeys {
+            let legacy = aliases.first(where: { $0.value == name })?.key ?? name
+            let expected = neutral[name]
+            let current = features[legacy] ?? features[name]
+            if let flag = receiptBool(expected) {
+                guard receiptBool(current) == flag,
+                      receiptBool(active[legacy] ?? active[name]) == false else { return false }
+            } else if BackendFiles.number(current) != BackendFiles.number(expected) { return false }
+        }
+        if let applied = receipt["metricApplied"] as? Fields {
+            for name in metricFeatures where applied[name] != nil {
+                guard BackendFiles.number(applied[name]) == BackendFiles.number(neutral[name]) else { return false }
+            }
+        }
+        return true
+    }
+
     static func number(_ value: Any?, _ range: ClosedRange<Double>, integral: Bool = false) throws -> Double {
         guard let number = BackendFiles.number(value, in: range),
               !integral || number.rounded() == number

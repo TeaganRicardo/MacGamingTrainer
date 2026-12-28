@@ -723,7 +723,9 @@ def check_live_pack(root, module, home, fixture_worker, declaration):
         locked = report(ask("set_lock", field="gold", locked=True, generation=gen))
         assert locked["controls"]["goldLock"]["active"] is True
         assert report(ask("set_lock", field="gold", locked=False, generation=gen))["controls"]["goldLock"]["active"] is False
-        farm = report(ask("ripen_crops"))
+        farm_owner = report(ask("status"))["controls"]["ripenCrops"]["binding"]
+        assert farm_owner["generation"] == gen, farm_owner
+        farm = report(ask("ripen_crops", **farm_owner))
         assert farm["notice"] == {"text": {"key": "daveTheDiver.feature.ripenCrops.result", "arguments": ["6"]},
                                    "tone": "success"}
         # Another save opens between the last status and the counts, so these counts are not the old save's.
@@ -806,7 +808,12 @@ def check_cold_connect(worker, root):
     before = "        guard let mailbox else { "
     packet = "                packet: { _ in Data(frame) }"
     after = "        let result: Result"
-    assert all(source.count(anchor) == 1 for anchor in (before, packet, after))
+    decode = "        do { result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8))) }"
+    assert all(source.count(anchor) == 1 for anchor in (before, packet, after, decode))
+    source = source.replace(decode, '''        do {
+            if mode == "terminal" { throw WorkerFailure.invalid("fixture incompatible terminal receipt") }
+            result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8)))
+        }''')
     locate = "        observedPID = nil"
     assert source.count(locate) == 1
     source = source.replace(locate, '''        // Fixture-only fault: a hot status must not enter cold discovery.
@@ -918,8 +925,10 @@ def check_cold_connect(worker, root):
             prep, = run(dict(command="prepare", id="p1"))
             assert prep["ok"] and prep["result"]["preparation"] == "prepared", prep
 
+            stale_producer = root / "producer.stale"
             proc1 = subprocess.Popen([str(executable)], env=dict(
-                os.environ, MGT_DAVE_FIXTURE_REPLACED=str(root / "save.replaced"), MGT_DAVE_FIXTURE_VISITED=str(root / "save.visited")))
+                os.environ, MGT_DAVE_FIXTURE_REPLACED=str(root / "save.replaced"), MGT_DAVE_FIXTURE_VISITED=str(root / "save.visited"),
+                MGT_DAVE_FIXTURE_STALE_PRODUCER=str(stale_producer)))
             try:
                 # Discovery must NOT inject or create a mailbox socket.
                 disc, = run(dict(command="status", id="s2"))
@@ -1004,6 +1013,20 @@ def check_cold_connect(worker, root):
                 assert conn_lock["result"]["values"]["gold"] == 777, conn_lock
                 assert cleared_lock["ok"] and cleared_lock["result"]["locks"] == [], cleared_lock
                 assert json.loads(settings.read_bytes())["desiredLocks"] == {}, settings.read_text()
+
+                # No synthetic frame timer drives this cold game. A real POSTED
+                # mutation wakes the consumer, whose exact birth check now says
+                # its producer is stale even while the numeric PID is alive.
+                with connected_worker(signed_worker, manifest, home) as (_, ask):
+                    stale_producer.touch()
+                    cancelled = ask("set_feature", feature="oxygen", enabled=True)
+                    assert not stale_producer.exists(), "No event-driven claim turn reached the fault"
+                    assert not cancelled["ok"] and cancelled["error"]["code"] == "not_ready", cancelled
+                with connected_worker(signed_worker, manifest, home) as (_, ask):
+                    observed = ask("status")
+                    assert observed["ok"] and observed["result"]["connected"], observed
+                    assert "oxygen" not in observed["result"]["active"] + observed["result"]["desired"], observed
+                    assert ask("disconnect")["ok"]
 
                 check_live_pack(root, module, home, refusal_worker, declaration)
 
@@ -1117,9 +1140,16 @@ def check_cold_connect(worker, root):
             upkeep = root / "upkeep.fail"
             tainted_proc = subprocess.Popen([str(executable)], env=dict(os.environ, MGT_DAVE_FIXTURE_UPKEEP=str(upkeep)))
             try:
-                with connected_worker(signed_worker, manifest, home) as (_, ask):
-                    held = ask("set_feature", feature="oxygen", enabled=True)
+                with connected_worker(refusal_worker, manifest, home) as (_, ask):
+                    trigger.write_text("terminal")
+                    unconfirmed = ask("set_feature", feature="oxygen", enabled=True)
+                    assert not unconfirmed["ok"] and unconfirmed["error"]["code"] == "outcome_unknown", unconfirmed
+                    assert unconfirmed["error"]["completedUnconfirmed"] is True, unconfirmed
+                    held = ask("connect")
                     assert held["ok"] and "oxygen" in held["result"]["active"], held
+                    previous = json.loads(journal.read_bytes())
+                    assert len(previous["requests"]) == 1 and previous["requests"][0]["outcome"] == "unconfirmed", previous
+                    assert previous["requests"][0]["requestId"] == "r2" and previous["requests"][0]["ownedMailbox"], previous
                     upkeep.touch()
                     expiry = time.monotonic() + 5
                     while upkeep.exists() and time.monotonic() < expiry:
@@ -1129,6 +1159,12 @@ def check_cold_connect(worker, root):
                     assert tainted["ok"] and tainted["result"]["pid"] == tainted_proc.pid, tainted
                     assert tainted["result"]["liveRestartRequired"] and not tainted["result"]["connected"], tainted
                     assert tainted["result"]["statusIssue"] == "restart" and "values" not in tainted["result"], tainted
+                    # A new physical upkeep failure must not identify the old,
+                    # already ACKed terminal action as a newly lost command.
+                    blocked = ask("connect")
+                    assert not blocked["ok"] and blocked["error"]["code"] == "restart_required", blocked
+                    assert not blocked["error"].get("earlierAction") and "earlierRequestID" not in blocked["error"], blocked
+                    assert json.loads(journal.read_bytes()) == previous
                     # Put the saved setting back. No connection is left to send it to.
                     released = ask("set_feature", feature="oxygen", enabled=False)
                     assert released["ok"] and "oxygen" not in released["result"]["desired"], released

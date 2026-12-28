@@ -26,6 +26,7 @@ final class TrainerSaveManagerModel: ObservableObject {
 
     private let session: TrainerBackendSession
     private var activeRequestTokens: Set<UUID> = []
+    private var acknowledgementCallbacks: [UUID: () -> Void] = [:]
     private let requests = TrainerSaveEditorReplyCoordinator()
     private var lifecycleObserver: UUID?
 
@@ -51,8 +52,16 @@ final class TrainerSaveManagerModel: ObservableObject {
                 writesToDisk: false, preservingFeedback: preservingFeedback)
     }
 
+    func recordUnconfirmedWrite(id: UUID, operation: String, acknowledged: (() -> Void)? = nil) {
+        guard !unconfirmedWrites.contains(where: { $0.id == id }) else { return }
+        acknowledgementCallbacks[id] = acknowledged
+        unconfirmedWrites.append(.init(id: id, operation: operation))
+    }
+
     func acknowledgeUnconfirmedWrite(id: UUID) {
+        guard unconfirmedWrites.contains(where: { $0.id == id }) else { return }
         unconfirmedWrites.removeAll { $0.id == id }
+        acknowledgementCallbacks.removeValue(forKey: id)?()
     }
 
     func backup(name: String? = nil) {
@@ -226,6 +235,7 @@ final class TrainerSaveManagerModel: ObservableObject {
             noticeArguments = []
         }
         var receivedOutcome = false
+        var confirmed = false
         let wire = request.wire
         session.send(
             wire.command.rawValue,
@@ -233,28 +243,49 @@ final class TrainerSaveManagerModel: ObservableObject {
             operation: operation,
             announceSuccess: false,
             timeout: 15,
+            pureObservation: !writesToDisk,
             requiresTrustedTarget: false,
             reply: { [weak self] reply in
-                guard let self,
-                      self.requests.accepts(ticket),
-                      self.activeRequestTokens.contains(token) else { return }
+                guard let self, self.activeRequestTokens.contains(token) else { return }
                 receivedOutcome = true
-                if writesToDisk, reply.failure?.outcomeUnknown == true {
-                    self.unconfirmedWrites.append(UnconfirmedWrite(id: token, operation: operation))
-                } else if reply.success || !preservingFeedback {
+                // A valid transport receipt is not enough: every successful
+                // disk command returns its operation, even when inventory
+                // refresh fails. Keep the original uncertainty across a Worker
+                // replacement, independently of current observation ownership.
+                if writesToDisk, reply.failure?.outcomeUnknown == true
+                    || (reply.success && !Self.confirmsWrite(request, operation: reply.save?.operation)) {
+                    self.recordUnconfirmedWrite(id: token, operation: operation)
+                    if !reply.success, self.requests.accepts(ticket) { onReply?(reply) }
+                    return
+                }
+                guard self.requests.accepts(ticket) else { return }
+                if reply.success {
+                    let readable: Bool
+                    switch wire.command {
+                    case .list: readable = reply.save?.snapshots != nil
+                    case .openFolder: readable = reply.save?.folder != nil
+                    default: readable = Self.confirmsWrite(request, operation: reply.save?.operation)
+                    }
+                    guard readable else {
+                        if !preservingFeedback { self.setError("host.save.error.incomplete") }
+                        return
+                    }
+                    confirmed = true
+                    self.consume(reply)
+                } else if !preservingFeedback {
                     self.consume(reply)
                 }
                 onReply?(reply)
-                if reply.success, let successNotice {
+                if confirmed, let successNotice {
                     self.setNotice(successNotice)
                 }
             },
             failed: { [weak self] failure in
-                guard let self, self.requests.accepts(ticket), self.activeRequestTokens.contains(token) else { return }
+                guard let self, self.activeRequestTokens.contains(token) else { return }
                 receivedOutcome = true
                 if writesToDisk, failure.outcomeUnknown {
-                    self.unconfirmedWrites.append(UnconfirmedWrite(id: token, operation: operation))
-                } else if !preservingFeedback && (failure.outcomeUnknown || self.error.isEmpty) {
+                    self.recordUnconfirmedWrite(id: token, operation: operation)
+                } else if self.requests.accepts(ticket), !preservingFeedback && (failure.outcomeUnknown || self.error.isEmpty) {
                     self.setError(failure.outcomeUnknown ? "host.save.error.incomplete" : "host.backend.error.notSent")
                 }
             },
@@ -264,10 +295,56 @@ final class TrainerSaveManagerModel: ObservableObject {
                 if !preservingFeedback, !success, !receivedOutcome, self.error.isEmpty {
                     self.setError("host.save.error.incomplete")
                 }
-                onComplete?(success && self.requests.accepts(ticket))
+                onComplete?(success && confirmed && self.requests.accepts(ticket))
                 self.busy = !self.activeRequestTokens.isEmpty
             }
         )
+    }
+
+    /// Core Save returns a command-specific operation even if its subsequent
+    /// inventory observation fails. A different subject or operation cannot
+    /// confirm this write; a documented no-op is still a definite receipt.
+    private static func confirmsWrite(_ request: TrainerSaveRequest, operation: BackendFields?) -> Bool {
+        guard let operation else { return false }
+        func matches(_ field: String, _ expected: String, in fields: BackendFields) -> Bool {
+            guard case .string(let actual) = fields[field] else { return false }
+            return actual.utf8.elementsEqual(expected.utf8)
+        }
+        func hasID(_ field: String, in fields: BackendFields) -> Bool {
+            guard case .string(let value) = fields[field] else { return false }
+            return !value.isEmpty
+        }
+        switch request {
+        case let .backup(name):
+            return hasID("id", in: operation) && operation["valid"] == .bool(true)
+                && (name.map { matches("name", $0.trimmingCharacters(in: .whitespacesAndNewlines), in: operation) } ?? true)
+        case let .rename(id, name):
+            return matches("id", id, in: operation) && matches("name", name, in: operation)
+        case let .retention(maxCount, maxBytes):
+            return operation["maxCount"] == .integer(Int64(maxCount))
+                && operation["maxBytes"] == .integer(Int64(maxBytes))
+        case let .protect(id, protected):
+            return matches("id", id, in: operation) && operation["protected"] == .bool(protected)
+        case let .delete(id):
+            return matches("id", id, in: operation) && operation["deleted"] == .bool(true)
+        case let .deleteLeftover(name):
+            return matches("name", name, in: operation) && operation["deleted"] == .bool(true)
+        case let .restore(id, _):
+            return matches("snapshotId", id, in: operation)
+                && ((operation["restored"] == .bool(true)) != (operation["staged"] == .bool(true)))
+        case .cancelStaged:
+            guard case .bool = operation["cancelled"] else { return false }
+            return true
+        case let .applyStaged(expected):
+            if operation["applied"] == .bool(false) { return true }
+            guard operation["applied"] == .bool(true),
+                  case .string(let actual) = operation["snapshotId"], !actual.isEmpty,
+                  case .object(let restore) = operation["restore"] else { return false }
+            return (expected.map { actual.utf8.elementsEqual($0.utf8) } ?? true)
+                && restore["restored"] == .bool(true) && matches("snapshotId", actual, in: restore)
+        case .list, .openFolder:
+            return false
+        }
     }
 
     private func setError(_ key: String, arguments: [String] = []) {

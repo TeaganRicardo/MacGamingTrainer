@@ -13,6 +13,9 @@ from portable_worker_fixture import launch_worker_fixture
 
 def scenario(locked, permanent=False):
     state = observation("run", max_gauge=100)
+    metric_target = dict(OWNER, metricOwner="map-A")
+    state["metricOwner"] = metric_target["metricOwner"]
+    state["resourceOwnerToken"] = "save-A"
     desired = defaults(healthLock={"current": 45, "max": 50}, moneyLock=75, rerollsLock=2,
                        resourceLocks={"Gems": 8}) if locked else defaults()
     durable = dict(desired)
@@ -26,11 +29,13 @@ def scenario(locked, permanent=False):
             response["result"] = host_state(rows[-1]["result"])
         else:
             response["error"] = dict(zip(("code", "presentation"), error, strict=True))
-            if error[0] == "gain_unchanged":
+            if error[0] in ("gain_unchanged", "value_adjusted"):
                 response["state"] = host_state(rows[-1]["result"])
         expected.append((response, sent or [], copy.deepcopy(durable)))
 
     def command(name, operation, params, *, unbound=False, error=None):
+        if operation in ("set_resource", "lock_resource", "gain_resource") and params.get("resource") != "Money":
+            params = dict(params, expectedResourceOwner="save-A")
         sent = dict(params, requestId=name)
         if unbound:
             sent.pop("target", None)
@@ -60,7 +65,8 @@ def scenario(locked, permanent=False):
         step("hub", "status", rows=[receipt("status", state)])
         for key in ("MetaPoints", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints"):
             state["resources"][key] = 12 if key == "MetaPoints" else 14
-            command(key, "set_resource", {"resource": key, "value": 14}, unbound=True)
+            command(key, "set_resource", {"resource": key, "value": 14}, unbound=True,
+                    error=("value_adjusted", "hades.error.valueAdjusted") if key == "MetaPoints" else None)
         for name, key, value in (("gold", "Money", 1), ("invalid", "Other", 1), ("negative", "Gems", -1),
                                  ("high", "Gems", 1_000_000_001), ("bool", "Gems", True), ("float", "Gems", 1.5)):
             invalid(name, "set_resource", {"resource": key, "value": value})
@@ -74,12 +80,12 @@ def scenario(locked, permanent=False):
         if locked and field != "godGauge":
             lock = {"current": 38, "max": 50} if field == "health" else value
             state[field + "Lock"] = durable[field + "Lock"] = lock
-        command(field, "set_value", {"field": field, "value": value, "target": OWNER})
+        command(field, "set_value", {"field": field, "value": value, "target": metric_target})
     if locked:
         lock = {"current": 26, "max": 26}
         state.update(maxHealth=26, health=26, healthLock=lock)
         durable["healthLock"] = lock
-        command("max", "set_value", {"field": "maxHealth", "value": 26, "target": OWNER})
+        command("max", "set_value", {"field": "maxHealth", "value": 26, "target": metric_target})
     for resource in ("Money", "Gems"):
         state["gained"] = 0 if locked else 7
         if not locked:
@@ -101,8 +107,8 @@ def scenario(locked, permanent=False):
         ("fraction", "gain_resource", {"resource": "Gems", "amount": 1.5}),
         ("limit", "gain_resource", {"resource": "Money", "amount": 1_000_001}),
     ):
-        invalid(name, operation, dict(params, target=OWNER))
-    invalid("rerolls", "set_value", {"field": "rerolls", "value": 2, "target": OWNER},
+        invalid(name, operation, dict(params, target=metric_target if operation == "set_value" else OWNER))
+    invalid("rerolls", "set_value", {"field": "rerolls", "value": 2, "target": metric_target},
             ("duplicate_conflict", "host.backend.error.invalidRequest"))
     return {"desired": desired, "steps": steps}, expected
 
@@ -124,13 +130,38 @@ def run(binary):
         cases["badCount"]["steps"][1]["rows"][0]["result"]["rerolls"] = False
         cases["changed"]["steps"][1]["rows"][0]["result"]["heroId"] = "other"
         cases["actual"]["steps"][1]["rows"][0]["result"]["rerolls"] = 4
-        for name in ("metric-exact", "metric-stale", "metric-retired-receipt"):
+        for name in ("metric-exact", "metric-stale", "metric-retired-receipt",
+                     "metric-missing", "metric-empty", "metric-missing-target"):
             data = copy.deepcopy(cases["plain"])
             start, edit = data["steps"][:2]
             start["rows"][0]["result"]["metricOwner"] = "map-A"
             edit["request"]["params"]["target"]["metricOwner"] = "map-B" if name == "metric-stale" else "map-A"
             edit["rows"][0]["result"]["metricOwner"] = "map-B" if name == "metric-retired-receipt" else "map-A"
+            if name == "metric-missing":
+                # A ready Hero before map/save ownership must not dispatch.
+                start["rows"][0]["result"].pop("metricOwner")
+                edit["request"]["params"]["target"].pop("metricOwner")
+            elif name == "metric-empty":
+                start["rows"][0]["result"]["metricOwner"] = ""
+                edit["request"]["params"]["target"]["metricOwner"] = ""
+            elif name == "metric-missing-target":
+                edit["request"]["params"]["target"].pop("metricOwner")
             data["steps"] = [start, edit]
+            cases[name] = data
+        for name, field, requested, actual in (("gauge-adjusted", "godGauge", 50, 25),
+                                                ("gauge-unchanged", "godGauge", 50, 0),
+                                                ("max-adjusted", "maxHealth", 75, 74)):
+            data = copy.deepcopy(cases["plain"])
+            start, edit = data["steps"][:2]
+            edit["request"]["params"].update(field=field, value=requested)
+            edit["rows"][0]["result"] = copy.deepcopy(start["rows"][0]["result"])
+            edit["rows"][0]["result"][field] = actual
+            # A known adjusted outcome does not retire the owner or fence the
+            # next exact request. It keeps the native readback in error state.
+            follow = copy.deepcopy(data["steps"][2])
+            follow["rows"][0]["result"] = copy.deepcopy(edit["rows"][0]["result"])
+            follow["rows"][0]["result"]["health"] = follow["request"]["params"]["value"]
+            data["steps"] = [start, edit, follow]
             cases[name] = data
         for name in ("storage", "rollbackLost", "inconsistent", "lockedReadback", "lockedAck"):
             data = copy.deepcopy(cases["locked"])
@@ -193,6 +224,39 @@ def run(binary):
             elif fault == "hero":
                 action["request"] = cases["locked"]["steps"][1]["request"]
             cases["save-" + fault] = data
+        for fault in ("storage", "rollbackStaleSave", "missingMetricOwner"):
+            data = copy.deepcopy(cases["fixed"])
+            start, _loading, action = data["steps"][:3]
+            # A locked permanent edit succeeded with a real, still-bound Hero
+            # and save. Only persistence failed; compensation must carry that
+            # exact acknowledged scope and never enter a replacement save.
+            before = copy.deepcopy(start["rows"][-1]["result"])
+            action["rows"][0]["result"] = copy.deepcopy(before)
+            action["rows"][0]["result"]["resources"]["Gems"] = 0
+            action["rows"][0]["result"]["resourceLocks"]["Gems"] = 0
+            action["rows"].append(copy.deepcopy(start["rows"][-1]))
+            action["fault"] = "storage" if fault == "missingMetricOwner" else fault
+            if fault == "missingMetricOwner":
+                action["rows"][0]["result"].pop("metricOwner")
+            data["steps"] = [start, action]
+            cases["material-rollback-" + fault] = data
+        for name in ("missing-owner", "stale-owner", "replacement-owner"):
+            data = copy.deepcopy(cases["permanent"])
+            data["steps"] = data["steps"][:3]
+            loading, action = data["steps"][-2:]
+            if name == "missing-owner":
+                loading["rows"][0]["result"].pop("resourceOwnerToken")
+                action["request"]["params"].pop("expectedResourceOwner")
+            elif name == "stale-owner":
+                action["request"]["params"]["expectedResourceOwner"] = "save-old"
+            else:
+                action["rows"][0]["result"]["resourceOwnerToken"] = "save-B"
+            cases["material-" + name] = data
+        data = copy.deepcopy(cases["plain"])
+        gain = copy.deepcopy(next(step for step in data["steps"] if step["request"]["id"] == "gain-Gems"))
+        gain["request"]["params"]["expectedResourceOwner"] = "save-old"
+        data["steps"] = [data["steps"][0], gain]
+        cases["material-gain-stale"] = data
         # Waiting for a Hero: a committed profile wants Gems, but only LockKeys
         # is currently observed. Editing MetaPoints must not adopt or lose either sibling.
         pending = dict(cases["permanent"]["desired"], resourceLocks={"Gems": 3})
@@ -212,7 +276,7 @@ def run(binary):
                 elif fault == "balance":
                     receipt["result"]["resources"]["MetaPoints"] = 4
                 request = dict(id="add" if locked else "remove", command="lock_resource",
-                               params=dict(resource="MetaPoints", locked=locked))
+                               params=dict(resource="MetaPoints", locked=locked, expectedResourceOwner="save-A"))
                 step = dict(request=request, rows=[receipt], fault=fault)
                 if locked:
                     step["pendingProfile"] = pending
@@ -239,13 +303,44 @@ def run(binary):
                 if not reply["ok"]:
                     for key in ("code", "presentation"):
                         assert reply["error"][key] == reference["error"][key]
-                if reply["ok"] or reply["error"]["code"] == "gain_unchanged":
+                if reply["ok"] or reply["error"]["code"] in ("gain_unchanged", "value_adjusted"):
                     field = "result" if reply["ok"] else "state"
                     actual = reply[field]
                     wanted = reference[field]
                     assert actual == wanted, (name, reply["id"], actual.keys() ^ wanted.keys())
                     assert reply["targetScope"] == reference["targetScope"]
         for name in sorted(set(cases) - set(expected)):
+            if name.startswith("material-rollback-"):
+                row = outputs[name][-1]
+                assert not row["reply"]["ok"] and row["stored"] == {"schemaVersion": 99}
+                if name.endswith("missingMetricOwner"):
+                    assert [c["method"] for c in row["trace"]] == ["set_resource"]
+                    assert row["reply"]["error"]["code"] == "preferences_unsupported_schema"
+                    assert not row["ready"] and row["recovery"] is None and row["acks"] == 1
+                    continue
+                assert [c["method"] for c in row["trace"]] == ["set_resource", "configure_locks"]
+                rollback = row["trace"][1]["params"]
+                assert rollback["expectedResourceOwner"] == "save-A"
+                assert rollback["target"] == dict(OWNER, metricOwner="map-A")
+                assert rollback["resourceLocks"] == {"Gems": 8}
+                assert row["recovery"] is None
+                if name.endswith("storage"):
+                    assert row["reply"]["error"]["code"] == "preferences_unsupported_schema" and row["acks"] == 2
+                else:
+                    assert row["reply"]["error"]["code"] == "runtime_not_ready" and row["acks"] == 1
+                    assert not row["ready"]
+                continue
+            if name.startswith("material-"):
+                row = outputs[name][-1]
+                assert not row["reply"]["ok"] and row["stored"]["features"] == cases[name]["desired"]
+                if name == "material-replacement-owner":
+                    assert row["reply"]["error"]["completedUnconfirmed"] is True
+                    assert row["recovery"]["outcome"] == "unconfirmed" and row["acks"] == 1
+                    assert len(row["trace"]) == 1
+                else:
+                    assert row["reply"]["error"]["code"] == "stale_target"
+                    assert row["recovery"] is None and row["acks"] == 0 and not row["trace"]
+                continue
             if name.startswith("pending-"):
                 for row in outputs[name][2:]:
                     assert not row["ready"] and len(row["trace"]) == 1
@@ -298,13 +393,24 @@ def run(binary):
                                                            "unconfirmed" if unconfirmed else "unknown")
                     assert row["acks"] == int(fault == "ack" or unconfirmed), name
                 continue
+            if name in ("gauge-adjusted", "gauge-unchanged", "max-adjusted"):
+                _, row, follow = outputs[name]
+                actual = cases[name]["steps"][1]["rows"][0]["result"]
+                params = cases[name]["steps"][1]["request"]["params"]
+                assert not row["reply"]["ok"] and row["reply"]["error"]["code"] == "value_adjusted"
+                assert row["reply"]["error"]["presentation"] == "hades.error.valueAdjusted"
+                assert row["reply"]["state"][params["field"]] == actual[params["field"]]
+                assert row["ready"] and row["recovery"] is None and row["acks"] == 1
+                assert row["stored"]["features"] == cases[name]["desired"]
+                assert follow["reply"]["ok"] and follow["ready"] and follow["acks"] == 1 and follow["recovery"] is None
+                continue
             _, row = outputs[name]
             if name.startswith("metric-"):
                 assert row["stored"]["features"] == cases[name]["desired"]
                 if name == "metric-exact":
                     assert row["reply"]["ok"] and row["reply"]["result"]["metricOwner"] == "map-A"
                     assert row["trace"][0]["params"]["target"]["metricOwner"] == "map-A" and row["acks"] == 1
-                elif name == "metric-stale":
+                elif name in ("metric-stale", "metric-missing", "metric-empty", "metric-missing-target"):
                     assert row["reply"]["error"]["code"] == "stale_target" and not row["trace"] and not row["acks"]
                     assert row["recovery"] is None
                 else:
@@ -315,6 +421,7 @@ def run(binary):
                 assert row["stored"] == {"schemaVersion": 99}
                 assert [c["method"] for c in row["trace"]] == ["set_value", "configure_locks"]
                 assert row["trace"][1]["params"]["rerolls"] == 2
+                assert row["trace"][1]["params"]["target"] == dict(OWNER, metricOwner="map-A")
                 if name == "storage":
                     assert row["reply"]["error"]["code"] == "preferences_unsupported_schema"
                     assert row["reply"]["state"]["rerolls"] == 2 and row["recovery"] is None
@@ -322,14 +429,8 @@ def run(binary):
                     assert row["reply"]["error"]["code"] == "outcome_unknown" and "state" not in row["reply"]
                     assert row["recovery"]["method"] == "configure_locks" and row["recovery"]["outcome"] == "unknown"
                 continue
-            if name == "lockedReadback":
-                assert row["stored"]["features"] == dict(cases[name]["desired"], rerollsLock=4)
-                assert row["reply"]["result"]["rerolls"] == 4 and row["trace"][0]["params"]["value"] == 0
-                continue
             assert row["stored"]["features"] == cases[name]["desired"], name
-            if name == "actual":
-                assert row["reply"]["result"]["rerolls"] == 4 and row["trace"][0]["params"]["value"] == 0
-            elif name in ("old", "refused"):
+            if name in ("old", "refused"):
                 assert row["reply"]["error"]["code"] == "runtime_not_ready" and row["recovery"] is None
                 assert len(row["trace"]) == int(name == "refused")
             else:

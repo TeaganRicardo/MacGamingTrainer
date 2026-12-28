@@ -334,12 +334,17 @@ extension DaveLive {
         // last snapshot by the time an edit from the old UI reaches us.
         // Reject it before creating a journal entry or sending any write.
         var params = params
-        if command == .setValue || command == .setLock || command == .setItemCount {
+        let farm = farmAction(command) != nil
+        if command == .setValue || command == .setLock || command == .setItemCount || farm {
             guard let observed else { throw Self.unavailable }
             guard let raw = params.removeValue(forKey: "generation") as? NSNumber,
                   CFGetTypeID(raw) != CFBooleanGetTypeID(), let generation = UInt32(exactly: raw.doubleValue)
             else { throw WorkerFailure.invalid("Invalid Dave scene generation.") }
-            guard generation == observed.generation, observed.region != 0, command != .setLock || observed.saveToken != 0 else {
+            // Farm availability belongs to the save and may outlast a scene's
+            // numeric owner. Every save-owned action needs positive evidence.
+            let needsSave = farm || command == .setLock || command == .setItemCount
+            guard generation == observed.generation, farm || observed.region != 0,
+                  !needsSave || observed.saveToken != 0 else {
                 throw WorkerFailure("not_ready", "daveTheDiver.status.waiting")
             }
         }

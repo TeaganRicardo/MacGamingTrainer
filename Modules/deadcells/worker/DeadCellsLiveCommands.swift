@@ -384,14 +384,22 @@ final class DeadCellsLiveController {
                          target: Int32 = 0, run: Int32, recoverable: Bool = true,
                          legendaryProof: DeadCellsLiveObservation.LegendaryProof? = nil, blockedFailure: WorkerFailure? = nil,
                          metricProof: DeadCellsLiveObservation.MetricProof? = nil,
-                         check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict? = { _ in nil })
+                         witness: DeadCellsLiveObservation.ActionProof.Witness = .nativeOutcome,
+                         check: ((DeadCellsLiveObservation) -> DeadCellsLiveVerdict?)? = nil)
         throws -> (pid: Int32, observation: DeadCellsLiveObservation, detail: String) {
+        // A recoverable command's custom success condition must be encoded in
+        // the same proof as its live validation, not a transient closure.
+        precondition(check == nil || !recoverable || metricProof != nil)
+        let actionProof = DeadCellsLiveObservation.ActionProof(method: method, runID: Int(run), witness: witness)
         let recoveryContext = try legendaryProof.map { try JSONEncoder().encode($0) }
             ?? metricProof.map { try JSONEncoder().encode($0) }
+            ?? (recoverable ? JSONEncoder().encode(actionProof) : nil)
         let result = try send(method, operation: operation, value: value, payload: payload, target: target, run: run,
                               recoverable: recoverable, recoveryContext: recoveryContext,
                               verdict: attemptVerdict(method, run: run, blockedFailure: blockedFailure,
-                                                      legendaryProof: legendaryProof, check: check))
+                                                      legendaryProof: legendaryProof, check: { next in
+                                                          witness.check(next) ?? check?(next)
+                                                      }))
         let recorded = record(result.observation)
         pid = result.pid
         return (result.pid, recorded, recorded.detail)
@@ -406,8 +414,12 @@ final class DeadCellsLiveController {
             let runChanged = next.runID != Int(run)
             guard runChanged || next.detail == "-" else { return .contradicted }
             if runChanged { return .stale }
-            if includesLocks, next.metricLocks?.values.allSatisfy({ $0 == 0 }) != true { return .contradicted }
-            return .accepted
+            let witness = DeadCellsLiveObservation.ActionProof.Witness.disable(includesLocks: includesLocks)
+            guard witness.plainPrerequisites(next) else { return .contradicted }
+            // A fully decoded receipt showing effects still active is a
+            // known incomplete cleanup, not a broken transport.
+            return witness.check(next) == nil ? .accepted :
+                .mismatch(WorkerFailure("effects_unconfirmed", "host.backend.error.effectsUnconfirmed"))
         }
     }
 
@@ -479,44 +491,22 @@ final class DeadCellsLiveController {
             }
             expectedLocks[name] = armed ? wire + 1 : 0
         }
-        let supportsLocks = observation.metricLocks != nil
+        var expectedValues: [String: DeadCellsLiveValue] = [
+            "blueprintDropChance": .integer(Int32(chance)), "cellsMultiplier": .integer(Int32(cells))]
+        for name in DeadCellsLiveFields.lootChances {
+            expectedValues[name] = .integer(Int32(Self.intSetting(desired, name)))
+        }
+        for (name, percent) in multipliers {
+            expectedValues[name] = .number(Double(percent) / Self.decimalScale)
+        }
+        for name in DeadCellsLiveFields.preferenceFlags {
+            expectedValues[name] = .boolean(Self.boolSetting(desired, name))
+        }
+        let expected = observation.metricLocks != nil ? expectedLocks : nil
         let run = Int32(observation.runID)
         let result = try attempt("live_apply_preferences", operation: Op.applyPreferences, value: Int32(packed),
                                  payload: Self.int32Payload(Int32(loot)), target: Int32(packedMultipliers),
-                                 run: run) { next in
-            func integer(_ id: String) -> Int? {
-                guard case .integer(let value)? = next.fieldValue(id) else { return nil }
-                return Int(value)
-            }
-            func number(_ id: String) -> Double? {
-                guard case .number(let value)? = next.fieldValue(id) else { return nil }
-                return value
-            }
-            func flag(_ id: String) -> Bool? {
-                guard case .boolean(let value)? = next.fieldValue(id) else { return nil }
-                return value
-            }
-            if supportsLocks && !expectedLocks.allSatisfy({ next.metricLocks?[$0.key] == $0.value }) {
-                return .contradicted
-            }
-            guard integer("blueprintDropChance") == chance, integer("cellsMultiplier") == cells else {
-                return .contradicted
-            }
-            for name in DeadCellsLiveFields.lootChances
-            where integer(name) != Self.intSetting(desired, name) {
-                return .contradicted
-            }
-            for (name, percent) in multipliers {
-                guard let actual = number(name),
-                      Int((actual * Self.decimalScale).rounded(.toNearestOrEven)) == percent else {
-                    return .contradicted
-                }
-            }
-            for name in DeadCellsLiveFields.preferenceFlags where flag(name) != Self.boolSetting(desired, name) {
-                return .contradicted
-            }
-            return nil
-        }
+                                 run: run, witness: .preferences(values: expectedValues, locks: expected))
         preferences.applied()
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
@@ -597,15 +587,8 @@ final class DeadCellsLiveController {
         let run = Int32(observation.runID)
         guard let value32 = Int32(exactly: value), let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_set", operation: Op.setAmmo[slot]!, value: value32,
-                                 target: token32, run: run) { next in
-            guard let actual = next.ammunition[slot], actual.token == token else {
-                return .targetChanged(WorkerFailure("stale_item", "deadcells.live.staleItem"))
-            }
-            guard actual.current == value else {
-                return .targetChanged(WorkerFailure("blocked", "deadcells.live.actionUnavailable"))
-            }
-            return nil
-        }
+                                 target: token32, run: run,
+                                 witness: .ammunition(slot: slot, token: token, amount: value))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -632,9 +615,13 @@ final class DeadCellsLiveController {
         }
         let proof = owner.map { DeadCellsLiveObservation.MetricProof(run: observation.runID, owner: $0, field: fieldID,
                                                                     scalarTarget: expected, scalarLockTarget: expectedLock) }
+        let recoverable = !DeadCellsPreferences.tracks(field: fieldID)
+        let scalarProof = DeadCellsLiveObservation.ActionProof(method: "live_set", runID: Int(run),
+            witness: .scalar(field: fieldID, expected: expected, expectedLock: expectedLock))
+        let recoveryContext = try proof.map { try JSONEncoder().encode($0) }
+            ?? (recoverable ? JSONEncoder().encode(scalarProof) : nil)
         let result = try send("live_set", operation: operation, value: argument, target: owner ?? 0, run: run,
-                              recoverable: !DeadCellsPreferences.tracks(field: fieldID),
-                              recoveryContext: try proof.map { try JSONEncoder().encode($0) },
+                              recoverable: recoverable, recoveryContext: recoveryContext,
                               verdict: scalarVerdict(run: run, field: fieldID, expected: expected, before: before,
                                                      decimal: decimal, expectedLock: expectedLock, owner: owner))
         let next = record(result.observation)
@@ -658,7 +645,9 @@ final class DeadCellsLiveController {
             guard runChanged || next.detail == "-" else { return .contradicted }
             if runChanged { return .stale }
             guard owner == nil || next.metricOwner == owner else { return .contradicted }
-            if let expectedLock, next.metricLocks?[field] != expectedLock { return .contradicted }
+            let witness = DeadCellsLiveObservation.ActionProof.Witness.scalar(field: field, expected: expected,
+                                                                                 expectedLock: expectedLock)
+            guard witness.plainPrerequisites(next) else { return .contradicted }
             return Self.confirmValue(next, field: field, expected: expected, before: before, decimal: decimal)
         }
     }
@@ -688,8 +677,12 @@ final class DeadCellsLiveController {
         }
         let observation = try requireReady()
         let run = Int32(observation.runID)
+        let includesLocks = observation.metricLocks != nil
+        let proof = DeadCellsLiveObservation.ActionProof(method: "live_disable", runID: Int(run),
+                                                          witness: .disable(includesLocks: includesLocks))
         let result = try send("live_disable", operation: Op.disableEffects, run: run, recoverable: !reset,
-                              verdict: scalarVerdict(run: run, includesLocks: observation.metricLocks != nil))
+                              recoveryContext: reset ? nil : try JSONEncoder().encode(proof),
+                              verdict: scalarVerdict(run: run, includesLocks: includesLocks))
         let next = record(result.observation)
         pid = result.pid
         if reset {
@@ -732,18 +725,10 @@ final class DeadCellsLiveController {
         guard let scene32 = Int32(exactly: scene) else { throw Self.invalid }
         let payload = identifier.map { Data($0.utf8) } ?? Data()
         let run = Int32(observation.runID)
+        let witness: DeadCellsLiveObservation.ActionProof.Witness = action == "teleporters" ? .teleporters
+            : action == "reveal" ? .revealMap : .nativeOutcome
         let result = try attempt("live_encounter", operation: operation, payload: payload, target: scene32,
-                                 run: run) { next in
-            switch action {
-            case "teleporters":
-                return Int(next.detail) != nil ? nil : .contradicted
-            case "exit":
-                return nil
-            default:
-                return next.encounter.mapRevealed
-                    ? nil : .refused(WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable"))
-            }
-        }
+                                 run: run, witness: witness)
         var extra = [String: Any]()
         switch action {
         case "teleporters":
@@ -778,11 +763,8 @@ final class DeadCellsLiveController {
         }
         let operation: Int32 = action == "add" ? Op.addMutation : Op.removeMutation
         let run = Int32(observation.runID)
-        let result = try attempt("live_mutation", operation: operation, payload: Data(identifier.utf8), run: run) {
-            next in
-            (next.mutations.contains(identifier) == (action == "add"))
-                ? nil : .refused(WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable"))
-        }
+        let result = try attempt("live_mutation", operation: operation, payload: Data(identifier.utf8), run: run,
+                                 witness: .mutation(id: identifier, added: action == "add"))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -814,13 +796,8 @@ final class DeadCellsLiveController {
         let run = Int32(observation.runID)
         guard let generation32 = Int32(exactly: generation) else { throw Self.invalid }
         let result = try attempt("live_grant_rune", operation: Op.grantRune, value: Int32(ordinal),
-                                 target: generation32, run: run) { next in
-            let grant = next.permanentRunes.grants[ordinal]
-            guard next.permanentRunes.profileGeneration == generation, grant.owned, grant.active else {
-                return .contradicted
-            }
-            return nil
-        }
+                                 target: generation32, run: run,
+                                 witness: .rune(profile: generation, ordinal: ordinal))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -844,13 +821,7 @@ final class DeadCellsLiveController {
         guard let generation32 = Int32(exactly: generation), let menu32 = Int32(exactly: menu) else { throw Self.invalid }
         let result = try attempt("live_complete_collector", operation: Op.collectorComplete,
                                  value: generation32, payload: Data(identifier.utf8), target: menu32,
-                                 run: run) { next in
-            guard let after = next.collectorSelection, after.id == identifier, after.menuID == menu,
-                  next.permanentRunes.profileGeneration == generation else {
-                return .contradicted
-            }
-            return nil
-        }
+                                 run: run, witness: .collector(profile: generation, menu: menu, id: identifier))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -890,19 +861,8 @@ final class DeadCellsLiveController {
         let run = Int32(observation.runID)
         guard let generation32 = Int32(exactly: generation) else { throw Self.invalid }
         let result = try attempt("live_blueprint_discovery", operation: Op.discoverBlueprint, value: ordinal,
-                                 target: generation32, run: run) { next in
-            if let identifier {
-                guard next.detail == identifier, next.permanentRunes.profileGeneration == generation else {
-                    return .contradicted
-                }
-                return nil
-            }
-            let choices = DeadCellsLiveObservation.detailIdentifiers(next.detail)
-            guard choices.allSatisfy({ DeadCellsLiveFields.discoverableBlueprints.contains($0) }) else {
-                return .refused(WorkerFailure("runtime_unavailable", "deadcells.live.waitingForRun"))
-            }
-            return nil
-        }
+                                 target: generation32, run: run,
+                                 witness: .blueprint(profile: generation, id: identifier))
         let choices = identifier.map { chosen in options.filter { $0 != chosen } }
             ?? DeadCellsLiveObservation.detailIdentifiers(result.detail)
         var next = result.observation
@@ -944,19 +904,9 @@ final class DeadCellsLiveController {
         let run = Int32(observation.runID)
         guard let token32 = Int32(exactly: token) else { throw Self.invalid }
         let result = try attempt("live_affix", operation: operation, value: Int32(slotIndex),
-                                 payload: Data(identifier.utf8), target: token32, run: run) { next in
-            guard let current = next.loadout.first(where: { $0.slot == slot && $0.token == token }) else {
-                return .targetChanged(WorkerFailure("stale_item", "deadcells.live.staleItem"))
-            }
-            guard current.itemID == previous.itemID else {
-                return .targetChanged(WorkerFailure("stale_item", "deadcells.live.staleItem"))
-            }
-            let count = (current.affixes + current.inactiveAffixes).filter { $0 == identifier }.count
-            if (action == "add" && count <= previousCount) || (action == "remove" && count >= previousCount) {
-                return .refused(WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable"))
-            }
-            return nil
-        }
+                                 payload: Data(identifier.utf8), target: token32, run: run,
+                                 witness: .affix(slot: slot, token: token, itemID: previous.itemID, id: identifier,
+                                                 previousCount: previousCount, added: action == "add"))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -981,12 +931,8 @@ final class DeadCellsLiveController {
         let run = Int32(observation.runID)
         guard let generation32 = Int32(exactly: generation) else { throw Self.invalid }
         let result = try attempt(head ? "live_head" : "live_outfit", operation: head ? Op.head : Op.outfit, value: 1,
-                                 payload: Data(identifier.utf8), target: generation32, run: run) { next in
-            guard let after = next.wardrobeWitness, (head ? after.headID : after.outfitID) == identifier else {
-                return .contradicted
-            }
-            return nil
-        }
+                                 payload: Data(identifier.utf8), target: generation32, run: run,
+                                 witness: .wardrobe(head: head, id: identifier))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
@@ -1114,12 +1060,8 @@ final class DeadCellsLiveController {
         let payload = Self.int32Payload(Int32(quality)) + Data(identifier.utf8)
         guard let level32 = Int32(exactly: level), let scene32 = Int32(exactly: scene) else { throw Self.invalid }
         let result = try attempt("live_spawn_equipment", operation: Op.spawnEquipment, value: level32,
-                                 payload: payload, target: scene32, run: Int32(observation.runID)) { next in
-            guard next.spawnedItem == identifier, next.spawnedLevel == level, next.detail == String(quality) else {
-                return .contradicted
-            }
-            return nil
-        }
+                                 payload: payload, target: scene32, run: Int32(observation.runID),
+                                 witness: .spawn(id: identifier, level: level, quality: quality))
         return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 

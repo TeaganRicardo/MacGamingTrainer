@@ -46,6 +46,7 @@ package final class TrainerPackLibrary: ObservableObject {
     private var unlisted = false
     private var launched = false
     private var active: [String: TrainerPackStore.Version] = [:]
+    private var records: [String: TrainerPackStore.Record] = [:]
     /// Versions that did not start, by fingerprint. The same content is not tried again.
     private var failed: [String: TrainerTextToken] = [:]
     /// Why the last attempt changed nothing. The next look at the folder tries again.
@@ -228,21 +229,31 @@ package final class TrainerPackLibrary: ObservableObject {
 
     // MARK: Changes
 
+    /// Release the reconciliation's temporary Version references before
+    /// collecting copies. An open page or rollback trial retains its own lease.
+    private func collectCopies(_ id: String, removing expected: TrainerPackStore.Record? = nil) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.store.discardCopies(id: id, keeping: self.active[id], removing: expected)
+        }
+    }
+
     /// Open the version that was open last, then let `reconcile` update it like
     /// at any other time: a game left running can still hold its code, a new
     /// version has not proved itself yet, and an item can be half copied.
     private func openAtLaunch() {
         for id in store.lastActiveIDs() where application.context(id: id) == nil {
-            guard let last = store.lastActive(id: id) else { continue }
+            guard let last = store.recoverLastActive(id: id) else { continue }
             let version = last.version
             if items.contains(where: { belongs($0, to: id, named: version.item) })
                 || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
                 do { guard try open(version, pack(version), allowShortcutPersistence: !last.onTrial) else { continue } }
                 catch { fail(version.fingerprint, version.item, error); continue }
+                records[id] = last.record
                 if last.onTrial { tryOut(id, returningTo: last.previous) }
-                else { store.discardCopies(id: id, keeping: version) }
+                else { collectCopies(id) }
             } else {
-                store.discardCopies(id: id)
+                collectCopies(id, removing: last.record)
             }
         }
     }
@@ -310,16 +321,16 @@ package final class TrainerPackLibrary: ObservableObject {
     private func follow(_ item: TrainerPackStore.Candidate, renamedFrom current: TrainerPackStore.Version) {
         guard item.item != current.item else { return }
         let renamed = TrainerPackStore.Version(manifest: current.manifest, fingerprint: current.fingerprint,
-                                               item: item.item, directory: current.directory)
-        active[current.manifest.id] = renamed
-        do { try record(current.manifest.id) } catch { log("Game pack \(item.item): \(error)") }
-    }
-
-    /// Write what is in use now.
-    private func record(_ id: String) throws {
-        guard let version = active[id] else { return }
-        if let trial = trials[id] { try store.recordTrial(version, previous: trial.previous) }
-        else { try store.recordActive(version) }
+                                               item: item.item, directory: current.directory, lease: current.lease)
+        let id = current.manifest.id
+        do {
+            if let trial = trials[id] {
+                records[id] = try store.recordTrial(renamed, previous: trial.previous, replacing: records[id]!)
+            } else {
+                records[id] = try store.recordActive(renamed, replacing: records[id]!)
+            }
+            active[id] = renamed
+        } catch { logOnce("Game pack \(item.item): \(error)") }
     }
 
     private func endTrial(for id: String) {
@@ -340,14 +351,14 @@ package final class TrainerPackLibrary: ObservableObject {
         }
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
-            try store.recordTrial(next, previous: nil)
+            records[id] = try store.recordTrial(next, previous: nil)
             if open(next, pack, allowShortcutPersistence: false) { tryOut(id, returningTo: nil) }
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
     /// Core's copy, verified again, or an error if it is no longer that version.
     private func pack(_ version: TrainerPackStore.Version) throws -> TrainerGamePack {
-        let pack = try TrainerGamePack(verifying: version.directory, name: version.name)
+        let pack = try TrainerGamePack(verifying: version.directory, name: version.name, versionLease: version.lease)
         guard pack.location.manifest == version.manifest else {
             throw GamePackValidationError.unreadableManifest("Core's copy is another version.")
         }
@@ -374,10 +385,11 @@ package final class TrainerPackLibrary: ObservableObject {
         }
         // A version that did not start is nothing to return to.
         let previous = trials[id]?.phase == .failed ? trials[id]!.previous : current
+        let replaced = records[id]!
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
             change(id, to: pack, "updated from \(current.name) to \(next.name)", allowShortcutPersistence: false, record: { [self] in
-                do { try store.recordTrial(next, previous: previous); return true }
+                do { records[id] = try store.recordTrial(next, previous: previous, replacing: replaced); return true }
                 catch { fail(candidate.fingerprint, candidate.item, error); return false }
             }) { [self] in
                 active[id] = next
@@ -396,7 +408,9 @@ package final class TrainerPackLibrary: ObservableObject {
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
-                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                // A refusal is not a new retry stimulus. Publish the current
+                // hold and let the next independent event decide whether to retry.
+                publish()
                 return
             }
             log("Game pack \(id) \(done).")
@@ -451,7 +465,7 @@ package final class TrainerPackLibrary: ObservableObject {
     /// The trial ends once that is recorded. Until then the record names this
     /// version and the one before it, and the next look tries again.
     private func accept(_ id: String, _ version: TrainerPackStore.Version) {
-        do { try store.recordActive(version) } catch {
+        do { records[id] = try store.recordActive(version, replacing: records[id]!) } catch {
             logOnce("Game pack \(id) \(version.name) still recorded as on trial: \(error.localizedDescription)")
             return
         }
@@ -459,7 +473,7 @@ package final class TrainerPackLibrary: ObservableObject {
             application.context(id: id)?.typed(as: TrainerPackGame.self)?.model.activateShortcutPersistence(defaults: defaults)
         }
         endTrial(for: id)
-        store.discardCopies(id: id, keeping: version)
+        collectCopies(id)
     }
 
     /// The trial ends only when the previous version is back.
@@ -474,29 +488,32 @@ package final class TrainerPackLibrary: ObservableObject {
             trials[id]!.previous = nil
             return
         }
+        let replaced = records[id]!
         change(id, to: pack, "returned to \(previous.name)", allowShortcutPersistence: true, record: { [self] in
-            do { try store.recordActive(previous); return true } catch { wait(error.localizedDescription); return false }
+            do { records[id] = try store.recordActive(previous, replacing: replaced); return true } catch { wait(error.localizedDescription); return false }
         }) { [self] in
             active[id] = previous
             endTrial(for: id)
-            store.discardCopies(id: id, keeping: previous)
+            collectCopies(id)
             DispatchQueue.main.async { [weak self] in self?.reconcile() }
         }
     }
 
     private func remove(_ id: String) {
+        let removed = records[id]!
         changing = true
         application.removeGame(id: id) { [self] refusal in
             changing = false
             guard refusal == nil else {
-                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                publish()
                 return
             }
             active[id] = nil
+            records[id] = nil
             endTrial(for: id)
             // Another pack may have wanted its text prefix.
             refused = [:]
-            store.discardCopies(id: id)
+            collectCopies(id, removing: removed)
             log("Game pack \(id) removed.")
             DispatchQueue.main.async { [weak self] in self?.reconcile() }
         }

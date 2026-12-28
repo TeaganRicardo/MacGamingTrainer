@@ -157,6 +157,21 @@ class PackRootResolutionTests(unittest.TestCase):
             # The same v2 executable is also mounted in the availability
             # pack. Follow its actual installed declaration: earlier packs
             # do not declare observedReadiness and must omit these fields.
+            editor_dispatch = 'return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse'
+            self.assertEqual(worker.count(editor_dispatch), 1)
+            observed[editor_dispatch] = """var answer = try saves.dispatch(request.command, params: request.moduleParameters())
+            if request.command == "save_editor_apply",
+               FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-save-write-crash").path) {
+                try FileManager.default.removeItem(at: fixtureDirectory.appendingPathComponent("fixture-save-write-crash"))
+                try trace("fixture_save_write_lost:" + request.id)
+                exit(9)
+            }
+            let wrongTarget = fixtureDirectory.appendingPathComponent("fixture-save-wrong-target")
+            if request.command == "save_editor_apply", FileManager.default.fileExists(atPath: wrongTarget.path) {
+                try FileManager.default.removeItem(at: wrongTarget)
+                answer["target"] = ["rootId": "main", "relativePath": "another.sav"]
+            }
+            return WorkerReply(answer).wireResponse"""
             observed[profile_init] = """
         fixtureDirectory = dataDirectory
         let declaration = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL

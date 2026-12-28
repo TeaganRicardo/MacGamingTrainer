@@ -140,15 +140,16 @@ def check_declared_read_ownership(root):
     def request(command):
         requests.append({"id": str(len(requests)), "command": command, "params": {}})
 
-    def observation(generation, revision, count):
+    def observation(generation, revision, count, profile):
         return dict(scene="run", status="ready", version="1", health=20, maxHealth=50,
                     capabilities={"setResource": True, "acquireExactReward": True},
                     resources=[dict(id="Leaf", count=count, locked=False)], elements=[], currentRunTraits=[],
+                    metricOwnerScope={"profile": {"token": f"{generation}:metric:profile:{profile}"}},
                     __trainerObservation=dict(generation=generation, revision=revision, retained=[]))
 
-    def status(before, generation, revision, count, command="status", outcome=None):
+    def status(before, generation, revision, count, command="status", outcome=None, profile=1):
         request(command)
-        state = observation(generation, revision, count)
+        state = observation(generation, revision, count, profile)
         if outcome:
             state["lastAction"] = dict(requestId="modal-observed", command="open_sell_traits", outcome=outcome)
         frames.extend([[f"status:{before}", json.dumps(state)], ["ack", ""]])
@@ -165,6 +166,7 @@ def check_declared_read_ownership(root):
     request("observe_status"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
     status(1, "A", 2, 9, outcome="failed")
     status(2, "A", 3, 9, "resource_status", outcome="failed")
+    status(3, "A", 4, 50, profile=2)
     request("runtime_reset"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
     status(0, "B", 1, 4); catalog("B", "exact-B")
     transcript = dict(pid=4242, identity="birth-A", declaredWorkbench=True,
@@ -180,12 +182,18 @@ def check_declared_read_ownership(root):
     assert workbenches[2]["notice"]["text"]["key"] == "hades2.receipt.failed"
     assert workbenches[2]["notice"]["tone"] == "warning"
     assert "notice" not in workbenches[3]
-    first, passive, second, refreshed, reset, replacement = [row["materials"]["resource"] for row in reports]
+    first, passive, second, refreshed, other_profile, reset, replacement = [row["materials"]["resource"] for row in reports]
     assert first["items"]["Leaf"]["value"] == 0 and first["catalog"]["items"]
     version = first["catalogVersion"]
     assert passive["catalogVersion"] == second["catalogVersion"] == refreshed["catalogVersion"] == version
     assert "catalog" not in passive and "catalog" not in second and second["items"]["Leaf"]["value"] == 9
     assert refreshed["catalog"] == first["catalog"] and refreshed["items"]["Leaf"]["value"] == 9
+    assert first["items"]["Leaf"]["binding"]["expectedMetricOwner"] == "A:metric:profile:1"
+    assert other_profile["catalog"] == first["catalog"] and other_profile["items"]["Leaf"]["value"] == 50
+    assert other_profile["catalogVersion"] != version
+    assert other_profile["items"]["Leaf"]["binding"] == {
+        "expectedGeneration": "A", "expectedResourceVersion": other_profile["catalogVersion"],
+        "expectedMetricOwner": "A:metric:profile:2"}
     assert not reset["items"] and "binding" not in reports[-2]["acquireExactBoon"]
     # The real catalog localizer derives the source group; the synthetic
     # raw sourceGroup is not authoritative. The same exact group and row

@@ -89,7 +89,8 @@ private final class Journey {
             if ready() { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
-        fail("timed out: \(message)\n\(library.rows)\n\(String(describing: context()?.backendStatus))\n" + log.joined(separator: "\n"))
+        let activeRecord = (try? String(contentsOf: record, encoding: .utf8)) ?? "<none>"
+        fail("timed out: \(message)\n\(library.rows)\n\(String(describing: context()?.backendStatus))\nCopies: \(copies)\nRecord: \(activeRecord)\n" + log.joined(separator: "\n"))
     }
 
     func open() {
@@ -112,8 +113,15 @@ private final class Journey {
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true }
-        // As the end of the process would.
-        application.contexts.forEach { $0.typed(as: TrainerPackGame.self)?.session.releaseTargetOwnership() }
+        // The real App exits after approval, abandoning its whole address
+        // space. This journey restarts inside the same process and holds old
+        // contexts for identity assertions. Retire their leases only after
+        // their Workers have actually exited, just as a replaced page does.
+        let closing = application.contexts.map { $0.typed(as: TrainerPackGame.self)! }
+        wait("the old Workers exited") { closing.allSatisfy { !$0.session.isStarted } }
+        library = nil
+        closing.forEach { $0.release(localization) }
+        application = nil
     }
 
     /// The version the restarted App opened first.
@@ -243,11 +251,206 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
 }
 
+/// A second Core may publish a Worker update while the first owns its
+/// immutable copy. The first can still start its exact Worker after collection.
+@MainActor
+private func protectedActiveCopy(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-copies-" + UUID().uuidString)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: directory) }
+    let store = TrainerPackStore(directory: directory)
+    let unrelated = directory.appendingPathComponent(Journey.game + ".mgtpack")
+    let original = Data("not a pack".utf8)
+    try original.write(to: unrelated)
+    try store.install(from: packs.appendingPathComponent("v1"))
+    guard try Data(contentsOf: unrelated) == original,
+          let item = try store.items().first(where: { $0.name == Journey.game + "-2.mgtpack" }),
+          let candidate = try? item.result.get() else { fail("Installation overwrote an unrelated file") }
+    let oldDirectory = try { () -> URL in
+        let version = try store.prepare(candidate)
+        try store.recordActive(version)
+        return version.directory
+    }()
+    // A release before generation-bearing records can still be reopened.
+    let ownerFile = directory.appendingPathComponent(".active/" + Journey.game + "/active.json")
+    var legacy = try JSONSerialization.jsonObject(with: Data(contentsOf: ownerFile)) as! [String: Any]
+    legacy.removeValue(forKey: "generation")
+    try JSONSerialization.data(withJSONObject: legacy).write(to: ownerFile)
+    let oldRecord = store.lastActive(id: Journey.game)!.record
+    guard oldRecord.generation == nil else { fail("The legacy active record was not recognized") }
+    let lock = directory.appendingPathComponent(".active/.leases/" + Journey.game + "/" + oldDirectory.lastPathComponent + ".lock")
+    let inode = try files.attributesOfItem(atPath: lock.path)[.systemFileNumber] as! NSNumber
+
+    let child = Process(), fromChild = Pipe(), toChild = Pipe()
+    child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    child.arguments = ["hold-copy", directory.path]
+    child.standardInput = toChild
+    child.standardOutput = fromChild
+    try child.run()
+    defer { if child.isRunning { child.terminate(); child.waitUntilExit() } }
+    let ready = Data("copy-held\n".utf8)
+    guard fromChild.fileHandleForReading.readData(ofLength: ready.count) == ready else {
+        fail("The other Core did not hold its mounted copy")
+    }
+
+    try store.install(from: packs.appendingPathComponent("v2"))
+    // The updating Core records v2 and releases its lease. This disk record
+    // must survive a later stale cleanup from another already open Core.
+    let replacementDirectory = try { () -> URL in
+        let replacement = try store.prepare(store.items().first(where: { $0.name == item.name })!.result.get())
+        try store.recordActive(replacement, replacing: oldRecord)
+        store.discardCopies(id: Journey.game, keeping: replacement)
+        return replacement.directory
+    }()
+    guard files.fileExists(atPath: oldDirectory.path) else { fail("An update deleted another Core's mounted version") }
+    try { () -> Void in
+        let stale = try store.prepare(candidate)
+        store.discardCopies(id: Journey.game, keeping: stale)
+        do {
+            try store.recordActive(stale, replacing: oldRecord)
+            fail("A stale Core republished its old active record")
+        } catch {}
+    }()
+    store.discardCopies(id: Journey.game, removing: oldRecord)
+    guard files.fileExists(atPath: oldDirectory.path), files.fileExists(atPath: replacementDirectory.path),
+          store.lastActive(id: Journey.game)?.version.directory == replacementDirectory else {
+        fail("Stale uninstall collection deleted a mounted or newly recorded version")
+    }
+    // A persisted trial must retain both versions, even after both Apps exit.
+    let trialRecord = try { () -> TrainerPackStore.Record in
+        let previous = try store.prepare(candidate)
+        let current = store.lastActive(id: Journey.game)!
+        return try store.recordTrial(current.version, previous: previous, replacing: current.record)
+    }()
+
+    try toChild.fileHandleForWriting.write(contentsOf: Data("verify\n".utf8))
+    try toChild.fileHandleForWriting.close()
+    child.waitUntilExit()
+    guard child.terminationStatus == 0 else { fail("Another Core lost its original Worker") }
+    store.discardCopies(id: Journey.game)
+    guard files.fileExists(atPath: oldDirectory.path), files.fileExists(atPath: replacementDirectory.path),
+          store.lastActive(id: Journey.game)?.previous?.directory == oldDirectory else {
+        fail("Collection discarded the recorded rollback after its leases ended")
+    }
+    let accepted = try { () -> TrainerPackStore.Record in
+        let trial = store.lastActive(id: Journey.game)!
+        let rolled = try store.recordActive(trial.previous!, replacing: trial.record)
+        let retried = try store.recordTrial(trial.version, previous: trial.previous, replacing: rolled)
+        guard retried.sameState(as: trialRecord), retried.generation != trialRecord.generation else {
+            fail("The repeated trial reused its retired record authority")
+        }
+        do {
+            try store.recordActive(trial.previous!, replacing: trialRecord)
+            fail("The first trial rolled back a later structurally identical trial")
+        } catch {}
+        do {
+            try store.recordActive(trial.version, replacing: trialRecord)
+            fail("The first trial accepted a later structurally identical trial")
+        } catch {}
+        let accepted = try store.recordActive(trial.version, replacing: retried)
+        guard try store.recordActive(trial.version, replacing: trialRecord) == accepted else {
+            fail("Idempotent acceptance replaced the current record identity")
+        }
+        // Same version, different trial authority: stale rollback is refused.
+        do {
+            try store.recordActive(trial.previous!, replacing: trialRecord)
+            fail("An obsolete trial rolled back another Core's accepted version")
+        } catch {}
+        do {
+            try store.recordTrial(trial.version, previous: trial.previous, replacing: trialRecord)
+            fail("An obsolete trial republished a rollback over the accepted version")
+        } catch {}
+        return accepted
+    }()
+    try { () -> Void in
+        let current = store.lastActive(id: Journey.game)!.version
+        store.discardCopies(id: Journey.game, keeping: current)
+    }()
+    guard !files.fileExists(atPath: oldDirectory.path), files.fileExists(atPath: replacementDirectory.path),
+          try files.attributesOfItem(atPath: lock.path)[.systemFileNumber] as! NSNumber == inode else {
+        fail("Collection did not reclaim the released version or recycled its lease inode")
+    }
+    store.discardCopies(id: Journey.game, removing: accepted)
+    guard !files.fileExists(atPath: replacementDirectory.path), store.lastActive(id: Journey.game) == nil else {
+        fail("Explicit removal did not reclaim the unleased, matching record")
+    }
+
+    // Preserve the established cold-start repair path: a record whose copy
+    // is positively broken, unlike a valid foreign copy, can be replaced.
+    try store.install(from: packs.appendingPathComponent("v1"))
+    let broken = try { () -> URL in
+        let version = try store.prepare(store.items().first(where: { $0.name == item.name })!.result.get())
+        try store.recordActive(version)
+        return version.directory
+    }()
+    try files.removeItem(at: broken.appendingPathComponent(GamePackManifest.fileName))
+    guard store.lastActive(id: Journey.game) == nil else { fail("A broken copy was treated as intact") }
+    try store.install(from: packs.appendingPathComponent("v2"))
+    let repairedDirectory = try { () -> URL in
+        let repaired = try store.prepare(store.items().first(where: { $0.name == item.name })!.result.get())
+        try store.recordTrial(repaired, previous: nil)
+        return repaired.directory
+    }()
+    guard store.lastActive(id: Journey.game)?.version.directory == repairedDirectory else {
+        fail("A valid incoming copy could not replace an invalid cold-start record")
+    }
+
+    // A corrupt current trial does not strand its verified rollback.
+    let rolledBack = try { () -> URL in
+        let rollback = try store.prepare(store.items().first(where: { $0.name == item.name })!.result.get())
+        let previous = store.lastActive(id: Journey.game)!
+        // Prepare the original v1 from its intact source, not the v2 item.
+        try store.install(from: packs.appendingPathComponent("v1"))
+        let trial = try store.prepare(store.items().first(where: { $0.name == item.name })!.result.get())
+        try store.recordTrial(trial, previous: rollback, replacing: previous.record)
+        return trial.directory
+    }()
+    try files.removeItem(at: rolledBack.appendingPathComponent(GamePackManifest.fileName))
+    guard store.recoverLastActive(id: Journey.game)?.version.directory == repairedDirectory else {
+        fail("A corrupt trial stranded its verified predecessor")
+    }
+
+    // Same exact copy name repaired after a missing manifest remains a valid
+    // cold-start candidate, without letting a stale App rewrite a valid record.
+    try store.install(from: packs.appendingPathComponent("v2"))
+    try files.removeItem(at: repairedDirectory.appendingPathComponent(GamePackManifest.fileName))
+    let same = try store.prepare(store.items().first(where: { $0.name == item.name })!.result.get())
+    try store.recordTrial(same, previous: nil)
+    guard store.lastActive(id: Journey.game)?.version.directory == repairedDirectory else {
+        fail("A repaired same-content active copy could not be remounted")
+    }
+}
+
+@MainActor
+private func holdCopy(_ directory: URL) throws {
+    let context = try { () -> TrainerGameContext<TrainerPackGame> in
+        let version = TrainerPackStore(directory: directory).lastActive(id: Journey.game)!.version
+        let pack = try TrainerGamePack(verifying: version.directory, name: version.name, versionLease: version.lease)
+        return TrainerGameContext(pack: pack, defaults: InMemoryDefaults())
+    }()
+    try FileHandle.standardOutput.write(contentsOf: Data("copy-held\n".utf8))
+    guard readLine() == "verify" else { fail("Missing verification request") }
+    context.startBackendIfNeeded()
+    let deadline = Date().addingTimeInterval(12)
+    while Date() < deadline, context.backendStatus.backendProtocolVersion == nil {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+    guard context.backendStatus.backendProtocolVersion != nil else { fail("The original Worker no longer starts") }
+    // This subprocess does not submit a game mutation. Its lifetime owns the
+    // lease; its actual Worker must stop before releasing it.
+    context.session.stop()
+    let stopDeadline = Date().addingTimeInterval(12)
+    while Date() < stopDeadline, context.session.isStarted { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    guard !context.session.isStarted else { fail("The original Worker did not exit") }
+}
+
 /// The first trial schedules a check on the main queue. Give it a turn
 /// during the next install, as a target probe can do while opening a page.
 @MainActor
 private func coldStart(_ packs: URL) throws {
     try concurrentInstallAndRemove(packs)
+    try protectedActiveCopy(packs)
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
     let app = Journey(packs: packs) { url in
@@ -277,7 +480,7 @@ private func coldStart(_ packs: URL) throws {
     // Resume a first pack still on trial while opening the other recorded copy.
     let start = app.log.count
     guard let other = store.lastActive(id: Journey.other) else { fail("Missing installed pack") }
-    try store.recordTrial(other.version, previous: nil)
+    try store.recordTrial(other.version, previous: nil, replacing: other.record)
     _ = app.restart()
     checkBoth(since: start)
     // A folder that cannot be read is not an empty one: every game and its copies stay, also at launch.
@@ -502,7 +705,53 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the running request") { held(by: .busy) }
     app.wait("the edited page again") { held(by: .editing) && app.value("gold") == .integer(14) }
 
-    // The Worker is lost during a save write. The game keeps its version until the player has cleared that warning.
+    // An actual editor write can commit just before its Worker loses the
+    // receipt. Closing the editor must not erase the context's upgrade hold.
+    let (lostEditor, lostWindow) = openSave(in: first)
+    _ = lostEditor.commitText(lostEditor.rows[0], text: "300", workspace: lostEditor.workspaceID)
+    app.wait("the second actual draft") { lostEditor.review.count == 1 && lostEditor.canApply && !lostEditor.queryLoading }
+    let data = BackendDataLayout.directory(gameID: Journey.game)
+    let crash = data.appendingPathComponent("fixture-save-write-crash")
+    try Data().write(to: crash)
+    lostEditor.apply(baseline: lostEditor.baselineGeneration)
+    app.wait("the lost editor write recorded in the context") {
+        !lostEditor.applying && !first.backendStatus.busy && first.session.isRunning &&
+            first.saveManager.unconfirmedWrites.count == 1
+    }
+    guard try saved(300), first.saveManager.unconfirmedWrites[0].operation == "host.saveEditor.applyChanges" else {
+        fail("Actual editor receipt loss was not attributed to its committed write")
+    }
+    lostEditor.close()
+    lostWindow.close()
+    page.makeFirstResponder(nil)
+    app.wait("the closed editor still holds the update") { held(by: .saveUnconfirmed) }
+    app.settle(0.5)
+    let saveWriteTrace = try String(contentsOf: data.appendingPathComponent("fixture-commands"), encoding: .utf8)
+    guard saveWriteTrace.components(separatedBy: "fixture_save_write_lost:").count == 2,
+          first.saveManager.unconfirmedWrites.count == 1, app.context() === first else {
+        fail("The closed editor's unknown write was erased or replayed")
+    }
+
+    // A typed, authenticated success for another destination is not this
+    // save's receipt, even when the actual write committed.
+    let (wrongEditor, wrongWindow) = openSave(in: first)
+    _ = wrongEditor.commitText(wrongEditor.rows[0], text: "350", workspace: wrongEditor.workspaceID)
+    app.wait("the wrong-target receipt draft") { wrongEditor.review.count == 1 && wrongEditor.canApply && !wrongEditor.queryLoading }
+    try Data().write(to: data.appendingPathComponent("fixture-save-wrong-target"))
+    wrongEditor.apply(baseline: wrongEditor.baselineGeneration)
+    app.wait("the wrong-target receipt retained") {
+        first.saveManager.unconfirmedWrites.count == 2 && !wrongEditor.applying && !first.backendStatus.busy
+    }
+    guard try saved(350), wrongEditor.receipt == nil,
+          wrongEditor.failures["apply"]?.key == "host.save.error.applyUnconfirmed" else {
+        fail("A typed receipt for another target confirmed the selected save")
+    }
+    wrongEditor.close()
+    wrongWindow.close()
+    app.wait("both closed editor writes hold the update") { held(by: .saveUnconfirmed) }
+
+    // The Worker is lost during another save write. The game keeps each
+    // independent warning until the player explicitly clears it.
     app.wait("the idle Worker before the write") { !first.backendStatus.busy }
     first.saveManager.backup()
     first.session.restart()
@@ -510,8 +759,14 @@ private func changes(_ app: Journey, game: String) throws {
     app.wait("the unconfirmed write") { held(by: .saveUnconfirmed) && first.session.isRunning && !first.backendStatus.busy }
     // Outlast the last look for the end of the edit, so that only the player's click lets the update go on.
     app.settle(1.1)
-    guard app.context() === first, held(by: .saveUnconfirmed), first.saveManager.unconfirmedWrites.count == 1 else {
+    guard app.context() === first, held(by: .saveUnconfirmed), first.saveManager.unconfirmedWrites.count == 3 else {
         fail("The update took an unconfirmed write with it")
+    }
+    for remaining in [2, 1] {
+        first.saveManager.acknowledgeUnconfirmedWrite(id: first.saveManager.unconfirmedWrites[0].id)
+        guard first.saveManager.unconfirmedWrites.count == remaining, app.context() === first else {
+            fail("Reviewing one save write cleared the other")
+        }
     }
     first.saveManager.acknowledgeUnconfirmedWrite(id: first.saveManager.unconfirmedWrites[0].id)
 
@@ -522,7 +777,7 @@ private func changes(_ app: Journey, game: String) throws {
     app.addGold()
     app.wait("version 2's Worker") { app.value("gifts") == .integer(2) }
     let (reopened, reopenedWindow) = openSave(in: second)
-    guard reopened.rows[0].value == .int(250), reopened.review.count == 0 else { fail("Version 2 opened another save: \(reopened.rows)") }
+    guard reopened.rows[0].value == .int(350), reopened.review.count == 0 else { fail("Version 2 opened another save: \(reopened.rows)") }
     reopenedWindow.close()
     var preset: Bool?
     second.model.saveProfile("Kept") { preset = $0 }
@@ -1019,8 +1274,30 @@ private func recovery(_ app: Journey) throws {
     guard try String(contentsOf: app.settings, encoding: .utf8) == newer else { fail("Newer settings were changed") }
     app.wait("the settings read again") { app.value("gifts") == .integer(2) }
 
-    // The broken item is still in the folder after a restart. The version that worked opens first.
+    // A failed Worker cannot return until Core can record the previous
+    // version. The failed durable write must not schedule its own next attempt.
+    var blockedRollback = false
+    let failureLogStart = app.log.count
+    app.logged = { line in
+        guard !blockedRollback, line.contains("to 3.0.0") else { return }
+        blockedRollback = true
+        try! app.lockRecord(true)
+    }
     app.install("broken_shortcuts")
+    app.wait("rollback refused by the immutable active record") {
+        blockedRollback && app.version() == "3.0.0"
+            && app.recorded("3.0.0", onTrial: true)
+            && app.log.dropFirst(failureLogStart).contains { $0.contains("cannot return to 2.0.0") }
+    }
+    // Outlast the one trial deadline. A repeating rollback/finish notification
+    // (rather than any real change) kept this App continually active.
+    app.settle()
+    guard app.version() == "3.0.0", app.recorded("3.0.0", onTrial: true) else {
+        fail("An unrecorded rollback was installed")
+    }
+    app.logged = nil
+    try app.lockRecord(false)
+    // The broken item is still in the folder after a restart. The version that worked opens first.
     app.wait("the rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
     unchanged("rollback to layout one")
     verifyWorkingShortcuts()
@@ -1090,7 +1367,9 @@ struct PackLifecycleJourney {
     static func main() throws {
         JourneyApplication.shared.setActivationPolicy(.accessory)
         let packs = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
-        if CommandLine.arguments[1] == "startup" {
+        if CommandLine.arguments[1] == "hold-copy" {
+            try holdCopy(packs)
+        } else if CommandLine.arguments[1] == "startup" {
             try coldStart(packs)
         } else {
             let app = Journey(packs: packs)

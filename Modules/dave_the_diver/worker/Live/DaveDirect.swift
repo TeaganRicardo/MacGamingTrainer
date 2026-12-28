@@ -16,7 +16,7 @@ final class DaveDirect {
     struct NotStarted: Error {
         let targetLost: Bool
         var requiresRestart = false
-        var priorOutcomeUnknown = false
+        var retainedReceiptPending = false
     }
 
     /// The longest that one packet, and one rendezvous exchange, can take.
@@ -382,7 +382,8 @@ final class DaveDirect {
             // The game can retain a lost worker's receipt, even from a read.
             // This packet did not run. Retire its own reservation, and identify
             // the previous outcome separately to the Host.
-            throw NotStarted(targetLost: true, requiresRestart: true, priorOutcomeUnknown: true)
+            throw NotStarted(targetLost: true, requiresRestart: true,
+                             retainedReceiptPending: !mailbox.tainted && mailbox.receiptPending)
         } catch MailboxFailure.unacknowledged {
             // The current lease already has an unacknowledged local ticket.
             // The new packet was not submitted; a fresh session is required.

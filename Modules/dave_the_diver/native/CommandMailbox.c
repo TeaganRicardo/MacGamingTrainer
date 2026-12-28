@@ -167,7 +167,7 @@ static bool dave_make_events(int fd, DaveProducer owner, DaveLeaseEvents *watch)
     return true;
 }
 
-static void dave_activate_events(DaveLeaseEvents watch, DaveProducer owner) {
+static bool dave_activate_events(DaveLeaseEvents watch, DaveProducer owner) {
     dave_retire_events();
     dave_lease_events = watch;
     dave_live_producer = owner;
@@ -175,7 +175,9 @@ static void dave_activate_events(DaveLeaseEvents watch, DaveProducer owner) {
     if (watch.read) dispatch_resume(watch.read);
     if (watch.exit) dispatch_resume(watch.exit);
     // Process exit before the watch was armed is also a demand.
-    if (!dave_producer_current(owner)) dave_request_update();
+    bool current = dave_producer_current(owner);
+    if (!current) dave_request_update();
+    return current;
 }
 #define MGT_MAILBOX_RDV_WORK_QUEUED(peer_pid) dave_rendezvous_queued(peer_pid)
 #endif
@@ -243,8 +245,10 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     }
     int installed = mgtMailboxFinishRendezvousInstall(&candidate, wake, 0, owner);
 #if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
-    if (installed == 0) dave_activate_events(watch, owner_identity);
-    else dave_discard_events(watch, true);
+    if (installed == 0) {
+        if (!dave_activate_events(watch, owner_identity))
+            (void)mgt_mailbox_close(slot, hi, lo);
+    } else dave_discard_events(watch, true);
 #endif
     return installed;
 }
@@ -309,8 +313,20 @@ EXPORT int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, siz
         return failure(diagnostic, size, INSTALL_FAILURE, "Invalid or duplicate Dave runtime");
     if (verifyGame(diagnostic, size)) return INSTALL_FAILURE;
     runtime = api;
+#if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+    // Arm the main-queue demand before the rendezvous listener can publish work.
+    atomic_store_explicit(&dave_unity_started, true, memory_order_release);
+#endif
     int rc = mgtRdvStart(path, diagnostic, size);
-    if (rc) runtime = (DaveRuntime){0};
+    if (rc) {
+        runtime = (DaveRuntime){0};
+#if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+        atomic_store_explicit(&dave_unity_started, false, memory_order_release);
+#endif
+    } else {
+        unityStarted = true;
+        daveSyncMaintenanceTimer();
+    }
     return rc;
 }
 
@@ -325,6 +341,14 @@ EXPORT void MGTDaveUpdate(void) {
                   !dave_producer_current(dave_live_producer)))
         lost = true;
 #endif
+    // Close cancels a still-POSTED packet, and preserves a completed receipt.
+    // Detecting a dead/reused producer must remove claim authority before Pump.
+    if (slot && lost) {
+        (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+#if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+        if (epoch) dave_retire_events();
+#endif
+    }
     if (hasSettings() && lost)
         { if (!reset()) process_tainted = 1; }
     if (!maintain()) process_tainted = 1;
@@ -346,14 +370,7 @@ EXPORT int MGTDaveUnityStart(const char *path, char *diagnostic, size_t size) {
     if (verifyGame(diagnostic, size)) return INSTALL_FAILURE;
     DaveRuntime api;
     if (!MGTDaveUnityRuntime(&api, diagnostic, size)) return -4;
-    int result = MGTDaveStart(path, api, diagnostic, size);
-    if (result) return result;
-    unityStarted = true;
-#if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
-    atomic_store_explicit(&dave_unity_started, true, memory_order_release);
-#endif
-    daveSyncMaintenanceTimer();
-    return 0;
+    return MGTDaveStart(path, api, diagnostic, size);
 }
 
 #if defined(__APPLE__) && defined(__aarch64__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)

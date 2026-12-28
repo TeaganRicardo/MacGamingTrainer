@@ -17,7 +17,7 @@
     "liesOfP.metric.humanity.help": "在物品与成长中可预览并增加人性。退出游戏后可在存档编辑器中设置人性总值。",
     "liesOfP.metric.humanityLevel": "人性等级",
     "liesOfP.feature.keepHealth": "无限生命",
-    "liesOfP.feature.keepHealth.help": "对角色启用时补满一次生命。之后受到支持的攻击时保留受击动作，但不扣血。坠落和直接死亡请使用无敌模式。",
+    "liesOfP.feature.keepHealth.help": "受到支持的攻击时保留受击动作，但不扣血。启用时不会回复生命。受支持的坠落和直接死亡情形请使用无敌模式。",
     "liesOfP.feature.keepStamina": "无限精力",
     "liesOfP.feature.keepStamina.help": "攻击、冲刺和闪避不消耗精力。",
     "liesOfP.feature.keepFable": "无限虚构",

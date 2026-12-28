@@ -8,10 +8,12 @@ enum LiesOfPWire {
     // Supported-build CalculateStat clamps the stamina stat (ELSecondStat 2)
     // to a fixed -100 debt floor, not a fraction of its maximum.
     static let minimumStamina = -100
+    private static let preserveSpeedFlag: UInt32 = 1 // Apply word19, disjoint from multiplier-lock bits
 
     static func encode(_ operation: Operation, settings: LiesOfPSettings = .init(),
                        value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
-                       acquisitionNonce: String? = nil, confirmed: Bool = false) throws -> Data {
+                       acquisitionNonce: String? = nil, confirmed: Bool = false,
+                       preserveSpeed: Bool = false) throws -> Data {
         let player = binding.flatMap { UInt64($0) } ?? 0
         let selected = operation == .setSelectedItemCount
         let acquisition = operation == .increaseHumanity || operation == .grantWheel
@@ -27,6 +29,7 @@ enum LiesOfPWire {
               selected ? (nonce != 0 && selectedNonce == String(nonce)) : selectedNonce == nil,
               acquisition ? (nonce != 0 && acquisitionNonce == String(nonce) && confirmed) : acquisitionNonce == nil && !confirmed,
               operation == .apply || settings == LiesOfPSettings(), !settings.weightPenalty,
+              !preserveSpeed || (operation == .apply && settings.speed == 1),
               settings.criticalRate.map({ (0...100).contains($0) }) ?? true,
               settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
               LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain), LiesOfPSettings.validSpeed(settings.damageFactor), LiesOfPSettings.validSpeed(settings.defenseFactor), LiesOfPSettings.validSpeed(settings.movementFactor), LiesOfPSettings.validSpeed(settings.guardFactor), LiesOfPSettings.validSpeed(settings.attackSpeedFactor), LiesOfPSettings.validEnemyAnimationFactor(settings.enemyAnimationFactor) else {
@@ -37,7 +40,7 @@ enum LiesOfPWire {
         var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
                                UInt32(operand), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
         words += settings.boosts.map { UInt32($0) }
-        words += [Float(settings.ergoGain).bitPattern,Float(settings.damageFactor).bitPattern,Float(settings.defenseFactor).bitPattern,Float(settings.movementFactor).bitPattern,Float(settings.guardFactor).bitPattern,Float(settings.attackSpeedFactor).bitPattern,Float(settings.enemyAnimationFactor).bitPattern,operation == .apply ? settings.factorLocks.rawValue : confirmed ? 1 : 0,UInt32(truncatingIfNeeded: nonce),UInt32(nonce >> 32)]
+        words += [Float(settings.ergoGain).bitPattern,Float(settings.damageFactor).bitPattern,Float(settings.defenseFactor).bitPattern,Float(settings.movementFactor).bitPattern,Float(settings.guardFactor).bitPattern,Float(settings.attackSpeedFactor).bitPattern,Float(settings.enemyAnimationFactor).bitPattern,operation == .apply ? settings.factorLocks.rawValue | (preserveSpeed ? preserveSpeedFlag : 0) : confirmed ? 1 : 0,UInt32(truncatingIfNeeded: nonce),UInt32(nonce >> 32)]
         return words.map(\.littleEndian).withUnsafeBytes { Data($0) }
     }
 

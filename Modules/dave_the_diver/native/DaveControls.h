@@ -566,7 +566,10 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
     } else if (locking) {
         accepted = lockField(frame, key, enable);
     } else if (running) {
-        int outcome = runtime.run && (frame.actions & runAvailability(job)) ? runtime.run(job, &results[0]) : 1;
+        // Farm jobs are one-shot changes to the observed loaded save.
+        bool allowed = (frame.actions & runAvailability(job)) && hasSave(frame) &&
+                       saveToken == observedSaveToken;
+        int outcome = runtime.run && allowed ? runtime.run(job, &results[0]) : 1;
         accepted = outcome == 0;
         ok = outcome >= 0;
     } else if (stocking) {

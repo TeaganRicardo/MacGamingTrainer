@@ -74,7 +74,7 @@ struct LiesOfPSettings: Equatable {
         }
     }
 
-    var health = false // fill on activation and prevent HP loss independently of hit reactions
+    var health = false // prevent HP loss without healing or suppressing hit reactions
     var invulnerability = false // distinct pre-reaction policy; never inferred from an old health setting
     var stamina = false
     var fable = false
@@ -229,7 +229,7 @@ extension LiesOfPSettings {
 
     init?(fields: BackendFields) {
         // Old profiles/settings lack this separate choice; preserve all old
-        // intent, but never reinterpret a health refill as damage prevention.
+        // intent, but never reinterpret health-debit prevention as pre-reaction invulnerability.
         let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash","preventEnvironmentalBuildup","holdConsumableBuffs","ordinaryStagger","keepReinforcementMaterials","keepSpecialGrindstone","dropRate100","flight"])
         let absent=optionalChoices.filter { fields[$0] == nil }
         let missingWeight = fields["weightPenalty"] == nil
@@ -448,6 +448,19 @@ struct LiesOfPObservation {
     // Internal receipt provenance, never a Host/workbench field. Only the
     // first fresh native lease read after verified reset may set this.
     var freshDefaultLease = false
+
+    // A later lifecycle hint does not undo a proven command. Its exact
+    // terminal result still proves the business action, but is not a
+    // current owner/frame and must not become a new public binding.
+    var retiredByLifecycle = false
+
+    var currentProjection: Self {
+        guard retiredByLifecycle else { return self }
+        return .init(state: .connected, pid: pid, awaitingObservation: true,
+                     earlierRequestID: earlierRequestID, preparation: preparation,
+                     canPrepare: canPrepare, canRestore: canRestore, buildWarnings: buildWarnings,
+                     gameVersion: gameVersion, runtimeRevision: runtimeRevision)
+    }
 }
 
 protocol LiesOfPTransporting: AnyObject {
@@ -456,7 +469,7 @@ protocol LiesOfPTransporting: AnyObject {
     func launch() throws
     func prepare(restore: Bool) throws -> LiesOfPObservation
     func connect(until: ContinuousClock.Instant) throws -> LiesOfPObservation
-    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation
+    func apply(_ settings: LiesOfPSettings, requestID: String, preserveSpeed: Bool) throws -> LiesOfPObservation
     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation
     func disableAll(requestID: String) throws -> LiesOfPObservation
     func queryHumanity(binding: String, requestID: String) throws -> LiesOfPObservation

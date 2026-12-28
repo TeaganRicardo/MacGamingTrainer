@@ -104,7 +104,8 @@ enum ResidentScene {
             var request: [String: Any] = ["command": command, "id": "step-\(index)"]
             if command == "set_value" {
                 request["params"] = ["field": "money", "value": 71,
-                                     "target": ["heroId": source.connection.observed!.heroID]] as [String: Any]
+                                     "target": ["heroId": source.connection.observed!.heroID,
+                                                "metricOwner": source.connection.observed!.metricOwner!]] as [String: Any]
             }
             let bytes = try fixtureRoute(router, request)
             let repeated = try fixtureRoute(router, request)

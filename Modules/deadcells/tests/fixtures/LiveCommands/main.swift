@@ -71,18 +71,21 @@ final class FakeRoute: DeadCellsLiveRoute {
         let verdict = verdict(receipt)
         // Whatever this worker may settle, a later one must be able to prove.
         if let id = request.recoverableID {
+            let recovered = DeadCellsLiveObservation.provenRetainedReceipt(
+                Data(text.utf8), method: request.method, requestID: id, sequence: sequence,
+                proofContext: request.recoveryContext)
             switch verdict {
             case .stale, .contradicted: break
-            case .mismatch where request.method == "live_set" && request.recoveryContext != nil:
-                // A present caller can diagnose a real adjusted/unchanged
-                // readback. A lost caller must not call that effect confirmed.
-                precondition(DeadCellsLiveObservation.provenRetainedReceipt(
-                    Data(text.utf8), method: request.method, requestID: id, sequence: sequence,
-                    proofContext: request.recoveryContext) == nil, text)
-            default:
-                precondition(DeadCellsLiveObservation.provenRetainedReceipt(
-                    Data(text.utf8), method: request.method, requestID: id, sequence: sequence,
-                    proofContext: request.recoveryContext) != nil, text)
+            case .mismatch:
+                // A present caller can diagnose an adjusted/unchanged
+                // readback. A lost caller cannot relabel it as confirmed.
+                precondition(recovered == nil, text)
+            case .targetChanged, .refused:
+                // An explicit refusal is definite; a nominally successful
+                // native token contradicted by the selected-effect witness is not.
+                precondition((recovered != nil) == (receipt.outcome != "ok"), text)
+            case .accepted:
+                precondition(recovered != nil, text)
             }
         }
         switch verdict {

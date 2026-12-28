@@ -17,7 +17,10 @@ enum Hades2PackWorkbench {
         "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"]
     static let defaultHeroMetrics: Set<String> = ["health", "maxHealth", "mana", "maxMana", "armor"]
     static func metricOwnerDomain(_ command: String, params: [String: Any]) -> String? {
-        if command == "set_resource" || command == "lock_resource" { return params["resource"] as? String == "Money" ? "money" : nil }
+        if command == "set_resource" || command == "lock_resource" {
+            guard let resource = params["resource"] as? String else { return nil }
+            return resource == "Money" ? "money" : "profile"
+        }
         if command == "set_rerolls" || command == "lock_rerolls" { return "run" }
         if command == "set_element" || command == "lock_element" { return "elements" }
         if command == "set_stat", let stat = params["stat"] as? String, sessionStats.contains(stat) { return "session" }
@@ -358,7 +361,7 @@ enum Hades2PackWorkbench {
     }
 
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
-        "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope",
+        "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope", "metricOwnerScope",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
         "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]

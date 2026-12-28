@@ -184,11 +184,14 @@ extension TrainerPackModel {
     var saveEditorIssue: TrainerTextToken? { issue("save_editor_inventory", afterBarrier: true) }
 
     func makeSaveEditorModel(snapshotID: String? = nil) -> TrainerSaveEditorModel {
-        TrainerSaveEditorModel(
+        let editor = TrainerSaveEditorModel(
             session: services.session, snapshotID: snapshotID, repairState: management.saveRecovery,
             offersRecovery: GamePackWorkbench.Management.saveRecoveryCommands.allSatisfy { commands.rule(for: $0) != nil },
             connected: { [weak self] in self?.connected ?? true }
         )
+        editor.saveManager = services.saveManager
+        management.saveRecovery.saveManager = services.saveManager
+        return editor
     }
 
     func makeSaveEditor(snapshotID: String? = nil) -> TrainerToolWindowContent {

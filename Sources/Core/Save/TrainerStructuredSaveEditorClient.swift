@@ -151,6 +151,13 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         updateRecovery(unresolved: false, path: nil)
     }
 
+    /// Disk-write settlement belongs to the game context, not the editor's
+    /// currently visible workspace or Worker generation.
+    package enum WriteOutcome {
+        case reply(BackendReply)
+        case failure(BackendFailure)
+    }
+
     package func send(
         _ command: String,
         params: [String: Any] = [:],
@@ -169,6 +176,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         isApplyCommand: Bool = false,
         invalidatesReview: Bool = false,
         onExpired: (() -> Void)? = nil,
+        onWriteOutcome: ((WriteOutcome) -> Void)? = nil,
         onReply: @escaping (BackendReply) -> Void,
         onTransportFailure: ((TransportFailure) -> Void)? = nil,
         onCompletion: ((Bool) -> Void)? = nil
@@ -212,6 +220,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
             timeout: timeout,
             requiresTrustedTarget: requiresTrustedTarget,
             reply: { [weak self] reply in
+                onWriteOutcome?(.reply(reply))
                 guard let self else { return }
                 let accepts = self.requests.accepts(ticket)
                 let stillMatches = !bindsWorkspace
@@ -233,6 +242,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
                 onReply(reply)
             },
             failed: { [weak self] failure in
+                onWriteOutcome?(.failure(failure))
                 guard let self, self.requests.accepts(ticket) else { return }
                 let token: TrainerTextToken
                 if failure.outcomeUnknown {

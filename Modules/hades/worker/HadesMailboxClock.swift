@@ -31,7 +31,7 @@ final class HadesMailboxClock {
         } catch { throw Self.transportFailure(error) }
         do { try journal.prepare(lifetime) }
         catch { throw HadesColdConnect.refusal(error, by: journal, for: lifetime) }
-        do { box = try CommandMailbox(endpoint, wakeConsumer: true) }
+        do { box = try CommandMailbox(endpoint) }
         catch { throw Self.transportFailure(error) }
     }
 
@@ -179,7 +179,7 @@ final class HadesMailboxClock {
                 // Only an explicit pre-execution refusal permits a replacement
                 // lease, and only to reset a clock previously changed by us.
                 try box.close()
-                box = try CommandMailbox(endpoint, wakeConsumer: true)
+                box = try CommandMailbox(endpoint)
                 (reply, ticket) = try send()
             }
         } catch {

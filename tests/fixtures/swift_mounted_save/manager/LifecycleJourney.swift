@@ -564,6 +564,16 @@ enum LifecycleJourney {
                 receiptSession.currentStatus.errorCode != nil {
                 fail("successful listing retained the prior read failure")
             }
+            try Data().write(to: evidence.appendingPathComponent("malformed-list"))
+            receipts.refresh()
+            if !waitUntil(2.0, { !receipts.busy }) || receipts.error != "host.save.error.incomplete" ||
+                !receipts.unconfirmedWrites.isEmpty || !receiptSession.isRunning || receiptSession.currentStatus.requiresTargetRestart {
+                fail("an unreadable business read looked successful or invented a write")
+            }
+            receipts.refresh()
+            if !waitUntil(2.0, { !receipts.busy }) || !receipts.error.isEmpty {
+                fail("a fresh listing did not settle the observation")
+            }
             let checksBeforeWrite = pendingChecks()
             receipts.backup(name: "lost-backup")
             if !waitUntil(3.0, { pendingChecks() > checksBeforeWrite && !receipts.busy && receiptSession.isRunning }) {
@@ -612,6 +622,19 @@ enum LifecycleJourney {
             if !receipts.unconfirmedWrites.isEmpty || commands() != beforeAcknowledgement ||
                 commands().filter({ $0 == "core.save.backup" }).count != 3 {
                 fail("acknowledgement replayed an unknown write or retained its presentation")
+            }
+            for defect in ["malformed-delete", "wrong-operation"] {
+                let deletesBefore = commands().filter { $0 == "core.save.delete" }.count
+                receipts.delete(ids: [defect + "-a", defect + "-b"])
+                if !waitUntil(2.0, { !receipts.busy }) ||
+                    receipts.unconfirmedWrites.count != 1 || receipts.unconfirmedWrites[0].operation != "host.save.operation.delete" ||
+                    !FileManager.default.fileExists(atPath: evidence.appendingPathComponent(defect + "-a").path) ||
+                    FileManager.default.fileExists(atPath: evidence.appendingPathComponent(defect + "-b").path) ||
+                    commands().filter({ $0 == "core.save.delete" }).count != deletesBefore + 1 ||
+                    !receipts.notice.isEmpty || receiptSession.currentStatus.requiresTargetRestart {
+                    fail("a wrong business receipt was announced, replayed, or continued the delete batch")
+                }
+                receipts.acknowledgeUnconfirmedWrite(id: receipts.unconfirmedWrites[0].id)
             }
             let checksBeforeMalformed = pendingChecks()
             receipts.backup(name: "unconfirmed-backup")

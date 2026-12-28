@@ -41,7 +41,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
             }
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady") }
             guard .now < deadline, lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
-            lease = try CommandMailbox(endpoint, wakeConsumer: true)
+            lease = try CommandMailbox(endpoint)
             return true
         } catch { throw HadesMailboxClock.transportFailure(error) }
     }
