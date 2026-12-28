@@ -35,6 +35,7 @@ final class DeadCellsLiveController {
         static let collectorComplete: Int32 = 147
         static let discoverBlueprint: Int32 = 152
         static let activateTeleporters: Int32 = 160
+        static let setMetricLock: Int32 = 173
         static let setAmmo: [String: Int32] = ["weapon1": 171, "weapon2": 172]
     }
 
@@ -374,7 +375,7 @@ final class DeadCellsLiveController {
         return (result.pid, recorded, recorded.detail)
     }
 
-    private func scalarVerdict(run: Int32) -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
+    private func scalarVerdict(run: Int32, includesLocks: Bool) -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
             guard let next = Self.decodeObservation(receipt) else {
                 return .contradicted
@@ -382,7 +383,9 @@ final class DeadCellsLiveController {
             guard next.isPlainWrite else { return .contradicted }
             let runChanged = next.runID != Int(run)
             guard runChanged || next.detail == "-" else { return .contradicted }
-            return runChanged ? .stale : .accepted
+            if runChanged { return .stale }
+            if includesLocks, next.metricLocks?.values.allSatisfy({ $0 == 0 }) != true { return .contradicted }
+            return .accepted
         }
     }
 
@@ -421,7 +424,7 @@ final class DeadCellsLiveController {
             throw WorkerFailure("stale_run", "deadcells.live.staleRun")
         }
         guard preferences.preferencesPending else { throw Self.invalid }
-        let desired = preferences.desired
+        let desired = preferences.effective
         let chance = Self.intSetting(desired, "blueprintDropChance")
         let cells = Self.intSetting(desired, "cellsMultiplier")
         var mask = 0
@@ -441,6 +444,18 @@ final class DeadCellsLiveController {
         for (slot, name) in DeadCellsLiveFields.lootChances.enumerated() {
             loot |= (Self.intSetting(desired, name) + 1) << (slot * Self.dropChanceBits)
         }
+        // Non-neutral settings arm implicitly. Three reserved bits distinguish
+        // a pinned neutral setting from one that was explicitly released.
+        var expectedLocks: [String: Int] = [:]
+        for (index, name) in DeadCellsMetricLocks.factors.enumerated() {
+            guard let wire = DeadCellsMetricLocks.wire(name, desired[name]) else { throw Self.invalid }
+            let armed = Self.bool(desired[name + "Locked"]) == true
+            if armed && wire == DeadCellsMetricLocks.scale(name) {
+                loot |= 1 << (DeadCellsLiveFields.lootChances.count * Self.dropChanceBits + index)
+            }
+            expectedLocks[name] = armed ? wire + 1 : 0
+        }
+        let supportsLocks = observation.metricLocks != nil
         let run = Int32(observation.runID)
         let result = try attempt("live_apply_preferences", operation: Op.applyPreferences, value: Int32(packed),
                                  payload: Self.int32Payload(Int32(loot)), target: Int32(packedMultipliers),
@@ -456,6 +471,9 @@ final class DeadCellsLiveController {
             func flag(_ id: String) -> Bool? {
                 guard case .boolean(let value)? = next.fieldValue(id) else { return nil }
                 return value
+            }
+            if supportsLocks && !expectedLocks.allSatisfy({ next.metricLocks?[$0.key] == $0.value }) {
+                return .contradicted
             }
             guard integer("blueprintDropChance") == chance, integer("cellsMultiplier") == cells else {
                 return .contradicted
@@ -480,6 +498,9 @@ final class DeadCellsLiveController {
     }
 
     private func set(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
+        if Self.exact(params, ["lockField", "value", "runId"]) {
+            return try setMetricLock(params, preferences: &preferences)
+        }
         if Self.exact(params, ["field", "value", "runId", "slot", "token"]) {
             guard let field = params["field"] as? String, field == "ammo",
                   let slot = params["slot"] as? String, Op.setAmmo[slot] != nil else { throw Self.invalid }
@@ -490,6 +511,30 @@ final class DeadCellsLiveController {
         }
         if field == "noMalaise" { return try setMalaiseImmunity(params["value"], preferences: &preferences) }
         return try change(field, params["value"], preferences: &preferences)
+    }
+
+    private func setMetricLock(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
+        let observation = try requireObservedRun(params["runId"])
+        guard let field = params["lockField"] as? String, let enabled = Self.bool(params["value"]),
+              observation.metricLocks?[field] != nil, let operation = Self.editableOperations[field],
+              let observed = observation.fieldValue(field) else { throw Self.invalid }
+        let factor = DeadCellsMetricLocks.factors.contains(field)
+        let target: Any? = factor ? preferences.desired[field] : observed.json
+        guard let wire = DeadCellsMetricLocks.wire(field, target), wire >= 0, wire < Int32.max else { throw Self.invalid }
+        let encoded = enabled ? wire + 1 : 0
+        let result = try attempt("live_set", operation: Op.setMetricLock, value: Int32(encoded),
+                                 target: operation, run: Int32(observation.runID), recoverable: !factor) { next in
+            guard next.metricLocks?[field] == encoded else { return .contradicted }
+            if enabled || factor {
+                let effective = enabled ? wire : DeadCellsMetricLocks.scale(field)
+                guard DeadCellsMetricLocks.wire(field, next.fieldValue(field)?.json) == effective else {
+                    return .contradicted
+                }
+            }
+            return nil
+        }
+        if factor { try preferences.syncObserved(field: field + "Locked", value: enabled) }
+        return try readyReply(result.observation, pid: result.pid, preferences: &preferences)
     }
 
     private func setAmmunition(_ params: [String: Any], slot: String,
@@ -527,10 +572,11 @@ final class DeadCellsLiveController {
         let before = observation.fieldValue(fieldID)
         let decimal = field.kind == .number
         let (argument, expected) = Self.argument(value)
+        let previousLock = observation.metricLocks?[fieldID]
         let result = try send("live_set", operation: operation, value: argument, run: run,
                               recoverable: !DeadCellsPreferences.tracks(field: fieldID),
                               verdict: scalarVerdict(run: run, field: fieldID, expected: expected, before: before,
-                                                     decimal: decimal))
+                                                     decimal: decimal, previousLock: previousLock))
         let next = record(result.observation)
         pid = result.pid
         if let observedValue = next.fieldValue(fieldID) {
@@ -540,7 +586,7 @@ final class DeadCellsLiveController {
     }
 
     private func scalarVerdict(run: Int32, field: String, expected: DeadCellsLiveValue,
-                               before: DeadCellsLiveValue?, decimal: Bool)
+                               before: DeadCellsLiveValue?, decimal: Bool, previousLock: Int? = nil)
         -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
             guard let next = Self.decodeObservation(receipt) else {
@@ -550,6 +596,11 @@ final class DeadCellsLiveController {
             let runChanged = next.runID != Int(run)
             guard runChanged || next.detail == "-" else { return .contradicted }
             if runChanged { return .stale }
+            if let previousLock, let wire = DeadCellsMetricLocks.wire(field, expected.json) {
+                let armed = DeadCellsMetricLocks.factors.contains(field)
+                    ? wire != DeadCellsMetricLocks.scale(field) : previousLock != 0
+                guard next.metricLocks?[field] == (armed ? wire + 1 : 0) else { return .contradicted }
+            }
             return Self.confirmValue(next, field: field, expected: expected, before: before, decimal: decimal)
         }
     }
@@ -580,7 +631,7 @@ final class DeadCellsLiveController {
         let observation = try requireReady()
         let run = Int32(observation.runID)
         let result = try send("live_disable", operation: Op.disableEffects, run: run, recoverable: !reset,
-                              verdict: scalarVerdict(run: run))
+                              verdict: scalarVerdict(run: run, includesLocks: observation.metricLocks != nil))
         let next = record(result.observation)
         pid = result.pid
         if reset {

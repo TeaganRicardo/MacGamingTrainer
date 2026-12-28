@@ -133,9 +133,9 @@ enum DeadCellsLiveRefusal: Int32 {
     }
 }
 
-/// One Direct receipt: the overlay's 82-token observation line produced by
+/// One Direct receipt: the overlay's observation line produced by
 /// Boot.update (or a stand-in fixture). Strictly validates sequence, run ID,
-/// token count, and typed core fields while preserving all 82 tokens.
+/// token count, and typed core fields while preserving the full wire record.
 struct DeadCellsLiveReceipt: Equatable {
     /// Sequence and run, the FIELDS values, then the trailing tokens.
     static let fieldCount = 60
@@ -184,10 +184,12 @@ struct DeadCellsLiveReceipt: Equatable {
         !token.isEmpty && token.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f }
     }
 
-    /// Nil for anything but a valid 82-token receipt for this command sequence.
+    /// Nil for anything but a valid receipt for this command sequence.
     init?(_ text: String, sequence: UInt64) {
         let tokens = text.split(separator: Self.separator, omittingEmptySubsequences: false).map(String.init)
-        guard tokens.count == Self.tokenCount, tokens[0] == String(sequence), let run = Int32(tokens[1]) else {
+        guard tokens.count == Self.tokenCount || (tokens.count == Self.tokenCount + 1
+                && DeadCellsMetricLocks.decode(tokens[Self.tokenCount]) != nil),
+              tokens[0] == String(sequence), let run = Int32(tokens[1]) else {
             return nil
         }
         guard tokens.allSatisfy(Self.validToken) else { return nil }

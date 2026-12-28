@@ -301,6 +301,18 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertIsNone(self.ask("refusal", status)["code"])
         self.assertTrue(self.api.fixtureTainted())
 
+    def test_marked_metric_lock_targets_are_bounded_and_unambiguous(self):
+        _, text = self.read()
+        marker = "\x1fL,"
+        valid = ["76", "2", "0", "100000", "1", "301", "26", "21"]
+        self.assertEqual(self.decoded(text + marker + ",".join(valid))["tokenCount"], 83)
+        for i, invalid in enumerate(["77", "1", "-1", "100001", "5", "25", "302", "22"]):
+            changed = valid.copy()
+            changed[i] = invalid
+            self.assertIsNone(self.live(text + marker + ",".join(changed)))
+        for invalid in ("0,0", "0,0,0,0,0,0,0,0,0", "0,0,0,0,0,0,0,+2", "0,0,0,0,0,0,0,"):
+            self.assertIsNone(self.live(text + marker + invalid))
+
     def test_decoder_rejects_malformed_82_token_receipts(self):
         _, text = self.read()
         tokens = text.split("\x1f")

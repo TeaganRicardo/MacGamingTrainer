@@ -19,6 +19,7 @@ struct DeadCellsPreferences {
     }
 
     private static let kinds: [String: Kind] = [
+        "movementSpeedLocked": .flag, "damageMultiplierLocked": .flag, "cellsMultiplierLocked": .flag,
         "gameSpeed": .multiplier, "movementSpeed": .multiplier, "damageMultiplier": .multiplier,
         "cellsMultiplier": .cellCount, "equipmentDropChance": .chance, "extraFoodDropChance": .chance,
         "extraGemDropChance": .chance, "blueprintDropChance": .chance,
@@ -28,6 +29,24 @@ struct DeadCellsPreferences {
         "infiniteAmmo": .flag, "freeMovement": .flag, "ignoreDoorConditions": .flag, "revealHidden": .flag,
     ]
     static let defaults = kinds.mapValues(\.initial)
+    private static let factors = DeadCellsMetricLocks.factors
+    private static let legacyKeys = Set(defaults.keys).subtracting(factors.map { $0 + "Locked" })
+
+    private static func inferGate(_ name: String, in settings: inout Fields) {
+        if factors.contains(name), let factor = settings[name] as? NSNumber {
+            settings[name + "Locked"] = factor.doubleValue != 1
+        }
+    }
+
+    /// An unlocked target remains editable and saved, while the game gets its
+    /// stock factor on reconnect.
+    var effective: Fields {
+        var values = desired
+        for field in Self.factors where desired[field + "Locked"] as? Bool == false {
+            values[field] = Self.defaults[field]
+        }
+        return values
+    }
     static let invalid = WorkerFailure("invalid_value", "deadcells.error.invalidValue")
 
     private(set) var desired = defaults
@@ -35,9 +54,11 @@ struct DeadCellsPreferences {
 
     /// Replace a worker's detached state without treating it as a new player edit.
     mutating func restore(_ fields: Fields) throws -> WorkerReply {
-        guard fields.keys == Self.defaults.keys else { throw Self.invalid }
+        let legacy = Set(fields.keys) == Self.legacyKeys
+        guard legacy || fields.keys == Self.defaults.keys else { throw Self.invalid }
         var restored = Fields()
         for (name, value) in fields { restored[name] = try Self.setting(name, value) }
+        if legacy { for field in Self.factors { Self.inferGate(field, in: &restored) } }
         desired = restored
         return observation()
     }
@@ -84,6 +105,7 @@ struct DeadCellsPreferences {
         guard let feature = Self.featureByField[field] else { return false }
         var next = desired
         next[feature] = try Self.setting(feature, value)
+        Self.inferGate(feature, in: &next)
         desired = next
         return true
     }
@@ -113,6 +135,7 @@ struct DeadCellsPreferences {
         guard let name = params["feature"] as? String else { throw Self.invalid }
         var next = desired
         next[name] = try Self.setting(name, params["value"])
+        Self.inferGate(name, in: &next)
         return commit(next)
     }
 
@@ -128,7 +151,9 @@ struct DeadCellsPreferences {
         guard payload["infiniteHealth"] != nil, payload["gameSpeed"] != nil, payload.keys.allSatisfy({ kinds[$0] != nil }) else {
             throw BackendStorageError.invalidPayload
         }
-        if version >= 2, payload.keys != defaults.keys {
+        let keys = Set(payload.keys)
+        if (version < 2 && !keys.isSubset(of: legacyKeys)) || (version == 2 && keys != legacyKeys)
+            || (version >= 3 && payload.keys != defaults.keys) {
             throw BackendStorageError.invalidPayload
         }
         var normalized = defaults
@@ -141,6 +166,7 @@ struct DeadCellsPreferences {
             do { normalized[name] = try setting(name, value) }
             catch is WorkerFailure { throw BackendStorageError.invalidPayload }
         }
+        if version < 3 { for field in factors { inferGate(field, in: &normalized) } }
         return normalized
     }
 

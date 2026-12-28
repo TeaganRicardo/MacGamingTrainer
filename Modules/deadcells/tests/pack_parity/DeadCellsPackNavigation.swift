@@ -85,17 +85,19 @@ enum DeadCellsPackNavigation {
         localization.language = .en
         precondition(model.state == baseline && !context.session.currentStatus.busy && !model.shortcutSettingsPresented)
 
-        // The declared page must render all nine genuine locks in Values (eight
-        // distinct features, with infiniteAmmo shared by primary and secondary ammo),
-        // not checkboxes on numeric cards or substituted Common switches.
+        // All 17 editable cards have header buttons. Both ammunition
+        // cards share one feature. Eight telemetry cards stay read-only.
         let host = NSHostingView(rootView: TrainerPackView(model: model)
             .frame(width: 1050).environmentObject(localization).trainerTheme(.standard))
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1250),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.orderBack(nil)
         defer { window.contentView = nil; window.close(); localization.language = .en }
-        let locks = Set(["infiniteHealth", "infiniteCells", "infiniteGold", "infiniteFlasks", "noMalaise", "infiniteAmmo", "freezeTimer", "unlimitedJumps"].map { "trainer.lock." + $0 })
-        let expectedLockCount = 9
+        let locks = Set(["infiniteHealth", "infiniteCells", "infiniteGold", "infiniteFlasks", "noMalaise",
+                         "infiniteAmmo", "freezeTimer", "unlimitedJumps", "brutalityLock", "tacticsLock",
+                         "survivalLock", "curseLock", "scrollFragmentsLock", "movementSpeedLock",
+                         "damageMultiplierLock", "cellsMultiplierLock"].map { "trainer.lock." + $0 })
+        let expectedLockCount = 17
         for language in TrainerPresentationLanguage.allCases {
             localization.language = language
             let deadline = Date().addingTimeInterval(10)

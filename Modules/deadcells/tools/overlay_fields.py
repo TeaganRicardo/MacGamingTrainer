@@ -158,6 +158,14 @@ REFRESH_SHOP = 113
 RESTOCK_SHOP = 140
 IMMUNE_MALAISE = 122
 SET_AMMO = {"weapon1": 171, "weapon2": 172}
+# Lock target word = existing field operation. Value 0 releases. A positive
+# value encodes target + 1, including zero curse/fragments and native factors.
+SET_METRIC_LOCK = 173
+RUN_LOCKS = (*SCROLL_ITEMS, "curseCounter", "scrollFragments")
+FACTOR_LOCKS = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
+# APPLY_PREFERENCES uses three more bits after the three loot percentages
+# to distinguish explicitly pinned neutral factors from released controls.
+FACTOR_LOCK_SHIFT = len(LOOT_CHANCES) * DROP_CHANCE_BITS
 SET_GEAR_LEVEL = 123
 GEAR_LEVEL_MIN = 1
 GEAR_LEVEL_MAX = 50

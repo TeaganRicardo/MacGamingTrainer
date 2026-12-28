@@ -822,6 +822,110 @@ def check_workbench_percent_writes(binary, work):
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
 
+class LockedOverlay(Overlay):
+    """The extended receipt, with zeros representing a released game-side gate."""
+    counters = ("brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments")
+    factors = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
+
+    def __init__(self):
+        super().__init__()
+        self.locks = dict.fromkeys(self.counters + self.factors, 0)
+
+    def receipt(self, sequence):
+        return super().receipt(sequence) + "\x1fL," + ",".join(map(str, self.locks.values()))
+
+    def apply(self, operation, value, payload, target):
+        if operation == 173:
+            name = BY_OPERATION[target]
+            if name in self.counters and value and value != self.fields[name] + 1:
+                return
+            if name in self.factors:
+                self.fields[name] = (value - 1) / 100 if value else 1
+                if name == "cellsMultiplier":
+                    self.fields[name] = value - 1 if value else 1
+            self.locks[name] = value
+            self.outcome = "ok"
+            return
+        super().apply(operation, value, payload, target)
+        if operation == 101:
+            self.locks = dict.fromkeys(self.locks, 0)
+        if operation == 142:
+            loot, = struct.unpack("<i", payload)
+            for index, name in enumerate(self.factors):
+                wire = round(self.fields[name] * (1 if name == "cellsMultiplier" else 100))
+                armed = self.fields[name] != 1 or loot & (1 << (21 + index))
+                self.locks[name] = wire + 1 if armed else 0
+        name = BY_OPERATION.get(operation)
+        if name in self.counters and self.locks[name]:
+            self.locks[name] = value + 1
+        if name in self.factors:
+            self.locks[name] = value + 1 if self.fields[name] != 1 else 0
+
+
+def check_metric_locks(binary, work):
+    owner = {"pid": 1234, "runId": 12}
+    overlay = LockedOverlay()
+    h = Harness(binary, work, overlay)
+
+    def action(control, value):
+        return h.ok("pack_action", control=control, value=value, **owner)
+
+    def controls(reply):
+        return reply["result"]["workbench"]["controls"]
+
+    try:
+        assert not h.fail("pack_set_desired", "invalid_value", control="curseLock", value=True)["calls"]
+        for key, factor in zip(overlay.factors, (1.25, 1.5, 2)):
+            offline = controls(h.ok("pack_set_desired", control=key, value=factor))
+            assert offline[key + "Lock"]["value"] and not offline[key + "Lock"]["active"]
+        released = controls(h.ok("pack_set_desired", control="movementSpeedLock", value=False))
+        assert released["movementSpeed"]["value"] == 1.25 and not released["movementSpeedLock"]["value"]
+        connected = controls(h.ok("pack_connect"))
+        assert not connected["movementSpeedLock"]["active"] and overlay.fields["movementSpeed"] == 1
+        assert connected["damageMultiplierLock"]["active"] and connected["cellsMultiplierLock"]["active"]
+        assert not h.fail("pack_action", "stale_run", control="curseLock", value=True, pid=1234, runId=13)["calls"]
+        assert not h.fail("pack_action", "invalid_value", control="curseLock", value=1, **owner)["calls"]
+        for key, field, new in zip(("brutality", "tactics", "survival", "curse", "scrollFragments"),
+                                   overlay.counters, (12, 13, 14, 0, 0), strict=True):
+            lock = key + "Lock"
+            before = overlay.fields[field]
+            armed = action(lock, True)
+            packet(armed, 173, before + 1, target=EDITABLE[field])
+            assert controls(armed)[lock]["active"]
+            changed = action(key, new)
+            assert overlay.locks[field] == new + 1 and controls(changed)[lock]["active"]
+            off = action(lock, False)
+            packet(off, 173, 0, target=EDITABLE[field])
+            assert not controls(off)[lock]["active"] and overlay.fields[field] == new
+        for key, factor, wire in zip(overlay.factors, (1.25, 1.5, 2), (125, 150, 2), strict=True):
+            lock = key + "Lock"
+            off = controls(action(lock, False))
+            assert off[key]["value"] == factor and overlay.fields[key] == 1 and not off[lock]["value"]
+            on = action(lock, True)
+            packet(on, 173, wire + 1, target=EDITABLE[key])
+            assert controls(on)[lock]["active"] and overlay.fields[key] == factor
+            assert not controls(action(key, 1))[lock]["value"]
+            assert controls(action(lock, True))[lock]["active"]  # explicit neutral
+        assert controls(action("curseLock", True))["curseLock"]["active"]
+        h.ok("pack_disconnect")
+        assert all(value == 0 for value in overlay.locks.values())
+        reattached = controls(h.ok("pack_connect"))
+        assert all(reattached[name + "Lock"]["active"] for name in overlay.factors)
+        assert not reattached["curseLock"]["value"]
+        action("curseLock", True)
+        cleared = controls(h.ok("pack_disable_all"))
+        assert all(value == 0 for value in overlay.locks.values())
+        assert not any(cleared[name + "Lock"]["value"] for name in (*overlay.factors, "curse"))
+        # A matched numeric value with no corresponding gate is not confirmation.
+        overlay.post[173] = lambda state: state.locks.update(curseCounter=0)
+        unknown = h.fail("pack_action", "outcome_unknown", control="curseLock", value=True, **owner)
+        packet(unknown, 173, 1, target=10)
+        assert not any(call["call"] == "perform" for call in h.ok("pack_status")["calls"])
+    finally:
+        h.close()
+    print("deadcells_metric_lock_owners_release_reconnect_and_exact_readback_ok")
+
+
 def check_pack_workbench(binary, work):
     """The production pack sends the same receipt-validated commands, without its SwiftUI model."""
     declaration = json.loads((ROOT / "Modules/deadcells/workbench.json").read_text())
@@ -833,6 +937,8 @@ def check_pack_workbench(binary, work):
                 items.append(group["row"])
             for item in items:
                 controls[item["id"]] = item
+                if "lock" in item:
+                    controls[item["lock"]["id"]] = item["lock"]
                 controls.update({entry["id"]: entry for entry in item.get("inputs", [])})
     h = Harness(binary, work)
     overlay = h.overlay
@@ -1385,6 +1491,7 @@ def check_commands(binary, work):
     check_workbench_percent_writes(binary, work)
     check_health_preference_restore(binary, work)
     check_pack_workbench(binary, work)
+    check_metric_locks(binary, work)
     check_pack_mutation_group_retention(binary, work)
     check_pack_preference_refusal(binary, work)
 

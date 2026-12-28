@@ -71,6 +71,20 @@ enum DeadCellsPackOfflineNumeric {
             precondition(field(metricID(id)).stringValue == String(Int(value * 100)))
         }
         for (id, input, factor, _) in multipliers { if read(id) != factor { setMetric(id, input, factor) } }
+        for (id, _, factor, _) in multipliers {
+            let lock = id + "Lock"
+            for enabled in [false, true] {
+                let before = starts
+                wait("toggle \(lock)") {
+                    nativeAccessibilityControls(host).first { $0.identifier == "trainer.lock." + lock }?.press() == true
+                }
+                wait("offline \(lock) preserves its target without claiming activation") {
+                    !context.session.currentStatus.busy && starts == before + 1 && read(id) == factor
+                        && model.state?.controls[lock]?.value == .bool(enabled)
+                        && model.state?.controls[lock]?.active == false
+                }
+            }
+        }
         let noWrite = starts
         for (id, input, factor, invalid) in multipliers {
             precondition(window.makeFirstResponder(field(metricID(id))) && window.makeFirstResponder(nil))

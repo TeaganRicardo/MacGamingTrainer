@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// The Dead Cells runtime overlay's versioned field layout
@@ -160,5 +161,40 @@ extension DeadCellsLiveBound {
     var number: Double? {
         if case .number(let value) = self { return value }
         return nil
+    }
+}
+
+/// The 82 base tokens retain their positions. The marked trailer is required
+/// to confirm any lock. A legacy observation never implies a released lock.
+enum DeadCellsMetricLocks {
+    static let runFields = ["brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments"]
+    static let factors = ["movementSpeed", "damageMultiplier", "cellsMultiplier"]
+    static let fields = runFields + factors
+
+    // 0 = off. Active targets store the field's wire value + 1, so an
+    // explicit zero and a pinned 100% both remain distinguishable.
+    static func decode(_ token: String) -> [String: Int]? {
+        let parts = token.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == fields.count + 1, parts.first == "L" else { return nil }
+        var values: [String: Int] = [:]
+        for (index, key) in fields.enumerated() {
+            let part = parts[index + 1]
+            guard let encoded = Int(part), encoded >= 0, String(encoded) == part,
+                  let field = DeadCellsLiveFields.fields.first(where: { $0.id == key }),
+                  let minimum = wire(key, field.minimum?.json), let maximum = wire(key, field.maximum?.json),
+                  encoded == 0 || (minimum...maximum).contains(encoded - 1) else { return nil }
+            values[key] = encoded
+        }
+        return values
+    }
+
+    static func scale(_ field: String) -> Int {
+        field == "movementSpeed" || field == "damageMultiplier" ? 100 : 1
+    }
+
+    static func wire(_ field: String, _ value: Any?) -> Int? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        let scaled = (value.doubleValue * Double(scale(field))).rounded(.toNearestOrEven)
+        return Int(exactly: scaled)
     }
 }

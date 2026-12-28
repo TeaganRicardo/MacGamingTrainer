@@ -38,7 +38,7 @@ final class DeadCellsWorker: WorkerAdapter {
         let editor = try DeadCellsEditor(directory: module.appendingPathComponent("data/editor"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: editor, provider: DeadCellsSaveProvider())
         workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("data/workshop/rules.json"))
-        profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...2,
+        profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...3,
                                 payloadKey: "features", gameID: "deadcells",
                                 futureError: { _, _ in
                                     WorkerFailure("profile_unsupported_schema", "deadcells.error.profileNewerFormat")

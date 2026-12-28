@@ -18,7 +18,7 @@
  *      prologues are retained for clean revert on disconnect or failure.
  *   3. Rebinds sdl.hdll's SDL_GL_SwapWindow import to a thin bridge that
  *      submits claimed Core mailbox packets into the 8-global DirectOverlayABI
- *      handshake, collects Boot.update's 82-token receipts on the next frame,
+ *      handshake, collects Boot.update's receipts on the next frame,
  *      and fences MGT_MAILBOX_UNKNOWN (Hard Rule 2) if startedSequence ever
  *      advances without a confirmed receipt. */
 #if !defined(__APPLE__)
