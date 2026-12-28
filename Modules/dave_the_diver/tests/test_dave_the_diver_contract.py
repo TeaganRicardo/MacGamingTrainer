@@ -20,10 +20,7 @@ from headless_worker import WorkerSession  # noqa: E402
 from fixture_worker_build import build_fixture_worker
 from build_support_fixture import compile_build_tool
 from macho_uuid import CPU_TYPE_ARM64, LC_UUID, MH_MAGIC_64
-from module_contract_helpers import (
-    check_command_contract_codegen, check_module_localization,
-    check_module_test_isolation, check_single_module_production_isolation,
-)
+from module_contract_helpers import check_pack_contract
 from portable_worker_fixture import worker_exchange
 from verify_install import inspect, steam_fields
 
@@ -304,10 +301,7 @@ def check_inventory(root):
     assert outside.read_bytes() == b"untouched"
 
 
-check_command_contract_codegen(MODULE.name)
-check_module_localization(MODULE.name, expected_namespace="daveTheDiver", check_swift_cjk=True)
-errors = check_single_module_production_isolation(ROOT, MODULE.name) + check_module_test_isolation(ROOT, MODULE.name)
-assert not errors, errors
+check_pack_contract("dave_the_diver", swift_module="DaveTheDiver", namespace="daveTheDiver")
 with tempfile.TemporaryDirectory(prefix="mgt-dave-offline-") as scratch:
     check_install(Path(scratch))
     check_inventory(Path(scratch))

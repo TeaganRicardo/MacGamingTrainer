@@ -24,7 +24,6 @@ from module_contract_helpers import (  # noqa: E402
     verify_source_keys,
 )
 from manifest_contract import GameModuleManifest
-from module_inventory import discover_module_manifests
 from operator_diagnostic_checks import chinese_diagnostics  # noqa: E402
 from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
 
@@ -72,17 +71,6 @@ shared_glossary = {
 }
 for key, (english, chinese) in shared_glossary.items():
     assert TABLES["host"]["en"][key] == english and TABLES["host"]["zh-CN"][key] == chinese, key
-for declaration in discover_module_manifests(ROOT).values():
-    namespace, pair = load_declared_module_localization(GameModuleManifest.load(declaration))
-    verify_language_pair_parity({namespace: pair})
-    # These are standard Core labels, not game concepts or arbitrary repeated verbs.
-    for suffix in ("section.values", "section.runData", "section.common", "section.management", "section.expand",
-                   "section.collapse", "workbench.search", "workbench.searchEmpty", "search.placeholder", "search.empty",
-                   "manage.profiles", "manage.diagnostics", "diagnostics.title", "diagnostics.rerun", "diagnostics.export",
-                   "saveEditor.title", "manage.daily", "manage.settings", "manage.maintenance",
-                   "shortcut.decreaseGameSpeed", "shortcut.increaseGameSpeed"):
-        assert f"{namespace}.{suffix}" not in pair["en"], (namespace, suffix)
-
 # 2. {term:} placeholders belong strictly outside shared Core and reference tables.
 for namespace, tables in TABLES.items():
     for language, entries in tables.items():
@@ -190,14 +178,11 @@ assert not chinese_diagnostics('// log("中文")\nlog("user path: \\(path)")')
 assert not chinese_diagnostics(r'log(#"\u{8BF7}"#)')
 assert not chinese_diagnostics(r'log("\\u{8BF7}")')
 
-for scope in ("Sources", "Modules"):
-    for swift in sorted((ROOT / scope).rglob("*.swift")):
-        relative = swift.relative_to(ROOT)
-        if scope == "Modules" and relative.parts[2] not in ("frontend", "worker"):
-            continue
-        source = swift.read_text(encoding="utf-8")
-        hits = chinese_diagnostics(source, fixed_only=relative.parts[:3] == ("Sources", "Core", "Runtime"))
-        assert not hits, f"{relative} has authored Chinese operator messages at lines {hits}"
+for swift in sorted((ROOT / "Sources").rglob("*.swift")):
+    relative = swift.relative_to(ROOT)
+    source = swift.read_text(encoding="utf-8")
+    hits = chinese_diagnostics(source, fixed_only=relative.parts[:3] == ("Sources", "Core", "Runtime"))
+    assert not hits, f"{relative} has authored Chinese operator messages at lines {hits}"
 
 
 # Dynamic protocol-failure presentation and diagnostic text are now exercised

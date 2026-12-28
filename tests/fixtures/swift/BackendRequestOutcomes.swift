@@ -80,7 +80,7 @@ func wait(_ condition: () -> Bool) {
     while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     precondition(condition(), "request or shutdown did not settle")
 }
-for game in gameIDs {
+for (index, game) in gameIDs.enumerated() {
     let pack = packs.appendingPathComponent(game, isDirectory: true)
     let worker = "worker/\(game)-worker"
     let helper = pack.appendingPathComponent(worker)
@@ -130,7 +130,9 @@ for game in gameIDs {
         session.flushDiagnostics()
     }
     // This real first business request runs only after the private hello.
-    try run(["initial", "refuse", "status", "uncertain", "retired", "missing"])
+    // Every identity and protocol opens two sessions and rejects the wrong
+    // peer. The queue, late reply and timeout state machine is shared.
+    try run(index == 0 ? ["initial", "refuse", "status", "uncertain", "retired", "missing"] : ["initial", "retired"])
     try run(["mismatch"])
     let exported = sink.exportSnapshot().logs
     for name in ["host.log", "backend.log"] {

@@ -14,23 +14,18 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
-from module_contract_helpers import (  # noqa: E402
-    check_command_contract_codegen,
-    assert_no_global_defaults_mutation,
-    check_module_layout,
-    check_module_localization,
-    check_module_test_isolation,
-    check_single_module_production_isolation,
-    check_supported_build_contract,
-
-)
+from module_contract_helpers import check_pack_contract, check_supported_build_contract
 from numeric_catalog_fixtures import worker_preference_sources
 from offline_xctest import run_offline_xctest
 from manifest_contract import GameModuleManifest
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
-check_module_layout("hades2", expected_swift_module="Hades2", expected_lua=("backend/runtime/hades.lua",))
+tables = check_pack_contract(
+    "hades2", swift_module="Hades2", namespace="hades2", lua=("backend/runtime/hades.lua",),
+    # Native display alias used as a lookup identity.
+    worker_native_identities={"Hades2CatalogRules.swift": {"卡戎之井"}},
+)
 
 # 2. Supported-build governance (bundleVersion, terminology, preparation, C sources).
 hades2_supported = check_supported_build_contract(
@@ -49,13 +44,6 @@ assert resolved_resource_source("@supportedBuild/ui_terminology.json", hades2_su
 for c_name in ("EffectBlockQuery.c", "CommandMailbox.c"):
     assert "0x35,0xcd,0x2e,0x50" not in (ROOT / "Modules/hades2/native" / c_name).read_text(encoding="utf-8")
 # 3. Localization completeness, backend error keys, and SJSON cleanup.
-_, tables = check_module_localization(
-    "hades2",
-    expected_namespace="hades2",
-    check_swift_cjk=True,
-    # The resident returns this native display alias as a lookup identity, not authored copy.
-    worker_native_identities={"Hades2CatalogRules.swift": {"卡戎之井"}},
-)
 assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-CN", "en")} == {
     "zh-CN": "游戏速度",
     "en": "Game Speed",
@@ -111,7 +99,6 @@ check_feature_bindings_codegen()
 
 # 4. Generated Swift admission flags, deadlines, and every offline Save route.
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
-check_command_contract_codegen("hades2")
 declared = {row["name"]: row for row in load_command_rows(ROOT / "Modules/hades2/module.json")}
 assert {name for name, row in declared.items() if row.get("pureObservation")} == {
     "observe_status", "catalog", "runtime_reset", "diagnostics_passive", "list_profiles",
@@ -135,13 +122,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-worker-admission-") as tempo
     run_offline_xctest("hades2_command_flags", test_sources=[*sources,
         ROOT / "Modules/hades2/tests/fixtures/Hades2CommandFlagTests.swift"],
         methods=["testCommandFlags"], inputs={"COMMANDS": ROOT / "Modules/hades2/commands.json"}, cwd=ROOT)
-
-# 5. Fixture preference isolation and module boundaries.
-assert_no_global_defaults_mutation(ROOT / "Modules/hades2/tests")
-assert not check_module_test_isolation(ROOT, "hades2"), check_module_test_isolation(ROOT, "hades2")
-assert not check_single_module_production_isolation(ROOT, "hades2"), (
-    check_single_module_production_isolation(ROOT, "hades2")
-)
 
 # 6. The standalone declaration preserves every packaged Worker input and its own platform.
 module = ROOT / "Modules/hades2"

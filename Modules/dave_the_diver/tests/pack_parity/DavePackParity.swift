@@ -218,25 +218,9 @@ enum DavePackParity: MountedPackParityOwner {
             let diagnosticsHelp = search.search(language == .en ? "cache" : "缓存", localization)
             journey.require(diagnosticsHelp.count == 1 && diagnosticsHelp[0].id == "management.diagnostics" &&
                             diagnosticsHelp[0].canNavigate, "declared diagnostic help disappeared from bilingual search")
-            let actions = context.managementGroups(localization: localization).flatMap(\.actions)
-            let projected = results.filter { $0.sectionID == "management" }
-            journey.require(actions.map(\.id) == ["refreshStatus", "saveManagement", "disableAll", "shortcuts", "log",
-                            "diagnostics", "logHistory", "clearLogs", "maintenance.prepare", "maintenance.restore"],
-                            "a legacy Dave management action was retired")
-            journey.require(projected.map(\.id) == actions.map { "management." + $0.id },
-                            "search management inventory disagrees with the rendered actions")
-            for (result, action) in zip(projected, actions) {
-                journey.require(result.title == action.title && result.icon == action.icon &&
-                                result.isAvailable == action.isEnabled && result.canNavigate &&
-                                result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }),
-                                "management search disagrees with action " + action.id)
-                guard let key = action.searchTitleKey else { journey.fail("management search key absent: " + action.id) }
-                journey.require(search.search(localization.string(key, language: alternate), localization).contains { $0.id == result.id },
-                                "alternate-language management search missing " + action.id)
-                search.query.wrappedValue = result.title
-                search.reveal(result, navigate: { journey.require($0 == "management", "incorrect management section") })
-                journey.require(search.query.wrappedValue.isEmpty, "management detour retained the query")
-            }
+            MountedPackParity.checkManagementSearch(search, context: context, localization: localization,
+                alternate: alternate, expected: ["refreshStatus", "saveManagement", "disableAll", "shortcuts", "log",
+                                                "diagnostics", "logHistory", "clearLogs", "maintenance.prepare", "maintenance.restore"])
             journey.require(!context.session.currentStatus.busy && !model.management.diagnosticsPresented &&
                             !model.shortcutSettingsPresented && model.management.confirming == nil,
                             "navigation performed a management action")
