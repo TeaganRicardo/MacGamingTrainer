@@ -143,6 +143,145 @@ private func verifyUnselectedEditor(_ model: TrainerPackModel, _ localization: T
     wait("the newly picked subject") { model.selectedSubject(row) == "b" }
 }
 
+/// Core owns metric-card geometry, single-line non-wrapping, horizontal width
+/// utilization, unified header lock slots, and secondary reset context menus.
+/// Enforce all five invariants once here so individual game modules only test
+/// their own Worker wiring, lock IDs, and module-specific copy.
+@MainActor
+private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizationStore) {
+    let theme = TrainerTheme.standard
+    let contentWidth = theme.contentMinWidth - 2 * theme.pagePadding
+    let resetLabel = "Reset Multiplier to Default"
+    let vitalTitle = "Very Long Localized Vital Health Title"
+    let multiplierTitle = "Very Long Localized Damage Multiplier Title"
+    let counterTitle = "Very Long Localized Ergo Balance Title"
+    let statTitle = "Very Long Localized Attack Speed Title"
+    let percentField = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "scale", percent: 25...10000, step: 1, reset: 100)
+
+    struct MetricGateHost: View {
+        let vitalTitle: String
+        let multiplierTitle: String
+        let counterTitle: String
+        let statTitle: String
+        let resetLabel: String
+        let percentField: TrainerPercentField
+        @State private var vitalCurrent = "999999999"
+        @State private var vitalMaximum = "999999999"
+        @State private var multiplierText = "375"
+        @State private var counterText = "999999999"
+        @State private var statText = "150"
+        @State private var focused: String?
+
+        var body: some View {
+            TrainerMetricGrid(columns: 4) {
+                TrainerVitalMetricCard(
+                    title: vitalTitle, icon: .heart, tint: .red,
+                    current: $vitalCurrent, maximum: $vitalMaximum,
+                    focus: $focused, currentField: "vital.cur", maximumField: "vital.max",
+                    editable: true, maximumEditable: false,
+                    accessory: .lock(locked: false, enabled: true, accessibilityIdentifier: "trainer.lock.vitalLock", action: {})
+                )
+                TrainerMultiplierMetricCard(
+                    title: multiplierTitle, icon: .hit, tint: .orange,
+                    text: $multiplierText, focus: $focused, focusValue: "multiplier",
+                    meaning: .relativeScale, accessibilityIdentifier: "trainer.metric.multiplier",
+                    editable: true, placeholder: "100", fieldHelp: nil,
+                    accessory: .lock(locked: true, enabled: true, accessibilityIdentifier: "trainer.lock.multiplierLock", action: {}),
+                    resetAction: TrainerMetricResetAction(label: resetLabel, enabled: true, action: {})
+                )
+                TrainerCounterMetricCard(
+                    title: counterTitle, icon: .coin, tint: .yellow,
+                    text: $counterText, focus: $focused, focusValue: "counter",
+                    accessory: .readOnly(detail: "Observed detail"),
+                    editable: true
+                )
+                TrainerStatMetricCard(
+                    title: statTitle, icon: .bolt, tint: .blue,
+                    text: $statText, focus: $focused, focusValue: "stat",
+                    unit: .percent(percentField), accessibilityIdentifier: "trainer.metric.stat",
+                    supported: true, available: true, editable: true,
+                    accessory: .readOnly()
+                )
+            }
+        }
+    }
+
+    let page = NSHostingView(rootView: MetricGateHost(
+        vitalTitle: vitalTitle, multiplierTitle: multiplierTitle, counterTitle: counterTitle,
+        statTitle: statTitle, resetLabel: resetLabel, percentField: percentField
+    ).frame(width: contentWidth).trainerTheme(theme).environmentObject(localization))
+    page.sizingOptions = []
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: contentWidth, height: 320),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = page
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+
+    func field(_ id: String, in view: NSView) -> NSTextField? {
+        if let f = view as? NSTextField, f.accessibilityIdentifier() == id { return f }
+        return view.subviews.lazy.compactMap { field(id, in: $0) }.first
+    }
+    let ids = [vitalTitle + ".current", "trainer.metric.multiplier", counterTitle, "trainer.metric.stat"]
+    wait("four metric cards mounted at minimum content width") {
+        page.layoutSubtreeIfNeeded()
+        return ids.allSatisfy { field($0, in: page) != nil }
+    }
+    let mountedFields = ids.map { field($0, in: page)! }
+    func frames() -> [NSRect] {
+        page.layoutSubtreeIfNeeded()
+        return mountedFields.map { $0.convert($0.bounds, to: page) }
+    }
+    let resting = frames()
+    guard resting[0].minX >= -1 && resting[3].maxX <= page.bounds.width + 1
+            && zip(resting, resting.dropFirst()).allSatisfy({ $0.0.maxX <= $0.1.minX + 1 }) else {
+        fail("Metric card row overflowed minimum content width")
+    }
+    let baselineMidY = resting[0].midY
+    let baselineHeight = resting[0].height
+    guard resting.allSatisfy({ abs($0.midY - baselineMidY) <= 1.5 && abs($0.height - baselineHeight) <= 1.5 }) else {
+        fail("Metric cards wrapped or diverged in row height: \(resting)")
+    }
+    for f in mountedFields {
+        guard f.usesSingleLineMode, f.cell?.wraps == false, f.cell?.isScrollable == true else {
+            fail("Metric field did not enforce single-line non-wrapping scrolling: \(f.accessibilityIdentifier())")
+        }
+    }
+    let counterField = mountedFields[2]
+    guard counterField.bounds.width >= 80 else {
+        fail("Counter metric field did not utilize card horizontal width: \(counterField.bounds.width)")
+    }
+    let multiplierField = mountedFields[1]
+    let font = multiplierField.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let sampleWidth = ("9999.99" as NSString).size(withAttributes: [.font: font]).width
+    guard multiplierField.bounds.width >= ceil(sampleWidth) + 8 else {
+        fail("Multiplier metric field clips 9999.99 at minimum content width: \(multiplierField.bounds.width)")
+    }
+    for draftText in ["9999.99", "10000"] {
+        guard window.makeFirstResponder(multiplierField), let editor = multiplierField.currentEditor() as? NSTextView else {
+            fail("Could not focus multiplier metric field for wide draft check")
+        }
+        editor.insertText(draftText, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        guard editor.string == draftText,
+              ceil((draftText as NSString).size(withAttributes: [.font: editor.font!]).width) <= editor.visibleRect.width else {
+            fail("Wide multiplier draft clipped at minimum content width: \(draftText)")
+        }
+        let editing = frames()
+        guard zip(resting, editing).allSatisfy({ abs($0.0.minY - $0.1.minY) <= 1 && abs($0.0.height - $0.1.height) <= 1 }) else {
+            fail("Wide draft wrapped or displaced sibling metric cards")
+        }
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+    let controls = nativeAccessibilityControls(page)
+    guard controls.contains(where: { $0.identifier == "trainer.lock.vitalLock" && $0.role == "AXButton" }),
+          controls.contains(where: { $0.identifier == "trainer.lock.multiplierLock" && $0.role == "AXButton" }) else {
+        fail("Unified metric-card lock buttons missing from card headers")
+    }
+    guard !controls.contains(where: { $0.role == "AXButton" && ($0.label == resetLabel || $0.identifier == resetLabel) }) else {
+        fail("Metric-card reset action leaked into primary card header instead of secondary context menu")
+    }
+}
+
 /// A Core with no game compiled in opens a genuine, separately built pack,
 /// renders its declared native page, receives a real Worker action result, and quits.
 @main
@@ -265,6 +404,7 @@ struct DeclaredPackJourney {
         }
         try verifyEditorLines(model, localization)
         verifyUnselectedEditor(model, localization)
+        verifyMetricCardGeometryAndLocks(localization)
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true && !context.session.isStarted }

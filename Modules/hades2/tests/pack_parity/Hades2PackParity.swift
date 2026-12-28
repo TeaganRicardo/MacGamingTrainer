@@ -199,17 +199,6 @@ enum Hades2PackParity: MountedPackParityOwner {
             journey.require(resting[0].minX >= -1 && resting[3].maxX <= journey.host.bounds.width + 1 &&
                 zip(resting.prefix(4),resting.dropFirst().prefix(3)).allSatisfy { $0.0.maxX <= $0.1.minX + 1 },
                 "expanded native four-column row overflowed")
-            for text in ["9999.99","10000"] {
-                journey.require(journey.window.makeFirstResponder(damage), "damage draft could not focus")
-                let draft = damage.currentEditor() as! NSTextView
-                draft.insertText(text,replacementRange:NSRange(location:0,length:draft.string.utf16.count))
-                journey.require(draft.string == text && ceil((text as NSString).size(withAttributes:[.font:draft.font!]).width) <= draft.visibleRect.width,
-                                "wide damage draft clipped at minimum width")
-                journey.require(zip(resting,frames()).allSatisfy { abs($0.0.minY-$0.1.minY)<=1 && abs($0.0.height-$0.1.height)<=1 },
-                                "wide damage draft displaced a neighboring metric")
-                draft.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
-                journey.wait("wide damage draft cancelled") { damage.stringValue == "375" && reading("damageMultiplier") == 3.75 }
-            }
             journey.type("1.5×",in:metricIDs[0])
             journey.require(reading("damageMultiplier") == 3.75 &&
                 journey.field(metricIDs[0])?.toolTip == journey.localization.localized("host.percent.legacyFactor",arguments:["150"]),
