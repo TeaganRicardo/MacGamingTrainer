@@ -517,8 +517,8 @@ final class HadesPreferenceTests: XCTestCase {
             .appendingPathComponent("mgt-hades-workbench-percent-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_ROOT"]),
+                       isDirectory: true)
         let matrix = root.appendingPathComponent("tests/fixtures/percent_migration_paths.tsv").path
 
         let combat: Set<String> = [

@@ -16,7 +16,15 @@ from offline_save_provider_build import build_offline_save_provider
 with tempfile.TemporaryDirectory(prefix="mgt-hades-slots-") as folder:
     root = Path(folder)
     slots = root / "cases"
-    binary = build_offline_save_provider("hades", "HadesOfflineSaveProvider", root / "swiftpm")
+    binary = build_offline_save_provider(
+        "hades",
+        "HadesOfflineSaveProvider",
+        root / "swiftpm",
+        sources=[
+            ROOT / "Modules/hades/worker/HadesSaveProvider.swift",
+            TESTS / "fixtures/offline_save/main.swift",
+        ],
+    )
     for index, marker in enumerate(MARKERS):
         case = slots / f"{index:02}"
         case.mkdir(parents=True)

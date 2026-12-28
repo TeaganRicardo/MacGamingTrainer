@@ -74,14 +74,16 @@ publishes only after verifying its inputs and link. No root SwiftPM package
 or build plugin is needed. Runtime staging uses the same native manifest and
 resource rules as packaging.
 
-## Standalone offline fixture packages
+## Shared offline fixture graphs
 
-The four game XCTests live in each module's `tests/SwiftPM` package. The Hades I,
-Hades II and Dead Cells Save provider probes have separate `tests/SwiftPMOfflineSave`
-packages so a preference test never builds the Save executable or vice versa.
-Their manifests describe fixed targets. Relative source links point at the real
-production files, not copies; SwiftPM tracks them as build inputs. Preference
-tests use the shared native BindingGenerator plugin for the Worker command enum.
+The offline game XCTests and Save provider probes live as plain Swift fixture
+files under each module's `tests/fixtures/` directory and build through the
+shared `tests/swiftpm_fixture_builder.swift` driver (`tests/offline_xctest.py`,
+`tests/offline_save_provider_build.py`, and `tests/swift_fixture_layout.py`).
+Shared `Core`/`Backend` support modules (`TrainerCore`, `TrainerSaveSupport`,
+`TrainerWorkerState`) are staged from the real production files once per cache
+key instead of per-module `Package.swift` symlink shells. Preference tests
+generate `SelectedCommand.swift` via the cached `BindingGenerator` tool.
 The existing CI adapters still own the Linux or macOS assignment, independent
 expected data, extra mounted journeys and process watchdogs. The three mounted
 Core Save probes share their own macOS-only package and use the real TrainerCore.

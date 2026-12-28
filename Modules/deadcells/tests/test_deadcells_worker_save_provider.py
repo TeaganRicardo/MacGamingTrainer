@@ -52,7 +52,18 @@ class DeadCellsOfflineSaveTests(unittest.TestCase):
     def setUpClass(cls):
         scratch = tempfile.TemporaryDirectory(prefix="mgt-deadcells-save-probe-")
         cls.addClassCleanup(scratch.cleanup)
-        cls.binary = build_offline_save_provider("deadcells", "DeadCellsOfflineSaveProvider", Path(scratch.name) / "swiftpm")
+        cls.binary = build_offline_save_provider(
+            "deadcells",
+            "DeadCellsOfflineSaveProvider",
+            Path(scratch.name) / "swiftpm",
+            sources=[
+                MODULE / "worker/DeadCellsJSON.swift",
+                MODULE / "worker/DeadCellsSaveProvider.swift",
+                *sorted((MODULE / "worker/Save").glob("*.swift")),
+                Path(__file__).with_name("fixtures") / "OfflineSaveProbe.swift",
+            ],
+            flags=("-parse-as-library",),
+        )
 
     def test_codec(self):
         driver = Path(__file__).with_name("deadcells_save_vectors.py")

@@ -98,8 +98,8 @@ final class Hades2PreferenceTests: XCTestCase {
 
     func testHistoricalProfileFixtureDesiredPayloads() throws {
         try withScratch { directory in
-            let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("fixtures/profiles")
+            let fixtures = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_FIXTURES"]),
+                               isDirectory: true)
             // Independent expectations from the saved profile formats, not from the current normalizer.
             let cases: [(String, Int, Bool, Double, Double, Bool)] = [
                 ("profile-v3-0.1", 3, true, 2, 3, true),

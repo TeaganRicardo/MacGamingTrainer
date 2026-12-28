@@ -120,6 +120,28 @@ def exercise(binary):
 
 
 if __name__ == "__main__":
+    module = ROOT / "Modules/hades2"
+    fixtures = Path(__file__).with_name("fixtures")
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-provider-") as temporary:
-        binary = build_offline_save_provider("hades2", "Hades2OfflineSaveProvider", Path(temporary) / "swiftpm")
+        binary = build_offline_save_provider(
+            "hades2",
+            "Hades2OfflineSaveProvider",
+            Path(temporary) / "swiftpm",
+            sources=[
+                *(
+                    module / "worker" / name
+                    for name in (
+                        "Hades2SaveEntityPage.swift",
+                        "Hades2SaveHeader.swift",
+                        "Hades2SaveProvider.swift",
+                        "Hades2SaveRelationshipLabels.swift",
+                        "Hades2SaveRelationships.generated.swift",
+                        "Hades2TextIndex.swift",
+                        "Hades2TextRendering.swift",
+                    )
+                ),
+                fixtures / "SaveProviderProbe.swift",
+                fixtures / "offline_save/main.swift",
+            ],
+        )
         exercise(binary)
