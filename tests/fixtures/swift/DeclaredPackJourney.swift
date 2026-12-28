@@ -265,7 +265,10 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
 
     func view(_ root: NSView, matching: (NSView) -> Bool) -> NSView? {
         if matching(root) { return root }
-        return root.subviews.lazy.compactMap { view($0, matching: matching) }.first
+        for child in root.subviews {
+            if let found = view(child, matching: matching) { return found }
+        }
+        return nil
     }
     func field(_ id: String) -> NSTextField? {
         view(page) { ($0 as? NSTextField)?.accessibilityIdentifier() == id } as? NSTextField
