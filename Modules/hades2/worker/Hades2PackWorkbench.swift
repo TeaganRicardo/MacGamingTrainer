@@ -389,7 +389,7 @@ enum Hades2PackWorkbench {
         guard var state = project(input, materials: materials) else { return input }
         state.notice = notice
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
-        var report = object(try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)))
+        var report = try state.wireFields()
         if string(input["localCleanup"]) != nil {
             report["shortcutFeedback"] = .string("unconfirmed")
         } else if let request, let feedback = shortcutFeedback(request, state: input) {

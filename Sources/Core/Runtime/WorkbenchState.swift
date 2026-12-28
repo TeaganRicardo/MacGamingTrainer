@@ -472,6 +472,18 @@ struct WorkbenchState: Codable, Equatable {
     }
 }
 
+extension WorkbenchState {
+    /// A pack can add its own receipt evidence to a typed workbench. Decode
+    /// its JSON as a receipt, not as a request: the token -0 is signed here.
+    func wireFields() throws -> BackendFields {
+        let data = try JSONEncoder().encode(self)
+        guard let fields = try TrainerJSON.object(with: data) as? [String: Any] else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        return try fields.mapValues(BackendValue.init)
+    }
+}
+
 /// The body of a reply that reports the workbench. Only a loaded profile adds
 /// the profile list and the shortcuts it was saved with.
 struct WorkbenchReport: Codable {

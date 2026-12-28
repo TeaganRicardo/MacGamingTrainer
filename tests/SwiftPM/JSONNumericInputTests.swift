@@ -104,6 +104,24 @@ final class JSONNumericInputTests: XCTestCase {
                           WorkbenchState(connected: false, controls: ["field": minusValue]))
     }
 
+    func testTypedWorkbenchWireFieldsPreserveMissingNullAndSignedZero() throws {
+        let state = WorkbenchState(connected: false, controls: [
+            "empty": .init(), "explicit": .init(value: .null),
+            "zero": .init(binding: ["ids": .array([.real(-0.0), .integer(0)])])
+        ])
+        let fields = try state.wireFields()
+        guard case .object(let controls)? = fields["controls"],
+              case .object(let empty)? = controls["empty"], case .object(let explicit)? = controls["explicit"],
+              case .object(let row)? = controls["zero"], case .object(let binding)? = row["binding"],
+              case .array(let ids)? = binding["ids"], ids.count == 2, case .real(let zero) = ids[0] else {
+            return XCTFail("typed wire shape or signed-zero identity was lost")
+        }
+        XCTAssertNil(empty["value"])
+        XCTAssertEqual(explicit["value"], .null)
+        XCTAssertEqual(zero.bitPattern, (-0.0 as Double).bitPattern)
+        XCTAssertEqual(ids[1], .integer(0))
+    }
+
     func testExplicitMetricPreEntryWire() throws {
         let grant = MetricPreEntry(token: UUID(), phase: .awaitingOwner)
         let control = WorkbenchState.Control(preEntry: grant)
