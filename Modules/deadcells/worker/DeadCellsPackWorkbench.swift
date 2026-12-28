@@ -58,7 +58,6 @@ struct DeadCellsPackWorkbench {
     let live: Fields?
     let desired: Fields
     let waiting: Bool
-    let selectedSlot: String?
     let descriptions: [String: [String: String]]
     let statusKey: String?
     var preEntry: Fields? = nil
@@ -95,7 +94,6 @@ struct DeadCellsPackWorkbench {
             || fields["extraJumpsOverridden"] as? Bool == true
     }
     var gear: [Fields] { live?["equipment"] as? [Fields] ?? [] }
-    private var item: Fields? { gear.first { $0["slot"] as? String == selectedSlot } }
     private var unavailable: String { ready ? "deadcells.status.notAvailableInRun" : statusKey ?? "deadcells.status.connectionUnavailable" }
     private var runOwner: Fields? { guard ready, let pid, let run else { return nil }; return ["pid": pid, "runId": run] }
     private var metricOwner: Fields? {
@@ -125,9 +123,18 @@ struct DeadCellsPackWorkbench {
     private var profileOwner: Fields? {
         guard var owner = runOwner, let profile else { return nil }; owner["profileGeneration"] = profile; return owner
     }
-    private var itemOwner: Fields? {
-        guard var owner = runOwner, let item, let token = item["token"] else { return nil }
-        owner["slot"] = item["slot"]; owner["token"] = token
+    /// A selection belongs to the entire rendered run/loadout. Slot names
+    /// alone are not authority to adopt replacement equipment.
+    private var equipmentOwner: Fields? {
+        guard var owner = runOwner, !gear.isEmpty else { return nil }
+        var slots: [String: Int] = [:]
+        for row in gear {
+            guard let slot = row["slot"] as? String, DeadCellsLiveFields.equipmentSlots.contains(slot),
+                  let token = row["token"], case .integer(let number) = try? BackendValue(token),
+                  let exact = Int(exactly: number), exact > 0, slots[slot] == nil else { return nil }
+            slots[slot] = exact
+        }
+        owner["slots"] = slots
         return owner
     }
 
@@ -296,53 +303,69 @@ struct DeadCellsPackWorkbench {
             }
             return entry
         }
-        controls["equippedSlot"] = optionControl(slots, value: selectedSlot, issue: slots.isEmpty ? unavailable : nil)
-        var slotOwner = runOwner
-        slotOwner?["slots"] = gear.compactMap { row -> Fields? in
-            guard let slot = row["slot"], let token = row["token"] else { return nil }
-            return ["slot": slot, "token": token]
+        let equipmentOwner = equipmentOwner
+        let options = equipmentOwner == nil ? [] : slots
+        controls["equippedSlot"] = optionControl(options, selected: options.first?["id"])
+        var levelVariants: [String: Fields] = [:], qualityVariants: [String: Fields] = [:], modifierVariants: [String: Fields] = [:]
+        let operations = ["gearLevel", "quality", "makeLegendary", "setModifier", "reforge"]
+        var allowed = Dictionary(uniqueKeysWithValues: operations.map { ($0, [String]()) })
+        var subjectActions: [String: [String: Fields]] = [:]
+        func allow(_ operation: String, _ slot: String, issue: String?) {
+            if let issue { subjectActions[operation, default: [:]][slot] = ["issue": Self.text(issue)] }
+            else { allowed[operation, default: []].append(slot) }
         }
-        controls["equippedSlot"]?["binding"] = slotOwner
-        let slot = item?["slot"] as? String
-        let legendary = item?["legendary"] as? Bool == true
-        let quality = item?["quality"] as? Int
-        let itemIssue = item == nil ? "deadcells.feature.equipment.emptySlot" : nil
-        controls["gearLevel"] = owned(itemOwner, issue: itemIssue)
-        controls["gearLevelInput"] = control(value: item?["level"], issue: itemIssue)
-        let qualityIssue = slot == "amulet" ? "deadcells.feature.equipment.amuletQualityUnavailable" : legendary
-            ? "deadcells.feature.equipment.legendaryQualityUnavailable" : quality.map { !(0...3).contains($0) } == true
-            ? unavailable : itemIssue
-        controls["quality"] = owned(itemOwner, issue: qualityIssue)
-        controls["gearQualityInput"] = optionControl(Self.qualityChoices, value: quality.map(String.init), issue: qualityIssue)
-        controls["makeLegendary"] = owned(itemOwner, issue: legendary ? "deadcells.feature.equipment.alreadyLegendary" :
-                                            item?["canMakeLegendary"] as? Bool == true ? nil : "deadcells.feature.equipment.legendaryUnavailable")
-        controls["reforge"] = owned(itemOwner, issue: slot == "amulet" ? "deadcells.feature.equipment.amuletReforgeUnavailable" : itemIssue)
-        let activeAffixes = item?["affixes"] as? [Fields] ?? []
-        let allAffixes = activeAffixes + (item?["inactiveAffixes"] as? [Fields] ?? [])
-        let activeIDs = Set(activeAffixes.compactMap { $0["id"] as? String })
-        let currentIDs = Set(allAffixes.compactMap { $0["id"] as? String })
-        let compatible = live?["compatibleAffixChoices"] as? [String: Fields] ?? [:]
-        var seen = Set<String>()
-        let remove = allAffixes.compactMap { row -> Fields? in
-            guard let id = row["id"] as? String, seen.insert(id).inserted, var entry = choice(row, id: "remove:" + id) else { return nil }
-            let count = allAffixes.filter { $0["id"] as? String == id }.count
-            if count > 1 { entry["count"] = count }
-            if !activeIDs.contains(id) { entry["detail"] = [Self.text("deadcells.feature.equipment.inactiveModifier")] }
-            entry["enabled"] = row["category"] as? String != "traits"
-            entry["button"] = Self.text("deadcells.feature.equipment.removeModifier")
-            entry["destructive"] = true
-            entry["section"] = Self.text("deadcells.feature.equipment.currentModifiers")
-            return entry
+        for item in gear where equipmentOwner != nil {
+            guard let slot = item["slot"] as? String else { continue }
+            let legendary = item["legendary"] as? Bool == true
+            let quality = item["quality"] as? Int
+            let levelIssue = item["level"] == nil ? unavailable : nil
+            levelVariants[slot] = control(value: item["level"], issue: levelIssue)
+            allow("gearLevel", slot, issue: levelIssue)
+            let qualityIssue = slot == "amulet" ? "deadcells.feature.equipment.amuletQualityUnavailable" : legendary
+                ? "deadcells.feature.equipment.legendaryQualityUnavailable" : quality.map { (0...3).contains($0) } == true
+                ? nil : unavailable
+            qualityVariants[slot] = optionControl(Self.qualityChoices, value: quality.map(String.init), issue: qualityIssue)
+            allow("quality", slot, issue: qualityIssue)
+            allow("makeLegendary", slot, issue: legendary ? "deadcells.feature.equipment.alreadyLegendary" :
+                item["canMakeLegendary"] as? Bool == true ? nil : "deadcells.feature.equipment.legendaryUnavailable")
+            allow("reforge", slot, issue: slot == "amulet" ? "deadcells.feature.equipment.amuletReforgeUnavailable" : nil)
+            let activeAffixes = item["affixes"] as? [Fields] ?? []
+            let allAffixes = activeAffixes + (item["inactiveAffixes"] as? [Fields] ?? [])
+            let activeIDs = Set(activeAffixes.compactMap { $0["id"] as? String })
+            let currentIDs = Set(allAffixes.compactMap { $0["id"] as? String })
+            let compatible = live?["compatibleAffixChoices"] as? [String: Fields] ?? [:]
+            var seen = Set<String>()
+            let remove = allAffixes.compactMap { row -> Fields? in
+                guard let id = row["id"] as? String, seen.insert(id).inserted, var entry = choice(row, id: "remove:" + id) else { return nil }
+                let count = allAffixes.filter { $0["id"] as? String == id }.count
+                if count > 1 { entry["count"] = count }
+                if !activeIDs.contains(id) { entry["detail"] = [Self.text("deadcells.feature.equipment.inactiveModifier")] }
+                entry["enabled"] = row["category"] as? String != "traits"
+                entry["button"] = Self.text("deadcells.feature.equipment.removeModifier")
+                entry["destructive"] = true
+                entry["section"] = Self.text("deadcells.feature.equipment.currentModifiers")
+                return entry
+            }
+            let add = (item["compatibleAffixes"] as? [String] ?? []).filter { !currentIDs.contains($0) }.compactMap { id -> Fields? in
+                guard let row = compatible[id], var entry = choice(row, id: "add:" + id) else { return nil }
+                entry["enabled"] = row["category"] as? String != "traits"
+                entry["button"] = Self.text("deadcells.feature.equipment.addModifier")
+                entry["section"] = Self.text("deadcells.feature.equipment.compatibleModifiers")
+                return entry
+            }
+            let modifierIssue = (remove + add).contains { $0["enabled"] as? Bool != false } ? nil : "deadcells.feature.equipment.noEditableModifiers"
+            modifierVariants[slot] = optionControl(remove + add, issue: modifierIssue)
+            allow("setModifier", slot, issue: modifierIssue)
         }
-        let add = (item?["compatibleAffixes"] as? [String] ?? []).filter { !currentIDs.contains($0) }.compactMap { id -> Fields? in
-            guard let row = compatible[id], var entry = choice(row, id: "add:" + id) else { return nil }
-            entry["enabled"] = row["category"] as? String != "traits"
-            entry["button"] = Self.text("deadcells.feature.equipment.addModifier")
-            entry["section"] = Self.text("deadcells.feature.equipment.compatibleModifiers")
-            return entry
+        controls["gearLevelInput"] = ["variants": levelVariants]
+        controls["gearQualityInput"] = ["variants": qualityVariants]
+        controls["modifierChoice"] = ["variants": modifierVariants]
+        for operation in operations {
+            var action = owned(equipmentOwner)
+            action["allowedSubjects"] = allowed[operation]
+            action["subjectActions"] = subjectActions[operation]
+            controls[operation] = action
         }
-        controls["setModifier"] = owned(itemOwner, issue: (remove + add).contains { $0["enabled"] as? Bool != false } ? nil : "deadcells.feature.equipment.noEditableModifiers")
-        controls["modifierChoice"] = optionControl(remove + add)
         let spawn = spawnRows.compactMap { row -> Fields? in
             guard var entry = choice(row) else { return nil }
             if spawnRows.filter({ sharesName(row, $0) }).count > 1, let label = category(row) { entry["detail"] = [label] }

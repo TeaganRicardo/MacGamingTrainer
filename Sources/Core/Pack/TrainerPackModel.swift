@@ -1473,7 +1473,7 @@ final class TrainerPackModel: TrainerHostModel {
                 if let issue = selectedSubjectAction(row)?.issue { return issue.token }
                 guard selectedSubjectAction(row)?.hidden != true, let input = inputs.first(where: { $0.id == subject }),
                       case .string(let selected) = value(of: input, in: row),
-                      state?.controls[row.id]?.allowedSubjects?.contains(selected) == true else { return .nothingToChoose }
+                      state?.controls[row.id]?.admitsSubject(selected) == true else { return .nothingToChoose }
             }
             return inputs.lazy.compactMap {
                 if self.inputOmitted($0, in: row) { return nil }

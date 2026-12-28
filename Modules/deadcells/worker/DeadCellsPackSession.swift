@@ -6,7 +6,6 @@ final class DeadCellsPackSession {
     typealias Fields = [String: Any]
     private var live: Fields?
     private var metricPreEntry: Fields?
-    private var selectedSlot: String?
     private var detached = false
     private var descriptions: [String: [String: String]] = [:]
     private var loadedDescriptions = false
@@ -25,7 +24,7 @@ final class DeadCellsPackSession {
 
     private func workbench(_ prefs: DeadCellsPreferences) -> DeadCellsPackWorkbench {
         DeadCellsPackWorkbench(live: detached ? nil : live, desired: prefs.desired,
-                               waiting: waiting || (ready && prefs.preferencesPending), selectedSlot: selectedSlot,
+                               waiting: waiting || (ready && prefs.preferencesPending),
                                descriptions: descriptions, statusKey: statusKey, preEntry: metricPreEntry)
     }
 
@@ -43,11 +42,6 @@ final class DeadCellsPackSession {
            witness["outfitID"] as? String == prior["outfitID"] as? String,
            witness["headID"] as? String == prior["headID"] as? String {
             for key in ["outfitSelection", "headSelection"] where next[key] == nil { next[key] = former[key] }
-        }
-        if phase != "ready" { selectedSlot = nil }
-        else {
-            let equipped = (next["equipment"] as? [Fields] ?? []).compactMap { $0["slot"] as? String }
-            if !oldOwner || selectedSlot.map({ !equipped.contains($0) }) != false { selectedSlot = equipped.first }
         }
         live = next
         metricPreEntry = next["metricPreEntry"] as? Fields
@@ -112,7 +106,7 @@ final class DeadCellsPackSession {
             let previous = live?["pid"] as? Int
             if let pid = refusal?.pid ?? (reported ?? previous).flatMap({ Int32(exactly: $0) }) {
                 refusal = (pid, failure)
-                live = nil; selectedSlot = nil; statusKey = nil
+                live = nil; statusKey = nil
                 return report(prefs, scope: .process(Int(pid))).errorObservation
             }
         }
@@ -155,7 +149,7 @@ final class DeadCellsPackSession {
 
     private func releaseLocal(_ controller: DeadCellsLiveController?) {
         controller?.close()
-        live = nil; selectedSlot = nil; detached = true; metricPreEntry = nil
+        live = nil; detached = true; metricPreEntry = nil
         statusKey = "deadcells.status.connectionUnavailable"
     }
 
@@ -213,7 +207,7 @@ final class DeadCellsPackSession {
         case "pack_connect":
             try ensureEmpty(params)
             try refreshUnresolved(controller)
-            if detached { live = nil; selectedSlot = nil }
+            if detached { live = nil }
             detached = false; statusKey = nil; refusal = nil
             return try observeGame(controller, attaching: true, requestID: request.id, prefs: &prefs)
         case "pack_launch":
@@ -275,7 +269,6 @@ final class DeadCellsPackSession {
                 var retired: Fields = ["phase": "unavailable", "rows": []]
                 retired["pid"] = old["pid"]
                 live = retired
-                selectedSlot = nil
             }
             endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
             return report(prefs, scope: .independent)
@@ -302,14 +295,6 @@ final class DeadCellsPackSession {
             } else { throw DeadCellsPreferences.invalid }
             _ = try prefs.set(["feature": key, "value": value])
             return report(prefs, scope: .independent, confirming: id == "gameSpeed" ? id : nil)
-        case "pack_select_equipment":
-            let action = try admitted(params, prefs: prefs)
-            guard action.id == "equippedSlot", Set(action.inputs.keys) == ["value"], let slot = action.inputs["value"] as? String,
-                  (live?["equipment"] as? [Fields])?.contains(where: { $0["slot"] as? String == slot }) == true else {
-                throw DeadCellsPreferences.invalid
-            }
-            selectedSlot = slot
-            return report(prefs)
         case "pack_action":
             let action = try admitted(params, prefs: prefs)
             let (command, arguments) = try nativeAction(action)
@@ -371,6 +356,33 @@ final class DeadCellsPackSession {
             return try only(["value"], "live_set", ["field": metric.field],
                             ownerKeys: DeadCellsLiveFields.metricOwnerFields.contains(metric.field) ? ["runId", "metricOwner"] : [])
         }
+        // The local subject is sent explicitly with the common rendered
+        // binding, never inferred from the Worker's latest inventory.
+        func rendered(_ control: String) throws -> WorkbenchState.Control {
+            guard let fields = controls[control] else { throw DeadCellsPreferences.invalid }
+            return try JSONDecoder().decode(WorkbenchState.Control.self,
+                                             from: JSONSerialization.data(withJSONObject: fields))
+        }
+        func equipment(_ allowed: Set<String>, _ command: String, choice input: String? = nil,
+                       key: String? = nil) throws -> (String, Fields) {
+            guard Set(inputs.keys) == allowed.union(["slot"]),
+                  let slot = inputs["slot"] as? String,
+                  let slots = owner["slots"] as? [String: Int],
+                  let token = slots[slot] else { throw DeadCellsPreferences.invalid }
+            guard try rendered(id).admitsSubject(slot) else {
+                throw WorkerFailure("not_connected", "deadcells.live.actionUnavailable")
+            }
+            if let input, let key {
+                guard let selected = inputs[key] as? String,
+                      try rendered(input).admitsVariantChoice(selected, subject: slot) else {
+                    throw DeadCellsPreferences.invalid
+                }
+            }
+            var params = inputs
+            params["runId"] = owner["runId"]
+            params["token"] = token
+            return (command, params)
+        }
         let run = ["runId"], scene = ["runId", "sceneId"], item = ["runId", "slot", "token"]
         let profile = ["runId", "profileGeneration"]
         switch id {
@@ -398,17 +410,15 @@ final class DeadCellsPackSession {
             guard actual == group else { throw DeadCellsPreferences.invalid }
             return ("live_mutation", params.filter { $0.key != "group" })
         case "resetMutations": return try only([], "live_reset_mutations", ownerKeys: run)
-        case "gearLevel": return try only(["level"], "live_gear_level", ownerKeys: item)
+        case "gearLevel": return try equipment(["level"], "live_gear_level")
         case "quality":
-            try choice("gearQualityInput", value: inputs["quality"])
-            var (_, params) = try only(["quality"], "live_gear_quality", ownerKeys: item)
+            var (_, params) = try equipment(["quality"], "live_gear_quality", choice: "gearQualityInput", key: "quality")
             guard let text = inputs["quality"] as? String, let quality = Int(text), String(quality) == text else { throw DeadCellsPreferences.invalid }
             params["quality"] = quality; return ("live_gear_quality", params)
-        case "makeLegendary": return try only([], "live_make_legendary", ownerKeys: item)
-        case "reforge": return try only([], "live_reforge", ownerKeys: item)
+        case "makeLegendary": return try equipment([], "live_make_legendary")
+        case "reforge": return try equipment([], "live_reforge")
         case "setModifier":
-            try choice("modifierChoice", value: inputs["id"])
-            var (_, params) = try only(["id"], "live_affix", ownerKeys: item)
+            var (_, params) = try equipment(["id"], "live_affix", choice: "modifierChoice", key: "id")
             guard let choice = inputs["id"] as? String, let split = choice.firstIndex(of: ":"),
                   ["add", "remove"].contains(String(choice[..<split])), choice.index(after: split) != choice.endIndex else {
                 throw DeadCellsPreferences.invalid

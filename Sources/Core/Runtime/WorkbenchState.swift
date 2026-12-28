@@ -341,6 +341,22 @@ struct WorkbenchState: Codable, Equatable {
             self.preEntry = preEntry
         }
 
+        /// Shared declared-editor admission. A named subject and a dependent
+        /// option must actually occur in the report, not merely parse as IDs.
+        func admitsSubject(_ id: String) -> Bool {
+            guard issue == nil, allowedSubjects?.contains(where: { $0.utf8.elementsEqual(id.utf8) }) == true else { return false }
+            let action = subjectActions?.first(where: { $0.key.utf8.elementsEqual(id.utf8) })?.value
+            return action?.issue == nil && action?.hidden != true
+        }
+
+        func admitsVariantChoice(_ id: String, subject: String) -> Bool {
+            guard let variant = variants?.first(where: { $0.key.utf8.elementsEqual(subject.utf8) })?.value,
+                  variant.issue == nil, variant.omitted != true else { return false }
+            return variant.choices?.contains(where: { $0.id.utf8.elementsEqual(id.utf8) && $0.enabled != false }) == true
+        }
+
+        /// Bindings are opaque wire values. Changing the sign of a real zero
+        /// (including inside an aggregate binding) changes the receipt identity.
         static func sameBinding(_ lhs: BackendFields?, _ rhs: BackendFields?) -> Bool {
             BackendValue.object(lhs ?? [:]).sameWireIdentity(as: .object(rhs ?? [:]))
         }
