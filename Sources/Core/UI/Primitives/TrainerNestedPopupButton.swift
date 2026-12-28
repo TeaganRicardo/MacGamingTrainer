@@ -232,6 +232,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                 item.isEnabled = effectiveEnabled
                 item.state = selected ? .on : .off
                 item.descriptionText = toolTip
+                item.toolTip = effectiveEnabled ? nil : toolTip
                 item.attributedTitle = label.attributed(
                     font: menuFont,
                     primaryColor: nil,
