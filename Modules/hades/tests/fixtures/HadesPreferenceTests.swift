@@ -26,11 +26,24 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["maxHealth"] = 22
         controls = HadesPackReadings.controls(receipt)
         XCTAssertEqual(controls["invincibility"]?["active"] as? Bool, true)
+        // Even a ready Hero displaying numeric fields is not the exact
+        // raw-edit owner until native save/run/room/map scope is present.
+        XCTAssertNil(controls["money"]?["binding"])
+        XCTAssertEqual(controls["money"]?["value"] as? Int, 17)
+        XCTAssertNotNil(controls["money"]?["issue"])
+        XCTAssertNil(controls["moneyLock"]?["binding"])
+        XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
+        receipt["metricOwner"] = ""
+        controls = HadesPackReadings.controls(receipt)
+        XCTAssertNil(controls["money"]?["binding"])
+        XCTAssertNotNil(controls["money"]?["issue"])
+        receipt["metricOwner"] = "exact-scope"
+        controls = HadesPackReadings.controls(receipt)
         XCTAssertEqual(controls["health"]?["maximum"] as? Int, 22)
         XCTAssertEqual(controls["maxHealth"]?["value"] as? Int, 22)
         XCTAssertEqual(controls["money"]?["value"] as? Int, 17)
         XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, true)
-        XCTAssertEqual(controls["money"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "first"]])
+        XCTAssertEqual(controls["money"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "first", "metricOwner": "exact-scope"]])
         receipt.removeValue(forKey: "target")
         controls = HadesPackReadings.controls(receipt)
         XCTAssertNil(controls["money"]?["value"])
@@ -529,7 +542,14 @@ final class HadesPreferenceTests: XCTestCase {
         let projected = HadesPackReadings.permanentResources(receipt)
         XCTAssertEqual(projected, ["Gems": .init(amount: 0, lockedAt: 0),
                                    "LockKeys": .init(amount: 3, lockedAt: nil)])
+        let unbound = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(unbound?["Gems"]?["value"] as? Double, 0)
+        XCTAssertNil(unbound?["Gems"]?["binding"])
+        XCTAssertNil(unbound?["Gems"]?["locked"])
+        XCTAssertNotNil(unbound?["Gems"]?["issue"])
+        receipt["resourceOwnerToken"] = "loaded-save"
         let observed = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(observed?["Gems"]?["binding"] as? [String: String], ["expectedResourceOwner": "loaded-save"])
         XCTAssertEqual(observed?["Gems"]?["locked"] as? Bool, true)
         XCTAssertEqual(observed?["Gems"]?["value"] as? Double, 0)
         receipt["resourcesReady"] = false

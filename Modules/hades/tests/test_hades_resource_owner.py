@@ -84,9 +84,17 @@ expectError("hades.error.invalidValue", function() runtime.set_resource("Money",
 
 -- A death-area room alone proves a loaded save, even with no CurrentRun or Hero.
 local loadedRun = CurrentRun
+local originalOwner = runtime.status().resourceOwnerToken
 CurrentRun = nil
 CurrentDeathAreaRoom = { Name = "DeathArea" }
 state = runtime.status()
+assert(originalOwner ~= nil and state.resourceOwnerToken == originalOwner,
+  "the same loaded save lost permanent owner identity when the run retired")
+local originalSave = GameState
+GameState = { Resources = { Gems = 56, MetaPoints = 5 } }
+assert(runtime.status().resourceOwnerToken ~= originalOwner, "replacement save reused its owner identity")
+GameState = originalSave
+assert(runtime.status().resourceOwnerToken == originalOwner)
 assert(state.heroReady == false and state.resourcesReady == true,
   "the House did not expose the loaded save's resources without a Hero")
 assert(state.activeFeatures.resourceMultiplierEnabled == true

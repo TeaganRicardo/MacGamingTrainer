@@ -17,15 +17,6 @@ from swift_fixture_layout import (
     portable_worker_state_module,
 )
 
-HADES2_PREFERENCE_METHODS = [
-    "testDurablePreferenceNormalization",
-    "testHistoricalPercentagesAndCurrentBounds",
-    "testCompatibleReplayKeepsLegacyBytes",
-    "testRetiredWorldFieldsDoNotReappear",
-    "testHistoricalProfileFixtureDesiredPayloads",
-    "testProfileNestedSchemaBoundaries",
-]
-
 module = ROOT / "Modules/hades2"
 os.environ["MGT_WORKER_LOCALIZATION_FILES"] = json.dumps([str(p) for p in localization_files()])
 
@@ -34,7 +25,6 @@ with tempfile.TemporaryDirectory(prefix="h2-durable-rules-") as scratch:
     run_offline_xctest(
         "hades2_schema_migrations",
         test_class="Hades2PreferenceTests",
-        methods=HADES2_PREFERENCE_METHODS,
         modules=[portable_worker_state_module(ROOT)],
         test_sources=[
             module / "worker/Hades2CommandValidation.swift",

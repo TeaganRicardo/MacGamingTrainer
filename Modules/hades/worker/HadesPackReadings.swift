@@ -340,22 +340,24 @@ enum HadesPackReadings {
         let target = receipt["target"] as? [String: String]
         let ownsHero = ready && target?["heroId"]?.isEmpty == false
         let metricOwner = receipt["metricOwner"] as? String
-        let metricTarget: [String: String]? = target.map { target in
-            guard let metricOwner, !metricOwner.isEmpty else { return target }
+        let metricTarget: [String: String]? = target.flatMap { target in
+            guard ownsHero, let metricOwner, !metricOwner.isEmpty else { return nil }
             return target.merging(["metricOwner": metricOwner]) { _, value in value }
         }
         let unavailable: Fields = ["key": connected ? "hades.error.heroNotReady" : "hades.error.notConnected"]
         for id in ["health", "maxHealth", "money", "rerolls", "godGauge"] {
-            guard ownsHero, let metricTarget else {
+            guard ownsHero else {
                 result[id] = ["issue": unavailable]
                 continue
             }
-            var state: Fields = ["binding": ["target": metricTarget]]
+            var state: Fields = [:]
+            if let metricTarget {
+                state["binding"] = ["target": metricTarget]
+            } else {
+                state["issue"] = unavailable
+            }
             if let value = receipt[id], !(value is NSNull), BackendFiles.number(value) != nil {
                 state["value"] = value
-            } else if metricOwner == nil {
-                result[id] = ["issue": unavailable]
-                continue
             }
             if id == "health", let maximum = receipt["maxHealth"], BackendFiles.number(maximum) != nil {
                 state["maximum"] = maximum
@@ -371,9 +373,9 @@ enum HadesPackReadings {
 
         for (id, conflict) in [("healthLock", nil), ("moneyLock", "infiniteMoney"), ("rerollsLock", "infiniteRerolls")] as [(String, String?)] {
             guard let locked = HadesPreferences.receiptBool(receipt[id + "ed"]) else { continue }
-            var state: Fields = ["value": locked, "active": ownsHero && locked &&
+            var state: Fields = ["value": locked, "active": metricTarget != nil && locked &&
                 HadesPreferences.matchesRawLock(id, locked: true, receipt: receipt)]
-            if !ownsHero {
+            if metricTarget == nil {
                 state["issue"] = unavailable
             } else if !locked, let conflict, features[conflict] as? Bool == true {
                 state["issue"] = ["key": "host.workbench.unavailable"]
@@ -483,8 +485,11 @@ enum HadesPackReadings {
         }
         let resourceIssue: Fields = ["key": connected ? "hades.error.resourcesNotReady" : "hades.error.notConnected"]
         let writable = permanentResources(receipt)
+        let resourceOwner = (receipt["resourceOwnerToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         var resourceItems: [String: Fields] = writable.mapValues { item in
-            ["value": item.amount, "locked": item.lockedAt != nil]
+            guard let resourceOwner else { return ["value": item.amount, "issue": resourceIssue] }
+            return ["value": item.amount, "locked": item.lockedAt != nil,
+                    "binding": ["expectedResourceOwner": resourceOwner]]
         }
         // Previously observed amounts are display-only and never revive a lock.
         if writable.isEmpty, connected, !["main_menu", "loading"].contains(receipt["scene"] as? String ?? ""),
@@ -497,7 +502,9 @@ enum HadesPackReadings {
         result["gainResourceChoice"] = ["choices": gainChoices, "selected": "MetaPoints"]
         result["gainAmount"] = ["value": 100]
         if ownsHero, let target {
-            result["gainResource"] = ["binding": ["target": target]]
+            var binding: Fields = ["target": target]
+            binding["expectedResourceOwner"] = resourceOwner
+            result["gainResource"] = ["binding": binding]
         } else {
             result["gainResource"] = ["issue": unavailable]
         }

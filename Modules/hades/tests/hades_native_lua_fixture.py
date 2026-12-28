@@ -53,6 +53,7 @@ def world_definitions():
 
 NATIVE = r'''
 SaveIgnores = {}
+MapState = {}
 GameState = { Resources = { MetaPoints = 5 } }
 function UpdateHealthUI() end
 function UpdateMoneyUI(value) end

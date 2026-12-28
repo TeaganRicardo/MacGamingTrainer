@@ -1052,7 +1052,10 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             changingGames = false
             let quit = quitAfterChange
             quitAfterChange = nil
-            objectWillChange.send()
+            // A failed durable record did not change the installed game.
+            // Publishing it as progress would immediately retry the same
+            // failed rollback on the library's next reconciliation.
+            if refusal != .notRecorded { objectWillChange.send() }
             completion(refusal)
             quit?()
         }

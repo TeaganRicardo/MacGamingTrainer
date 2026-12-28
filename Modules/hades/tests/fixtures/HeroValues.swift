@@ -80,7 +80,7 @@ final class ValuePeer: WorkerAdapter {
                 precondition(failureCode == expected)
             }
             return try connection.changePermanentLock(resource: params["resource"] as! String, locked: params["locked"] as! Bool,
-                requestID: requestID, preferences: settings, deadline: deadline, current: { selected },
+                expectedOwner: params["expectedResourceOwner"] as? String, requestID: requestID, preferences: settings, deadline: deadline, current: { selected },
                 onPersistenceFailure: { failure in
                     failureCode = failure.code
                     let recovery = HadesLockRecovery()

@@ -373,7 +373,8 @@ extension HadesWorkerSession {
         guard let flag = params["locked"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw invalid }
         let locked = flag.boolValue
         if action == .lockResource, let name = params["resource"] as? String, name != "Money" {
-            _ = try connection.changePermanentLock(resource: name, locked: locked, requestID: requestID,
+            _ = try connection.changePermanentLock(resource: name, locked: locked,
+                expectedOwner: params["expectedResourceOwner"] as? String, requestID: requestID,
                 preferences: store, deadline: deadline, current: current, onPersistenceFailure: { failure in
                     // The acknowledged edit is not an outstanding game request.
                     // Retire stale profile restoration without replay or rollback.

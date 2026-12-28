@@ -10,6 +10,7 @@ extension FixtureContracts {
         var state = try packFields("""
         {"connected":true,"status":"ready","scene":"run","version":"1","catalogGeneration":"G",
          "hasCurrentRuntimeObservations":true,"health":27,"maxHealth":50,"healthLocked":true,
+         "metricOwnerScope":{"profile":{"token":"G:metric:profile:1"}},
          "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true}},
          "desiredLocks":{"vitals":{"health":{"current":28,"max":50}}},"desiredFeatures":{"invincibility":true},
          "activeFeatures":{"invincibility":false},"featureSupport":{"gameSpeed":true},"gameSpeed":1.125,
@@ -33,8 +34,8 @@ extension FixtureContracts {
         XCTAssertEqual(groups[1]["names"], .object(["en":.string("Currencies"),"zh-CN":.string("货币")]))
         XCTAssertEqual(first.items["Ash"]?.value, .integer(0))
         XCTAssertNil(first.items["Money"])
-        XCTAssertTrue(materials.admits("Ash", version: firstVersion, ownerToken: "100:start"))
-        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start"))
+        XCTAssertTrue(materials.admits("Ash", version: firstVersion, ownerToken: "100:start", profileToken: "G:metric:profile:1"))
+        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start", profileToken: "G:metric:profile:1"))
         XCTAssertNil(materials.observe(state, ownerToken: "100:start").catalog)
         XCTAssertNotNil(materials.observe(state, ownerToken: "100:start", forceCatalog: true).catalog)
         let report = try XCTUnwrap(Hades2PackWorkbench.project(state, materials: first))
@@ -85,15 +86,32 @@ extension FixtureContracts {
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["dashInterval"]?.issue?.key,"hades2.stat.dashIntervalUnavailable")
         state["statSupport"] = .object(["castRadius":.bool(false)])
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["castRadius"]?.issue?.key,"hades2.workbench.unsupported")
+        // A same-process, same-catalog profile switch must retire old drafts.
+        XCTAssertEqual(first.items["Ash"]?.binding?["expectedResourceVersion"], .string(firstVersion))
+        XCTAssertEqual(first.items["Ash"]?.binding?["expectedMetricOwner"], .string("G:metric:profile:1"))
+        state["metricOwnerScope"] = .object(["profile":.object(["token":.string("G:metric:profile:2")])])
+        let newProfile = materials.observe(state, ownerToken: "100:start")
+        XCTAssertNotEqual(newProfile.catalogVersion, firstVersion)
+        XCTAssertEqual(newProfile.catalog, first.catalog)
+        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "100:start", profileToken: "G:metric:profile:1"))
+        XCTAssertFalse(materials.admits("Ash", version: newProfile.catalogVersion, ownerToken: "100:start", profileToken: "G:metric:profile:1"))
+        XCTAssertTrue(materials.admits("Ash", version: newProfile.catalogVersion, ownerToken: "100:start", profileToken: "G:metric:profile:2"))
+        XCTAssertEqual(newProfile.items["Ash"]?.binding?["expectedMetricOwner"], .string("G:metric:profile:2"))
+        XCTAssertEqual(Hades2PackWorkbench.metricOwnerDomain("set_resource", params: ["resource":"Ash"]), "profile")
+        XCTAssertEqual(Hades2PackWorkbench.metricOwnerDomain("lock_resource", params: ["resource":"Ash"]), "profile")
+        XCTAssertEqual(Hades2PackWorkbench.metricOwnerDomain("set_resource", params: ["resource":"Money"]), "money")
         let replacement = materials.observe(state, ownerToken: "101:start")
-        XCTAssertNotEqual(replacement.catalogVersion, firstVersion)
+        XCTAssertNotEqual(replacement.catalogVersion, newProfile.catalogVersion)
         XCTAssertNotNil(replacement.catalog)
-        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start"))
+        XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start", profileToken: "G:metric:profile:1"))
+        state["metricOwnerScope"] = nil
+        XCTAssertTrue(materials.observe(state, ownerToken: "101:start").items.isEmpty)
+        XCTAssertFalse(materials.admits("Ash", version: replacement.catalogVersion, ownerToken: "101:start", profileToken: "G:metric:profile:2"))
         let unverified = materials.observe(state, ownerToken: nil)
         XCTAssertTrue(unverified.items.isEmpty)
         state["resources"] = .array([])
         XCTAssertTrue(materials.observe(state, ownerToken: "101:start").items.isEmpty)
-        XCTAssertFalse(materials.admits("Ash", version: replacement.catalogVersion, ownerToken: "101:start"))
+        XCTAssertFalse(materials.admits("Ash", version: replacement.catalogVersion, ownerToken: "101:start", profileToken: "G:metric:profile:2"))
         state["connected"] = .bool(false)
         let detached = try XCTUnwrap(Hades2PackWorkbench.project(state))
         XCTAssertNil(detached.controls["health"]?.value)

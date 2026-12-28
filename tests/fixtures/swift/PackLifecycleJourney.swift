@@ -1019,8 +1019,30 @@ private func recovery(_ app: Journey) throws {
     guard try String(contentsOf: app.settings, encoding: .utf8) == newer else { fail("Newer settings were changed") }
     app.wait("the settings read again") { app.value("gifts") == .integer(2) }
 
-    // The broken item is still in the folder after a restart. The version that worked opens first.
+    // A failed Worker cannot return until Core can record the previous
+    // version. The failed durable write must not schedule its own next attempt.
+    var blockedRollback = false
+    let failureLogStart = app.log.count
+    app.logged = { line in
+        guard !blockedRollback, line.contains("to 3.0.0") else { return }
+        blockedRollback = true
+        try! app.lockRecord(true)
+    }
     app.install("broken_shortcuts")
+    app.wait("rollback refused by the immutable active record") {
+        blockedRollback && app.version() == "3.0.0"
+            && app.recorded("3.0.0", onTrial: true)
+            && app.log.dropFirst(failureLogStart).contains { $0.contains("cannot return to 2.0.0") }
+    }
+    // Outlast the one trial deadline. A repeating rollback/finish notification
+    // (rather than any real change) kept this App continually active.
+    app.settle()
+    guard app.version() == "3.0.0", app.recorded("3.0.0", onTrial: true) else {
+        fail("An unrecorded rollback was installed")
+    }
+    app.logged = nil
+    try app.lockRecord(false)
+    // The broken item is still in the folder after a restart. The version that worked opens first.
     app.wait("the rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
     unchanged("rollback to layout one")
     verifyWorkingShortcuts()

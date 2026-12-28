@@ -457,6 +457,134 @@ extension DeadCellsLiveObservation {
         }
     }
 
+    /// A receipt must prove the selected effect, not just a successful-looking
+    /// result for some other target. Persist only the evidence needed by the
+    /// live verifier, never a replayable packet.
+    struct ActionProof: Codable {
+        let method: String
+        let runID: Int
+        let witness: Witness
+
+        enum Witness: Codable {
+            case nativeOutcome
+            case revealMap
+            case teleporters
+            case mutation(id: String, added: Bool)
+            case rune(profile: Int, ordinal: Int)
+            case collector(profile: Int, menu: Int, id: String)
+            case blueprint(profile: Int, id: String?)
+            case ammunition(slot: String, token: Int, amount: Int)
+            case affix(slot: String, token: Int, itemID: String, id: String, previousCount: Int, added: Bool)
+            case wardrobe(head: Bool, id: String)
+            case spawn(id: String, level: Int, quality: Int)
+            case scalar(field: String, expected: DeadCellsLiveValue, expectedLock: Int?)
+            case disable(includesLocks: Bool)
+            case preferences(values: [String: DeadCellsLiveValue], locks: [String: Int]?)
+
+            /// The same selected-effect predicate is applied on a live
+            /// positive action and on recovery of its retained receipt.
+            func check(_ next: DeadCellsLiveObservation) -> DeadCellsLiveVerdict? {
+                let unavailable = WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable")
+                let staleItem = WorkerFailure("stale_item", "deadcells.live.staleItem")
+                switch self {
+                case .nativeOutcome: return nil
+                case .revealMap:
+                    return next.encounter.mapRevealed ? nil : .refused(unavailable)
+                case .teleporters:
+                    return Int(next.detail) != nil ? nil : .contradicted
+                case .mutation(let id, let added):
+                    return next.mutations.contains(id) == added ? nil : .refused(unavailable)
+                case .rune(let profile, let ordinal):
+                    guard next.permanentRunes.profileGeneration == profile,
+                          next.permanentRunes.grants.indices.contains(ordinal) else { return .contradicted }
+                    let grant = next.permanentRunes.grants[ordinal]
+                    return grant.owned && grant.active ? nil : .contradicted
+                case .collector(let profile, let menu, let id):
+                    guard let after = next.collectorSelection, after.id == id, after.menuID == menu,
+                          next.permanentRunes.profileGeneration == profile else { return .contradicted }
+                    return nil
+                case .blueprint(let profile, let id):
+                    guard next.permanentRunes.profileGeneration == profile else { return .contradicted }
+                    if let id { return next.detail == id ? nil : .contradicted }
+                    let choices = DeadCellsLiveObservation.detailIdentifiers(next.detail)
+                    guard choices.allSatisfy(DeadCellsLiveFields.discoverableBlueprints.contains) else {
+                        return .refused(WorkerFailure("runtime_unavailable", "deadcells.live.waitingForRun"))
+                    }
+                    return nil
+                case .ammunition(let slot, let token, let amount):
+                    guard let actual = next.ammunition[slot], actual.token == token else { return .targetChanged(staleItem) }
+                    return actual.current == amount ? nil : .targetChanged(WorkerFailure("blocked", "deadcells.live.actionUnavailable"))
+                case .affix(let slot, let token, let itemID, let id, let previousCount, let added):
+                    guard let current = next.loadout.first(where: { $0.slot == slot && $0.token == token }),
+                          current.itemID == itemID else { return .targetChanged(staleItem) }
+                    let count = (current.affixes + current.inactiveAffixes).filter { $0 == id }.count
+                    return (added ? count > previousCount : count < previousCount) ? nil : .refused(unavailable)
+                case .wardrobe(let head, let id):
+                    guard let after = next.wardrobeWitness, (head ? after.headID : after.outfitID) == id else {
+                        return .contradicted
+                    }
+                    return nil
+                case .spawn(let id, let level, let quality):
+                    return next.spawnedItem == id && next.spawnedLevel == level && next.detail == String(quality) ? nil : .contradicted
+                case .scalar(let field, let expected, _):
+                    guard plainPrerequisites(next), let actual = next.fieldValue(field),
+                          let declaration = DeadCellsLiveFields.fields.first(where: { $0.id == field }),
+                          actual.matches(expected, decimal: declaration.kind == .number) else { return .contradicted }
+                    return nil
+                case .disable:
+                    guard plainPrerequisites(next), next.effectsReadBackAsCleared else { return .contradicted }
+                    return nil
+                case .preferences(let values, let locks):
+                    guard values.allSatisfy({ field, expected in
+                        let decimal = DeadCellsLiveFields.fields.first(where: { $0.id == field })?.kind == .number
+                        return next.fieldValue(field)?.matches(expected, decimal: decimal) == true
+                    }), locks?.allSatisfy({ next.metricLocks?[$0.key] == $0.value }) ?? true else {
+                        return .contradicted
+                    }
+                    return nil
+                }
+            }
+
+            /// Plain writes carry no successful-action token. Both readers
+            /// require their typed shape and the exact lock trailer, if used.
+            func plainPrerequisites(_ next: DeadCellsLiveObservation) -> Bool {
+                guard next.isPlainWrite, next.detail == "-" else { return false }
+                switch self {
+                case .scalar(let field, _, let lock):
+                    return lock == nil || next.metricLocks?[field] == lock
+                case .disable(let includesLocks):
+                    return !includesLocks || next.metricLocks != nil
+                default: return false
+                }
+            }
+
+            var plainWrite: Bool {
+                switch self {
+                case .scalar, .disable: return true
+                default: return false
+                }
+            }
+        }
+
+        func proves(_ next: DeadCellsLiveObservation, method: String) -> Bool {
+            guard self.method == method, next.runID == runID else { return false }
+            if witness.plainWrite {
+                return witness.check(next) == nil
+            }
+            if next.outcome != "ok" { return DeadCellsLiveObservation.refusals[next.outcome] != nil }
+            return next.reportsSuccess(of: method) && witness.check(next) == nil
+        }
+    }
+
+    private var effectsReadBackAsCleared: Bool {
+        let toggleFields = DeadCellsLiveFields.preferenceFlags + ["extraJumpsOverridden"]
+        let factors = ["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"]
+        return metricLocks?.values.contains(where: { $0 > 0 }) != true &&
+            toggleFields.allSatisfy { fieldValue($0) == .boolean(false) } &&
+            factors.allSatisfy { fieldValue($0) == .number(1) || fieldValue($0) == .integer(1) } &&
+            DeadCellsLiveFields.dropChances.allSatisfy { fieldValue($0) == .integer(-1) }
+    }
+
     /// The record to journal for a lost worker's command, or nil when its
     /// receipt does not show how the command ended. "-" names no outcome, so it
     /// proves no action.
@@ -465,6 +593,11 @@ extension DeadCellsLiveObservation {
         guard let text = String(validating: bytes, as: UTF8.self),
               let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
               let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: sequence) else { return nil }
+        if let proofContext, let proof = try? JSONDecoder().decode(ActionProof.self, from: proofContext) {
+            guard proof.proves(observation, method: method) else { return nil }
+            return ["method": method, "requestId": requestID, "ackSequence": sequence,
+                    "runId": observation.runID, "outcome": observation.outcome]
+        }
         if method == "live_set", let proofContext {
             guard let proof = try? JSONDecoder().decode(MetricProof.self, from: proofContext),
                   proof.proves(observation) else { return nil }
@@ -479,18 +612,18 @@ extension DeadCellsLiveObservation {
                   observation.runID == proof.runID else { return nil }
             legendaryProof = proof
         }
-        let action = observation.outcome == "ok" ? observation.reportsSuccess(of: method, legendaryProof: legendaryProof)
-            : refusals[observation.outcome] != nil
         let shown: Bool
-        switch method {
-        case "live_disable": shown = observation.isPlainWrite && observation.detail == "-"
-        // Ammunition is an action; every other recoverable field is a plain write.
-        case "live_set": shown = observation.isPlainWrite ? observation.detail == "-" : action
-        // Discovering one blueprint reports its ID, listing them reports them all.
-        case "live_blueprint_discovery" where observation.outcome == "ok":
-            let found = detailIdentifiers(observation.detail)
-            shown = !found.isEmpty && found.allSatisfy(DeadCellsLiveFields.discoverableBlueprints.contains)
-        default: shown = action
+        if method == "live_make_legendary" {
+            shown = observation.outcome == "ok"
+                ? observation.reportsSuccess(of: method, legendaryProof: legendaryProof)
+                : refusals[observation.outcome] != nil
+        } else {
+            // A legacy keyed receipt can settle an explicitly reported
+            // native refusal, never an unproven success or a plain write.
+            guard proofContext == nil else { return nil }
+            shown = method != "live_disable" && observation.outcome != "ok" &&
+                (method != "live_set" || observation.outcome != "blocked") &&
+                refusals[observation.outcome] != nil
         }
         guard shown else { return nil }
         return ["method": method, "requestId": requestID, "ackSequence": sequence, "runId": observation.runID,

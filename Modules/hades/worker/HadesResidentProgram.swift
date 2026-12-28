@@ -50,9 +50,25 @@ struct HadesResidentProgram {
     // positional arguments come from this module, never from user text.
     func command(_ id: String, method: String, values: [String: Any]) throws -> String {
         var source = try verified(id)
-        if let scope = values["target"] as? [String: Any], let hero = scope["heroId"] as? String {
-            source += "\nlocal observed=runtime.status()\nif observed.heroId ~= \(try LuaLiteral.encode(hero)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
-            if let metric = scope["metricOwner"] as? String {
+        let scope = values["target"] as? [String: Any]
+        let hero = scope?["heroId"] as? String
+        let metric = scope?["metricOwner"] as? String
+        let rawMetric = ["set_value", "lock_vital", "lock_rerolls"].contains(method)
+            || (method == "lock_resource" && values["resource"] as? String == "Money")
+        let permanentResource = method == "set_resource"
+            || (["lock_resource", "gain_resource"].contains(method) && values["resource"] as? String != "Money")
+        let resourceOwner = values["expectedResourceOwner"] as? String
+        if (rawMetric && (hero?.isEmpty != false || metric?.isEmpty != false)) ||
+            (permanentResource && resourceOwner?.isEmpty != false) {
+            return source + "\nreturn \(try LuaLiteral.encode(Self.stale(id)))"
+        }
+        if hero != nil || permanentResource { source += "\nlocal observed=runtime.status()" }
+        if permanentResource, let resourceOwner {
+            source += "\nif observed.resourceOwnerToken ~= \(try LuaLiteral.encode(resourceOwner)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
+        }
+        if let hero {
+            source += "\nif observed.heroId ~= \(try LuaLiteral.encode(hero)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
+            if let metric {
                 source += "\nif observed.metricOwner ~= \(try LuaLiteral.encode(metric)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
             }
         }
@@ -80,7 +96,7 @@ struct HadesResidentProgram {
         case "gain_resource", "spawn_reward", "generate_fishing", "generate_chaos_gate",
              "generate_chamber_object", "apply_world_exit", "cancel_world_exit",
              "apply_world_occurrence", "cancel_world_occurrence":
-            let params = values.filter { $0.key != "target" }
+            let params = values.filter { $0.key != "target" && $0.key != "expectedResourceOwner" }
             return try source + "\nlocal result=runtime.\(method)(\(LuaLiteral.encode(params)))\n" + receipt(id, method: method)
         default: throw BackendStorageError.malformed
         }

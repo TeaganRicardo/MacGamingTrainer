@@ -54,7 +54,8 @@ final class DaveTheDiverWorker: WorkerAdapter {
                 return WorkerReply(try saves.managementResult(command, fields: params.mapValues(BackendValue.init)))
             }
             guard let action = SelectedWorkerCommand(rawValue: command),
-                  params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier, .setItemCount].contains(action) else {
+                  params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier, .setItemCount,
+                                      .waterCrops, .ripenCrops, .breedFish].contains(action) else {
                 throw WorkerFailure.invalid("Unsupported command or parameters.")
             }
             switch action {

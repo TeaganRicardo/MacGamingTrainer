@@ -178,12 +178,20 @@ final class DaveLive {
         guard idle.targetLost else { return Self.notStarted }
         let owner = session.binding?.lifetime
         close()
-        if idle.priorOutcomeUnknown, let owner,
-           let id = try? journal.recoveryRequestID(for: owner) {
-            return Self.unknown.aboutEarlierAction(requestID: id)
+        if idle.requiresRestart {
+            if let owner, let id = try? earlierRouteRequestID(for: owner, retained: idle.retainedReceiptPending) {
+                return Self.unknown.aboutEarlierAction(requestID: id)
+            }
+            return Self.restartRequired
         }
-        if idle.requiresRestart { return WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
         return Self.unavailable
+    }
+
+    /// A physical route failure is not an old, acknowledged unconfirmed action.
+    /// Only a peer with a retained receipt can refer to the last completed row.
+    private func earlierRouteRequestID(for owner: ProcessLifetime, retained: Bool) throws -> String? {
+        if retained { return try journal.recoveryRequestID(for: owner) }
+        return try journal.unresolvedRequestID(for: owner)
     }
 
     /// The journal did not admit a request, so nothing was sent. Only an
@@ -263,8 +271,9 @@ final class DaveLive {
             throw (error as? WorkerFailure) ?? Self.unavailable
         }
         guard direct.state != .restart else {
+            let retained = direct.retainedReceiptPending
             close()
-            if let id = try journal.recoveryRequestID(for: target.lifetime) {
+            if let id = try earlierRouteRequestID(for: target.lifetime, retained: retained) {
                 throw Self.unknown.aboutEarlierAction(requestID: id)
             }
             throw Self.restartRequired
@@ -330,8 +339,9 @@ final class DaveLive {
             close()
             throw Self.earlierUnknown
         } catch let idle as DaveDirect.NotStarted {
+            let failure = refused(idle)
             close()
-            throw refused(idle)
+            throw failure
         } catch {
             close()
             throw (error as? WorkerFailure) ?? Self.unavailable

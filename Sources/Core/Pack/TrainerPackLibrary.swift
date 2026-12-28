@@ -396,7 +396,9 @@ package final class TrainerPackLibrary: ObservableObject {
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
-                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                // A refusal is not a new retry stimulus. Publish the current
+                // hold and let the next independent event decide whether to retry.
+                publish()
                 return
             }
             log("Game pack \(id) \(done).")
@@ -489,7 +491,7 @@ package final class TrainerPackLibrary: ObservableObject {
         application.removeGame(id: id) { [self] refusal in
             changing = false
             guard refusal == nil else {
-                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                publish()
                 return
             }
             active[id] = nil

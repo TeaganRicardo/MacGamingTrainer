@@ -294,8 +294,13 @@ final class FixtureContracts: XCTestCase {
             let disconnect = try DaveLive.packet(.disconnect, [:], observed: snap)
             XCTAssertTrue(disable.enabled && disable.carries(.disableAll) && !disable.carries(.disconnect))
             XCTAssertTrue(!disconnect.enabled && disconnect.carries(.disconnect) && !disconnect.carries(.disableAll))
-            let jobs = try [SelectedWorkerCommand.waterCrops, .ripenCrops, .breedFish].map { try DaveLive.packet($0, [:], observed: snap).action }
+            let jobCommands: [SelectedWorkerCommand] = [.waterCrops, .ripenCrops, .breedFish]
+            let jobs = try jobCommands.map { try DaveLive.packet($0, ["generation": snap.generation], observed: snap).action }
             XCTAssertTrue(jobs == [0x1000_0001, 0x1000_0002, 0x1000_0003])
+            for job in jobCommands {
+                XCTAssertThrowsError(try DaveLive.packet(job, [:], observed: snap))
+                XCTAssertThrowsError(try DaveLive.packet(job, ["generation": snap.generation + 1], observed: snap))
+            }
             let tag = UInt32(DaveLive.Packet.tag)
             let owned = try DaveLive.ItemCounts([tag, 0x0400_0000, 0b10011, 2, 0, 1023001, 12, 1, 1015001, 99])
             XCTAssertTrue(owned.stores == ["ingredients": ["1023001": 12], "inventory": ["1015001": 99], "jungleItems": [:]])
@@ -381,7 +386,7 @@ final class FixtureContracts: XCTestCase {
                 XCTAssertNil(DaveLive.Snapshot.provenRetainedReceipt(Data(bytes.utf8),
                     method: SelectedWorkerCommand.waterCrops.rawValue, requestID: "lost", sequence: 4))
             }
-            XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.ripenCrops], [.breedFish],
+            XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.waterCrops], [.ripenCrops], [.breedFish],
                                                 [.disableAll], [.disconnect]]))
             XCTAssertTrue(Set(frames.map(\.region)) == [0, 1, 2, 3])
             let counted = try replies.filter(isCount).map { try DaveLive.ItemCounts($0).stores }
@@ -395,7 +400,8 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(stock.dropFirst(4).map(\.results) == [[0, 0], [99, 21], [21, 22], [0, 0], [22, 24],
                                                                    [0, 0], [24, 26], [0, 0], [26, 28]])
             let farm = receipts.filter { $0.request.action >> 28 == 1 }.map(\.frame)
-            XCTAssertTrue(farm.map(\.accepted) == [true, false] && farm[0].results[0] == 6)
+            XCTAssertEqual(farm.map(\.accepted), [true, false, false, true, false, true, false, true])
+            XCTAssertEqual(farm.map { $0.results[0] }, [6, 0, 0, 6, 0, 6, 0, 6])
             let noConsume = try XCTUnwrap(DaveLive.features["noMaterialConsume"])
             let sharedRules = ["moneyMultiplier", "itemMultiplier", "fishFarmIgnoreDensity"].reduce(UInt32.zero) { $0 | DaveLive.features[$1]! }
             let running = frames.filter { $0.rates == ["moneyMultiplier": 2, "itemMultiplier": 3.5] }

@@ -19,7 +19,17 @@ def build_fixture_mailbox(module, declaration, *, cold):
     native.mkdir()
     # Keep the synthetic build identity beside the translation unit. Resolve
     # all other headers from the module, just as the production build does.
-    shutil.copyfile(MODULE / "native/CommandMailbox.c", native / "CommandMailbox.c")
+    source = (MODULE / "native/CommandMailbox.c").read_text()
+    if cold:
+        # Simulate PID reuse at the exact native claim boundary. The real
+        # producer and its POSTED packet survive, but its recorded birth does not.
+        anchor = "    if (epoch && (atomic_load_explicit(&dave_exited_epoch, memory_order_acquire) >= epoch ||"
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, """    const char *stale = getenv("MGT_DAVE_FIXTURE_STALE_PRODUCER");
+    if (slot && epoch && stale && mgt_mailbox_state(slot) == MGT_MAILBOX_POSTED && unlink(stale) == 0)
+        ++dave_live_producer.sec;
+""" + anchor)
+    (native / "CommandMailbox.c").write_text(source)
     (native / "SupportedBuildIdentity.h").write_text(
         native_header(declaration["supportedBuild"], game_name=declaration["displayName"])
     )

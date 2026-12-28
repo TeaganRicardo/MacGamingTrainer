@@ -167,7 +167,9 @@ static void fixtureTick(void *unused) {
 int fixtureDirectStart(const char *path, char *diagnostic, size_t capacity) {
     int status = fixtureStart(path, diagnostic, capacity);
     if (status != 0) return status;
-    if (!fixtureTimer) {
+    // Normal cold fixtures rely entirely on the shipped mailbox events.
+    // Only the explicit upkeep fault needs to inject a simulated game frame.
+    if (getenv("MGT_DAVE_FIXTURE_UPKEEP") && !fixtureTimer) {
         fixtureTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
         if (fixtureTimer) {
             dispatch_source_set_timer(fixtureTimer, DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);

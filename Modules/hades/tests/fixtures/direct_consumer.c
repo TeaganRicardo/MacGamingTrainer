@@ -129,6 +129,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 
 static void frame(void) {
+    if (unlink("replace-save") == 0 &&
+        luaL_dostring(state, "GameState = { Resources = { MetaPoints = 900 } }") != LUA_OK) abort();
     if (unlink("reload") == 0) {
         lua_close(state);
         if (loadWorld() != 0) abort();
