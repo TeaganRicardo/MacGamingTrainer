@@ -80,6 +80,7 @@ def settings(worker, manifest, home):
     baseline = result(initial)
     detached(baseline)
     locks = {
+        "damageMultiplier": False,
         "stats": {},
         "vitals": {},
         "resources": {"Money": 7, "Ashes": 9},

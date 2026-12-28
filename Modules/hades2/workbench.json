@@ -293,6 +293,16 @@
                   "factor": true,
                   "meaning": "relativeScale"
                 }
+              },
+              "lock": {
+                "id": "damageMultiplierLock",
+                "action": {
+                  "command": "set_desired",
+                  "params": {
+                    "feature": "damageMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
               }
             },
             {

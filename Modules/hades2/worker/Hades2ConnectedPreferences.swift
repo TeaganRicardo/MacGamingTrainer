@@ -21,6 +21,7 @@ extension Hades2Profiles {
         state["gatheringProbabilities"] = values["gatheringProbabilities"]
         state["chaosGateProbability"] = values["chaosGateProbability"]
         state["desiredLocks"] = [
+            "damageMultiplier": values["damageMultiplierLocked"]!,
             "stats": values["statLocks"]!,
             "vitals": values["vitalLocks"]!,
             "resources": values["resourceLocks"]!,
@@ -30,6 +31,12 @@ extension Hades2Profiles {
         ] as Fields
 
         var active = state["activeFeatures"] as? Fields ?? [:]
+        // The overlay above publishes the saved target. Only the original
+        // resident receipt can confirm that this exact factor is mounted.
+        active["damageMultiplier"] = Hades2DesiredReconciler.bool(active["damageMultiplier"]) == true
+            && Hades2DesiredReconciler.bool(values["damageMultiplierLocked"]) == true
+            && Hades2DesiredReconciler.bool(base["damageMultiplierLocked"]) == true
+            && Hades2DesiredReconciler.numberEqual(base["damageMultiplier"], values["damageMultiplier"])
         active["gameSpeed"] = timeWarpSpeed.map { abs($0 - 1.0) > 1e-6 } ?? false
         state["activeFeatures"] = active
 
@@ -97,6 +104,8 @@ extension Hades2Profiles {
         for key in Hades2Preferences.multipliers.keys where key != "gameSpeed" {
             if let n = Hades2DesiredReconciler.number(decoded[key]) { adopted[key] = n }
         }
+        adopted["damageMultiplierLocked"] = Hades2DesiredReconciler.bool(decoded["damageMultiplierLocked"])
+            ?? (Hades2DesiredReconciler.number(adopted["damageMultiplier"]) != 1)
         if let rarity = decoded["boonRarity"] as? Fields {
             adopted["boonRarity"] = Hades2Preferences.sanitize(["boonRarity": rarity])["boonRarity"]
         }
