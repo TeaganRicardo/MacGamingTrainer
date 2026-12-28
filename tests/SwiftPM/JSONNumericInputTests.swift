@@ -109,6 +109,19 @@ final class JSONNumericInputTests: XCTestCase {
         XCTAssertEqual(grant.reportValue, .object(["token": .string(grant.token.uuidString), "phase": .string("awaitingOwner")]))
     }
 
+    func testDisconnectedBootResetKeepsOnlyUnclaimedMetricDraft() {
+        // Initial Hades II boot reports a runtimeReset before runtimeReady;
+        // a disconnected draft has not yet acquired a native generation.
+        XCTAssertTrue(TrainerLaunchReadinessGate.retainsUnclaimedMetricDraft(on: .runtimeReset,
+            connected: false, runtimeReadinessPending: false, readyScene: false))
+        XCTAssertFalse(TrainerLaunchReadinessGate.retainsUnclaimedMetricDraft(on: .runtimeReset,
+            connected: true, runtimeReadinessPending: false, readyScene: false))
+        XCTAssertFalse(TrainerLaunchReadinessGate.retainsUnclaimedMetricDraft(on: .runtimeReset,
+            connected: false, runtimeReadinessPending: true, readyScene: false))
+        XCTAssertFalse(TrainerLaunchReadinessGate.retainsUnclaimedMetricDraft(on: .runtimeReset,
+            connected: false, runtimeReadinessPending: false, readyScene: true))
+    }
+
     func testNumericPrefillRoundTrip() throws {
         for text in ["0", "-0.0", "4.9406564584124654e-324", "0.1"] {
             let restored = TrainerJSONNumericInput.jsonObject(from: text) as? NSNumber

@@ -34,6 +34,14 @@ package struct TrainerLaunchReadinessGate {
         runtimeReadyObserved = true
     }
 
+    /// A reset during a disconnected first boot has not retired any native
+    /// owner. Keep only the local awaiting draft; the later Worker receipt
+    /// must still claim its exact token and first process.
+    static func retainsUnclaimedMetricDraft(on signal: BackendLifecycleSignal, connected: Bool,
+                                            runtimeReadinessPending: Bool, readyScene: Bool) -> Bool {
+        !readyScene && (signal != .runtimeReset || !connected && !runtimeReadinessPending)
+    }
+
     package mutating func observeRuntimeReset() {
         runtimeReadyObserved = false
     }

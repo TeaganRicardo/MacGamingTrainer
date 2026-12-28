@@ -66,6 +66,9 @@ extension TrainerPackModel {
             let policy = workbench.session.deferAutomaticConnectUntilReady
             let followingConnectedLog = policy != nil && (connected || following.runtimeReadiness != nil)
             if signal.endsReadings {
+                let keepAwaiting = TrainerLaunchReadinessGate.retainsUnclaimedMetricDraft(on: signal,
+                    connected: connected, runtimeReadinessPending: following.runtimeReadiness != nil,
+                    readyScene: state?.scene?.phase == .ready)
                 if followingConnectedLog {
                     following.runtimeReadiness = .awaiting
                     following.retiredScene = .init(owners: following.retiredScene?.owners ?? state?.scene?.owners ?? [:])
@@ -74,7 +77,7 @@ extension TrainerPackModel {
                 }
                 retireReadings(statusText: followingConnectedLog
                     ? .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading") : nil,
-                    keepingAwaiting: signal != .runtimeReset && state?.scene?.phase != .ready)
+                    keepingAwaiting: keepAwaiting)
             }
             if let policy {
                 if policy.ready.contains(signal.rawValue) { launchReadiness.observeRuntimeReady() }
