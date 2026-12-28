@@ -403,8 +403,8 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             game: UUID(uuidString: "11223344-5566-7788-99AA-BBCCDDEEFF01")!,
             helperFile: URL(fileURLWithPath: params["helper"] as! String), cpu: CPU_TYPE_ARM64,
             isCurrent: current)
-        let lifecycle = LiesOfPLifecycle()
-        let listener = lifecycle.listener(for: pid)
+        let lifecycle = WorkerMailboxLifecycle()
+        let listener = lifecycle.liesOfPListener(for: pid, current: endpoint.isCurrent)
         let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: listener)
         let channel = LiesOfPReceiptChannel(lifetime: owner, mailbox: mailbox, journal: journal,
                                            version: "fixture", lifecycle: lifecycle)
@@ -446,7 +446,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try expect("runtime_not_ready") {
                 _ = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "old-scene", current: current)
             }
-            let replacement = lifecycle.listener(for: pid)
+            let replacement = lifecycle.liesOfPListener(for: pid, current: endpoint.isCurrent)
             _ = try read()
             listener(3) // retired socket cannot invalidate the replacement
             try require(try channel.passive(for: owner, current: current)?.binding == "17")

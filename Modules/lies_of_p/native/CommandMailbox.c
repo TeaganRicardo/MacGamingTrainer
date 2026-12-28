@@ -23,28 +23,18 @@ static inline void lop_inv_status_invalidate(void);
 
 // The listener captures the authenticated peer's lifetime before publishing
 // the rendezvous demand. This value is transferred under its work mutex.
-typedef struct { uint32_t pid; uint64_t sec, usec; } LOPProducer;
-static LOPProducer queued_producer;
-static LOPProducer live_producer;
-typedef struct { dispatch_source_t read, exit; uint64_t epoch; } LOPLeaseEvents;
-static LOPLeaseEvents lease_events; // UE game thread only
-static uint64_t next_epoch;       // UE game thread only
-static atomic_uint_fast64_t active_epoch, exited_epoch, broken_epoch;
-static void lop_note_epoch(atomic_uint_fast64_t *value, uint64_t epoch) {
-    uint64_t prior = atomic_load(value);
-    while (prior < epoch && !atomic_compare_exchange_weak(value, &prior, epoch)) {}
-}
+#include "MailboxLeaseEvents.h"
 
-static LOPProducer lop_producer(uint32_t pid) {
-    struct proc_bsdinfo info;
-    if (!pid || proc_pidinfo((int)pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info ||
-        info.pbi_pid != pid || !info.pbi_start_tvsec) return (LOPProducer){0};
-    return (LOPProducer){pid, info.pbi_start_tvsec, info.pbi_start_tvusec};
-}
-static bool lop_producer_current(LOPProducer owner) {
-    LOPProducer now = lop_producer(owner.pid);
-    return owner.pid && owner.pid == now.pid && owner.sec == now.sec && owner.usec == now.usec;
-}
+static void lop_event_request(void);
+static MGTLeaseWatch lop_watch = {.enqueue = lop_event_request};
+static MGTLeaseProducer queued_producer;
+// The existing Pack-specific effect guards consume the very same witnesses.
+#define active_epoch (lop_watch.activeEpoch)
+#define exited_epoch (lop_watch.exitedEpoch)
+#define broken_epoch (lop_watch.brokenEpoch)
+#define live_producer (lop_watch.producer)
+#define lop_producer_current mgtLeaseProducerCurrent
+#define lop_producer mgtLeaseProducer
 static void lop_event_request(void) {
     if (atomic_load(&event_service_enabled)) (void)mgt_unreal_event_request(&events);
 }
@@ -53,75 +43,13 @@ static void lop_rendezvous_queued(uint32_t peer_pid) {
     // Only enqueue; never inline-drain the rendezvous work mutex.
     lop_event_request();
 }
-static void lop_discard_events(LOPLeaseEvents watch, bool suspended) {
-    if (watch.read) {
-        dispatch_source_cancel(watch.read);
-        if (suspended) dispatch_resume(watch.read);
-        dispatch_release(watch.read);
-    }
-    if (watch.exit) {
-        dispatch_source_cancel(watch.exit);
-        if (suspended) dispatch_resume(watch.exit);
-        dispatch_release(watch.exit);
-    }
-}
-static void lop_retire_events(void) {
+static void lop_retire_local_state(void) {
     lop_query_retire();lop_reinforce_invalidate();lop_grindstone_invalidate();
     lop_invulnerability_death_invalidate();lop_inv_status_invalidate();
-    atomic_store(&active_epoch, 0);
-    lop_discard_events(lease_events, false);
-    lease_events = (LOPLeaseEvents){0};
-    live_producer = (LOPProducer){0};
 }
-static bool lop_make_events(int fd, LOPProducer owner, LOPLeaseEvents *watch) {
-    if (fd < 0 || !lop_producer_current(owner) || next_epoch == UINT64_MAX) return false;
-    int read_fd = dup(fd);
-    if (read_fd < 0) return false;
-    if (fcntl(read_fd, F_SETFD, FD_CLOEXEC) != 0) { close(read_fd); return false; }
-    uint64_t epoch = ++next_epoch;
-    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
-    dispatch_source_t read = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)read_fd, 0, queue);
-    if (!read) { close(read_fd); return false; }
-    dispatch_source_set_cancel_handler(read, ^{ close(read_fd); });
-    dispatch_source_set_event_handler(read, ^{
-        // Capture only this source's fd and generation; never touch the
-        // game-thread-owned active slot, session, or an old mapped pointer.
-        bool wake = false;
-        for (;;) {
-            uint8_t byte = 0;
-            ssize_t count = recv(read_fd, &byte, sizeof byte, MSG_DONTWAIT);
-            if (count > 0) { if (byte == 1) wake = true; continue; }
-            if (count < 0 && errno == EINTR) continue;
-            if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
-            // Invalid/failed reverse endpoint is a real loss, not an idle
-            // timer. Cancel this source so a persistent error cannot spam
-            // the UE queue while its current generation is being retired.
-            lop_note_epoch(&broken_epoch, epoch);
-            dispatch_source_cancel(read);
-            wake = true; break;
-        }
-        if (wake && atomic_load(&active_epoch) == epoch) lop_event_request();
-    });
-    dispatch_source_t exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, owner.pid, DISPATCH_PROC_EXIT, queue);
-    if (!exit) { lop_discard_events((LOPLeaseEvents){read, NULL, epoch}, true); return false; }
-    dispatch_source_set_event_handler(exit, ^{
-        // A late old-generation event cannot erase a newer exit witness.
-        lop_note_epoch(&exited_epoch, epoch);
-        if (atomic_load(&active_epoch) == epoch) lop_event_request();
-    });
-    *watch = (LOPLeaseEvents){read, exit, epoch};
-    if (!lop_producer_current(owner)) { lop_discard_events(*watch, true); *watch = (LOPLeaseEvents){0}; return false; }
-    return true;
-}
-static void lop_activate_events(LOPLeaseEvents watch, LOPProducer owner) {
-    lop_retire_events();
-    lease_events = watch;
-    live_producer = owner;
-    atomic_store(&active_epoch, watch.epoch);
-    dispatch_resume(watch.read);
-    dispatch_resume(watch.exit);
-    // Process exit before the watch was armed is also a demand.
-    if (!lop_producer_current(owner)) lop_event_request();
+static void lop_retire_events(void) {
+    lop_retire_local_state();
+    mgtLeaseRetire(&lop_watch);
 }
 
 #define MGT_MAILBOX_IMAGE_NAME "Lies of P"
@@ -967,15 +895,15 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     }
     installing = 1;
     MailboxLease candidate = {slot, hi, lo};
-    LOPProducer owner_identity = queued_producer;
-    LOPLeaseEvents watch = {0};
-    if (owner_identity.pid != owner || !lop_make_events(wake, owner_identity, &watch))
+    MGTLeaseProducer owner_identity = queued_producer;
+    MGTLeaseEvents watch = {0};
+    if (owner_identity.pid != owner || wake < 0 || !mgtLeasePrepare(&lop_watch, wake, owner_identity, &watch))
         return mgtMailboxFinishInstallWithWake(&candidate, wake,
             failure(output, size, INSTALL_FAILURE, "Cannot watch the authenticated mailbox producer lifetime"));
     if (atomic_load(&leased) && !releaseSettings()) {
         process_tainted = 1;
         lop_retire_events();
-        lop_discard_events(watch, true);
+        mgtLeaseDiscard(watch, true);
         return mgtMailboxFinishInstallWithWake(&candidate, wake, INSTALL_RESTART_REQUIRED);
     }
     lop_clear_optional_admission();
@@ -1124,7 +1052,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             atomic_store(&lop_stat_desired,0);
     lop_ergo_desire(1);lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
     (void)lop_item_ergo_factor_set(1);
-            lop_discard_events(watch,true);
+            mgtLeaseDiscard(watch,true);
             lop_retire_events();
             return mgtMailboxFinishInstallWithWake(&candidate,wake,hooks);
         }
@@ -1138,7 +1066,8 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     lop_lifecycle_reset(false);
     atomic_store(&leased, true);
     int installed = mgtMailboxFinishInstallWithWake(&candidate, wake, 0);
-    lop_activate_events(watch, owner_identity);
+    lop_retire_local_state();
+    (void)mgtLeaseActivate(&lop_watch, watch, owner_identity);
     return installed;
 }
 
@@ -1155,9 +1084,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
 static void retireClosedLease(void) {
     if (!atomic_load(&leased)) return;
     MGTMailboxSlot *slot = active_lease.slot;
-    bool lost = lease_events.epoch && (atomic_load(&exited_epoch) >= lease_events.epoch ||
-                                       atomic_load(&broken_epoch) >= lease_events.epoch ||
-                                       !lop_producer_current(live_producer));
+    bool lost = mgtLeaseLost(&lop_watch);
     if (slot && lost) (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
     if (slot && !process_tainted && !mgt_mailbox_flags(slot)) return;
     lop_clear_optional_admission();

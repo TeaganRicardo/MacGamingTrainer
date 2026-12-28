@@ -14,8 +14,8 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private let helper: URL
     private let appID: String
     private let journal: RuntimeRecoveryJournal
-    private let lifecycle = DeadCellsMailboxLifecycle()
-    private var metricAuthority = MetricPreEntryAuthority<DeadCellsMailboxLifecycle.Lease, Int32>()
+    private let lifecycle = WorkerMailboxLifecycle()
+    private var metricAuthority = MetricPreEntryAuthority<WorkerMailboxLifecycle.Lease, Int32>()
     // Only a previously verified stopped installation can extend its provisional
     // grant across the first discovery, before the native lease is installed.
     private var pendingInstallation: URL?
@@ -285,8 +285,8 @@ final class DeadCellsLiveSession {
     private let endpoint: MailboxEndpoint
     private let journal: RuntimeRecoveryJournal
     private let session: Session
-    private let lifecycle: DeadCellsMailboxLifecycle
-    private var lifecycleLease: DeadCellsMailboxLifecycle.Lease?
+    private let lifecycle: WorkerMailboxLifecycle
+    private var lifecycleLease: WorkerMailboxLifecycle.Lease?
     private let handoff: Handoff
     private var lease: CommandMailbox?
     /// The game answered the first connection with a definite refusal.
@@ -294,10 +294,10 @@ final class DeadCellsLiveSession {
 
     var isCurrent: Bool { endpoint.isCurrent() }
     var usable: Bool { lease != nil && lease?.tainted == false && session.binding != nil }
-    var metricLease: DeadCellsMailboxLifecycle.Lease? { usable && isCurrent ? lifecycleLease : nil }
+    var metricLease: WorkerMailboxLifecycle.Lease? { usable && isCurrent ? lifecycleLease : nil }
 
     init(_ target: BackendTarget, game: UUID, helper: URL, journal: RuntimeRecoveryJournal,
-         lifecycle: DeadCellsMailboxLifecycle,
+         lifecycle: WorkerMailboxLifecycle,
          handoff: @escaping Handoff) throws {
         guard FileManager.default.fileExists(atPath: helper.path) else {
             throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild",
@@ -452,7 +452,7 @@ final class DeadCellsLiveSession {
             lifecycleLease = token
             do {
                 lease = try CommandMailbox(endpoint, onWakeEvent: { code in
-                    if code == 2 { lifecycle.runtimeReady(from: token) }
+                    if code == 2 { lifecycle.receive(.runtimeReady, from: token) }
                 })
             } catch {
                 retireLifecycleLease()

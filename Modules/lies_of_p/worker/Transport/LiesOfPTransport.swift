@@ -6,7 +6,7 @@ import Darwin
 final class LiesOfPTransport: LiesOfPTransporting {
     private let installation: LiesOfPInstallation
     private let journal: RuntimeRecoveryJournal
-    private let lifecycle = LiesOfPLifecycle()
+    private let lifecycle = WorkerMailboxLifecycle()
     private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
     private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
     private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
@@ -32,7 +32,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     }
 
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
-        lifecycle.configure(emit)
+        lifecycle.setEmitter(emit)
         return lifecycle
     }
 
@@ -322,7 +322,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 try requireTime(5)
                 guard try current(target) else { throw Self.unavailable }
                 do {
-                    let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.listener(for: lifetime.pid))
+                    let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.liesOfPListener(for: lifetime.pid, current: endpoint.isCurrent))
                     channel = LiesOfPReceiptChannel(lifetime: lifetime, mailbox: mailbox, journal: journal,
                                                     version: installation.version, lifecycle: lifecycle)
                 } catch MailboxFailure.restartRequired { throw Self.observationFailure }

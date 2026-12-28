@@ -131,7 +131,7 @@ func emit(_ object: [String: Any]) {
 // Controlling its delivery queue makes the old-subscription race deterministic.
 func checkReadyLifecycleScoping() {
     let delivery = DispatchQueue(label: "fixture.ready-delivery")
-    let lifecycle = DeadCellsMailboxLifecycle(delivery: delivery)
+    let lifecycle = WorkerMailboxLifecycle(delivery: delivery)
     var events: [String] = []
     var current = true
     lifecycle.setEmitter { token, sequence, signal in
@@ -144,7 +144,7 @@ func checkReadyLifecycleScoping() {
         "\(request.subscription):\(sequence):\(signal.rawValue)"
     }
     func drain() { delivery.sync {} }
-    func wake(_ lease: DeadCellsMailboxLifecycle.Lease) { lifecycle.runtimeReady(from: lease); drain() }
+    func wake(_ lease: WorkerMailboxLifecycle.Lease) { lifecycle.receive(.runtimeReady, from: lease); drain() }
     let first = request(100)
     precondition(lifecycle.observe(first))
     let a = lifecycle.beginLease(pid: 100, current: { current })
@@ -156,7 +156,7 @@ func checkReadyLifecycleScoping() {
     // Hold the queued old-subscription event across a target update with the
     // same PID. The new subscription must not inherit it or skip a sequence.
     delivery.suspend()
-    lifecycle.runtimeReady(from: a)
+    lifecycle.receive(.runtimeReady, from: a)
     let renewed = request(100)
     precondition(lifecycle.observe(renewed))
     delivery.resume()
@@ -192,7 +192,7 @@ func checkReadyLifecycleScoping() {
 
     // A pending hint can't survive retirement while its delivery is queued.
     delivery.suspend()
-    lifecycle.runtimeReady(from: b)
+    lifecycle.receive(.runtimeReady, from: b)
     lifecycle.retireLease(b)
     let c = lifecycle.beginLease(pid: 200, current: { current })
     delivery.resume()
@@ -234,7 +234,7 @@ func checkReadyLifecycleScoping() {
     precondition(lifecycle.observe(lateDiscovery))
     let e = lifecycle.beginLease(pid: 500, current: { current })
     delivery.suspend()
-    lifecycle.runtimeReady(from: e)
+    lifecycle.receive(.runtimeReady, from: e)
     let lateIdentified = request(500)
     precondition(lifecycle.observe(lateIdentified))
     delivery.resume()

@@ -9,7 +9,7 @@ final class LiesOfPReceiptChannel {
     private let mailbox: CommandMailbox
     private let journal: RuntimeRecoveryJournal
     private let version: String
-    private let lifecycle: LiesOfPLifecycle
+    private let lifecycle: WorkerMailboxLifecycle
     private var observationRevision: UUID
     private var lastConfirmed: LiesOfPObservation?
     private(set) var awaitingObservation = false
@@ -43,7 +43,7 @@ final class LiesOfPReceiptChannel {
     }
 
     init(lifetime: ProcessLifetime, mailbox: CommandMailbox, journal: RuntimeRecoveryJournal,
-         version: String, lifecycle: LiesOfPLifecycle) {
+         version: String, lifecycle: WorkerMailboxLifecycle) {
         self.lifetime = lifetime
         self.mailbox = mailbox
         self.journal = journal
