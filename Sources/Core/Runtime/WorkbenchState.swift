@@ -277,6 +277,9 @@ struct WorkbenchState: Codable, Equatable {
         /// Parameters Core returns unread with the control's next action. The Worker
         /// uses them to refuse an action meant for an earlier run, item or profile.
         var binding: BackendFields?
+        /// The read-only lifetime of an opted-in top-level UI selection.
+        /// Never sent with an action or used as its mutation authority.
+        var selectionOwner: BackendFields?
         var choices: [Choice]?
         /// The name of an entry in `lists` that holds the choices instead.
         var list: String?
@@ -313,12 +316,13 @@ struct WorkbenchState: Codable, Equatable {
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
-             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil) {
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil, selectionOwner: BackendFields? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
             self.issue = issue
             self.binding = binding
+            self.selectionOwner = selectionOwner
             self.choices = choices
             self.list = list
             self.selected = selected
@@ -369,6 +373,7 @@ struct WorkbenchState: Codable, Equatable {
         static func == (lhs: Control, rhs: Control) -> Bool {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
+                && (lhs.selectionOwner == nil) == (rhs.selectionOwner == nil) && sameBinding(lhs.selectionOwner, rhs.selectionOwner)
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
@@ -441,6 +446,21 @@ struct WorkbenchState: Codable, Equatable {
     func choices(_ id: String) -> [Choice] {
         guard let control = controls[id] else { return [] }
         return control.choices ?? control.list.flatMap { lists?[$0] } ?? []
+    }
+
+    /// A retained choice is a local presentation preference, not an installed
+    /// effect. A missing/disabled/frozen option cannot later revive itself.
+    func canRetainSelection(_ choice: String, inputID: String) -> Bool {
+        guard connected, let input = controls[inputID], input.issue == nil,
+              input.inputEnabled != false, input.latched != true, input.selectionOwner?.isEmpty == false else { return false }
+        return choices(inputID).contains {
+            $0.id.utf8.elementsEqual(choice.utf8) && $0.enabled != false && $0.inputEnabled != false && $0.latched != true && $0.group == nil
+        }
+    }
+
+    func retainsSelection(_ choice: String, inputID: String, from previous: Self) -> Bool {
+        previous.canRetainSelection(choice, inputID: inputID) && canRetainSelection(choice, inputID: inputID)
+            && Control.sameBinding(previous.controls[inputID]?.selectionOwner, controls[inputID]?.selectionOwner)
     }
 
     /// Rebuild a read-only choice input solely from independently marked

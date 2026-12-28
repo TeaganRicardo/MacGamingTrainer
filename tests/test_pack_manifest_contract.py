@@ -1590,6 +1590,7 @@ done
             entry = own(mixed, "setQuality")
             entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
             entry["retainsSelection"] = True
+            entry["inputs"][0]["retainChoice"] = True
             reseal(workbench, json.dumps(mixed))
             self.run_tool("verify-pack", pack)
             entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third"})
@@ -1604,13 +1605,18 @@ done
             valid_editor = editor_plan()
             reseal(workbench, json.dumps(valid_editor))
             self.run_tool("verify-pack", pack)
+            owner_editor = editor_plan()
+            owner_editor["sections"][1]["groups"][-1]["editor"]["inputs"][0]["retainChoice"] = True
+            reseal(workbench, json.dumps(owner_editor))
+            self.run_tool("verify-pack", pack)
             for change, reason in [
+                (lambda e: e["inputs"][0].update(retainChoice=True, preference="badSharedOwner"), "retained top-level choice needs its own observed owner"),
                 (lambda e: e["inputs"][0].update(dependsOn="editSubject"), "needs an earlier choice"),
                 (lambda e: e.update(searchInput="editLevel"), "Editor search needs a choice input"),
                 (lambda e: e["actions"][0]["inputIDs"].remove("editSource"), "omits a dependent input's owner"),
                 (lambda e: e["actions"][0].update(subject="editLevel"), "needs a required selected subject"),
                 (lambda e: e["actions"][0].update(changes=["editSubject"]), "invalid edited input IDs"),
-                (lambda e: e["inputs"][3].update(retainChoice=True), "can retain only a dependent choice"),
+                (lambda e: e["inputs"][3].update(retainChoice=True), "can retain only a choice"),
                 (lambda e: e["inputs"].append(dict(e["inputs"][0], id="sixth")), "one to five inputs"),
                 (lambda e: e.pop("layout"), "layout"),
                 (lambda e: e["layout"].update(width=200), "Unknown field in pack: width"),

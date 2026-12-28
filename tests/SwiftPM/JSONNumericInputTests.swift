@@ -122,6 +122,42 @@ final class JSONNumericInputTests: XCTestCase {
         XCTAssertEqual(ids[1], .integer(0))
     }
 
+    func testOwnerRetainedSelectionRequiresCurrentExactOwnerAndChoice() throws {
+        typealias State = WorkbenchState
+        let action = State.Control(binding: ["native": .integer(1)])
+        let owner: BackendFields = ["generation": .string("G1"), "room": .string("R1"), "witness": .real(0)]
+        let choices = [State.Choice(id: "first"), State.Choice(id: "second")]
+        func report(_ scope: BackendFields? = owner, options: [State.Choice] = choices,
+                    connected: Bool = true, frozen: Bool = false) -> State {
+            State(connected: connected, controls: [
+                "subject": .init(choices: options, inputEnabled: !frozen, selectionOwner: scope),
+                "operation": action
+            ])
+        }
+        let previous = report()
+        var next = report()
+        next.controls["operation"]?.binding = ["native": .integer(2)]
+        XCTAssertTrue(next.retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(nil).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report([:]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(owner.merging(["room": .string("R2")]) { _, new in new })
+            .retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(owner.merging(["witness": .real(-0.0)]) { _, new in new })
+            .retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(options: [.init(id: "first")]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(options: [.init(id: "second", enabled: false)]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(options: [.init(id: "second", latched: true)]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(connected: false).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(frozen: true).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(next.retainsSelection("second", inputID: "subject", from: report(nil)))
+        XCTAssertFalse(next.retainsSelection("second", inputID: "subject", from: report(options: [.init(id: "first")])))
+        // Foundation may re-spell numeric zero; the Host separately adopts
+        // exact raw wire kinds on receipt. A stable text/integer owner round-trips.
+        let wireState = report(["generation": .string("G1"), "room": .integer(2)])
+        let wire = try JSONEncoder().encode(wireState)
+        XCTAssertEqual(try JSONDecoder().decode(State.self, from: wire), wireState)
+    }
+
     func testExplicitMetricPreEntryWire() throws {
         let grant = MetricPreEntry(token: UUID(), phase: .awaitingOwner)
         let control = WorkbenchState.Control(preEntry: grant)

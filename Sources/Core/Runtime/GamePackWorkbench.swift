@@ -499,11 +499,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         public let dependsOn: String?
         /// The Worker may explicitly omit this input from an action.
         public let optional: Bool
-        /// Keep a compatible previous selection when its owner's catalog changes.
+        /// Keep a local choice. A dependent input can reconcile an ordered
+        /// option; a top-level input requires a reported selectionOwner.
         public let retainChoice: Bool
         /// Several editors may deliberately share one local choice preference.
         public let preference: String?
-        var preferenceKey: String { preference ?? id }
+        var retainsOwnerChoice: Bool { retainChoice && dependsOn == nil && kind == .choice }
+        var preferenceKey: String { retainsOwnerChoice ? "owner:" + id : preference ?? id }
 
         private enum CodingKeys: String, CodingKey, CaseIterable { case kind, id, title, param, count, sorted, dependsOn, optional, retainChoice, preference }
 
@@ -1502,8 +1504,11 @@ extension GamePackWorkbench {
             }
             if !sharedInputs {
                 for input in row.inputs {
-                    try require(input.dependsOn == nil && !input.optional && !input.retainChoice && input.preference == nil,
+                    try require(input.dependsOn == nil && !input.optional && input.preference == nil,
                                 "Dependent inputs belong to a shared editor.")
+                    try require(!input.retainChoice || input.kind == .choice &&
+                        !row.inputs.prefix(while: { $0.id != input.id }).contains(where: { $0.kind == .choice }),
+                                "\(input.id) can retain only a top-level choice.")
                     try control(input.id)
                     try text(input.title)
                     if case .number(let count) = input.kind { try bounds(count.minimum, count.maximum, for: input.id) }
@@ -1663,10 +1668,14 @@ extension GamePackWorkbench {
                         if let parent = input.dependsOn {
                             try require(prior[parent]?.kind == .choice, "\(input.id) needs an earlier choice.")
                         }
-                        try require(!input.retainChoice || input.kind == .choice && input.dependsOn != nil,
-                                    "\(input.id) can retain only a dependent choice.")
+                        try require(!input.retainChoice || input.kind == .choice,
+                                    "\(input.id) can retain only a choice.")
+                        if input.retainsOwnerChoice {
+                            try require(input.preference == nil && !input.optional,
+                                        "A retained top-level choice needs its own observed owner.")
+                        }
                         if let key = input.preference {
-                            try require(input.retainChoice && MGTModuleManifestContract.matches(key, identifier),
+                            try require(input.retainChoice && input.dependsOn != nil && MGTModuleManifestContract.matches(key, identifier),
                                         "Only a retained choice can share a preference.")
                         }
                         if case .number(let count) = input.kind {
@@ -1692,7 +1701,7 @@ extension GamePackWorkbench {
                         try require(Set(op.changes).count == op.changes.count && Set(op.changes).isSubset(of: selected.subtracting([op.subject])),
                                     "\(op.id) has invalid edited input IDs.")
                         try text(op.confirmAdjustment)
-                        try require(op.confirmAdjustment == nil || editor.layout.confirmSettingsChange || selected.contains(where: { prior[$0]?.retainChoice == true }),
+                        try require(op.confirmAdjustment == nil || editor.layout.confirmSettingsChange || selected.contains(where: { prior[$0]?.retainChoice == true && prior[$0]?.dependsOn != nil }),
                                     "Adjustment confirmation requires a retained choice.")
                         used.formUnion(selected)
                     }
