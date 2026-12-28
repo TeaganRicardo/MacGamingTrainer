@@ -152,6 +152,48 @@ private func checkUniqueInstall(_ home: URL) throws {
           "two actual installations are ambiguous; existing preferred selection stays unchanged")
 }
 
+/// The shared grant carries no staged value: only one real acquisition may
+/// advance its identity, and replacement/retirement never donates that token.
+private func checkMetricPreEntryAuthority() {
+    var authority = MetricPreEntryAuthority<Int, String>()
+    let first = ProcessLifetime(pid: 7, identity: "fixture-start")
+    let replacement = ProcessLifetime(pid: 7, identity: "fixture-next-start")
+    let unverified = ProcessLifetime(pid: 8, identity: nil)
+    func observe(_ lifetime: ProcessLifetime?, lease: Int? = nil, owner: String? = nil,
+                 context: String? = nil, acquisition: String? = "verified-install") -> MetricPreEntry? {
+        authority.observe(acquisition: acquisition, lifetime: lifetime, lease: lease, owner: owner, context: context)
+    }
+    check(observe(nil, acquisition: nil) == nil && observe(unverified) == nil,
+          "missing installation or unverified process cannot issue a token")
+    check(observe(nil, lease: 1) == nil && observe(first, owner: "hero") == nil,
+          "a lease without a lifetime or an owner without a lease is not positive evidence")
+    let stopped = observe(nil)!
+    check(stopped.phase == .awaitingOwner && observe(nil) == stopped, "stopped positive scope is stable")
+    check(observe(first) == stopped && observe(first, lease: 1) == stopped &&
+          observe(first, lease: 1, context: "save") == stopped,
+          "only the first actual process/lease/context advances a waiting grant")
+    let eligible = observe(first, lease: 1, owner: "hero", context: "save")!
+    check(eligible.token == stopped.token && eligible.phase == .eligibleOwner &&
+          observe(first, lease: 1, owner: "hero", context: "save") == eligible,
+          "the first real owner keeps the original token")
+    let changedOwner = observe(first, lease: 1, owner: "other-hero", context: "save")!
+    check(changedOwner.token != eligible.token, "another native owner cannot acquire an old grant")
+    let changedContext = observe(first, lease: 1, owner: "other-hero", context: "other-save")!
+    check(changedContext.token != changedOwner.token, "a different context cannot inherit an old grant")
+    let changedLease = observe(first, lease: 2, owner: "other-hero", context: "other-save")!
+    check(changedLease.token != changedContext.token, "a different mailbox lease cannot inherit an old grant")
+    let changedLifetime = observe(replacement, lease: 3, owner: "hero", context: "save")!
+    check(changedLifetime.token != changedLease.token, "a recycled PID cannot inherit an old grant")
+    check(observe(replacement, lease: 3, context: "save") == nil && observe(replacement) == nil,
+          "loss of a pinned owner cannot grant another unknown owner of that process")
+    authority.retire()
+    let newStopped = observe(nil)!
+    check(newStopped.token != stopped.token && newStopped.token != changedLifetime.token,
+          "a new stopped verified acquisition is a new local intent scope")
+    check(observe(first) == newStopped && observe(replacement) == nil,
+          "a waiting intent cannot cross a selected process replacement")
+}
+
 @main
 enum WorkerGameTargetTest {
     static func main() throws {
@@ -161,6 +203,7 @@ enum WorkerGameTargetTest {
         let uniqueHome = home.appendingPathComponent("unique")
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
         try checkUniqueInstall(uniqueHome)
+        checkMetricPreEntryAuthority()
         print("worker_game_target_ok")
     }
 }
