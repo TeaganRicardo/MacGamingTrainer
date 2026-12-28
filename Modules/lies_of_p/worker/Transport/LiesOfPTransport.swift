@@ -322,7 +322,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 try requireTime(5)
                 guard try current(target) else { throw Self.unavailable }
                 do {
-                    let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.liesOfPListener(for: lifetime.pid, current: endpoint.isCurrent))
+                    let mailbox = try lifecycle.installLiesOfPLease(for: lifetime.pid, current: endpoint.isCurrent) { listener in
+                        try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: listener)
+                    }
                     channel = LiesOfPReceiptChannel(lifetime: lifetime, mailbox: mailbox, journal: journal,
                                                     version: installation.version, lifecycle: lifecycle)
                 } catch MailboxFailure.restartRequired { throw Self.observationFailure }

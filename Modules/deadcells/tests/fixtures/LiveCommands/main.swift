@@ -147,7 +147,7 @@ func checkReadyLifecycleScoping() {
     func wake(_ lease: WorkerMailboxLifecycle.Lease) { lifecycle.receive(.runtimeReady, from: lease); drain() }
     let first = request(100)
     precondition(lifecycle.observe(first))
-    let a = lifecycle.beginLease(pid: 100, current: { current })
+    let a = lifecycle.installLease(pid: 100, current: { current }) { $0 }
     wake(a)
     precondition(events == [row(first, 1, .observationAvailable), row(first, 2, .runtimeReady)])
     precondition(lifecycle.observe(first))
@@ -176,7 +176,7 @@ func checkReadyLifecycleScoping() {
     precondition(lifecycle.observe(replacement))
     wake(a)
     precondition(events.count == 5)
-    let b = lifecycle.beginLease(pid: 200, current: { current })
+    let b = lifecycle.installLease(pid: 200, current: { current }) { $0 }
     lifecycle.retireLease(a) // delayed cleanup cannot retire the new lease
     wake(a)
     precondition(events.count == 5)
@@ -194,7 +194,7 @@ func checkReadyLifecycleScoping() {
     delivery.suspend()
     lifecycle.receive(.runtimeReady, from: b)
     lifecycle.retireLease(b)
-    let c = lifecycle.beginLease(pid: 200, current: { current })
+    let c = lifecycle.installLease(pid: 200, current: { current }) { $0 }
     delivery.resume()
     drain()
     precondition(events.count == 7)
@@ -206,7 +206,7 @@ func checkReadyLifecycleScoping() {
     let stopped = request(nil, running: false)
     precondition(lifecycle.observe(stopped))
     lifecycle.retireLease(c)
-    let early = lifecycle.beginLease(pid: 300, current: { current })
+    let early = lifecycle.installLease(pid: 300, current: { current }) { $0 }
     wake(early)
     precondition(events.last == row(stopped, 1, .observationAvailable))
     let wrong = request(999)
@@ -220,7 +220,7 @@ func checkReadyLifecycleScoping() {
     lifecycle.retireLease(early)
     let discovering = request(nil)
     precondition(lifecycle.observe(discovering))
-    let d = lifecycle.beginLease(pid: 400, current: { current })
+    let d = lifecycle.installLease(pid: 400, current: { current }) { $0 }
     let discovered = request(400)
     precondition(lifecycle.observe(discovered))
     drain()
@@ -232,7 +232,7 @@ func checkReadyLifecycleScoping() {
     // the new exact PID. The valid pending hint must use only that new token.
     let lateDiscovery = request(nil)
     precondition(lifecycle.observe(lateDiscovery))
-    let e = lifecycle.beginLease(pid: 500, current: { current })
+    let e = lifecycle.installLease(pid: 500, current: { current }) { $0 }
     delivery.suspend()
     lifecycle.receive(.runtimeReady, from: e)
     let lateIdentified = request(500)
@@ -242,6 +242,25 @@ func checkReadyLifecycleScoping() {
     precondition(Array(events.suffix(3)) == [row(lateDiscovery, 1, .observationAvailable),
                                             row(lateIdentified, 1, .observationAvailable),
                                             row(lateIdentified, 2, .runtimeReady)])
+    // A hint during installation has no Host authority. A failing candidate
+    // must not revoke an intervening successful lease or emit its stale hint.
+    enum InstallRefusal: Error { case failed }
+    var successor: WorkerMailboxLifecycle.Lease?
+    let before = events.count
+    do {
+        let _: Void = try lifecycle.installLease(pid: 500, current: { current }) { candidate in
+            lifecycle.receive(.mainMenu, from: candidate)
+            drain()
+            precondition(events.count == before)
+            successor = lifecycle.installLease(pid: 500, current: { current }) { $0 }
+            throw InstallRefusal.failed
+        }
+        preconditionFailure("fixture install must fail")
+    } catch InstallRefusal.failed {} catch { preconditionFailure("unexpected fixture failure") }
+    drain()
+    precondition(events.count == before)
+    wake(successor!)
+    precondition(events.last == row(lateIdentified, 3, .runtimeReady))
     let total = events.count
     lifecycle.stop()
     wake(e)

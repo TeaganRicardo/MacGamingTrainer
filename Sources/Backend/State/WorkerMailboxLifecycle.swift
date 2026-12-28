@@ -17,6 +17,7 @@ final class WorkerMailboxLifecycle: WorkerLifecycleObserver, @unchecked Sendable
         var subscription: UUID?
         // A newly acquired route can precede the Host's process observation.
         // Only an exact later PID may settle this previously unscoped hint.
+        var installed = false
         var awaitingIdentity: Bool
         var pending: BackendLifecycleSignal?
     }
@@ -62,12 +63,14 @@ final class WorkerMailboxLifecycle: WorkerLifecycleObserver, @unchecked Sendable
                 // This is an exact process discovery, not replay of a hint
                 // delivered under a previous subscription. A live lease may
                 // subsequently send fresh hints under this matching request.
-                if active.awaitingIdentity, let signal = active.pending {
+                if active.awaitingIdentity, active.installed, let signal = active.pending {
                     pending = Hint(lease: active.lease, subscription: request.subscription, signal: signal)
                 }
+                // Preserve an early unscoped hint during installation, but
+                // never transfer a previous exact subscription's hint.
+                if active.installed || !active.awaitingIdentity { active.pending = nil }
                 active.subscription = request.subscription
                 active.awaitingIdentity = false
-                active.pending = nil
             } else {
                 // An unidentified replacement may not inherit a previous
                 // subscription's events. A newly acquired, still-unidentified
@@ -87,7 +90,28 @@ final class WorkerMailboxLifecycle: WorkerLifecycleObserver, @unchecked Sendable
 
     /// Exactly one token per installed socket generation, also when the game
     /// itself is unchanged. A failed install retires its candidate token.
-    func beginLease(pid: Int32, current: @escaping () -> Bool) -> Lease {
+    func installLease<Result>(pid: Int32, current: @escaping () -> Bool,
+                              _ install: (Lease) throws -> Result) rethrows -> Result {
+        let lease = prepareLease(pid: pid, current: current)
+        do {
+            let result = try install(lease)
+            lock.lock(); defer { lock.unlock() }
+            if var active = source, active.lease == lease {
+                active.installed = true
+                if let id = active.subscription, let signal = active.pending {
+                    active.pending = nil
+                    enqueue(Hint(lease: lease, subscription: id, signal: signal))
+                }
+                source = active
+            }
+            return result
+        } catch {
+            retireLease(lease)
+            throw error
+        }
+    }
+
+    private func prepareLease(pid: Int32, current: @escaping () -> Bool) -> Lease {
         lock.lock(); defer { lock.unlock() }
         revision = UUID()
         let lease = Lease(pid: pid)
@@ -123,7 +147,12 @@ final class WorkerMailboxLifecycle: WorkerLifecycleObserver, @unchecked Sendable
         revision = UUID()
         if let request = subscription, request.running, active.subscription == request.subscription,
            request.pid == lease.pid {
-            enqueue(Hint(lease: lease, subscription: request.subscription, signal: signal))
+            if active.installed {
+                enqueue(Hint(lease: lease, subscription: request.subscription, signal: signal))
+            } else {
+                active.pending = signal
+                source = active
+            }
         } else if active.awaitingIdentity {
             active.pending = signal
             source = active
@@ -135,7 +164,7 @@ final class WorkerMailboxLifecycle: WorkerLifecycleObserver, @unchecked Sendable
     }
 
     private func owns(_ hint: Hint) -> Bool {
-        source?.lease == hint.lease && source?.subscription == hint.subscription &&
+        source?.installed == true && source?.lease == hint.lease && source?.subscription == hint.subscription &&
             subscription?.subscription == hint.subscription && subscription?.running == true &&
             subscription?.pid == hint.lease.pid
     }

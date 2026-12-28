@@ -448,15 +448,11 @@ final class DeadCellsLiveSession {
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun") }
             guard valid(owner, deadline), lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
             let lifecycle = self.lifecycle
-            let token = lifecycle.beginLease(pid: owner.lifetime.pid, current: endpoint.isCurrent)
-            lifecycleLease = token
-            do {
+            lifecycleLease = try lifecycle.installLease(pid: owner.lifetime.pid, current: endpoint.isCurrent) { token in
                 lease = try CommandMailbox(endpoint, onWakeEvent: { code in
                     if code == 2 { lifecycle.receive(.runtimeReady, from: token) }
                 })
-            } catch {
-                retireLifecycleLease()
-                throw error
+                return token
             }
             if let lease, lease.receiptPending {
                 // A lost producer's completed slot may become retained only
