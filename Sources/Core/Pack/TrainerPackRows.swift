@@ -205,6 +205,7 @@ private struct TrainerPackInput: View {
     let row: GamePackWorkbench.Row
     let input: GamePackWorkbench.Input
     let role: TrainerPickerWidthRole
+    var placeholderOnly = false
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
@@ -213,21 +214,21 @@ private struct TrainerPackInput: View {
         let generation = model.inputGeneration(input, in: row)
         switch input.kind {
         case .choice:
-            let choices = model.displayedChoices(input, in: row)
-            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: model.value(of: input, in: row), identifier: identifier, generation: generation,
+            let choices = placeholderOnly ? [] : model.displayedChoices(input, in: row)
+            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: placeholderOnly ? nil : model.value(of: input, in: row), identifier: identifier, generation: generation,
                               reason: model.unavailableReason(row).map { localization.string($0) },
                               ownerGroup: model.inputOwner(input, in: row), onIdentity: {
                                   model.chooseDisplayed($0, for: input, in: row, generation: generation)
                               }) { _ in }
-            .trainerPicker(role, state: model.canChoose(input, in: row) ? .interactive : .unavailable)
+            .trainerPicker(role, state: !placeholderOnly && model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
-            let start = model.startText(input, in: row)
+            let start = placeholderOnly ? "" : model.startText(input, in: row)
             TrainerNumberField(
                 numeric: .count(basis: "declared by the pack"),
-                text: Binding(get: { model.drafts[input.id] ?? start }, set: {
+                text: Binding(get: { placeholderOnly ? "" : model.drafts[input.id] ?? start }, set: {
                     model.type($0, for: input, in: row, generation: generation)
                 }),
-                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: model.canEdit(input, in: row),
+                placeholder: "—", accessibilityIdentifier: identifier, width: theme.inlineFieldWidth, enabled: !placeholderOnly && model.canEdit(input, in: row),
                 onCommit: { edit in
                     guard edit.changed else { return edit.text }
                     guard generation == model.inputGeneration(input, in: row) else { return model.startText(input, in: row) }
@@ -260,16 +261,33 @@ struct TrainerPackChoiceEditor: View {
     var body: some View {
         let selectors = selectionInputs
         let selected = editor.rows.filter { model.selectedSubject($0) != nil }
-        let lines = editor.lineParts.enumerated().map {
-            $0.offset == 0 || isReachable($0.element, selectors: selectors, selected: selected) ? shown($0.element) : []
+        let lines = editor.lineParts(for: model.settingsSubject(of: editor)).enumerated().map {
+            if let subject = model.settingsSubject(of: editor),
+               $0.element.allSatisfy({ part in
+                   if case .input(let input, let reader, let actions) = part {
+                       return actions.isEmpty && !selectors.contains(input.id) && reader.subjectInput != subject
+                   }
+                   return false
+               }) { return [Part]() }
+            return $0.offset == 0 || isReachable($0.element, selectors: selectors, selected: selected) ? shown($0.element) : []
         }
         TrainerAcquisitionPanel(
             title: localization.string(editor.title), icon: .declared(editor.icon), search: search,
             searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear")
         ) {
-            ForEach(shown(editor.headerParts), content: setting)
+            if let subject = model.settingsSubject(of: editor) {
+                ForEach(editor.headerParts(for: subject)) { part in
+                    if case .input(let input, let reader, _) = part {
+                        adjustment(input, reader: reader, actions: [],
+                                   placeholderOnly: reader.subjectInput != subject || model.inputOmitted(input, in: reader))
+                            .id(reader.id)
+                    }
+                }
+            } else {
+                ForEach(shown(editor.headerParts), content: setting)
+            }
         } rows: {
-            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+            VStack(alignment: .leading, spacing: editor.layout.settingsSubject == nil ? theme.compactControlSpacing : theme.sectionSpacing) {
                 ForEach(lines.indices, id: \.self) { line(lines[$0]) }
             }
         }
@@ -336,6 +354,12 @@ struct TrainerPackChoiceEditor: View {
         return choices.count == 2 && parts.dropFirst(2).allSatisfy { if case .action = $0 { true } else { false } }
     }
 
+    private var pairedCaptions: [Input] {
+        editor.lineParts.filter(isChoicePair).flatMap { line in
+            line.compactMap { if case .input(let input, _, _) = $0 { input } else { nil } }
+        }
+    }
+
     /// An input beside the title. The searched one needs no caption: the title names it.
     @ViewBuilder
     private func setting(_ part: Part) -> some View {
@@ -357,7 +381,12 @@ struct TrainerPackChoiceEditor: View {
                 ForEach(parts) { part in
                     switch part {
                     case .input(let input, let reader, _):
-                        caption(input)
+                        if editor.layout.settingsSubject != nil {
+                            ZStack(alignment: .leading) {
+                                ForEach(pairedCaptions) { caption($0).hidden() }
+                                caption(input)
+                            }.fixedSize(horizontal: true, vertical: false)
+                        } else { caption(input) }
                         TrainerPackInput(model: model, row: reader, input: input, role: .layoutAllocated)
                     case .action(let row): button(row, width: .compactRow)
                     }
@@ -378,13 +407,13 @@ struct TrainerPackChoiceEditor: View {
     }
 
     /// With its own action an input takes the managed rows' column, or more for a long caption.
-    private func adjustment(_ input: Input, reader: Row, actions: [Row]) -> some View {
+    private func adjustment(_ input: Input, reader: Row, actions: [Row], placeholderOnly: Bool = false) -> some View {
         let column = input.kind == .choice
             ? TrainerManagedRowLayout.pickerAdjustmentWidth(compactActionWidth: theme.compactActionWidth, pickerWidth: theme.pickerCompactWidth)
             : TrainerManagedRowLayout.numericAdjustmentWidth(compactActionWidth: theme.compactActionWidth, fieldWidth: theme.inlineFieldWidth)
         return HStack(spacing: TrainerTheme.inlinePairSpacing) {
             caption(input)
-            TrainerPackInput(model: model, row: reader, input: input, role: .compactValue)
+            TrainerPackInput(model: model, row: reader, input: input, role: .compactValue, placeholderOnly: placeholderOnly)
             ForEach(actions) { button($0, width: .compactRow) }
         }
         .frame(minWidth: actions.isEmpty ? 0 : column, alignment: .trailing)

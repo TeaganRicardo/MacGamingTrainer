@@ -652,6 +652,20 @@ done
                 pack = json.loads(pack_json_path.read_text(encoding="utf-8"))
                 self.assertEqual(pack["packSchemaVersion"], 1, game_id)
                 self.assertEqual(pack["id"], game_id, game_id)
+                plan_path = pack["capabilities"].get("workbench")
+                if plan_path:
+                    plan = json.loads((pack_dir / plan_path).read_bytes())
+                    follows_subject = any(group.get("editor", {}).get("layout", {}).get("settingsSubject")
+                                          for section in plan["sections"] for group in section["groups"])
+                    cap = "editor_subject_settings_v1"
+                    self.assertEqual(cap in pack["requiredCoreCapabilities"], follows_subject, game_id)
+                    if follows_subject:
+                        understated = {**pack, "requiredCoreCapabilities": [c for c in pack["requiredCoreCapabilities"] if c != cap]}
+                        pack_json_path.write_text(json.dumps(understated))
+                        rejected = self.run_tool("verify-pack", pack_dir, check=False)
+                        self.assertNotEqual(rejected.returncode, 0, game_id)
+                        self.assertIn("omits a capability", rejected.stderr)
+                        pack_json_path.write_text(json.dumps(pack))
                 self.assertTrue(
                     FORBIDDEN_TOP_LEVEL_KEYS.isdisjoint(pack.keys()),
                     f"{game_id} leaked build keys: {FORBIDDEN_TOP_LEVEL_KEYS & set(pack.keys())}",
@@ -1600,6 +1614,8 @@ done
                 (lambda e: e["inputs"].append(dict(e["inputs"][0], id="sixth")), "one to five inputs"),
                 (lambda e: e.pop("layout"), "layout"),
                 (lambda e: e["layout"].update(width=200), "Unknown field in pack: width"),
+                (lambda e: e["layout"].update(settingsSubject="editLevel"), "initial operation subject"),
+                (lambda e: e["layout"].update(confirmSettingsChange=True), "settings subject and confirmation labels"),
                 (lambda e: e["layout"]["rows"][1].remove("editMode"), "layout must place editMode exactly once"),
                 (lambda e: e["layout"]["rows"][1].append("editGrade"), "layout must place editGrade exactly once"),
                 (lambda e: e["layout"]["rows"][1].append("resetGrade"), "layout names unknown resetGrade"),

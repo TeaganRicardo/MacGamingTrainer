@@ -1531,6 +1531,41 @@
                   "whole": true
                 },
                 "optional": true
+              },
+              {
+                "kind": "choice",
+                "id": "chaosBlessing",
+                "title": "hades2.spawn.chaosBlessing",
+                "param": "blessing"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosCurse",
+                "title": "hades2.spawn.chaosCurse",
+                "param": "curse"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosRarity",
+                "title": "hades2.acquisition.rarity",
+                "param": "rarity",
+                "dependsOn": "chaosBlessing",
+                "retainChoice": true,
+                "preference": "acquisitionRarity",
+                "optional": true
+              },
+              {
+                "kind": "number",
+                "id": "chaosLevel",
+                "title": "hades2.acquisition.level",
+                "param": "level",
+                "dependsOn": "chaosBlessing",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 999999,
+                  "whole": true
+                },
+                "optional": true
               }
             ],
             "actions": [
@@ -1571,74 +1606,7 @@
                 ],
                 "subject": "exactReward",
                 "confirmAdjustment": "hades2.acquisition.confirmForce"
-              }
-            ],
-            "searchInput": "exactReward",
-            "searchTerms": [
-              "hades2.shortcut.acquireExactBoon"
-            ],
-            "layout": {
-              "header": [
-                "exactLevel",
-                "exactRarity"
-              ],
-              "rows": [
-                [
-                  "exactSource",
-                  "exactReward",
-                  "acquireExactBoon"
-                ],
-                [
-                  "forceExactBoon"
-                ]
-              ]
-            }
-          }
-        },
-        {
-          "kind": "editor",
-          "editor": {
-            "id": "chaosPair",
-            "title": "hades2.spawn.chaosBlessing",
-            "icon": "portal",
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "chaosBlessing",
-                "title": "hades2.spawn.chaosBlessing",
-                "param": "blessing"
               },
-              {
-                "kind": "choice",
-                "id": "chaosCurse",
-                "title": "hades2.spawn.chaosCurse",
-                "param": "curse"
-              },
-              {
-                "kind": "choice",
-                "id": "chaosRarity",
-                "title": "hades2.acquisition.rarity",
-                "param": "rarity",
-                "dependsOn": "chaosBlessing",
-                "retainChoice": true,
-                "preference": "acquisitionRarity",
-                "optional": true
-              },
-              {
-                "kind": "number",
-                "id": "chaosLevel",
-                "title": "hades2.acquisition.level",
-                "param": "level",
-                "dependsOn": "chaosBlessing",
-                "count": {
-                  "minimum": 1,
-                  "maximum": 999999,
-                  "whole": true
-                },
-                "optional": true
-              }
-            ],
-            "actions": [
               {
                 "id": "acquireChaosPair",
                 "button": "hades2.spawn.acquire",
@@ -1652,14 +1620,20 @@
                   "chaosLevel"
                 ],
                 "subject": "chaosBlessing",
-                "confirmAdjustment": "hades2.acquisition.confirm"
+                "confirmAdjustment": "hades2.acquisition.confirm",
+                "searchTerms": [
+                  "hades2.shortcut.acquireChaosPair"
+                ]
               }
             ],
+            "searchInput": "exactReward",
             "searchTerms": [
-              "hades2.shortcut.acquireChaosPair"
+              "hades2.shortcut.acquireExactBoon"
             ],
             "layout": {
               "header": [
+                "exactLevel",
+                "exactRarity",
                 "chaosLevel",
                 "chaosRarity"
               ],
@@ -1668,8 +1642,18 @@
                   "chaosBlessing",
                   "chaosCurse",
                   "acquireChaosPair"
+                ],
+                [
+                  "exactSource",
+                  "exactReward",
+                  "acquireExactBoon"
+                ],
+                [
+                  "forceExactBoon"
                 ]
-              ]
+              ],
+              "settingsSubject": "exactReward",
+              "confirmSettingsChange": true
             }
           }
         },

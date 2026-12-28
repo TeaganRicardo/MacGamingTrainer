@@ -23,6 +23,42 @@ extension TrainerPackModel {
         let latched: Bool
     }
 
+    func settingsSubject(of editor: GamePackWorkbench.ChoiceEditor) -> String? {
+        editorSettingsSubjects[editor.id] ?? editor.layout.settingsSubject
+    }
+
+    /// Selections stay in their own rows. Only the active subject owns the header.
+    /// Returning to a subject is a new edit, not a way to revive its old level draft.
+    @discardableResult
+    func activateSettings(for row: Row) -> (switched: Bool, needsReview: Bool) {
+        guard let subject = row.subjectInput,
+              let editor = workbench.editors.first(where: { $0.layout.settingsSubject != nil && $0.actions.contains { $0.id == row.id } }),
+              let old = settingsSubject(of: editor), old != subject else { return (false, false) }
+        func settings(_ subject: String) -> [String: BackendValue] {
+            var result = [String: BackendValue]()
+            for reader in editor.rows where reader.subjectInput == subject {
+                for input in reader.inputs where editor.layout.header.contains(input.id) && !inputOmitted(input, in: reader) {
+                    result[input.param] = value(of: input, in: reader)
+                }
+            }
+            return result
+        }
+        let before = settings(old)
+        for reader in editor.rows where reader.subjectInput == old {
+            for input in reader.inputs where input.retainChoice && editor.layout.header.contains(input.id)
+                && retainedChoiceValues[input.preferenceKey] == nil {
+                if case .string(let choice) = before[input.param] { retainedChoiceValues[input.preferenceKey] = choice }
+            }
+        }
+        for input in editor.inputs where editor.layout.header.contains(input.id) {
+            if case .number = input.kind { drafts[input.id] = nil }
+            inputRevisions[input.id, default: 0] &+= 1
+        }
+        editorSettingsSubjects[editor.id] = subject
+        reviewedAdjustments.subtract(editor.rows.map(\.id))
+        return (true, editor.layout.confirmSettingsChange && before != settings(subject))
+    }
+
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
 
     /// The single declared parent owns a dependent input's effective reading.
@@ -249,10 +285,11 @@ extension TrainerPackModel {
     func choose(_ identity: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
         guard generation == inputGeneration(input, in: row), canChoose(input, in: row),
               choices(input, in: row).contains(where: { $0.identity == identity && $0.isEnabled }) else { return }
+        activateSettings(for: row)
         let choice = identity.id
         let editor = workbench.editors.first { $0.inputs.contains(where: { $0.id == input.id }) }
         let old: [(Input, Row, BackendValue?)] = editor?.inputs.compactMap { child in
-            editor?.rows.first(where: { $0.inputs.contains(child) }).map { parentRow in
+            editor?.reader(of: child, subject: editor.flatMap { settingsSubject(of: $0) }).map { parentRow in
                 (child, parentRow, value(of: child, in: parentRow))
             }
         } ?? []
@@ -386,7 +423,7 @@ extension TrainerPackModel {
         var scopes: [String: EditorInputScope] = [:]
         for editor in workbench.editors {
             for input in editor.inputs where input.dependsOn != nil {
-                let row = editor.rows.first { $0.inputs.contains(input) }!
+                let row = editor.reader(of: input, subject: settingsSubject(of: editor))!
                 let owner = row.inputs.first { $0.id == input.dependsOn }!
                 let variant = inputVariant(input, in: row)
                 scopes[input.id] = .init(effective: value(of: input, in: row), owner: value(of: owner, in: row), choices: resolvedInput(input, in: row)?.choices,
@@ -398,6 +435,7 @@ extension TrainerPackModel {
     }
 
     func retireEditorDrafts() {
+        editorSettingsSubjects = [:]
         adjustedInputs = []
         reviewedAdjustments = []
         retainedChoiceValues = [:]
@@ -416,7 +454,7 @@ extension TrainerPackModel {
                 reviewedAdjustments.subtract(editor.rows.map(\.id))
                 guard input.retainChoice, case .string(let prior) = old.effective else { continue }
                 if retainedChoiceValues[input.preferenceKey] == nil { retainedChoiceValues[input.preferenceKey] = prior }
-                let row = editor.rows.first { $0.inputs.contains(input) }!
+                let row = editor.reader(of: input, subject: settingsSubject(of: editor))!
                 if let resolved = value(of: input, in: row), resolved != .string(prior) {
                     adjustedInputs.insert(input.id)
                 }

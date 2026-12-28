@@ -180,6 +180,7 @@ final class TrainerPackModel: TrainerHostModel {
     var adjustedInputs: Set<String> = []
     var retainedChoiceValues: [String: String] = [:]
     var reviewedAdjustments: Set<String> = []
+    var editorSettingsSubjects: [String: String] = [:]
     /// What the player typed in a panel's search field, by the ID of the input it narrows.
     var searches: [String: Search] = [:]
     var expandedSections: Set<String> = []
@@ -1841,7 +1842,9 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false)
             return
         }
-        if row.confirmAdjustment != nil, needsAdjustmentReview(row),
+        let settings = activateSettings(for: row)
+        if settings.switched && unavailableReason(row) != nil { completion?(false); return }
+        if row.confirmAdjustment != nil, settings.needsReview || needsAdjustmentReview(row),
            !reviewedAdjustments.contains(row.id) {
             reviewedAdjustments.insert(row.id)
             completion?(false)
