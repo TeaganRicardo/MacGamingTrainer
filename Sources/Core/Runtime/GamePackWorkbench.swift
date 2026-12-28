@@ -7,6 +7,11 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public static let currentVersion = 1
     /// The Core capability a pack with a declared workbench requires.
     public static let coreCapability = "workbench_v1"
+    public static let subjectSettingsCapability = "editor_subject_settings_v1"
+
+    public var requiredCoreCapabilities: [String] {
+        [Self.coreCapability] + (editors.contains { $0.layout.settingsSubject != nil } ? [Self.subjectSettingsCapability] : [])
+    }
 
     /// A fixed command parameter.
     public enum Constant: Decodable, Hashable, Sendable {
@@ -711,11 +716,17 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             /// Inputs on the title's line.
             public let header: [String]
             public let rows: [[String]]
-            private enum CodingKeys: String, CodingKey, CaseIterable { case header, rows }
+            /// The initial subject of a settings header shared by independent operations.
+            public let settingsSubject: String?
+            /// Confirm before using a changed set of header values when pressing another subject's action.
+            public let confirmSettingsChange: Bool
+            private enum CodingKeys: String, CodingKey, CaseIterable { case header, rows, settingsSubject, confirmSettingsChange }
             public init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
                 header = try f.decodeStrictOptional([String].self, forKey: .header) ?? []
                 rows = try f.decode([[String]].self, forKey: .rows)
+                settingsSubject = try f.decodeStrictOptional(String.self, forKey: .settingsSubject)
+                confirmSettingsChange = try f.decodeStrictOptional(Bool.self, forKey: .confirmSettingsChange) ?? false
             }
         }
 
@@ -786,14 +797,39 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
         public var rows: [Row] { actions.map { Row(editor: self, action: $0) } }
         package var headerParts: [Part] { parts(layout.header) }
-        package var lineParts: [[Part]] { layout.rows.map(parts) }
+        package var lineParts: [[Part]] { lineParts(for: nil) }
 
-        private func parts(_ ids: [String]) -> [Part] {
+        /// A shared input may be read by several actions, including actions of different subjects.
+        func reader(of input: Input, subject: String?) -> Row? {
+            let readers = rows.filter { $0.inputs.contains(input) }
+            return readers.first { $0.subjectInput == subject } ?? readers.first
+        }
+
+        package func headerParts(for subject: String) -> [Part] {
+            var slots: [String: Int] = [:]
+            var header: [Part] = []
+            for part in parts(layout.header, subject: subject) {
+                guard case .input(let input, let reader, _) = part else { continue }
+                if let index = slots[input.param] {
+                    if reader.subjectInput == subject { header[index] = part }
+                } else {
+                    slots[input.param] = header.count
+                    header.append(part)
+                }
+            }
+            return header
+        }
+
+        package func lineParts(for subject: String?) -> [[Part]] {
+            layout.rows.map { parts($0, subject: subject) }
+        }
+
+        private func parts(_ ids: [String], subject: String? = nil) -> [Part] {
             let operations = rows
             var result: [Part] = []
             for id in ids {
                 if let input = inputs.first(where: { $0.id == id }),
-                   let reader = operations.first(where: { $0.inputs.contains(input) }) {
+                   let reader = self.reader(of: input, subject: subject) {
                     result.append(.input(input, reader: reader, actions: []))
                 } else if let row = operations.first(where: { $0.id == id }) {
                     if case .input(let input, let reader, let actions)? = result.last, row.changedInputs == [input.id] {
@@ -1117,6 +1153,9 @@ extension GamePackWorkbench {
         }
         var workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
                                       prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
+        guard Set(workbench.requiredCoreCapabilities).isSubset(of: Set(manifest.requiredCoreCapabilities)) else {
+            throw GamePackValidationError.invalidField("Pack manifest omits a capability used by its workbench.")
+        }
         try workbench.checkSessionAvailability(commands: manifest.commands,
                                                resetsSettingsOnQuit: !manifest.capabilities.quitResetSettingsPaths.isEmpty)
         // The Host starts a Worker on quit for these paths, and only `quit` tells it why.
@@ -1612,7 +1651,11 @@ extension GamePackWorkbench {
                 case .editor(let editor):
                     try control(editor.id); try text(editor.title); try icon(editor.icon)
                     for term in editor.searchTerms { try text(term) }
-                    try require((1...5).contains(editor.inputs.count) && (1...6).contains(editor.actions.count),
+                    // A compound card may show several independent subjects; keep the original bound per subject.
+                    let subjects = Dictionary(grouping: editor.actions, by: \.subject)
+                    let boundedInputs = editor.layout.settingsSubject == nil ? (1...5).contains(editor.inputs.count)
+                        : subjects.values.allSatisfy { (1...5).contains(Set($0.flatMap(\.inputIDs)).count) }
+                    try require(boundedInputs && (1...6).contains(editor.actions.count),
                                 "An editor requires one to five inputs and one to six actions.")
                     var prior: [String: Input] = [:]
                     for input in editor.inputs {
@@ -1649,13 +1692,25 @@ extension GamePackWorkbench {
                         try require(Set(op.changes).count == op.changes.count && Set(op.changes).isSubset(of: selected.subtracting([op.subject])),
                                     "\(op.id) has invalid edited input IDs.")
                         try text(op.confirmAdjustment)
-                        try require(op.confirmAdjustment == nil || selected.contains(where: { prior[$0]?.retainChoice == true }),
+                        try require(op.confirmAdjustment == nil || editor.layout.confirmSettingsChange || selected.contains(where: { prior[$0]?.retainChoice == true }),
                                     "Adjustment confirmation requires a retained choice.")
                         used.formUnion(selected)
                     }
                     try require(used == Set(prior.keys), "Every editor input must belong to an action.")
                     for operation in editor.rows { try validateRow(operation, sharedInputs: true) }
                     let layout = editor.layout, placed = layout.header + layout.rows.flatMap { $0 }
+                    try require(!layout.confirmSettingsChange || (layout.settingsSubject != nil
+                        && editor.actions.allSatisfy { $0.confirmAdjustment != nil }),
+                        "Confirming shared settings needs a settings subject and confirmation labels.")
+                    if let initial = layout.settingsSubject {
+                        try require(subjects[initial] != nil && subjects.count > 1, "Shared editor settings need an initial operation subject.")
+                        for operations in subjects.values {
+                            let ids = Set(operations.flatMap(\.inputIDs))
+                            let settings = layout.header.compactMap { ids.contains($0) ? prior[$0] : nil }
+                            try require(Set(settings.map(\.param)).count == settings.count,
+                                        "A shared editor header cannot repeat a parameter for one subject.")
+                        }
+                    }
                     let placeable = Set(prior.keys).union(editor.actions.map(\.id))
                     try require(!layout.rows.contains(where: \.isEmpty), "\(editor.id) layout has an empty row.")
                     for id in placed { try require(placeable.contains(id), "\(editor.id) layout names unknown \(id).") }

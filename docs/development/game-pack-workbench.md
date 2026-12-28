@@ -103,7 +103,7 @@ An action row takes one input, two choices, or a choice followed by a number. No
 
 ### Choice editors
 
-A group `{"kind": "editor", "editor": {…}}` puts one to five `inputs` and one to six `actions` on one card, with an `id`, a `title`, an `icon` and optional `searchTerms`. `searchInput` names the choice that the card's search field filters.
+A group `{"kind": "editor", "editor": {…}}` puts up to five `inputs` per subject and one to six `actions` on one card, with an `id`, a `title`, an `icon` and optional `searchTerms`. `searchInput` names the choice that the card's search field filters.
 
 | Action field | Meaning |
 | --- | --- |
@@ -130,6 +130,8 @@ The required `layout` places every input and every action exactly once:
 ```
 
 `header` holds inputs beside the title. Each entry of `rows` is one line. An action whose `changes` name a single input stands right after that input. Until a subject is picked it shows the first line and the lines that hold a subject, the searched choice or their owners. An omitted input or a hidden action takes no space.
+
+When several acquisition routes belong on **one card**, declare their separate choices and actions in that editor. Set `layout.settingsSubject` to the initial action subject. Header inputs with the same command parameter share one visible slot; picking another route changes its settings, not its neighbors’ selections. An unsupported header setting remains disabled, never sent. A line of settings belonging only to the inactive route is hidden. Numeric header drafts retire when the subject changes; when `layout.confirmSettingsChange` is true, switching to a different set of settings by pressing another action uses its `confirmAdjustment` before sending. Otherwise the existing retained-choice adjustment confirmation applies. Packs using this layout require `editor_subject_settings_v1`; existing layouts do not.
 
 ### Resource editors
 

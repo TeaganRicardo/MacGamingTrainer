@@ -211,17 +211,25 @@ enum HadesPackParity: MountedPackParityOwner {
     /// the Worker's own projection (`HadesCatalog.swift`, linked beside this file) adds the effects to what the
     /// installed Worker has just reported.
     private static func editorLayouts(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
-        func check(_ state: String, uses: Bool = false) {
+        func check(_ state: String, uses: Bool = false, chaos: Bool = false) {
             var effects = [["title", "currentTrait", "search"],
                            ["currentLevel", "setTraitLevel", "currentRarity", "setTraitRarity", "removeTrait"]]
             if uses { effects.append(["currentUses", "setTraitUses", "expireTrait"]) }
-            journey.checkEditorLayouts(model, state: state, lines: [
-                "currentEffects": effects,
-                "chaosAcquisition": [["title", "chaosEncounters", "chaosRarity"], ["chaosBlessing", "chaosCurse", "acquireChaos"]],
-                "exactAcquisition": [["title", "exactLevel", "exactRarity", "search"], ["exactSource", "exactTrait", "acquireExact"]]
-            ])
+            var acquisition = [["title", "exactLevel", chaos ? "chaosRarity" : "exactRarity", "search"],
+                               ["chaosBlessing", "chaosCurse", "acquireChaos"]]
+            if chaos { acquisition.append(["chaosEncounters"]) }
+            acquisition.append(["exactSource", "exactTrait", "acquireExact"])
+            journey.checkEditorLayouts(model, state: state, lines: ["currentEffects": effects, "exactAcquisition": acquisition])
         }
         check("detached")
+        let editor = model.workbench.editors.first { $0.id == "exactAcquisition" }!
+        func select(_ id: String, in action: String) {
+            let row = editor.rows.first { $0.id == action }!, input = row.inputs.first { $0.id == id }!
+            model.choose(model.choices(input, in: row).last!.identity, for: input, in: row, generation: model.inputGeneration(input, in: row))
+        }
+        select("chaosCurse", in: "acquireChaos")
+        check("detached-chaos", chaos: true)
+        select("exactSource", in: "acquireExact")
         let detached = try JSONSerialization.jsonObject(with: JSONEncoder().encode(model.state!)) as! [String: Any]
         let pack = journey.home.appendingPathComponent("Library/Application Support/MacGamingTrainer/Modules/hades.pack")
         let projection = try HadesCatalog(directory: pack.appendingPathComponent("data")).packTraits(in: pack)

@@ -12,6 +12,37 @@ private final class ShortcutMemoryDefaults: UserDefaults {
 }
 
 final class CatalogAndShortcutTests: XCTestCase {
+    func testSharedEditorHeaderReaderFollowsTheSubject() throws {
+        let data = Data("""
+        {
+          "id":"combined","title":"combined","icon":"controls",
+          "inputs":[
+            {"kind":"choice","id":"first","title":"first","param":"first"},
+            {"kind":"choice","id":"second","title":"second","param":"second"},
+            {"kind":"number","id":"shared","title":"quantity","param":"quantity","count":{"minimum":1,"maximum":10}},
+            {"kind":"choice","id":"firstGrade","title":"grade","param":"grade","dependsOn":"first"},
+            {"kind":"choice","id":"secondGrade","title":"grade","param":"grade","dependsOn":"second"}
+          ],
+          "actions":[
+            {"id":"takeFirst","button":"take","subject":"first","inputIDs":["first","firstGrade","shared"],"action":{"command":"first"}},
+            {"id":"takeSecond","button":"take","subject":"second","inputIDs":["second","secondGrade","shared"],"action":{"command":"second"}}
+          ],
+          "layout":{"header":["shared","firstGrade","secondGrade"],
+                    "rows":[["first","takeFirst"],["second","takeSecond"]],"settingsSubject":"first"}
+        }
+        """.utf8)
+        let editor = try JSONDecoder().decode(GamePackWorkbench.ChoiceEditor.self, from: data)
+        func header(_ subject: String) -> [String] {
+            editor.headerParts(for: subject).compactMap { part in
+                if case .input(let input, let reader, _) = part { return "\(input.id):\(reader.id)" }
+                return nil
+            }
+        }
+        XCTAssertEqual(header("first"), ["shared:takeFirst", "firstGrade:takeFirst"])
+        XCTAssertEqual(header("second"), ["shared:takeSecond", "secondGrade:takeSecond"])
+        XCTAssertFalse(editor.layout.confirmSettingsChange)
+    }
+
     func testWorkbenchSearchPresentation() {
         let orderedTerms = [["Éther", "材料"], ["Aether", "materials"], ["éTHER", "材料"]]
         func genericMatches(_ query: String) -> [Int] {
