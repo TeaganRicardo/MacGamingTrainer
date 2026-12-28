@@ -22,7 +22,7 @@ from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from package_app import package_app_resources  # noqa: E402
-from test_deadcells_worker_offline_contract import build_offline_fixture  # noqa: E402
+from deadcells_offline_contract import build_offline_fixture, check_isolated_contract  # noqa: E402
 
 
 def database():
@@ -176,6 +176,7 @@ def stage(root):
     package_app_resources(module / "module.json", module, root)
     shutil.copyfile(module / "module.json", root / "module.json")
     build_offline_fixture(root)
+    check_isolated_contract(root)
 
 
 def launch(root, requests, name, *, home=None):

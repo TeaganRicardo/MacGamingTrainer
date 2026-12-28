@@ -417,10 +417,12 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
     }
 
     if (strcmp(mode, "hang-once") == 0) {
-        /* Claimed at once, then still running past the Host's 30 s status deadline. */
+        /* Claimed at once, then still running past the fixture Host deadline. */
         append_event(had_bootstrap, "claim-hang-once", g_revision);
         write_scene_mode("ready");
-        sleep(31);
+        /* Keep the request in flight until the test Host explicitly releases it.
+           Bound the wait in case the Host fails before reporting its result. */
+        for (int i = 0; i < 3100 && access("release-status", F_OK) != 0; ++i) usleep(10000);
     }
 
     if (strcmp(mode, "slow-once") == 0) {

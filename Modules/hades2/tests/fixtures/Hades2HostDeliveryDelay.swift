@@ -94,16 +94,28 @@ let origin = now()
 note("scenario start")
 let first = issue("status", timeout: statusTimeout, trusted: true)
 let second = issue("scan", timeout: scanTimeout, trusted: false)
-note("scan queued behind status: \(second.dispatched == nil)")
+precondition(second.dispatched == nil, "independent scan was never queued")
 _ = spin(statusTimeout + 15, until: { first.completed != nil && second.completed != nil })
 
 // Let the game finish the claimed command, then ask again: nothing may run it a second time.
 let eval = gameDirectory.appendingPathComponent("eval.log")
-_ = spin(45, until: { ((try? String(contentsOf: eval, encoding: .utf8)) ?? "").contains("mode=hang-once ") })
-_ = spin(1, until: { false })
-// The Host logs a worker exit only after the process has gone, well after it
-// fails the requests it stopped. Count exits once the claimed command is over.
-let exitsDuringScenario = backendExits.count
+// Both responses must have arrived and the deadline must actually have
+// elapsed before releasing the still-running command.
+guard first.completed != nil, second.completed != nil,
+      spin(statusTimeout, until: { now() - origin > statusTimeout }),
+      let beforeRelease = try? String(contentsOf: eval, encoding: .utf8),
+      beforeRelease.contains("mode=claim-hang-once "), !beforeRelease.contains("mode=hang-once ") else {
+    note("the claim was not outstanding past the Host deadline")
+    exit(4)
+}
+try Data().write(to: gameDirectory.appendingPathComponent("release-status"))
+guard spin(45, until: { ((try? String(contentsOf: eval, encoding: .utf8)) ?? "").contains("mode=hang-once ") }) else {
+    note("the game never finished the claimed status")
+    exit(4)
+}
+let gameFinished = now() - origin
+// Require a fresh independent reply after the game finishes. Count exits
+// through that reply instead of waiting an arbitrary extra second.
 let followStatus = issue("status", timeout: statusTimeout, trusted: true)
 _ = spin(statusTimeout + 5, until: { followStatus.completed != nil })
 let followScan = issue("scan", timeout: scanTimeout, trusted: false)
@@ -117,7 +129,8 @@ let summary: [String: Any] = [
     "second": second.row(since: origin),
     "followStatus": followStatus.row(since: origin),
     "followScan": followScan.row(since: origin),
-    "backendExitsDuringScenario": exitsDuringScenario,
+    "gameFinished": gameFinished,
+    "backendExitsDuringScenario": backendExits.count,
     "backendExits": backendExits.map { $0 - origin },
 ]
 let encoded = try JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys])
