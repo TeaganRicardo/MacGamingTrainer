@@ -161,9 +161,24 @@ private func splitFlags(_ rawFlags: [String]) throws -> (swift: [String], link: 
     return (swift, link)
 }
 
-private func cliFlags(_ rawFlags: [String]) throws -> [String] {
-    let (swift, link) = try splitFlags(rawFlags)
-    return swift.flatMap { ["-Xswiftc", $0] } + link.flatMap { ["-Xlinker", $0] }
+private func testHostFlags(_ rawFlags: [String]) throws -> [String] {
+    var result: [String] = []
+    var flags = rawFlags.makeIterator()
+    while let flag = flags.next() {
+        switch flag {
+        case "-I", "-F", "-L":
+            guard let next = flags.next() else { throw DriverError(message: "Missing fixture search path argument for \(flag)") }
+            result.append(contentsOf: ["-Xswiftc", flag, "-Xswiftc", next])
+        case "-Xlinker":
+            guard let next = flags.next() else { throw DriverError(message: "Missing fixture linker argument") }
+            result.append(contentsOf: ["-Xlinker", next])
+        default:
+            if flag.hasPrefix("-I") || flag.hasPrefix("-F") || flag.hasPrefix("-L") || flag.hasPrefix("-l") {
+                result.append(contentsOf: ["-Xswiftc", flag])
+            }
+        }
+    }
+    return result
 }
 
 private func declaration(_ target: GraphExecution.Target, files: [String]) throws -> String {
@@ -200,7 +215,7 @@ private func build(_ request: GraphExecution) throws {
                 "--scratch-path", root.appendingPathComponent("build").path]
     let testFlags = try request.targets
         .filter { $0.kind == "testTarget" }
-        .flatMap { try cliFlags($0.flags) }
+        .flatMap { try testHostFlags($0.flags) }
     if request.buildTestsOnly {
         let command = ["build"] + base + ["--manifest-cache", "local", "--build-tests"] + testFlags + sdk
         try run(swift, command, cwd: request.workingDirectory)
