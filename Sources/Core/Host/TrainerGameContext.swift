@@ -1052,6 +1052,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             changingGames = false
             let quit = quitAfterChange
             quitAfterChange = nil
+            objectWillChange.send()
             completion(refusal)
             quit?()
         }
@@ -1113,7 +1114,11 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         approvingTermination = true
         approveClosingToolWindows(of: contexts) { [self] approved in
             approvingTermination = false
-            guard approved else { completion(false); return }
+            guard approved else {
+                objectWillChange.send()
+                completion(false)
+                return
+            }
             terminationRequested = true
             GlobalHotkeys.selectGame(nil)
             stop(contexts) { completion(true) }

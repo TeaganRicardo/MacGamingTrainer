@@ -61,12 +61,13 @@ package final class TrainerPackLibrary: ObservableObject {
         var phase = Phase.starting
     }
     private var trials: [String: Trial] = [:]
+    private var trialDeadlines: [String: Task<Void, Never>] = [:]
     private var changing = false
     private var reconciling = false
     private var reconcileAgain = false
     private var scanning = false
     private var scanAgain = false
-    private var recheck = false
+    private var pendingReconcile = false
     private var logged: Set<String> = []
     /// Keeps the shortcuts of every pack.
     private let defaults: UserDefaults
@@ -87,17 +88,32 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     /// Open the installed packs, then follow the folder.
+    isolated deinit {
+        for task in trialDeadlines.values { task.cancel() }
+        trialDeadlines.removeAll()
+    }
+
     package func start() {
         take(Result { try store.items() })
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            guard let self, !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
+            guard let self, self.pendingReconcile || !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
+            self.reconcile()
+        }.store(in: &changes)
+        // An editing hold ends when text editing finishes or a window resigns/closes.
+        Publishers.MergeMany(
+            NotificationCenter.default.publisher(for: NSText.didEndEditingNotification),
+            NotificationCenter.default.publisher(for: NSWindow.willCloseNotification),
+            NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification),
+            NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)
+        ).receive(on: DispatchQueue.main).sink { [weak self] _ in
+            guard let self, self.pendingReconcile || !self.trials.isEmpty || self.rows.contains(where: { $0.status.hold == .editing }) else { return }
             self.reconcile()
         }.store(in: &changes)
         // The player may have made room on the disk.
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
             guard let self else { return }
             if self.unlisted { self.scan() }
-            guard !self.refused.isEmpty || !self.trials.isEmpty else { return }
+            guard !self.refused.isEmpty || !self.trials.isEmpty || self.pendingReconcile || self.rows.contains(where: { $0.status.hold == .editing }) else { return }
             self.refused = [:]
             self.reconcile()
         }.store(in: &changes)
@@ -247,6 +263,7 @@ package final class TrainerPackLibrary: ObservableObject {
         settleTrials()
         // `items` may be out of date while the folder cannot be listed.
         guard !changing, !unlisted, !application.terminationRequested else { publish(); return }
+        pendingReconcile = false
         let candidates = candidates
         for id in Set(active.keys).union(candidates.keys).sorted() where trials[id]?.phase != .starting {
             guard let current = active[id] else {
@@ -305,20 +322,19 @@ package final class TrainerPackLibrary: ObservableObject {
         else { try store.recordActive(version) }
     }
 
-    private func recheckSoon() {
-        guard !recheck else { return }
-        recheck = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.recheck = false
-            self?.reconcile()
-        }
+    private func endTrial(for id: String) {
+        trials[id] = nil
+        trialDeadlines.removeValue(forKey: id)?.cancel()
     }
 
     private func install(_ candidate: TrainerPackStore.Candidate) {
         let id = candidate.manifest.id
         if let refusal = application.refusal(adding: id, prefix: candidate.manifest.capabilities.presentationKeyPrefix) {
-            // The player may still cancel a quit; that says nothing about the pack.
-            if refusal == .quitting || refusal == .anotherChangeRunning { recheckSoon(); return }
+            // The player may still cancel a quit or finish another change; wait for that state transition.
+            if refusal == .quitting || refusal == .anotherChangeRunning {
+                pendingReconcile = true
+                return
+            }
             refuse(candidate, refusal)
             return
         }
@@ -380,6 +396,7 @@ package final class TrainerPackLibrary: ObservableObject {
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
+                DispatchQueue.main.async { [weak self] in self?.reconcile() }
                 return
             }
             log("Game pack \(id) \(done).")
@@ -390,14 +407,25 @@ package final class TrainerPackLibrary: ObservableObject {
     private func tryOut(_ id: String, returningTo previous: TrainerPackStore.Version?) {
         trials[id] = Trial(previous: previous, deadline: ProcessInfo.processInfo.systemUptime + trialSeconds)
         application.context(id: id)?.startBackendIfNeeded()
-        DispatchQueue.main.asyncAfter(deadline: .now() + trialSeconds + 0.1) { [weak self] in self?.reconcile() }
+        trialDeadlines.removeValue(forKey: id)?.cancel()
+        let waitDuration = Duration.seconds(trialSeconds + 0.1)
+        trialDeadlines[id] = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: waitDuration)
+            } catch {
+                return
+            }
+            guard let self else { return }
+            self.trialDeadlines[id] = nil
+            self.reconcile()
+        }
         DispatchQueue.main.async { [weak self] in self?.reconcile() }
     }
 
     private func settleTrials() {
         for id in trials.keys.sorted() where !changing {
             guard let trial = trials[id], let current = active[id],
-                  let status = application.context(id: id)?.backendStatus else { trials[id] = nil; continue }
+                  let status = application.context(id: id)?.backendStatus else { endTrial(for: id); continue }
             if trial.phase == .greeted || status.backendProtocolVersion != nil && status.protocolCompatible {
                 trials[id]!.phase = .greeted
                 failed[current.fingerprint] = nil
@@ -412,7 +440,7 @@ package final class TrainerPackLibrary: ObservableObject {
                 log("Game pack \(id) \(current.name) did not start: \(status.errorCode ?? "no greeting").")
             }
             guard let previous = trial.previous else { continue }
-            guard application.hold(on: id) == nil else { recheckSoon(); continue }
+            guard application.hold(on: id) == nil else { pendingReconcile = true; continue }
             // A version that did not start may still have been in the game before: during
             // an earlier run of the App, or as another version with the same code.
             if current.manifest.changesResidentCode(to: previous.manifest), application.targetIsRunning(id) { continue }
@@ -430,7 +458,7 @@ package final class TrainerPackLibrary: ObservableObject {
         if !protectedShortcutNamespaces.contains(id) {
             application.context(id: id)?.typed(as: TrainerPackGame.self)?.model.activateShortcutPersistence(defaults: defaults)
         }
-        trials[id] = nil
+        endTrial(for: id)
         store.discardCopies(id: id, keeping: version)
     }
 
@@ -450,7 +478,7 @@ package final class TrainerPackLibrary: ObservableObject {
             do { try store.recordActive(previous); return true } catch { wait(error.localizedDescription); return false }
         }) { [self] in
             active[id] = previous
-            trials[id] = nil
+            endTrial(for: id)
             store.discardCopies(id: id, keeping: previous)
             DispatchQueue.main.async { [weak self] in self?.reconcile() }
         }
@@ -460,9 +488,12 @@ package final class TrainerPackLibrary: ObservableObject {
         changing = true
         application.removeGame(id: id) { [self] refusal in
             changing = false
-            guard refusal == nil else { return }
+            guard refusal == nil else {
+                DispatchQueue.main.async { [weak self] in self?.reconcile() }
+                return
+            }
             active[id] = nil
-            trials[id] = nil
+            endTrial(for: id)
             // Another pack may have wanted its text prefix.
             refused = [:]
             store.discardCopies(id: id)
@@ -528,8 +559,7 @@ package final class TrainerPackLibrary: ObservableObject {
             }
         }
         if rows != next { rows = next }
-        // Nothing announces the end of an edit.
-        if next.contains(where: { $0.status.hold == .editing }) { recheckSoon() }
+        if next.contains(where: { $0.status.hold == .editing }) { pendingReconcile = true }
     }
 }
 
