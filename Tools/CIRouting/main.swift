@@ -16,7 +16,9 @@ struct RoutingFacts {
                                     sharedScopes: nil, sharedUncertainty: nil, scopeError: nil)
 }
 
-struct Router {
+final class Router {
+    lazy var sourceIndex = Result { try SourceIndex(router: self) }
+
     let root: URL
     let discovery: String
     let env = ProcessInfo.processInfo.environment
@@ -184,15 +186,7 @@ struct Router {
             // The mounted journey consumes the signed candidate from this
             // job. A change to its input needs that same artifact; ordinary
             // test inputs continue to run without building a product.
-            let parityPaths = changed.filter { !$0.hasSuffix(".md") }
-            let sharedParity = parityPaths.contains {
-                $0 == "tests/stage5_pack_parity.py" || $0.hasPrefix("tests/fixtures/swift/pack_parity/")
-            }
-            let parityPacks = sharedParity ? independent : Set(parityPaths.compactMap { path -> String? in
-                guard let id = owner(path), independent.contains(id),
-                      path.hasPrefix("Modules/\(id)/tests/pack_parity/") else { return nil }
-                return id
-            })
+            let parityPacks = try mountedConsumers(changed)
             let inputs = changed.filter(buildInput)
             if !changed.isEmpty && inputs.isEmpty {
                 return (false, parityPacks.sorted(), parityPacks.isEmpty
