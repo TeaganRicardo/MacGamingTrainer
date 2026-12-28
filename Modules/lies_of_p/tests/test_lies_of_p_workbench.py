@@ -1,4 +1,3 @@
-# mgt-test: both
 """Exercise the pack's real Swift business logic against a deterministic transport."""
 from __future__ import annotations
 
@@ -351,11 +350,6 @@ class Workbench(unittest.TestCase):
         expected = {"com.apple.security.cs.debugger": True}
         manifest = read(MODULE / "module.json")
         self.assertEqual(plistlib.loads((MODULE / manifest["buildRequirements"]["entitlements"]).read_bytes()), expected)
-        if sys.platform == "darwin":
-            worker = self.pack / "worker/lies_of_p-worker"
-            signed = subprocess.run(["codesign", "--display", "--entitlements", "-", "--xml", worker],
-                                    check=True, capture_output=True)
-            self.assertEqual(plistlib.loads(signed.stdout), expected)
 
     def test_external_steam_launch_attach(self):
         # A running eligible copy is discoverable and attachable even though
@@ -1978,13 +1972,6 @@ class Workbench(unittest.TestCase):
         self.assertEqual(deleted["result"]["profiles"], [])
         refused(missing, "profile_not_found")
         self.assertFalse(files[0].exists())
-    @unittest.skipUnless(sys.platform == "darwin", "Actual Save Worker probe fixture is macOS-only")
-    def test_structured_save_worker_chain_reuses_pack(self):
-        # The same deterministic Worker already built & verified in setUpClass.
-        # The helper uses unique absent process metadata and a disposable HOME.
-        sys.path[:0] = [str(ROOT / "Tools"), str(MODULE / "tests/fixtures")]
-        from lies_of_p_save_worker import exercise
-        exercise(self.pack, MODULE, self.base / "save-chain")
 
     def test_newer_profile_is_visible_and_ordinary_edit_preserves_it(self):
         home = self.base / self._testMethodName

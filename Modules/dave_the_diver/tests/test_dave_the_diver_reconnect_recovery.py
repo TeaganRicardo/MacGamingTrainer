@@ -1,4 +1,3 @@
-# mgt-test: both
 """The journal format behind a lost Dave worker's command.
 
 test_dave_the_diver_settings.py checks which retained receipts settle it.

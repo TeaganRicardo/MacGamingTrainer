@@ -1,4 +1,3 @@
-# mgt-test: both
 """The journal format that keys a lost Dead Cells worker's command.
 
 test_deadcells_live_commands.py checks which retained receipts settle it.

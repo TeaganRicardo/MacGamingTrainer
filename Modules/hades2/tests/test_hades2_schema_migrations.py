@@ -1,4 +1,3 @@
-# mgt-test: both
 """Run the offline Hades II preference XCTest group in the module CI lane."""
 
 from hades2_test_resources import localization_files
