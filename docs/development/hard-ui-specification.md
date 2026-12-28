@@ -28,7 +28,7 @@ Core gives default hotkeys in page order, or in the order of `shortcuts.slots` i
 
 ### What to show
 
-- Declare only controls that work. Leave planned features off the page.
+- Declare only controls that work. Leave planned features off the page, except on a [review page](game-pack-workbench.md#show-a-page-before-it-works), which is never merged. In a shipped pack its existing controls keep working.
 - Core keeps every declared control on the page while the game is closed, loading or unsupported, and shows it as unavailable. The owner asked for that in every game ([#648](https://github.com/TeaganRicardo/MacGamingTrainer/pull/648)). Say why in the control's `issue`.
 - While disconnected, report the settings the Worker keeps: switches, multipliers, game speed, chances. Leave out live readings such as health, gold, stats and inventory, so they show `—`. A one-off action needs the game and stays disabled.
 - Keep lists browsable when only the action is unavailable. A player can look through items before the game runs.
