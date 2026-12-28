@@ -289,6 +289,9 @@ extension HadesWorkerSession {
                 if action == .setFeature, let key = params["feature"] as? String {
                     values["feature"] = HadesPreferences.aliases.first { $0.value == key }?.key ?? key
                     values["value"] = desired[key]
+                    if HadesPreferences.metricFeatures.contains(key) {
+                        values["metricEnabled"] = desired[HadesPreferences.metricGate(key)]
+                    }
                 }
                 _ = try connection.perform(action.rawValue, scope: .session, requestID: requestID, deadline: deadline, current: current,
                     validate: { $0.hasResidentPreferences }, dispatch: { try send($0, action.rawValue, values) })

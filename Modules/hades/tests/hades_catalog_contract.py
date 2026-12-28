@@ -148,6 +148,7 @@ if __name__ == "__main__":
     root = tests.parents[2]
     fixtures = tests / "fixtures"
     sys.path[:0] = [str(root / "Tools"), str(fixtures)]
+    from hades_connected_vectors import METRIC_GATES
     from hades_storage_contract import exchange
     from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION
 
@@ -166,6 +167,7 @@ if __name__ == "__main__":
     with gzip.open(fixtures / "hades_profile_contract.json.gz", "rt", encoding="utf-8") as proof:
         detached = dict(json.load(proof)["batches"][0]["replies"][0]["result"],
                         status="disconnected", releaseMetadataWarnings=[])
+    detached["features"].update(dict.fromkeys(METRIC_GATES, False))
     cases = catalog_cases(identity, HadesCatalogContract(tests.parent / "data"), hello, detached)
     if label == "moved-package":
         cases = cases[:2]

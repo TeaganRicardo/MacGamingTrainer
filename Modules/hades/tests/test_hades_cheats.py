@@ -9,7 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 from command_metadata import load_command_rows
-from hades_connected_vectors import ALIASES
+from hades_connected_vectors import ALIASES, METRIC_GATES
 
 
 def definition(identifier, kind, command, value=None, shortcut=False):
@@ -31,6 +31,7 @@ published += [definition(name, "value", "set_feature", "value") for name in (
     "moneyMultiplier", "resourceMultiplier",
 )]
 published += [definition(name, "value", "set_value", "value") for name in ("health", "maxHealth", "money", "rerolls", "godGauge")]
+published += [definition(gate[:-2], "lock", "set_feature", "value") for gate in METRIC_GATES]
 published += [definition(name, "lock", command, "locked") for name, command in (
     ("healthLock", "lock_vital"), ("moneyLock", "lock_resource"), ("rerollsLock", "lock_rerolls"),
 )]
@@ -78,6 +79,9 @@ for section in workbench["sections"]:
                 register(maximum["id"], "value", maximum["action"])
             if lock := metric.get("lock"):
                 register(lock["id"], "lock", lock["action"])
+                if lock["action"]["command"] == "set_feature":
+                    assert lock["id"] == metric["id"] + "Lock"
+                    assert lock["action"]["params"] == {"feature": metric["id"] + "Locked"}
 register("disableAll", "one_shot", workbench["session"]["disableAll"], True)
 
 # All pinned legacy definitions still route to their original commands. The

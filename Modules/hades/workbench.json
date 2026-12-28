@@ -219,7 +219,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "damageMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "damageMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "incomingDamageMultiplier",
@@ -242,7 +252,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "incomingDamageMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "incomingDamageMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "moveSpeedMultiplier",
@@ -265,7 +285,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "moveSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "moveSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "attackSpeedMultiplier",
@@ -288,7 +318,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "attackSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "attackSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "dashBonus",
@@ -303,6 +343,16 @@
                   "command": "set_feature",
                   "params": {
                     "feature": "dashBonus"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "dashBonusLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashBonusLocked"
                   },
                   "valueParam": "value"
                 }
@@ -325,6 +375,16 @@
                   "command": "set_feature",
                   "params": {
                     "feature": "dodgeBonus"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "dodgeBonusLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dodgeBonusLocked"
                   },
                   "valueParam": "value"
                 }
@@ -351,7 +411,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "dashIntervalMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashIntervalMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "criticalBonus",
@@ -370,6 +440,16 @@
                   "command": "set_feature",
                   "params": {
                     "feature": "criticalBonus"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "criticalBonusLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "criticalBonusLocked"
                   },
                   "valueParam": "value"
                 }
@@ -396,7 +476,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "enemyProjectileSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyProjectileSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "enemyHealthMultiplier",
@@ -419,7 +509,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "enemyHealthMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyHealthMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "attackHitboxMultiplier",
@@ -443,7 +543,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "attackHitboxMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "attackHitboxMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "specialHitboxMultiplier",
@@ -467,7 +577,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "specialHitboxMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "specialHitboxMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             },
             {
               "id": "castDurationMultiplier",
@@ -491,7 +611,17 @@
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "hades.percent.restoreOriginal"
+              "resetTitle": "hades.percent.restoreOriginal",
+              "lock": {
+                "id": "castDurationMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "castDurationMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              }
             }
           ],
           "collapsed": true

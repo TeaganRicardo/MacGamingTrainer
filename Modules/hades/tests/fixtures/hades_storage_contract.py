@@ -113,7 +113,9 @@ def profiles(home, host, worker, manifest):
     copied, = exchange(home, host, worker, manifest, request("load", "load_profile", name="副本"))
     assert copied["result"]["shortcuts"] == {"infiniteMoney": chord}
     current = json.loads(prefs.read_bytes())
-    assert current["schemaVersion"] == 10
+    assert current["schemaVersion"] == 11
+    assert current["features"]["dashBonusLocked"] and current["features"]["damageMultiplierLocked"]
+    assert not current["features"]["incomingDamageMultiplierLocked"]
     assert current["features"]["infiniteMoney"] is True and "moneyNoDecrease" not in current["features"]
     assert current["features"]["dashBonus"] == 5 and current["features"]["resourceLocks"] == {}
     current["features"]["gameSpeed"] = 2.5

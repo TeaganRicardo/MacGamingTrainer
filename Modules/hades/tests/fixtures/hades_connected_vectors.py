@@ -18,11 +18,12 @@ MULTIPLIERS = (
     "dashIntervalMultiplier", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier", "attackHitboxMultiplier",
     "specialHitboxMultiplier", "castDurationMultiplier",
 )
+METRIC_GATES = tuple(name + "Locked" for name in (*MULTIPLIERS, "dashBonus", "dodgeBonus", "criticalBonus"))
 
 
 def defaults(**changes):
     return dict(
-        dict.fromkeys(TOGGLES, False) | dict.fromkeys(MULTIPLIERS, 1),
+        dict.fromkeys((*TOGGLES, *METRIC_GATES), False) | dict.fromkeys(MULTIPLIERS, 1),
         dashBonus=0, dodgeBonus=0, criticalBonus=0, moneyMultiplier=2, resourceMultiplier=2,
         boonRarityTarget="Heroic", boonForceLegendary=False, boonForceDuo=False, fishingChance=None,
         chaosGateChance=None, gameSpeed=1, healthLock=None, moneyLock=None, rerollsLock=None, resourceLocks={},
@@ -31,7 +32,7 @@ def defaults(**changes):
 
 def resident_features(*, money=False):
     visible = defaults(infiniteMoney=money)
-    names = (*TOGGLES, *MULTIPLIERS, "dashBonus", "dodgeBonus", "criticalBonus", "moneyMultiplier", "resourceMultiplier")
+    names = (*TOGGLES, *METRIC_GATES, *MULTIPLIERS, "dashBonus", "dodgeBonus", "criticalBonus", "moneyMultiplier", "resourceMultiplier")
     return {ALIASES.get(key, key): visible[key] for key in names}
 
 
