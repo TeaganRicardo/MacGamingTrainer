@@ -90,6 +90,14 @@ final class JSONNumericInputTests: XCTestCase {
         XCTAssertNotEqual(plus, minusBinding)
         XCTAssertFalse(WorkbenchState.Control.sameBinding(plus.binding, minusBinding.binding))
         XCTAssertTrue(WorkbenchState.Control.sameBinding(plus.binding, minusValue.binding))
+        let nfc = "\u{e9}", nfd = "e\u{301}"
+        XCTAssertEqual(nfc, nfd) // Ordinary String equality is intentionally different.
+        let owner: BackendFields = ["scope": .array([.object([nfc: .string(nfc)])])]
+        XCTAssertTrue(WorkbenchState.Control.sameBinding(owner, owner))
+        XCTAssertFalse(WorkbenchState.Control.sameBinding(owner, ["scope": .array([.object([nfd: .string(nfc)])])]))
+        XCTAssertFalse(WorkbenchState.Control.sameBinding(owner, ["scope": .array([.object([nfc: .string(nfd)])])]))
+        XCTAssertFalse(BackendValue.integer(1).sameWireIdentity(as: .real(1)))
+        XCTAssertTrue(WorkbenchState.Control.sameBinding(nil, [:]))
         XCTAssertEqual(WorkbenchState(connected: false, controls: ["field": plus]),
                        WorkbenchState(connected: false, controls: ["field": plus]))
         XCTAssertNotEqual(WorkbenchState(connected: false, controls: ["field": plus]),

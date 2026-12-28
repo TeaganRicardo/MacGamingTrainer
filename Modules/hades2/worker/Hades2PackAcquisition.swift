@@ -172,14 +172,14 @@ enum Hades2PackAcquisition {
         guard let chosen = params[selector] as? String,
               let raw = params["selectionEvidence"] as? [String:Any], let original = raw[chosen],
               let current = fields(controls[rowID]?.binding?["selectionEvidence"])[chosen],
-              Hades2PackScenes.equal(try BackendValue(original), current) else { throw stale }
+              try BackendValue(original).sameWireIdentity(as: current) else { throw stale }
         let actual=fields(current), permitted=strings(actual["rarities"])
         var native:[String:Any] = [:]
         if chaos {
             guard let curse=params["curse"] as? String,
                   let rawCurse=params["curseEvidence"] as? [String:Any],let previous=rawCurse[curse],
                   let currentCurse=fields(controls[rowID]?.binding?["curseEvidence"])[curse],
-                  Hades2PackScenes.equal(try BackendValue(previous),currentCurse),
+                  try BackendValue(previous).sameWireIdentity(as: currentCurse),
                   let bless=text(actual["trait"]), let curseTrait=text(fields(currentCurse)["trait"]) else { throw stale }
             native["blessing"]=bless; native["curse"]=curseTrait
         } else {
