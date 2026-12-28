@@ -59,7 +59,7 @@ final class MountedPackParity {
         try? "\(seconds)s \(activeGame): \(step)".write(toFile: path, atomically: true, encoding: .utf8)
     }
 
-    func wait(_ message: String, timeout: TimeInterval = 10, _ ready: () -> Bool) {
+    func wait(_ message: String, timeout: TimeInterval = 10, details: (() -> String)? = nil, _ ready: () -> Bool) {
         mark(message)
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
@@ -67,7 +67,7 @@ final class MountedPackParity {
             if ready() { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         } while Date() < deadline
-        fail("timed out: \(message)")
+        fail("timed out: \(message)" + (details.map { "\n" + $0() } ?? ""))
     }
 
     func context(_ id: String) -> TrainerGameContext<TrainerPackGame> {
@@ -234,8 +234,48 @@ final class MountedPackParity {
             }
         }
 
-        for id in ids {
+        // Each actual page owns a retained native scroll viewport. Logical
+        // selection changes before SwiftUI renders the new page, and the old
+        // viewport hides on the next main-queue turn. Common control IDs
+        // are not enough to identify the selected native owner in that gap.
+        var viewports: [String: NSScrollView] = [:]
+        func nativeViewports(in node: NSView) -> [NSScrollView] {
+            if let probe = node as? TrainerSectionViewportProbe.Probe, probe.owner != nil,
+               let scroll = probe.enclosingScrollView, scroll.window === window {
+                return [scroll]
+            }
+            return node.subviews.flatMap { nativeViewports(in: $0) }
+        }
+        func selectedViewport(_ id: String) -> NSScrollView {
+            var selected: NSScrollView?
+            wait("selected native viewport belongs to \(id)") {
+                let mounted = nativeViewports(in: host)
+                guard mounted.count == application.mountedGameIDs.count else { return false }
+                let target: NSScrollView
+                if let retained = viewports[id] {
+                    guard mounted.contains(where: { $0 === retained }) else { return false }
+                    target = retained
+                } else {
+                    let unassigned = mounted.filter { scroll in !viewports.values.contains(where: { $0 === scroll }) }
+                    guard unassigned.count == 1 else { return false }
+                    target = unassigned[0]
+                }
+                guard !target.isHiddenOrHasHiddenAncestor,
+                      mounted.allSatisfy({ $0 === target || $0.isHiddenOrHasHiddenAncestor }) else { return false }
+                selected = target
+                return true
+            }
+            let owner = selected!
+            viewports[id] = owner
+            return owner
+        }
+
+        guard let first = application.selectedGameID, ids.contains(first) else { fail("no initial mounted game") }
+        // Associate the automatically mounted first page before opening a
+        // second one so every subsequent native viewport has one exact owner.
+        for id in [first] + ids.filter({ $0 != first }) {
             let model = select(id).model
+            _ = selectedViewport(id)
             require(!model.connected, "isolated installation unexpectedly attached a game")
             // Prefer the common speed field when present, otherwise one
             // available durable setting with a legal different value.
@@ -283,21 +323,27 @@ final class MountedPackParity {
         for id in ids {
             guard let row = probes[id], let current = expected[id] else { continue }
             let model = select(id, revisiting: true).model
+            let page = selectedViewport(id)
             guard let target = alternative(row, model: model, current: current, occupied: Array(expected.values)) else {
                 fail("co-installed probe lost its available alternative")
             }
             // Use actual controls on the selected page, with the real Worker.
             if let (fieldID, text) = numericField(row, value: target) {
-                type(text, in: fieldID)
+                type(text, in: fieldID, root: page)
             } else if row.kind == .toggle {
                 let option = model.workbench.rows.contains { $0.options?.contains(row) == true }
-                press((option ? "trainer.option." : "trainer.toggle.") + row.id)
+                press((option ? "trainer.option." : "trainer.toggle.") + row.id, in: page)
             } else if case .string(let choice) = target {
-                pick(choice, in: "trainer.select." + row.id)
+                pick(choice, in: "trainer.select." + row.id, root: page)
             } else {
                 fail("co-installed probe has no declared control")
             }
-            wait("independent desired setting acknowledged") {
+            wait("independent desired setting acknowledged \(row.id): \(current) -> \(target)", details: {
+                ids.compactMap { owner in
+                    guard let probe = probes[owner], let context = contexts[owner] else { return nil }
+                    return "\(owner).\(probe.id) = \(String(describing: context.model.state?.controls[probe.id]?.value)), busy=\(context.model.status.busy)"
+                }.joined(separator: "\n")
+            }) {
                 agrees(model.state?.controls[row.id]?.value, with: target) && !model.status.busy
             }
             expected[id] = target
@@ -308,6 +354,7 @@ final class MountedPackParity {
         // with no editable field, cannot be satisfied by a retained UI value.
         for id in ids {
             let model = select(id, revisiting: true).model
+            let page = selectedViewport(id)
             var accepted = false
             var completed: Bool?
             let observation = model.workbench.session.passiveRefresh ?? model.workbench.session.refresh
@@ -319,7 +366,7 @@ final class MountedPackParity {
             require(completed == true && accepted, "fresh receipt did not belong to \(id)")
             checkIsolation()
             if let row = probes[id], let target = expected[id], let (fieldID, text) = numericField(row, value: target) {
-                wait("retained page shows its own setting") { self.field(fieldID)?.stringValue == text }
+                wait("retained page shows its own setting") { self.field(fieldID, in: page)?.stringValue == text }
             }
         }
     }
