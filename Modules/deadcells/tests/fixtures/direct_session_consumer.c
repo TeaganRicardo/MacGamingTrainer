@@ -1,7 +1,7 @@
 /* Disposable Dead Cells consumer for an owned Intel process. Core's real
  * rendezvous, descriptor transfer, control sub-op (clean revert), claim,
  * completion and wake path, with the 5-argument MGTCommandMailboxBootstrap
- * overlay handoff and a full 82-token receipt over a synthetic run. */
+ * overlay handoff and a full 84-token lock and owner-bearing receipt over a synthetic run. */
 #include "MailboxExports.h"
 #include "MailboxRendezvousProtocol.h"
 #include <dlfcn.h>
@@ -24,6 +24,8 @@ enum { NOT_IN_RUN = -1100, MALFORMED = -1102, LAYOUT_MISMATCH = -1104, WRITE_UNC
 static int32_t money = 606, cells = 1, curse = 3, stopped, invincible, infinite_gold, generation;
 static int32_t healings = 2, cells_multiplier = 1, ammo_current = 7;
 static int32_t game_speed = 100, movement_speed = 100, damage_multiplier = 100;
+static int32_t metric_owner, metric_run, owner_serial;
+static int32_t factor_locks[3];
 static double game_time = 321.25, hero_infection = 12.5;
 static char mutations[64] = "-";
 static unsigned delivered;
@@ -77,6 +79,10 @@ static int supported_operation(int32_t op) {
         || op == 171;
 }
 
+/* The scoped numeric operations this fixture implements each carry the
+ * actual current native owner in the existing target word. */
+static int scoped_operation(int32_t op) { return op == 1 || op == 2 || op == 10 || op == 12; }
+
 static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const int32_t *header,
                    size_t length, uint64_t started) {
     int status = 0;
@@ -89,13 +95,14 @@ static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const 
     else if (op == 12 && (value < 0 || value > 60480000)) status = MALFORMED;
     else if ((op == 13 || op == 125 || op == 136) && (value < 0 || value > 1)) status = MALFORMED;
     else if (op == 171 && (value < 0 || value > 12 || target != 2)) status = MALFORMED;
-    else if (op != 142 && op != 171 && target != 0) status = MALFORMED;
+    else if (op != 142 && op != 171 && !scoped_operation(op) && target != 0) status = MALFORMED;
     else if (op == 171 && length != 20) status = MALFORMED;
     else if ((op == 111 || op == 112) && length != 20) status = MALFORMED;
     else if (op == 142 && length != 24) status = MALFORMED;
     else if (present("menu")) status = NOT_IN_RUN;
     else if (present("stalled")) status = NOT_STARTED;
     else if (present("layout")) status = LAYOUT_MISMATCH;
+    if (status == NOT_IN_RUN) { metric_owner = 0; metric_run = 0; }
     if (status) refuse(lease, request, status, started);
     return status;
 }
@@ -202,6 +209,12 @@ static void build_receipt(int32_t sequence, int32_t run, const char *outcome, co
     boolean(1);
     token("-");
     token("-");
+    char locks[128], owner[32];
+    snprintf(locks, sizeof(locks), "L,0,0,0,0,0,%d,%d,%d",
+             factor_locks[0], factor_locks[1], factor_locks[2]);
+    token(locks);
+    snprintf(owner, sizeof(owner), "O,%d", metric_owner);
+    token(owner);
 }
 
 static void unconfirmed(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
@@ -226,11 +239,19 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     if (refused(lease, request, header, request->length, started)) return;
     if (!generation) generation = header[0];
     int32_t run = present("newrun") ? 13 : 12;
+    // The owned stand-in has exactly one native value owner per run. Like
+    // the overlay, it has a stable positive generation until replacement.
+    if (metric_owner == 0 || metric_run != run) {
+        metric_run = run;
+        metric_owner = ++owner_serial;
+    }
     int32_t op = header[1], value = header[2], target = header[4];
     const char *outcome = "blocked";
     char detail[64] = "-";
     if (op != 0 && header[3] == run) {
-        if (op == 1) {
+        if (scoped_operation(op) && target != metric_owner) {
+            outcome = "stale_metric_owner";
+        } else if (op == 1) {
             if (!present("ignore")) money = value;
             if (money != value) { unconfirmed(lease, request, started); return; }
         } else if (op == 2) {
@@ -272,16 +293,21 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             movement_speed = (target >> 9) & 0x1ff;
             damage_multiplier = (target >> 18) & 0x1ff;
             cells_multiplier = ((value >> 24) & 0x1f) + 1;
+            int32_t loot;
+            memcpy(&loot, request->source + 20, sizeof(loot));
+            factor_locks[0] = movement_speed != 100 || (loot & (1 << 21)) ? movement_speed + 1 : 0;
+            factor_locks[1] = damage_multiplier != 100 || (loot & (1 << 22)) ? damage_multiplier + 1 : 0;
+            factor_locks[2] = cells_multiplier != 1 || (loot & (1 << 23)) ? cells_multiplier + 1 : 0;
             outcome = "ok";
         }
     }
     build_receipt(header[0], run, outcome, detail);
     printf("delivered %u\n", ++delivered);
     holdForLostWorker();
-    if (present("garble"))
-        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used - 2, started);
-    else
-        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used, started);
+    // Corrupt the owner token itself; merely truncating optional trailers
+    // could accidentally leave a valid legacy receipt.
+    if (present("garble")) receipt[used - 1] = '!';
+    finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, used, started);
 }
 
 static void frame(void) {

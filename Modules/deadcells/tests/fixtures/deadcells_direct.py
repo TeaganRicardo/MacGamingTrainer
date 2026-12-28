@@ -176,10 +176,14 @@ class Session(OwnedDirectSession):
         values = {entry["id"]: entry["value"] for entry in live["rows"]}
         controls = page["controls"]
         owner = {"pid": self.peer.pid, "runId": live["runId"]}
+        metric_owner = dict(owner, metricOwner=live["metricOwner"])
+        assert isinstance(live["metricOwner"], int) and live["metricOwner"] > 0, live
+        scoped = {"gold", "cells", "health", "flasks", "curse", "levelTime"}
         for control, field in (("gold", "money"), ("cells", "cells"), ("health", "life"),
                                ("flasks", "healings"), ("curse", "curseCounter"), ("malaise", "heroInfection"),
                                ("levelTime", "gameTimeS"), ("freezeTimer", "stopGameTime"), ("gameSpeed", "gameSpeed")):
-            assert controls[control]["value"] == values[field] and controls[control]["binding"] == owner, (control, controls[control])
+            expected_owner = metric_owner if control in scoped else owner
+            assert controls[control]["value"] == values[field] and controls[control]["binding"] == expected_owner, (control, controls[control])
         assert controls["health"]["maximum"] == values["maxLife"]
         ammo = live["ammunition"]["weapon1"]
         assert controls["ammo"]["value"] == ammo["current"] and controls["ammo"]["capacity"] == ammo["capacity"]
@@ -454,17 +458,20 @@ def journey(session, worker, report):
                            heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
         assert [line(), line()] == ["delivered 14", "delivered 15"]
         # The run ended: the consumer reads the new run instead of writing.
+        previous_metric = session.page(applied)["controls"]["gold"]["binding"]
         session.touch("newrun")
         stale = session.action_failure(first, "gold", "stale_run", value=50)
         session.check_live(stale, money=173, run=13, cells=5, curse=0,
                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
         assert line() == "delivered 16" and not session.marker.exists()
+        assert session.page(stale)["controls"]["gold"]["binding"]["metricOwner"] != previous_metric["metricOwner"]
         written = session.action(first, "gold", value=50)
         assert written["ok"], written
         session.check_live(written, money=50, run=13, cells=5, curse=0,
                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
         assert line() == "delivered 17"
         # A write that a loading screen held up is refused, and the lease stays usable.
+        retired_metric = session.page(written)["controls"]["gold"]["binding"]
         session.touch("stalled")
         session.action_failure(first, "gold", "runtime_not_ready", value=60)
         assert line() == "declined -1106" and not session.marker.exists()
@@ -477,7 +484,7 @@ def journey(session, worker, report):
             assert session.native() == [{"phase": "waiting", "pid": session.peer.pid, "rows": []}], waiting
             assert line() == f"declined {declined}" and not session.marker.exists()
             retired = {"pid": session.peer.pid, "runId": 13}
-            session.action_failure(first, "gold", "not_connected", owner=retired, value=60)
+            session.action_failure(first, "gold", "not_connected", owner=retired_metric, value=60)
             session.action_failure(first, "freezeTimer", "not_connected", owner=retired, value=False)
             assert not session.native() and not session.marker.exists()
             session.remove(marker)
