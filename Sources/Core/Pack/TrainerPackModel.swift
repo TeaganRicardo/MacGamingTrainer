@@ -88,6 +88,9 @@ final class TrainerPackModel: TrainerHostModel {
     private struct PendingMetricTarget {
         let value: Double
         var scope: MetricIntentScope
+        /// Keep the staged entry until its one accepted outcome; another
+        /// explicit input/lock on this card cannot overtake it.
+        var submitted: UUID? = nil
         var awaitingMaximum: UUID? = nil
         var requiredMaximum: MaximumRequirement? = nil
     }
@@ -1435,6 +1438,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func metricEditIssue(_ metric: Metric) -> TrainerTextToken? {
         guard !following.ending, let edit = metric.edit, state?.controls[metric.id]?.inputEnabled != false else { return .notReported }
+        if pendingMetricTargets[metric.id]?.submitted != nil { return .busy }
         if reading(metric) != nil {
             return unavailableReason(metric.id, edit.action, hasReading: true) ?? editReason(metric)
         }
@@ -1584,7 +1588,11 @@ final class TrainerPackModel: TrainerHostModel {
             })
             return
         }
-        pendingUnobservedLocks[lock.id] = .init(metricScope: parentScope, lockScope: lockScope)
+        let maximum = metric.maximumEdit.flatMap { pendingMetricTargets[$0.id] }
+        let target = pendingMetricTargets[metric.id]
+        pendingUnobservedLocks[lock.id] = .init(metricScope: parentScope, lockScope: lockScope,
+            awaitingTarget: target?.submitted, requiredTarget: target?.submitted != nil ? target?.value : nil,
+            awaitingMaximum: maximum?.submitted, requiredMaximum: target?.requiredMaximum)
     }
 
     private func maximumIsCurrent(_ requirement: MaximumRequirement) -> Bool {
@@ -1654,13 +1662,15 @@ final class TrainerPackModel: TrainerHostModel {
     /// a paired current value or lock merely because its maximum was sent.
     private func dispatchMaximum(_ maximum: Metric.MaximumEdit, metric: Metric, staged: PendingMetricTarget) {
         let requirement = MaximumRequirement(id: maximum.id, scope: staged.scope, value: staged.value)
-        pendingMetricTargets[maximum.id] = nil
         if number(maximum.id)?.bitPattern == staged.value.bitPattern {
+            pendingMetricTargets[maximum.id] = nil
             pendingMetricTargets[metric.id]?.requiredMaximum = requirement
             if let lock = metric.lock { pendingUnobservedLocks[lock.id]?.requiredMaximum = requirement }
             return
         }
         let ticket = UUID()
+        pendingMetricTargets[maximum.id] = staged
+        pendingMetricTargets[maximum.id]?.submitted = ticket
         pendingMetricTargets[metric.id]?.awaitingMaximum = ticket
         if let lock = metric.lock { pendingUnobservedLocks[lock.id]?.awaitingMaximum = ticket }
         var confirmed = false
@@ -1671,7 +1681,8 @@ final class TrainerPackModel: TrainerHostModel {
                   self.maximumIsCurrent(requirement) else { return }
             confirmed = true
         }, completion: { [weak self] success in
-            guard let self else { return }
+            guard let self, self.pendingMetricTargets[maximum.id]?.submitted == ticket else { return }
+            self.pendingMetricTargets[maximum.id] = nil
             let valid = success && confirmed && self.maximumIsCurrent(requirement)
             if self.pendingMetricTargets[metric.id]?.awaitingMaximum == ticket {
                 if valid {
@@ -1699,7 +1710,7 @@ final class TrainerPackModel: TrainerHostModel {
         retireInvalidMetricIntents(awaitingReport: state)
         for metric in metrics {
             if let maximum = metric.maximumEdit, let staged = pendingMetricTargets[maximum.id] {
-                guard scopeIsCurrent(staged.scope, id: maximum.id), reading(maximum.id) != nil else { continue }
+                guard staged.submitted == nil, scopeIsCurrent(staged.scope, id: maximum.id), reading(maximum.id) != nil else { continue }
                 if let rejection = maximumRejection(maximum, value: staged.value) {
                     cancelMetricIntents(metric)
                     services.feedback.present(rejection, tone: .warning)
@@ -1711,7 +1722,7 @@ final class TrainerPackModel: TrainerHostModel {
                 if !alreadyConfirmed { return }
             }
             if let staged = pendingMetricTargets[metric.id] {
-                guard staged.awaitingMaximum == nil,
+                guard staged.submitted == nil, staged.awaitingMaximum == nil,
                       staged.requiredMaximum.map(maximumIsCurrent) != false,
                       reading(metric) != nil || explicitUnsetSetting(metric.id), let edit = metric.edit,
                       scopeIsCurrent(staged.scope, id: metric.id) else { continue }
@@ -1721,10 +1732,10 @@ final class TrainerPackModel: TrainerHostModel {
                     continue
                 }
                 guard metricEditIssue(metric) == nil else { continue }
-                pendingMetricTargets[metric.id] = nil
                 if let lock = metric.lock { pendingUnobservedLocks[lock.id]?.requiredTarget = staged.value }
                 if number(metric.id)?.bitPattern != staged.value.bitPattern {
                     let ticket = UUID()
+                    pendingMetricTargets[metric.id]?.submitted = ticket
                     if let lock = metric.lock { pendingUnobservedLocks[lock.id]?.awaitingTarget = ticket }
                     let stillCurrent: () -> Bool = { [weak self] in
                         guard let self else { return false }
@@ -1738,14 +1749,17 @@ final class TrainerPackModel: TrainerHostModel {
                               self.number(metric.id)?.bitPattern == staged.value.bitPattern else { return }
                         confirmed = true
                     }, completion: { [weak self] success in
-                        guard let self, let lock = metric.lock,
-                              self.pendingUnobservedLocks[lock.id]?.awaitingTarget == ticket else { return }
-                        if success, confirmed, stillCurrent() {
-                            self.pendingUnobservedLocks[lock.id]?.awaitingTarget = nil
-                        } else { self.pendingUnobservedLocks[lock.id] = nil }
+                        guard let self, self.pendingMetricTargets[metric.id]?.submitted == ticket else { return }
+                        self.pendingMetricTargets[metric.id] = nil
+                        if let lock = metric.lock, self.pendingUnobservedLocks[lock.id]?.awaitingTarget == ticket {
+                            if success, confirmed, stillCurrent() {
+                                self.pendingUnobservedLocks[lock.id]?.awaitingTarget = nil
+                            } else { self.pendingUnobservedLocks[lock.id] = nil }
+                        }
                     })
                     return
                 }
+                pendingMetricTargets[metric.id] = nil
             }
             if let lock = metric.lock, let pending = pendingUnobservedLocks[lock.id],
                pending.awaitingMaximum == nil, pending.awaitingTarget == nil, !hasPendingNumeric(metric),
@@ -1995,7 +2009,7 @@ final class TrainerPackModel: TrainerHostModel {
         if let pendingMaximum, !compatibleMetricScopes(scope, pendingMaximum.scope) { return }
         // A changed local target supersedes a pre-armed lock for the previous
         // target, but the new explicit input may wait behind its own maximum.
-        let awaitingMaximum = pendingMetricTargets[metric.id]?.awaitingMaximum
+        let awaitingMaximum = pendingMaximum?.submitted ?? pendingMetricTargets[metric.id]?.awaitingMaximum
             ?? metric.lock.flatMap { pendingUnobservedLocks[$0.id]?.awaitingMaximum }
         if let lock = metric.lock, let pending = pendingUnobservedLocks[lock.id],
            pending.awaitingTarget != nil || pending.requiredTarget != nil {
@@ -2072,8 +2086,9 @@ final class TrainerPackModel: TrainerHostModel {
     func maximumIssue(_ maximum: Metric.MaximumEdit) -> TrainerTextToken? {
         let control = state?.controls[maximum.id]
         guard control?.inputEnabled != false else { return .notReported }
+        if pendingMetricTargets[maximum.id]?.submitted != nil { return .busy }
         if let metric = metrics.first(where: { $0.maximumEdit?.id == maximum.id }),
-           pendingMetricTargets[metric.id]?.awaitingMaximum != nil
+           pendingMetricTargets[metric.id]?.submitted != nil || pendingMetricTargets[metric.id]?.awaitingMaximum != nil
             || metric.lock.map({ pendingUnobservedLocks[$0.id]?.awaitingMaximum != nil }) == true {
             return .busy
         }
