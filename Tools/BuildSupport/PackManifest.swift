@@ -152,6 +152,10 @@ enum BuildPackManifest {
             signingIdentifier: signingIdentifier
         )
 
+        let workbench = try capabilities.workbench.map { path in
+            let workbenchURL = resolvedPack.appendingPathComponent(try MGTModuleManifestContract.relative(path, "workbench path"))
+            return try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: workbenchURL))
+        }
         let manifest = GamePackManifest(
             packSchemaVersion: GamePackManifest.currentSchemaVersion,
             id: id,
@@ -159,7 +163,7 @@ enum BuildPackManifest {
             packVersion: packVersion,
             moduleProtocolVersion: moduleProtocolVersion,
             hostProtocolRange: GamePackValidator.defaultCoreHostRange,
-            requiredCoreCapabilities: ["file_channel_v1"] + (capabilities.workbench == nil ? [] : [GamePackWorkbench.coreCapability]),
+            requiredCoreCapabilities: ["file_channel_v1"] + (workbench?.requiredCoreCapabilities ?? []),
             worker: worker,
             targetApplication: targetApp,
             steamAppId: raw["steamAppId"] as? String,

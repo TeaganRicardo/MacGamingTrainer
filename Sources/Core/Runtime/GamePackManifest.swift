@@ -423,7 +423,7 @@ public enum GamePackValidator {
         "file_channel_v1",
         "lifecycle_events_v1",
         "outcome_recovery_v1",
-        GamePackWorkbench.coreCapability,
+        GamePackWorkbench.coreCapability, GamePackWorkbench.subjectSettingsCapability,
     ]
 
     private static let supportedArchitectures: Set<String> = ["arm64", "x86_64"]

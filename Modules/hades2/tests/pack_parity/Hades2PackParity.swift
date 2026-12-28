@@ -89,7 +89,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         let materials = workbench.resourceEditors.first { $0.id == "materials" }!
         journey.require(model.resourceCatalog(materials) == nil && model.resourceReading(materials,item:"MetaCurrency") == nil,
                         "unobserved material has a fabricated directory or count")
-        journey.require(workbench.editors.map(\.id) == ["exactBoons","chaosPair","traitManagement"] &&
+        journey.require(workbench.editors.map(\.id) == ["exactBoons","traitManagement"] &&
                         model.state?.choices("currentRunTrait").isEmpty == true && model.unavailableReason(row("acquireExactBoon")) != nil,
                         "unobserved acquisition or effect became writable")
         journey.changeLanguage(.zhCN)

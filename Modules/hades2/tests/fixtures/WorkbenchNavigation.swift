@@ -38,7 +38,7 @@ func workbenchNavigation(labelsURL: URL) throws {
     assertSearch("hades2.rarity.minimum","boonMinimumRarity","boons")
     assertSearch("hades2.spawn.exactBoons","exactBoons","boons")
     assertSearch("hades2.shortcut.acquireExactBoon","exactBoons","boons")
-    assertSearch("hades2.shortcut.acquireChaosPair","chaosPair","boons")
+    assertSearch("hades2.shortcut.acquireChaosPair","acquireChaosPair","boons")
     for (key,id,section) in [
         ("host.hotkeys.decreaseGameSpeed","gameSpeed","common"),
         ("host.hotkeys.increaseGameSpeed","gameSpeed","common"),

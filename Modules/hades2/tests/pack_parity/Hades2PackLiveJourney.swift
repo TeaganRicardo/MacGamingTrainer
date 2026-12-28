@@ -9,16 +9,14 @@ import TrainerCore
 enum Hades2PackLiveJourney {
     /// The lines that each compound editor has for what is picked.
     static func checkEditors(_ journey: MountedPackParity, _ model: TrainerPackModel, state: String,
-                             exactLevel: Bool = true, force: Bool = false, pairLevel: Bool = true, uses: Bool = false) {
-        var exact = [["title", "exactLevel", "exactRarity", "search"], ["exactSource", "exactReward", "acquireExactBoon"]]
-        var pair = [["title", "chaosLevel", "chaosRarity"], ["chaosBlessing", "chaosCurse", "acquireChaosPair"]]
+                             chaos: Bool = false, force: Bool = false, uses: Bool = false) {
+        var exact = [["title", chaos ? "chaosLevel" : "exactLevel", chaos ? "chaosRarity" : "exactRarity", "search"],
+                     ["chaosBlessing", "chaosCurse", "acquireChaosPair"], ["exactSource", "exactReward", "acquireExactBoon"]]
         var effects = [["title", "currentRunTrait", "search"],
                        ["traitLevel", "set_trait_level", "traitRarity", "set_trait_rarity", "remove_trait"]]
-        if !exactLevel { exact[0].remove(at: 1) }
         if force { exact.append(["forceExactBoon"]) }
-        if !pairLevel { pair[0].remove(at: 1) }
         if uses { effects.append(["traitUses", "set_trait_remaining_uses", "expire_trait"]) }
-        journey.checkEditorLayouts(model, state: state, lines: ["exactBoons": exact, "chaosPair": pair, "traitManagement": effects])
+        journey.checkEditorLayouts(model, state: state, lines: ["exactBoons": exact, "traitManagement": effects])
     }
 
     static func run(_ journey: MountedPackParity, signed: TrainerGameContext<TrainerPackGame>) throws {
@@ -106,7 +104,7 @@ enum Hades2PackLiveJourney {
         settled("both exits and effects") {
             model.connected && options("worldExitDoor") == ["A-d1", "A-d2"] && options("currentRunTrait") == ["1:A1:AA-1", "1:A1:AA-2"]
         }
-        checkEditors(journey, model, state: "effect", pairLevel: false)
+        checkEditors(journey, model, state: "effect")
 
         // An exit's rewards are in a submenu of their room. A refused room is one refused choice.
         pick("A-d2", "worldExitDoor")
@@ -152,10 +150,23 @@ enum Hades2PackLiveJourney {
         journey.type("8", in: picker("exactLevel"), root: host)
         act("acquireExactBoon", "spawn_reward", ["reward": "Boon2", "rarity": "Rare", "level": 8])
         pick("Blessing2", "chaosBlessing")
-        settled("the picked blessing's own rarities") { options("chaosRarity") == ["Common", "Epic"] && number("chaosLevel") == nil }
+        settled("the picked blessing's own rarities") { options("chaosRarity") == ["Common", "Epic"] && number("chaosLevel") == ""
+            && journey.field(picker("chaosLevel"), in: host)?.isEnabled == false && number("exactLevel") == nil }
+        checkEditors(journey, model, state: "chaos-pair", chaos: true)
         pick("Curse2", "chaosCurse")
         pick("Epic", "chaosRarity")
         act("acquireChaosPair", "acquire_chaos_pair", ["blessing": "BlessingNative2", "curse": "CurseNative2", "rarity": "Epic"])
+
+        // The other Acquire button must first show its changed settings. The old level 8 is not revived,
+        // and the compatible shared rarity is not replaced with this row's catalog default.
+        let beforeSwitch = requests().count
+        journey.press("trainer.action.acquireExactBoon", in: host)
+        settled("show the changed exact settings before acting") {
+            number("exactLevel") == "1" && picked("exactRarity") == "Epic"
+                && model.actionIntent(row("acquireExactBoon")).latched
+        }
+        journey.require(requests().count == beforeSwitch, "switching targets silently used a hidden setting")
+        act("acquireExactBoon", "spawn_reward", ["reward": "Boon2", "rarity": "Epic", "level": 1])
 
         // The next run began without a sign. What is picked and typed still names the old one, so the game refuses it.
         pick("A-d2", "worldExitDoor")
@@ -227,10 +238,10 @@ enum Hades2PackLiveJourney {
         pick(options("exactSource").last!, "exactSource")
         settled("the keepsakes") { options("exactReward") == ["Keepsake1"] }
         pick("Keepsake1", "exactReward")
-        checkEditors(journey, model, state: "effect-uses-force", exactLevel: false, force: true, pairLevel: false, uses: true)
+        checkEditors(journey, model, state: "effect-uses-force", force: true, uses: true)
         pick("1:B1:BB-2", "currentRunTrait")
         settled("the other effect has no uses") { number("traitUses") == nil }
-        checkEditors(journey, model, state: "effect-long-name", exactLevel: false, force: true, pairLevel: false)
+        checkEditors(journey, model, state: "effect-long-name", force: true)
 
         // Another process has nothing of the last one, not even its effects with the same names.
         change { $0["pid"] = NSNull() }

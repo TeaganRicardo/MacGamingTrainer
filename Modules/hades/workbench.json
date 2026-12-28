@@ -1011,78 +1011,6 @@
         {
           "kind": "editor",
           "editor": {
-            "id": "chaosAcquisition",
-            "title": "hades.chaosPair",
-            "icon": "focus",
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "chaosBlessing",
-                "title": "hades.chaosBlessing",
-                "param": "blessing"
-              },
-              {
-                "kind": "choice",
-                "id": "chaosCurse",
-                "title": "hades.chaosCurse",
-                "param": "curse"
-              },
-              {
-                "kind": "choice",
-                "id": "chaosRarity",
-                "title": "hades.rarity",
-                "param": "rarity",
-                "dependsOn": "chaosBlessing",
-                "retainChoice": true,
-                "preference": "acquisitionRarity"
-              },
-              {
-                "kind": "number",
-                "id": "chaosEncounters",
-                "title": "hades.chaosEncounters",
-                "param": "encounters",
-                "count": {
-                  "minimum": 1,
-                  "maximum": 100,
-                  "whole": true
-                }
-              }
-            ],
-            "actions": [
-              {
-                "id": "acquireChaos",
-                "button": "hades.acquire",
-                "action": {
-                  "command": "add_chaos_pair"
-                },
-                "inputIDs": [
-                  "chaosBlessing",
-                  "chaosCurse",
-                  "chaosRarity",
-                  "chaosEncounters"
-                ],
-                "subject": "chaosBlessing",
-                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
-              }
-            ],
-            "layout": {
-              "header": [
-                "chaosEncounters",
-                "chaosRarity"
-              ],
-              "rows": [
-                [
-                  "chaosBlessing",
-                  "chaosCurse",
-                  "acquireChaos"
-                ]
-              ]
-            }
-          }
-        },
-        {
-          "kind": "editor",
-          "editor": {
             "id": "exactAcquisition",
             "title": "hades.catalog",
             "icon": "focus",
@@ -1120,6 +1048,38 @@
                   "whole": true
                 },
                 "dependsOn": "exactTrait"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosBlessing",
+                "title": "hades.chaosBlessing",
+                "param": "blessing"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosCurse",
+                "title": "hades.chaosCurse",
+                "param": "curse"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosRarity",
+                "title": "hades.rarity",
+                "param": "rarity",
+                "dependsOn": "chaosBlessing",
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
+              },
+              {
+                "kind": "number",
+                "id": "chaosEncounters",
+                "title": "hades.chaosEncounters",
+                "param": "encounters",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                }
               }
             ],
             "actions": [
@@ -1138,21 +1098,49 @@
                 ],
                 "subject": "exactTrait",
                 "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              },
+              {
+                "id": "acquireChaos",
+                "button": "hades.acquire",
+                "action": {
+                  "command": "add_chaos_pair"
+                },
+                "inputIDs": [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "chaosRarity",
+                  "chaosEncounters"
+                ],
+                "subject": "chaosBlessing",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted",
+                "searchTerms": [
+                  "hades.chaosPair"
+                ]
               }
             ],
             "searchInput": "exactTrait",
             "layout": {
               "header": [
                 "exactLevel",
-                "exactRarity"
+                "exactRarity",
+                "chaosRarity"
               ],
               "rows": [
+                [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "acquireChaos"
+                ],
+                [
+                  "chaosEncounters"
+                ],
                 [
                   "exactSource",
                   "exactTrait",
                   "acquireExact"
                 ]
-              ]
+              ],
+              "settingsSubject": "exactTrait"
             }
           }
         },
