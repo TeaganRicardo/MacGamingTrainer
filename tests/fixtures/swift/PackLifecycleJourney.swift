@@ -89,7 +89,8 @@ private final class Journey {
             if ready() { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
-        fail("timed out: \(message)\n\(library.rows)\n\(String(describing: context()?.backendStatus))\n" + log.joined(separator: "\n"))
+        let activeRecord = (try? String(contentsOf: record, encoding: .utf8)) ?? "<none>"
+        fail("timed out: \(message)\n\(library.rows)\n\(String(describing: context()?.backendStatus))\nCopies: \(copies)\nRecord: \(activeRecord)\n" + log.joined(separator: "\n"))
     }
 
     func open() {
@@ -112,8 +113,15 @@ private final class Journey {
         var approved: Bool?
         application.prepareForTermination { approved = $0 }
         wait("quit") { approved == true }
-        // As the end of the process would.
-        application.contexts.forEach { $0.typed(as: TrainerPackGame.self)?.session.releaseTargetOwnership() }
+        // The real App exits after approval, abandoning its whole address
+        // space. This journey restarts inside the same process and holds old
+        // contexts for identity assertions. Retire their leases only after
+        // their Workers have actually exited, just as a replaced page does.
+        let closing = application.contexts.map { $0.typed(as: TrainerPackGame.self)! }
+        wait("the old Workers exited") { closing.allSatisfy { !$0.session.isStarted } }
+        library = nil
+        closing.forEach { $0.release(localization) }
+        application = nil
     }
 
     /// The version the restarted App opened first.

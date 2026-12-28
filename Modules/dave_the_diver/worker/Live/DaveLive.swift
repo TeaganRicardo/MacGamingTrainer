@@ -97,11 +97,11 @@ final class DaveLive {
     /// or while the native runtime is unavailable. A scan never opens a new connection.
     func status() -> WorkerReply { status(unanswered: false) }
 
-    /// `unanswered`: the game did not start the read sent on its existing lease.
-    /// It may be loading, or it may have failed its own upkeep and now ignore
-    /// every request until it restarts. Only discovery's Ping can tell. A second
-    /// read as well could outlast the Host's wait for this reply.
-    private func status(unanswered: Bool) -> WorkerReply {
+    /// `unanswered`: the read on the existing lease did not produce a usable
+    /// observation. It may be loading, or its upkeep may have invalidated the
+    /// route after hot admission. Only discovery's Ping can tell. Never send
+    /// another gameplay packet while classifying that failed read.
+    private func status(unanswered: Bool, failedRead: (owner: ProcessLifetime, issue: StatusIssue)? = nil) -> WorkerReply {
         let active: BackendTarget? = unanswered ? nil
             : session.binding.flatMap { direct.activeBoundTarget(matching: $0.lifetime) }
         let target: BackendTarget
@@ -111,7 +111,7 @@ final class DaveLive {
             guard let located = try? direct.locate() else {
                 let hadSession = session.binding != nil
                 close()
-                return reply(issue: hadSession ? .discovery : nil)
+                return reply(issue: hadSession || failedRead != nil ? .discovery : nil)
             }
             target = located
         }
@@ -150,10 +150,19 @@ final class DaveLive {
                 return reply(pid: target.lifetime.pid, issue: .observation)
             } catch {
                 close()
+                // A failed hot publication or read can see a just-closed
+                // native lease without the no-start result above. Its cached
+                // discovery state no longer proves the route is healthy.
+                // Reclassify once; the cold path already spent its Ping budget.
+                if active != nil {
+                    return status(unanswered: true, failedRead: (target.lifetime, stage))
+                }
                 return reply(pid: target.lifetime.pid, issue: stage)
             }
         }
-        return reply(pid: target.lifetime.pid, issue: session.binding != nil && !observationCurrent ? .observation : nil)
+        let retiredIssue = failedRead.flatMap { target.lifetime.same($0.owner) ? $0.issue : nil }
+        return reply(pid: target.lifetime.pid,
+                     issue: retiredIssue ?? (session.binding != nil && !observationCurrent ? .observation : nil))
     }
 
     private func exchange(_ request: Packet) throws -> Snapshot {

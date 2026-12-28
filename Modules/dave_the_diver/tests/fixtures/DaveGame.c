@@ -152,19 +152,26 @@ int fixtureStart(const char *path, char *diagnostic, size_t capacity) {
 #include <dispatch/dispatch.h>
 static dispatch_source_t fixtureTimer;
 
-// Once this file exists, the game drops its protection and refuses it again, so
-// maintain() fails. The file is gone before that frame can claim a request.
-static void failUpkeep(void) {
+// Once this file exists, the game drops its protection and refuses it again,
+// so maintain() fails. Retire the native lease before acknowledging the
+// fixture trigger: the next hot read must classify the closed route, rather
+// than randomly racing the upkeep tick and its cancellation result.
+static const char *failUpkeep(void) {
     const char *path = getenv("MGT_DAVE_FIXTURE_UPKEEP");
-    if (!path || unlink(path) != 0) return;
+    if (!path || access(path, F_OK) != 0) return NULL;
     frame.protected = 0;
     refuseProtection = true;
+    return path;
 }
 
 static void fixtureTick(void *unused) {
     (void)unused;
-    failUpkeep();
+    const char *fault = failUpkeep();
     MGTDaveUpdate();
+    if (fault) {
+        MGTDaveUpdate();
+        assert(unlink(fault) == 0);
+    }
 }
 
 int fixtureDirectStart(const char *path, char *diagnostic, size_t capacity) {
