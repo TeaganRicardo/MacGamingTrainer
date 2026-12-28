@@ -854,7 +854,10 @@ private func changes(_ app: Journey, game: String) throws {
     try FileManager.default.removeItem(at: app.settings.deletingLastPathComponent().appendingPathComponent("fixture-blocked"))
     try FileManager.default.removeItem(at: app.settings.deletingLastPathComponent().appendingPathComponent("fixture-intent-cleared"))
     process = try start()
-    app.wait("the verified replacement released admission") { !reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy }
+    app.wait("the verified replacement released admission") {
+        !reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy
+            && (reopenedContext.model.connected || reopenedContext.model.connectionMode == .attachable)
+    }
     if !reopenedContext.model.connected { reopenedContext.model.connectFromHost(reason: .manual) }
     app.wait("the replacement game attached") { reopenedContext.model.connected && !reopenedContext.backendStatus.busy }
     guard count("set_gold") == writes + 4 else { fail("target replacement replayed an old edit") }
