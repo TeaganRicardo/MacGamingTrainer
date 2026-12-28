@@ -17,10 +17,6 @@ enum Hades2Direct {
         struct Symbol: Decodable { let rva: UInt64, prefix: String? }
         let symbols: [String: Symbol]
     }
-    private struct Manifest: Decodable {
-        struct Build: Decodable { let uuid: UUID }
-        let supportedBuild: Build
-    }
 
     /// Layout of `MGTDirectBootstrapArgs` in `Modules/hades2/native/CommandMailbox.c`.
     private enum ArgsLayout {
@@ -40,11 +36,11 @@ enum Hades2Direct {
               let queryUUID = Arm64MachBootstrap.packagedDylibUUID(at: query) else {
             throw DirectBootstrapRefusal.incompatible("Missing or unreadable Hades II native query helper")
         }
-        let build = try JSONDecoder().decode(Manifest.self, from: BackendFiles.moduleManifestData(at: WorkerConfiguration.manifestURL))
+        let declaredUUID = try BackendFiles.supportedBuildUUID(at: WorkerConfiguration.manifestURL)
         let table = try JSONDecoder().decode(
             Symbols.self, from: Data(contentsOf: module.appendingPathComponent("backend/symbols.json")))
         return Arm64MachPlan(
-            executableUUID: build.supportedBuild.uuid,
+            executableUUID: declaredUUID,
             code: table.symbols.compactMap { name, symbol in
                 symbol.prefix.map { DirectBootstrapCodeCheck(rva: symbol.rva, hex: $0, label: name) }
             },

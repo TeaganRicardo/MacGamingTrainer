@@ -71,6 +71,30 @@ final class ReferenceTests: XCTestCase {
         }
     }
 
+    func testDeclaredSupportedBuildUUIDUsesVerifiedManifestReader() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let export = directory.appendingPathComponent("exported.json")
+        let pack = directory.appendingPathComponent("pack.json")
+        let build = #""supportedBuild":{"uuid":"01234567-89ab-cdef-0123-456789abcdef"}"#
+        let expected = try XCTUnwrap(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
+        let legacy = Data(("{"+build+",}").utf8)
+        let validPack = Data((#"{"packSchemaVersion":1,"moduleProtocolVersion":1,"resources":[],"# + build + "}").utf8)
+        try legacy.write(to: export)
+        XCTAssertEqual(try BackendFiles.supportedBuildUUID(at: export), expected)
+        try validPack.write(to: pack)
+        XCTAssertEqual(try BackendFiles.supportedBuildUUID(at: pack), expected)
+        try legacy.write(to: pack)
+        XCTAssertThrowsError(try BackendFiles.supportedBuildUUID(at: pack))
+        for invalid in [#"{}"#, #"{"supportedBuild":{"uuid":null}}"#, #"{"supportedBuild":{"uuid":7}}"#,
+                        #"{"supportedBuild":{"uuid":"not-a-uuid"}}"#,
+                        #"{"packSchemaVersion":null,"# + build + "}"] {
+            try Data(invalid.utf8).write(to: export)
+            XCTAssertThrowsError(try BackendFiles.supportedBuildUUID(at: export))
+        }
+    }
+
     func testManifestDataReaderUsesPackMarkerBeforeTypedProjection() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

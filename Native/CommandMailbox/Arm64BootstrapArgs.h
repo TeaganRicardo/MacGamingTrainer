@@ -25,8 +25,10 @@ typedef struct {
     uint8_t expected_mailbox_uuid[16];
 } MGTArm64BootstrapHeader;
 
+_Static_assert(offsetof(MGTArm64BootstrapHeader, version) == 0, "version offset mismatch");
 _Static_assert(offsetof(MGTArm64BootstrapHeader, done) == 4, "done offset mismatch");
 _Static_assert(offsetof(MGTArm64BootstrapHeader, status) == 8, "status offset mismatch");
+_Static_assert(offsetof(MGTArm64BootstrapHeader, reserved) == 12, "reserved offset mismatch");
 _Static_assert(offsetof(MGTArm64BootstrapHeader, image_base) == 16, "image_base offset mismatch");
 _Static_assert(offsetof(MGTArm64BootstrapHeader, deadline_ns) == 24, "deadline offset mismatch");
 _Static_assert(offsetof(MGTArm64BootstrapHeader, expected_mailbox_uuid) == 32, "mailbox uuid offset mismatch");

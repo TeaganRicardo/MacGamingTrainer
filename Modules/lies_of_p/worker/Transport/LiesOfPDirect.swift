@@ -16,10 +16,6 @@ enum LiesOfPDirect {
         Arm64MachBootstrap.serve(plan: plan)
     }
 
-    private struct Manifest: Decodable {
-        struct Build: Decodable { let uuid: UUID }
-        let supportedBuild: Build
-    }
 
     /// The native entry uses the existing MGTArm64BootstrapHeader v1 layout.
     private enum ArgsLayout {
@@ -38,9 +34,9 @@ enum LiesOfPDirect {
     private static func plan() throws -> Arm64MachPlan {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let helper = module.appendingPathComponent("native/libMGTLiesOfP.dylib")
-        let manifest = try JSONDecoder().decode(Manifest.self, from: BackendFiles.moduleManifestData(at: WorkerConfiguration.manifestURL))
+        let declaredUUID = try BackendFiles.supportedBuildUUID(at: WorkerConfiguration.manifestURL)
         return Arm64MachPlan(
-            executableUUID: manifest.supportedBuild.uuid,
+            executableUUID: declaredUUID,
             code: [],
             helper: helper,
             entrySymbol: "MGTCommandMailboxDirectEntry",
