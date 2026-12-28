@@ -1,4 +1,3 @@
-# mgt-test: both
 """Exact published Hades feature catalog, independently of retired Python."""
 
 

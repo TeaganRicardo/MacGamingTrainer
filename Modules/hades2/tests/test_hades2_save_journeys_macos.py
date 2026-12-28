@@ -30,7 +30,6 @@ sys.path[:0] = [str(FIXTURES.parent), str(ROOT / "Tools")]
 from fixtures.hades2_journey_setup import stage
 from fixtures.hades2_journey_reader import read_save
 from hades2_save_fixture_build import compile_journey_worker
-from test_hades2_offline_save_contracts import CASES as OFFLINE_CASES
 from hades2_save_adoption import exercise as check_offline_adoption
 from hades2_dialogue_reset_journey import exercise as check_dialogue_reset
 from hades2_save_command_contract import exercise as check_command_contract
@@ -187,7 +186,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
         cwd=ROOT,
     )
     offline_cases = (
-        *OFFLINE_CASES,
         ("adoption", check_offline_adoption),
         ("dialogue_reset", check_dialogue_reset),
         ("command_contract", check_command_contract),

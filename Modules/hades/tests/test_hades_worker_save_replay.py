@@ -28,7 +28,7 @@ from swift_fixture_layout import portable_runtime_core_module
 from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
 
 
-def host_receipts(worker, host, root):
+def stage_module(root):
     module = root / "isolated/Modules/hades"
     copies = module / "tests/fixtures"
     copies.mkdir(parents=True)
@@ -74,10 +74,15 @@ def host_receipts(worker, host, root):
         "hostVersion": HOST_PROTOCOL_VERSION, "moduleVersion": selected.module_protocol_version,
         "gameJSON": json.dumps(selected.public_metadata()),
     }))
+    return module
+
+
+def host_receipts(worker, host, root):
+    module = stage_module(root)
+    copies = module / "tests/fixtures"
     launch_fixture([sys.executable, "-I", "-S", str(copies / "hades_save_host_receipts.py"), str(host),
                     FixtureWorker(str(worker)), str(module)], cwd=root / "isolated",
                    journey="hades.offline_save_host_receipts", provisional=True, check=True)
-    return module
 
 
 def shipping_save_smoke(host, module, root):
@@ -210,25 +215,22 @@ def main(*, workspace_only=False):
                                          modules=[portable_runtime_core_module(ROOT)])
         build_offline_executables("hades_save_replay", [replay, receipt_host])
         failures = []
-        exercise_unbound(binary, root)
-        for case in ((workspace,) if workspace_only else (progress, reward, codec, deep, workspace, readonly_scope)):
+        if workspace_only:
+            exercise_unbound(binary, root)
+        for case in ((workspace,) if workspace_only else (progress, reward, codec, deep, readonly_scope)):
             try:
                 case(binary)
             except Exception:
                 traceback.print_exc()
                 failures.append(case.__module__)
         try:
-            module = host_receipts(binary, host, root)
+            if workspace_only:
+                host_receipts(binary, host, root)
+            elif not linux:
+                shipping_save_smoke(host, stage_module(root), root)
         except Exception:
             traceback.print_exc()
-            failures.append("host_receipts")
-        else:
-            if not linux:
-                try:
-                    shipping_save_smoke(host, module, root)
-                except Exception:
-                    traceback.print_exc()
-                    failures.append("shipping_save_smoke")
+            failures.append("host_receipts" if workspace_only else "shipping_save_smoke")
         if failures:
             raise SystemExit("Offline Save replay failed: " + ", ".join(failures))
 

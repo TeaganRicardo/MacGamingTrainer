@@ -1,5 +1,7 @@
 """Minimal exact GVAS witness for the actual mounted independently installed pack."""
 import json
+import plistlib
+import subprocess
 from pathlib import Path
 import sys
 
@@ -41,7 +43,15 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
     fixture = home.parents[1] / "scripted-lies-of-p"
     if not (fixture / "pack/worker/lies_of_p-worker").is_file():
         fixture.mkdir()
-        build(fixture)
+        scripted = build(fixture)
+        # This build already has the deterministic transport required by
+        # the native Save chain. Keep its files separate from the mount.
+        signed = subprocess.run(["codesign", "--display", "--entitlements", "-", "--xml",
+                                 scripted / "worker/lies_of_p-worker"], check=True, capture_output=True)
+        assert plistlib.loads(signed.stdout) == {"com.apple.security.cs.debugger": True}
+        from lies_of_p_save_worker import exercise
+        exercise(scripted, module, fixture / "save-chain")
+        print("lies_of_p_signed_save_chain_ok", flush=True)
     data = home / "Library/Application Support/MacGamingTrainer/lies_of_p"
     data.mkdir(parents=True, exist_ok=True)
     (data / "worker-fixture-scenario.txt").write_text("acq-ordinary-mounted")

@@ -1,4 +1,3 @@
-# mgt-test: both
 """Which lost Hades room commands a later worker may settle, and the journal that says so."""
 
 import json

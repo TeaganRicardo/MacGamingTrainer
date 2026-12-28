@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# mgt-test: both
 """Hades II desired factors vs. stat percentages, tested with offline preference decoding."""
 import json
 from pathlib import Path
