@@ -143,143 +143,321 @@ private func verifyUnselectedEditor(_ model: TrainerPackModel, _ localization: T
     wait("the newly picked subject") { model.selectedSubject(row) == "b" }
 }
 
-/// Core owns metric-card geometry, single-line non-wrapping, horizontal width
-/// utilization, unified header lock slots, and secondary reset context menus.
-/// Enforce all five invariants once here so individual game modules only test
-/// their own Worker wiring, lock IDs, and module-specific copy.
+/// A transparent, fixture-only marker over the actual card surface. Its size
+/// follows the returned card, not the grid's proposal or a native text field.
+private struct MetricCardBounds: NSViewRepresentable {
+    let id: Int
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier("fixture.metricCard.\(id)")
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+@MainActor
+private final class MetricGateValues: ObservableObject {
+    @Published var language = TrainerPresentationLanguage.en
+    @Published var long = false
+    @Published var multiplier = "375"
+    @Published var vitalLocked = false
+    @Published var multiplierLocked = true
+    @Published var featureEnabled = false
+    var commits = 0
+
+    var titles: [String] {
+        switch (language, long) {
+        case (.en, false): ["Health", "Damage", "Ergo", "Speed", "Amount"]
+        case (.en, true): ["Very Long Localized Vital Health Title", "Very Long Localized Damage Multiplier Title",
+                           "Very Long Localized Ergo Balance Title", "Very Long Localized Attack Speed Title",
+                           "Very Long Localized Resource Amount Title"]
+        case (.zhCN, false): ["生命", "伤害", "货币", "速度", "数量"]
+        case (.zhCN, true): ["非常长的本地化生命体力最大值标题", "非常长的本地化实际伤害倍率标题",
+                             "非常长的本地化灵魂货币余额标题", "非常长的本地化攻击速度倍率标题",
+                             "非常长的本地化资源当前数量标题"]
+        }
+    }
+
+    var digits: String { long ? "999999999" : "9" }
+    var observed: String { long ? "999999999.99" : "1" }
+}
+
+/// Core owns the rendered surface and control geometry, independently of game
+/// declarations. Each actual card variant is exercised against short and long
+/// values in both product languages. The Worker journey below owns reset wiring.
 @MainActor
 private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizationStore) {
     let theme = TrainerTheme.standard
-    let contentWidth = theme.contentMinWidth - 2 * theme.pagePadding
-    let resetLabel = "Reset Multiplier to Default"
-    let vitalTitle = "Very Long Localized Vital Health Title"
-    let multiplierTitle = "Very Long Localized Damage Multiplier Title"
-    let counterTitle = "Very Long Localized Ergo Balance Title"
-    let statTitle = "Very Long Localized Attack Speed Title"
+    let contentWidth = theme.contentMinWidth
+    let values = MetricGateValues()
     let percentField = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "scale", percent: 25...10000, step: 1, reset: 100)
+    let lockIDs = ["trainer.lock.vitalLock", "trainer.lock.multiplierLock", "trainer.lock.amountFeature"]
 
     struct MetricGateHost: View {
-        let vitalTitle: String
-        let multiplierTitle: String
-        let counterTitle: String
-        let statTitle: String
-        let resetLabel: String
+        @ObservedObject var values: MetricGateValues
         let percentField: TrainerPercentField
-        @State private var vitalCurrent = "999999999"
-        @State private var vitalMaximum = "999999999"
-        @State private var multiplierText = "375"
-        @State private var counterText = "999999999"
-        @State private var statText = "150"
+        let lockIDs: [String]
         @State private var focused: String?
 
         var body: some View {
+            let titles = values.titles
             TrainerMetricGrid(columns: 4) {
                 TrainerVitalMetricCard(
-                    title: vitalTitle, icon: .heart, tint: .red,
-                    current: $vitalCurrent, maximum: $vitalMaximum,
+                    title: titles[0], icon: .heart, tint: .red,
+                    current: .constant(values.digits), maximum: .constant(values.digits),
                     focus: $focused, currentField: "vital.cur", maximumField: "vital.max",
                     editable: true, maximumEditable: false,
-                    accessory: .lock(locked: false, enabled: true, accessibilityIdentifier: "trainer.lock.vitalLock", action: {})
+                    accessory: .lock(locked: values.vitalLocked, enabled: true,
+                                     accessibilityIdentifier: lockIDs[0], action: { values.vitalLocked.toggle() })
                 )
+                .background { GeometryReader { proxy in MetricCardBounds(id: 0).frame(width: proxy.size.width, height: proxy.size.height) } }
                 TrainerMultiplierMetricCard(
-                    title: multiplierTitle, icon: .hit, tint: .orange,
-                    text: $multiplierText, focus: $focused, focusValue: "multiplier",
+                    title: titles[1], icon: .hit, tint: .orange,
+                    text: $values.multiplier, focus: $focused, focusValue: "multiplier",
                     meaning: .relativeScale, accessibilityIdentifier: "trainer.metric.multiplier",
                     editable: true, placeholder: "100", fieldHelp: nil,
-                    accessory: .lock(locked: true, enabled: true, accessibilityIdentifier: "trainer.lock.multiplierLock", action: {}),
-                    resetAction: TrainerMetricResetAction(label: resetLabel, enabled: true, action: {})
+                    accessory: .lock(locked: values.multiplierLocked, enabled: true,
+                                     accessibilityIdentifier: lockIDs[1], action: { values.multiplierLocked.toggle() }),
+                    onCommit: { values.commits += 1; return $0.text }
                 )
+                .background { GeometryReader { proxy in MetricCardBounds(id: 1).frame(width: proxy.size.width, height: proxy.size.height) } }
                 TrainerCounterMetricCard(
-                    title: counterTitle, icon: .coin, tint: .yellow,
-                    text: $counterText, focus: $focused, focusValue: "counter",
-                    accessory: .readOnly(detail: "Observed detail"),
-                    editable: true
+                    title: titles[2], icon: .coin, tint: .yellow,
+                    text: .constant(values.digits), focus: $focused, focusValue: "counter",
+                    accessory: .readOnly(), editable: true
                 )
+                .background { GeometryReader { proxy in MetricCardBounds(id: 2).frame(width: proxy.size.width, height: proxy.size.height) } }
                 TrainerStatMetricCard(
-                    title: statTitle, icon: .bolt, tint: .blue,
-                    text: $statText, focus: $focused, focusValue: "stat",
-                    unit: .percent(percentField), accessibilityIdentifier: "trainer.metric.stat",
-                    supported: true, available: true, editable: true,
-                    accessory: .readOnly()
+                    title: titles[3], icon: .bolt, tint: .blue,
+                    text: .constant(values.digits), focus: $focused, focusValue: "stat",
+                    unit: .percent(percentField), observedReading: values.observed, accessibilityIdentifier: "trainer.metric.stat",
+                    supported: true, available: true, editable: false, accessory: .readOnly()
                 )
+                .background { GeometryReader { proxy in MetricCardBounds(id: 3).frame(width: proxy.size.width, height: proxy.size.height) } }
+                TrainerAmountMetricCard(
+                    title: titles[4], icon: .coin, tint: .yellow,
+                    text: .constant(values.digits), focus: $focused, focusValue: "amount", editable: true,
+                    accessory: .feature(TrainerMetricFeatureLock(title: titles[4],
+                        state: TrainerFeaturePresentation(enabled: values.featureEnabled, supported: true, connected: true,
+                            active: values.featureEnabled, dormant: false, activationPending: false, canActivate: true, canEditDesired: true),
+                        help: "", accessibilityIdentifier: lockIDs[2], action: { values.featureEnabled.toggle() }))
+                )
+                .background { GeometryReader { proxy in MetricCardBounds(id: 4).frame(width: proxy.size.width, height: proxy.size.height) } }
             }
         }
     }
 
-    let page = NSHostingView(rootView: MetricGateHost(
-        vitalTitle: vitalTitle, multiplierTitle: multiplierTitle, counterTitle: counterTitle,
-        statTitle: statTitle, resetLabel: resetLabel, percentField: percentField
-    ).frame(width: contentWidth).trainerTheme(theme).environmentObject(localization))
+    let page = NSHostingView(rootView: MetricGateHost(values: values, percentField: percentField, lockIDs: lockIDs)
+        .frame(width: contentWidth).frame(maxHeight: .infinity)
+        // An unmistakable test canvas lets us distinguish painted card edges
+        // from a frame that has the correct size but no full-size surface.
+        .background(Color(red: 1, green: 0, blue: 1))
+        .trainerTheme(theme).environmentObject(localization))
     page.sizingOptions = []
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: contentWidth, height: 320),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = page
     window.orderBack(nil)
-    defer { window.contentView = nil; window.close() }
+    defer { localization.language = .en; window.contentView = nil; window.close() }
 
-    func field(_ id: String, in view: NSView) -> NSTextField? {
-        if let f = view as? NSTextField, f.accessibilityIdentifier() == id { return f }
-        return view.subviews.lazy.compactMap { field(id, in: $0) }.first
+    func view(_ root: NSView, matching: (NSView) -> Bool) -> NSView? {
+        if matching(root) { return root }
+        return root.subviews.lazy.compactMap { view($0, matching: matching) }.first
     }
-    let ids = [vitalTitle + ".current", "trainer.metric.multiplier", counterTitle, "trainer.metric.stat"]
-    wait("four metric cards mounted at minimum content width") {
+    func field(_ id: String) -> NSTextField? {
+        view(page) { ($0 as? NSTextField)?.accessibilityIdentifier() == id } as? NSTextField
+    }
+    func cardFrames() -> [NSRect] {
         page.layoutSubtreeIfNeeded()
-        return ids.allSatisfy { field($0, in: page) != nil }
-    }
-    let mountedFields = ids.map { field($0, in: page)! }
-    func frames() -> [NSRect] {
-        page.layoutSubtreeIfNeeded()
-        return mountedFields.map { $0.convert($0.bounds, to: page) }
-    }
-    let resting = frames()
-    guard resting[0].minX >= -1 && resting[3].maxX <= page.bounds.width + 1
-            && zip(resting, resting.dropFirst()).allSatisfy({ $0.0.maxX <= $0.1.minX + 1 }) else {
-        fail("Metric card row overflowed minimum content width")
-    }
-    let baselineMidY = resting[0].midY
-    let baselineHeight = resting[0].height
-    guard resting.allSatisfy({ abs($0.midY - baselineMidY) <= 1.5 && abs($0.height - baselineHeight) <= 1.5 }) else {
-        fail("Metric cards wrapped or diverged in row height: \(resting)")
-    }
-    for f in mountedFields {
-        guard f.usesSingleLineMode, f.cell?.wraps == false, f.cell?.isScrollable == true else {
-            fail("Metric field did not enforce single-line non-wrapping scrolling: \(f.accessibilityIdentifier())")
+        return (0..<5).compactMap { id in
+            view(page) { $0.identifier?.rawValue == "fixture.metricCard.\(id)" }.map { $0.convert($0.bounds, to: page) }
         }
     }
-    let counterField = mountedFields[2]
-    guard counterField.bounds.width >= 80 else {
-        fail("Counter metric field did not utilize card horizontal width: \(counterField.bounds.width)")
+    func shown(_ control: NativeAccessibilityControl) -> NSRect {
+        page.convert(window.convertFromScreen(control.frame), from: nil)
     }
-    let multiplierField = mountedFields[1]
-    let font = multiplierField.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    let sampleWidth = ("9999.99" as NSString).size(withAttributes: [.font: font]).width
-    guard multiplierField.bounds.width >= ceil(sampleWidth) + 8 else {
-        fail("Multiplier metric field clips 9999.99 at minimum content width: \(multiplierField.bounds.width)")
+    func paintedSize(_ card: NSRect) -> NSSize {
+        let rect = card.insetBy(dx: -2, dy: -2).integral.intersection(page.bounds)
+        guard let bitmap = page.bitmapImageRepForCachingDisplay(in: rect) else { fail("Missing metric card paint") }
+        page.cacheDisplay(in: rect, to: bitmap)
+        func painted(_ x: Int, _ y: Int) -> Bool {
+            guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+            return pixel.alphaComponent > 0.5 && !(pixel.redComponent > 0.9 && pixel.greenComponent < 0.1 && pixel.blueComponent > 0.9)
+        }
+        // Straight middle sections exclude the rounded corners.
+        let width = (0..<bitmap.pixelsWide).filter { painted($0, bitmap.pixelsHigh / 2) }.count
+        let height = (0..<bitmap.pixelsHigh).filter { painted(bitmap.pixelsWide / 2, $0) }.count
+        return NSSize(width: CGFloat(width) * rect.width / CGFloat(bitmap.pixelsWide),
+                      height: CGFloat(height) * rect.height / CGFloat(bitmap.pixelsHigh))
     }
-    for draftText in ["9999.99", "10000"] {
-        guard window.makeFirstResponder(multiplierField), let editor = multiplierField.currentEditor() as? NSTextView else {
-            fail("Could not focus multiplier metric field for wide draft check")
+
+    struct Sample {
+        let cards: [NSRect]
+        let text: [NSRect]
+        let fields: [NSTextField]
+    }
+    func sample() -> Sample {
+        var result: Sample?
+        wait("all five actual metric cards, headings, separators and suffixes") {
+            let cards = cardFrames()
+            let titles = values.titles
+            let ids = [titles[0] + ".current", "trainer.metric.multiplier", titles[2], "trainer.metric.stat", titles[4]]
+            let fields = ids.compactMap(field)
+            guard cards.count == 5, fields.count == 5 else { return false }
+            let controls = nativeAccessibilityControls(page)
+            func text(_ text: String, card: Int) -> NSRect? {
+                controls.filter { $0.role == "AXStaticText" && $0.text == text }
+                    .map(shown).first { !$0.isEmpty && cards[card].intersects($0) }
+            }
+            let titlesAndPieces = titles.enumerated().compactMap { text($0.element, card: $0.offset) }
+                + [text("/", card: 0), text(values.digits, card: 0), text("%", card: 1),
+                   text("% → " + values.observed, card: 3)].compactMap { $0 }
+            guard titlesAndPieces.count == 9, fields[0].stringValue == values.digits,
+                  fields[2].stringValue == values.digits, fields[3].stringValue == values.digits,
+                  fields[4].stringValue == values.digits else { return false }
+            result = Sample(cards: cards, text: titlesAndPieces, fields: fields)
+            return true
         }
-        editor.insertText(draftText, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
-        guard editor.string == draftText,
-              ceil((draftText as NSString).size(withAttributes: [.font: editor.font!]).width) <= editor.visibleRect.width else {
-            fail("Wide multiplier draft clipped at minimum content width: \(draftText)")
+        let sample = result!
+        let cards = sample.cards
+        let fields = sample.fields.map { $0.convert($0.bounds, to: page) }
+        let paint = cards.map(paintedSize)
+        let expectedWidth = (contentWidth - 3 * 12) / 4
+        guard abs(page.bounds.width - contentWidth) <= 1,
+              cards.allSatisfy({ abs($0.width - expectedWidth) <= 1.5 && page.bounds.insetBy(dx: -1, dy: -1).contains($0) }),
+              cards.prefix(4).allSatisfy({ abs($0.midY - cards[0].midY) <= 1.5 }),
+              zip(cards.prefix(4), cards.dropFirst().prefix(3)).allSatisfy({ abs($0.1.minX - $0.0.maxX - 12) <= 1.5 }),
+              zip(cards, paint).allSatisfy({ abs($0.0.width - $0.1.width) <= 1.5 && abs($0.0.height - $0.1.height) <= 1.5 }),
+              paint.prefix(4).allSatisfy({ abs($0.height - paint[0].height) <= 1.5 }) else {
+            fail("Metric card surface geometry: cards=\(cards), paint=\(paint)")
         }
-        let editing = frames()
-        guard zip(resting, editing).allSatisfy({ abs($0.0.minY - $0.1.minY) <= 1 && abs($0.0.height - $0.1.height) <= 1 }) else {
-            fail("Wide draft wrapped or displaced sibling metric cards")
+        guard [1, 2, 3].allSatisfy({ abs(fields[$0].midY - fields[1].midY) <= 1.0 }),
+              zip(cards, fields).allSatisfy({ $0.0.insetBy(dx: -1, dy: -1).contains($0.1) }) else {
+            fail("Metric value field alignment: \(fields)")
         }
-        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        for f in sample.fields {
+            guard f.usesSingleLineMode, f.cell?.wraps == false, f.cell?.isScrollable == true else {
+                fail("Metric field did not enforce single-line scrolling: \(f.accessibilityIdentifier())")
+            }
+        }
+        guard !sample.fields[3].isEnabled,
+              [2, 4].allSatisfy({ fields[$0].width >= cards[$0].width - 26 }) else {
+            fail("Read-only field or full card width was lost")
+        }
+        let controls = nativeAccessibilityControls(page)
+        guard !controls.contains(where: { $0.role == "AXCheckBox" || $0.role == "AXSwitch" }) else {
+            fail("A metric card rendered a checkbox or switch instead of a padlock")
+        }
+        let locks = controls.filter { $0.identifier?.hasPrefix("trainer.lock.") == true }
+        guard locks.count == 3, Set(locks.compactMap(\.identifier)) == Set(lockIDs),
+              locks.allSatisfy({ $0.role == "AXButton" && $0.enabled }) else {
+            fail("Metric header did not render exactly the genuine locks")
+        }
+        for (index, id) in zip([0, 1, 4], lockIDs) {
+            let lock = shown(locks.first { $0.identifier == id }!)
+            guard abs(lock.width - 26) <= 1.5, abs(lock.height - 24) <= 1.5,
+                  abs(cards[index].maxX - lock.maxX - 12) <= 1.5,
+                  abs(lock.midY - sample.text[index].midY) <= 2 else {
+                fail("Padlock is not in its 26 × 24 header slot: \(id) \(lock)")
+            }
+        }
+        // Long labels on lockless cards must stop before the reserved slot.
+        if values.long && [2, 3].contains(where: { cards[$0].maxX - sample.text[$0].maxX < 41 }) {
+            fail("Lockless metric lost its reserved header footprint")
+        }
+        for (frame, index) in zip(sample.text, [0, 1, 2, 3, 4, 0, 0, 1, 3]) {
+            guard cards[index].insetBy(dx: -1, dy: -1).contains(frame) else { fail("Metric text escaped its card") }
+        }
+        return sample
+    }
+    for language in TrainerPresentationLanguage.allCases {
+        localization.language = language
+        values.language = language
+        values.long = false
+        let short = sample()
+        values.long = true
+        let long = sample()
+        guard zip(short.cards, long.cards).allSatisfy({ abs($0.0.height - $0.1.height) <= 1.5 && abs($0.0.midY - $0.1.midY) <= 1.5 }),
+              zip(short.text, long.text).allSatisfy({ $0.1.height <= $0.0.height + 1.0 }) else {
+            fail("Long metric titles, values, separators or suffixes grew vertically")
+        }
+        let multiplier = long.fields[1]
+        let font = multiplier.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        guard multiplier.bounds.width >= ceil(("9999.99" as NSString).size(withAttributes: [.font: font]).width) + 8 else {
+            fail("Multiplier field is too narrow for its declared draft")
+        }
+        for draft in ["9999.99", "10000"] {
+            guard window.makeFirstResponder(multiplier), let editor = multiplier.currentEditor() as? NSTextView else {
+                fail("Could not focus wide multiplier draft")
+            }
+            editor.insertText(draft, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            let editingCards = cardFrames()
+            guard editor.string == draft,
+                  ceil((draft as NSString).size(withAttributes: [.font: editor.font!]).width) <= editor.visibleRect.width,
+                  editingCards.count == long.cards.count,
+                  zip(long.cards, editingCards).allSatisfy({ abs($0.0.midY - $0.1.midY) <= 1 && abs($0.0.height - $0.1.height) <= 1 }) else {
+                fail("Wide draft clipped, wrapped or displaced actual metric cards")
+            }
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("cancelled wide draft restores the original value without commit") {
+                multiplier.stringValue == "375" && multiplier.currentEditor() == nil
+            }
+            guard values.multiplier == "375", values.commits == 0 else { fail("Escape committed a draft") }
+        }
     }
     let controls = nativeAccessibilityControls(page)
-    guard controls.contains(where: { $0.identifier == "trainer.lock.vitalLock" && $0.role == "AXButton" }),
-          controls.contains(where: { $0.identifier == "trainer.lock.multiplierLock" && $0.role == "AXButton" }) else {
-        fail("Unified metric-card lock buttons missing from card headers")
+    for id in lockIDs {
+        guard controls.first(where: { $0.identifier == id })?.press() == true else { fail("Could not press " + id) }
     }
-    guard !controls.contains(where: { $0.role == "AXButton" && ($0.label == resetLabel || $0.identifier == resetLabel) }) else {
-        fail("Metric-card reset action leaked into primary card header instead of secondary context menu")
+    wait("the genuine lock and feature actions") { values.vitalLocked && !values.multiplierLocked && values.featureEnabled }
+}
+
+/// Select the actual secondary SwiftUI context menu on a mounted, declared
+/// metric header. The native menu must exist and its action must reach the real
+/// reference Worker; a missing primary reset alone is not a passing result.
+@MainActor
+private func selectSecondaryMetricReset(in host: NSView, title: String, resetLabel: String) {
+    let window = host.window!
+    var header: NativeAccessibilityControl?
+    wait("the declared reset metric header") {
+        host.layoutSubtreeIfNeeded()
+        let controls = nativeAccessibilityControls(host)
+        guard !controls.contains(where: { $0.role == "AXButton" && $0.label == resetLabel }) else {
+            fail("Metric reset leaked into the primary header")
+        }
+        header = controls.first { $0.role == "AXStaticText" && $0.text == title && !$0.frame.isEmpty }
+        return header != nil
     }
+    let frame = window.convertFromScreen(header!.frame)
+    func event(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: NSPoint(x: frame.midX, y: frame.midY),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: type == .rightMouseDown ? 1 : 0)!
+    }
+    var selected = false
+    let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { notification in
+        MainActor.assumeIsolated {
+            guard let menu = notification.object as? NSMenu else { return }
+            // The menu itself owns AppKit's nested event-tracking loop.
+            let timer = Timer(timeInterval: 0.10, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    defer { menu.cancelTrackingWithoutAnimation() }
+                    guard let item = menu.items.firstIndex(where: { $0.title == resetLabel && $0.isEnabled }) else { return }
+                    menu.performActionForItem(at: item)
+                    selected = true
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            RunLoop.main.add(timer, forMode: .eventTracking)
+        }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    window.sendEvent(event(.rightMouseDown))
+    window.sendEvent(event(.rightMouseUp))
+    wait("enabled action in the native secondary metric reset menu") { selected }
 }
 
 /// A Core with no game compiled in opens a genuine, separately built pack,
@@ -402,6 +580,36 @@ struct DeclaredPackJourney {
         guard refusal?.code == "stale_action", shows(gold: "125", gifts: "1") else {
             fail("A stale action was not refused: \(String(describing: refusal))")
         }
+        wait("the declared power metric is mounted") {
+            field("trainer.metric.power", in: host)?.isEnabled == true
+        }
+        let power = field("trainer.metric.power", in: host)!
+        power.scrollToVisible(power.bounds)
+        guard window.makeFirstResponder(power), let editing = power.currentEditor() as? NSTextView else {
+            fail("Could not edit the declared power metric")
+        }
+        editing.insertText("200", replacementRange: NSRange(location: 0, length: editing.string.utf16.count))
+        guard window.makeFirstResponder(nil) else { fail("Could not commit the declared power metric") }
+        wait("the actual nondefault power receipt and native field") {
+            model.number("power") == 2 && power.stringValue == "200" && power.currentEditor() == nil
+                && context.session.hasNothingPending
+        }
+        let sink = context.services.logSink
+        func valueWrites() throws -> Int {
+            sink.flush()
+            return try String(contentsOf: sink.currentLogURL(), encoding: .utf8).split(separator: "\n")
+                .filter { $0.contains(" HOST request set_value ·") }.count
+        }
+        let beforeReset = try valueWrites()
+        let title = localization.string("referencePack.power")
+        let resetLabel = localization.string("referencePack.resetPower", arguments: [title])
+        guard resetLabel == "Restore Attack Power to Default" else { fail("Declared reset label did not resolve") }
+        selectSecondaryMetricReset(in: host, title: title, resetLabel: resetLabel)
+        wait("the actual secondary reset receipt") {
+            model.number("power") == 1 && power.stringValue == "100" && context.session.hasNothingPending
+        }
+        guard try valueWrites() == beforeReset + 1 else { fail("Secondary reset did not send exactly one value command") }
+
         try verifyEditorLines(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)

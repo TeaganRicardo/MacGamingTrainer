@@ -171,8 +171,8 @@ enum Hades2PackParity: MountedPackParityOwner {
         }
         journey.changeLanguage(.en)
         func reading(_ id: String) -> Double? { model.state?.controls[id]?.value?.number }
-        // Preserve the original expanded four-column metric geometry and long
-        // damage-factor draft, with the actual detached durable setting.
+        // Keep the actual detached Worker receipt and model draft ownership;
+        // the shared Core journey owns wide-field and sibling-card geometry.
         model.expandedSections.insert("values")
         let metricIDs = ["damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange"].map { "trainer.metric." + $0 }
         journey.type("375",in:metricIDs[0])
@@ -191,14 +191,29 @@ enum Hades2PackParity: MountedPackParityOwner {
             journey.wait("expanded native metric row") { metricIDs.allSatisfy { journey.field($0) != nil } }
             let damage = journey.field(metricIDs[0])!
             damage.scrollToVisible(damage.bounds)
-            func frames() -> [NSRect] {
-                journey.host.layoutSubtreeIfNeeded()
-                return metricIDs.map { id in let field = journey.field(id)!; return field.convert(field.bounds,to:journey.host) }
+            let context = journey.context("hades2")
+            let sink = model.services.logSink
+            func writes() throws -> Int {
+                sink.flush()
+                return try String(contentsOf: sink.currentLogURL(), encoding: .utf8).split(separator: "\n")
+                    .filter { $0.contains(" HOST request set_desired ·") }.count
             }
-            let resting = frames()
-            journey.require(resting[0].minX >= -1 && resting[3].maxX <= journey.host.bounds.width + 1 &&
-                zip(resting.prefix(4),resting.dropFirst().prefix(3)).allSatisfy { $0.0.maxX <= $0.1.minX + 1 },
-                "expanded native four-column row overflowed")
+            journey.wait("settled original damage receipt") { context.session.hasNothingPending }
+            let before = try writes()
+            for text in ["9999.99", "10000"] {
+                journey.require(journey.window.makeFirstResponder(damage), "damage draft could not focus")
+                let draft = damage.currentEditor() as! NSTextView
+                draft.insertText(text, replacementRange: NSRange(location: 0, length: draft.string.utf16.count))
+                journey.require(draft.string == text, "damage draft was not entered")
+                draft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+                journey.wait("cancelled actual damage draft and original receipt") {
+                    damage.stringValue == "375" && reading("damageMultiplier") == 3.75
+                        && model.state?.controls["damageMultiplierLock"]?.value == .bool(true)
+                        && context.session.hasNothingPending
+                }
+                let after = try writes()
+                journey.require(after == before, "Escape dispatched a damage preference write")
+            }
             journey.type("1.5×",in:metricIDs[0])
             journey.require(reading("damageMultiplier") == 3.75 &&
                 journey.field(metricIDs[0])?.toolTip == journey.localization.localized("host.percent.legacyFactor",arguments:["150"]),
