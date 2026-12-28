@@ -45,7 +45,11 @@ check_module_localization("hades", expected_namespace="hades", check_swift_cjk=F
 # 4. Generated flags, active timeouts and the native offline-editor routes.
 check_command_contract_codegen("hades")
 declared = {row["name"]: row for row in load_command_rows(ROOT / "Modules/hades/module.json")}
-assert "catalog" in declared
+assert {name for name, row in declared.items() if row.get("pureObservation")} == {
+    "catalog", "observe_status", "list_profiles",
+    "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_detail",
+    "save_editor_review", "save_editor_preview_recovery",
+}
 for operation in ("inventory", "open", "close", "target", "query", "detail", "stage", "unstage",
                   "review", "cancel", "apply", "preview_recovery", "confirm_recovery"):
     route = declared[f"save_editor_{operation}"]

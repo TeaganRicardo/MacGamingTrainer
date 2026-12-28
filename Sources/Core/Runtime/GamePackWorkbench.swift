@@ -1117,18 +1117,8 @@ extension GamePackWorkbench {
         }
         var workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
                                       prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
-        // These alternatives must never depend on permission to write game
-        // memory. A local-only settings command may still need file ownership.
-        for (name, action) in [("localDisconnect", workbench.session.localDisconnect),
-                               ("localDisableAll", workbench.session.localDisableAll),
-                               ("localQuit", workbench.session.localQuit)] {
-            guard let action else { continue }
-            guard let rule = manifest.commands.first(where: { $0.name == action.live.command }),
-                  !rule.requiresTrustedTarget, !rule.supportsOfflineIntent,
-                  name != "localDisconnect" || !rule.requiresTargetOwnership else {
-                throw GamePackValidationError.invalidField("Pack workbench: session.\(name) must not require a trusted live target.")
-            }
-        }
+        try workbench.checkSessionAvailability(commands: manifest.commands,
+                                               resetsSettingsOnQuit: !manifest.capabilities.quitResetSettingsPaths.isEmpty)
         // The Host starts a Worker on quit for these paths, and only `quit` tells it why.
         guard manifest.capabilities.quitResetSettingsPaths.isEmpty || workbench.session.quit != nil else {
             throw GamePackValidationError.invalidField("Pack workbench: quitResetSettingsPaths needs session.quit.")
@@ -1144,6 +1134,77 @@ extension GamePackWorkbench {
             workbench.catalogs[editor.id] = try ResourceCatalog.validated(resource(catalog), editor: editor)
         }
         return workbench
+    }
+
+    /// A live pack must retain an admissible observation and local release
+    /// route when its ordinary game-side commands cannot be trusted. An
+    /// offline-only workbench has no live route to release.
+    private func checkSessionAvailability(commands: [TrainerCommandRule], resetsSettingsOnQuit: Bool) throws {
+        let rules = Dictionary(uniqueKeysWithValues: commands.map { ($0.name, $0) })
+        let live = session.connect != nil
+
+        func require(_ valid: Bool, _ message: @autoclosure () -> String) throws {
+            if !valid { throw GamePackValidationError.invalidField("Pack workbench: " + message()) }
+        }
+        func observation(_ command: String, for role: String) throws {
+            let rule = rules[command]!
+            try require(rule.pureObservation && !rule.requiresTrustedTarget && !rule.requiresTargetOwnership,
+                        "\(role) must use a pureObservation command independent of live target trust and ownership.")
+        }
+
+        if let passive = session.passiveRefresh {
+            try observation(passive.live.command, for: "session.passiveRefresh")
+        } else if live {
+            // The last report can still be connected when its ownership or
+            // native route is lost. Either ordinary request must be safe.
+            for request in [session.refresh.live, session.refresh.offline].compactMap({ $0 }) {
+                try observation(request.command, for: "session.refresh (no session.passiveRefresh)")
+            }
+        }
+        if let diagnostics = management?.diagnostics {
+            if let passive = diagnostics.passive {
+                try observation(passive.live.command, for: "management.diagnostics.passive")
+            } else if live {
+                try observation("diagnostics", for: "management.diagnostics (no passive alternative)")
+            }
+        }
+
+        // A lifecycle action that may submit a change cannot also be
+        // classified as an observation. An offline Quit may simply report
+        // status after the ephemeral session has already been released.
+        for (name, action) in [("connect", session.connect), ("launch", session.launch),
+                                ("disconnect", session.disconnect), ("disableAll", session.disableAll),
+                                ("restore", session.restore), ("quit", session.quit)] {
+            if let action {
+                try require(!rules[action.live.command]!.pureObservation,
+                            "session.\(name) live action cannot use a pureObservation command.")
+                // Connect and Launch themselves run while detached. A
+                // detached Disconnect or ephemeral Quit may just read status,
+                // but a requested reset of durable intent must not be called a read.
+                let offlineMustChange = ["connect", "launch", "disableAll", "restore"].contains(name)
+                    || (name == "quit" && resetsSettingsOnQuit)
+                if let offline = action.offline, offlineMustChange {
+                    try require(!rules[offline.command]!.pureObservation,
+                                "session.\(name) offline action cannot use a pureObservation command.")
+                }
+            }
+        }
+
+        for (name, local, normal) in [("localDisconnect", session.localDisconnect, session.disconnect),
+                                       ("localDisableAll", session.localDisableAll, session.disableAll),
+                                       ("localQuit", session.localQuit, session.quit)] {
+            try require(!live || normal == nil || local != nil, "session.\(name) is required for its live session action.")
+            guard let local else { continue }
+            let rule = rules[local.live.command]!
+            try require(!rule.requiresTrustedTarget && !rule.supportsOfflineIntent && !rule.pureObservation,
+                        "session.\(name) must use a local-only command without live target trust, offline intent, or pureObservation.")
+            if name == "localDisconnect" {
+                try require(!rule.requiresTargetOwnership, "session.localDisconnect must not require target ownership.")
+            }
+            if name == "localDisableAll" || name == "localQuit" && resetsSettingsOnQuit {
+                try require(rule.requiresTargetOwnership, "session.\(name) must require ownership to clear durable settings.")
+            }
+        }
     }
 
     static func validated(_ data: Data, commands: Set<String>, prefix: String, texts: Set<String>) throws -> GamePackWorkbench {
@@ -1263,11 +1324,15 @@ extension GamePackWorkbench {
         if let passive = session.passiveRefresh {
             try require(passive.offline == nil, "session.passiveRefresh has no offline alternative.")
         }
+        let ordinarySessionCommands = Set([session.refresh, session.passiveRefresh, session.connect, session.disconnect,
+                                           session.launch, session.disableAll, session.quit, session.restore,
+                                           session.reacquire, session.runtimeReset].compactMap { $0 }
+            .flatMap { [$0.live, $0.offline].compactMap { $0 }.map(\.command) })
         for (name, local, normal) in [("localDisconnect", session.localDisconnect, session.disconnect),
                                        ("localDisableAll", session.localDisableAll, session.disableAll),
                                        ("localQuit", session.localQuit, session.quit)] {
             if let local {
-                try require(normal != nil && local.offline == nil && local.live != normal?.live,
+                try require(normal != nil && local.offline == nil && !ordinarySessionCommands.contains(local.live.command),
                             "session.\(name) must be a distinct local-only action.")
             }
         }

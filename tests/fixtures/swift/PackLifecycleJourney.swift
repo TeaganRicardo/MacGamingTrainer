@@ -686,6 +686,32 @@ private func changes(_ app: Journey, game: String) throws {
     if app.value("enabled") != .bool(true) { app.toggleEnabled() }
     app.wait("durable enabled intent") { app.value("enabled") == .bool(true) && !available.backendStatus.busy }
     let writes = count("set_gold")
+
+    // The installed declaration (not a caller's interaction label) proves
+    // this read cannot write. Lose the actual Worker before its first
+    // reply while no mutation uncertainty exists at all.
+    let fixtureRoot = app.settings.deletingLastPathComponent()
+    let initialReadWorker = available.session.lifecycleID
+    let initialRevision = available.backendStatus.outcomeRevision
+    let initialReadLosses = count("fixture_pure_read_lost")
+    try Data().write(to: fixtureRoot.appendingPathComponent("fixture-terminal-read-crash"))
+    var pureReadFailure: BackendFailure?
+    available.model.send(available.model.workbench.session.refresh, operation: "host.refreshStatus",
+                         interaction: .observation, announceSuccess: false, failed: { pureReadFailure = $0 })
+    app.wait("replacement after the declared pure read lost its reply") {
+        pureReadFailure != nil && available.session.lifecycleID != initialReadWorker && available.backendStatus.backendAvailable
+            && !available.backendStatus.busy && available.model.state?.connectionMode == .attachable
+            && app.value("enabled") == .bool(true)
+    }
+    guard pureReadFailure?.code == "backend_interrupted", pureReadFailure?.outcomeUnknown == false,
+          !available.backendStatus.requiresTargetRestart, available.backendStatus.unresolvedOutcome == nil,
+          available.backendStatus.outcomeRevision == initialRevision,
+          count("fixture_pure_read_lost") == initialReadLosses + 1, count("set_gold") == writes else {
+        fail("a declared pure read invented mutation uncertainty or replayed a write")
+    }
+    if !available.model.connected { available.model.connectFromHost(reason: .manual) }
+    app.wait("the same target attached after pure read loss") { available.model.connected && !available.backendStatus.busy }
+
     app.setGold(16)
     app.wait("completed unconfirmed operation") { available.backendStatus.unresolvedOutcome != nil && !available.backendStatus.busy }
     guard !available.backendStatus.requiresTargetRestart else { fail("a completed business receipt blocked its transport") }
@@ -700,20 +726,36 @@ private func changes(_ app: Journey, game: String) throws {
     // An unrelated one-shot unknown must not discard the known durable
     // settings just because its first fresh observation loses the Worker.
     let beforeOneShot = available.session.lifecycleID
+    let earlierWarning = available.backendStatus.unresolvedOutcome
+    let earlierRevision = available.backendStatus.outcomeRevision
+    let beforeReadLosses = count("fixture_pure_read_lost")
     app.setGold(19)
     app.wait("replacement after uncertain one-shot") {
         available.session.lifecycleID != beforeOneShot && available.backendStatus.backendAvailable
             && !available.backendStatus.busy && app.value("enabled") == .bool(true)
     }
     guard count("set_gold") == writes + 3, !available.backendStatus.requiresTargetRestart,
-          available.backendStatus.unresolvedOutcome != nil else {
-        fail("uncertain one-shot lost unrelated desired settings, invented read uncertainty, or replayed itself")
+          available.backendStatus.unresolvedOutcome == earlierWarning,
+          available.backendStatus.outcomeRevision == earlierRevision &+ 1,
+          count("fixture_pure_read_lost") == beforeReadLosses + 1 else {
+        fail("uncertain one-shot lost unrelated desired settings, replaced the original warning, invented read uncertainty, or replayed itself")
     }
 
     if !available.model.connected { available.model.connectFromHost(reason: .manual) }
     app.wait("fresh attachment after replacement") { available.model.connected && !available.backendStatus.busy }
+    // This genuinely submitted mutation loses the transport before replying.
+    // The persisted original request ID, not the next request, owns the fence.
+    let withheldWorker = available.session.lifecycleID
     app.setGold(17)
-    app.wait("truly blocked route") { available.backendStatus.requiresTargetRestart && !available.backendStatus.busy }
+    app.wait("replacement after a withheld live write on a truly blocked route") {
+        available.session.lifecycleID != withheldWorker && available.backendStatus.backendAvailable
+            && available.backendStatus.requiresTargetRestart && !available.backendStatus.busy
+            && app.value("enabled") == .bool(true)
+    }
+    let blocked = fixtureRoot.appendingPathComponent("fixture-blocked")
+    let originalWriteID = try String(contentsOf: blocked, encoding: .utf8)
+    guard !originalWriteID.isEmpty, count("fixture_live_write_lost:" + originalWriteID) == 1,
+          count("set_gold") == writes + 4 else { fail("lost write replayed or lost its durable identity") }
     let nativeReset = count("disable_all"), nativeDisconnect = count("fixture_disconnect")
     let localReset = count("fixture_local_disable_all"), localDisconnect = count("fixture_local_disconnect")
     var resetReceipt: BackendReply?
@@ -789,11 +831,23 @@ private func changes(_ app: Journey, game: String) throws {
         !reopenedContext.backendStatus.busy && reopenedContext.model.state?.connectionMode == .attachable
             && reopenedContext.model.state?.sessionIssues?["connect"] == nil
     }
-    if !reopenedContext.backendStatus.requiresTargetRestart {
-        reopenedContext.model.connectFromHost(reason: .manual)
+    // Send the declared connect action through the real model/Worker wire,
+    // capturing its refusal to distinguish the earlier action from this new
+    // request. The Reference peer deliberately cannot settle lost receipts.
+    var earlierRefusal: BackendReply?
+    reopenedContext.model.send(reopenedContext.model.workbench.session.connect!, operation: "host.connectGame",
+                               announceSuccess: false, reply: { earlierRefusal = $0 })
+    app.wait("old route acknowledged by the replacement") {
+        earlierRefusal != nil && reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy
     }
-    app.wait("old route acknowledged by the replacement") { reopenedContext.backendStatus.requiresTargetRestart && !reopenedContext.backendStatus.busy }
-    guard reopenedContext.backendStatus.unresolvedOutcome != nil else { fail("replacement App erased the previous unknown") }
+    guard earlierRefusal?.failure?.earlierAction == true,
+          earlierRefusal?.failure?.earlierRequestID == originalWriteID,
+          earlierRefusal?.requestID != originalWriteID,
+          reopenedContext.backendStatus.unresolvedOutcome != nil,
+          try String(contentsOf: blocked, encoding: .utf8) == originalWriteID,
+          count("fixture_live_write_lost:" + originalWriteID) == 1 else {
+        fail("replacement App invented a fresh unknown, erased the original identity, or replayed the old write")
+    }
     // The fixture marker is state of this simulated game, not the shipped
     // trainer data. Retire it only after that game's verified process exit.
     exit(process)
@@ -810,7 +864,6 @@ private func changes(_ app: Journey, game: String) throws {
     // replacement, even though the game-side cleanup is unconfirmed.
     if app.value("enabled") != .bool(true) { app.toggleEnabled() }
     app.wait("intent before lost Disable All") { app.value("enabled") == .bool(true) && !reopenedContext.backendStatus.busy }
-    let fixtureRoot = app.settings.deletingLastPathComponent()
     try Data().write(to: fixtureRoot.appendingPathComponent("fixture-reset-crash"))
     let beforeReset = count("disable_all"), resetWorker = reopenedContext.session.lifecycleID
     reopenedContext.model.disableAll()

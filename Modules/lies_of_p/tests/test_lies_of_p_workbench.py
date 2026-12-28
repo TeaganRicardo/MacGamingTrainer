@@ -1775,6 +1775,17 @@ class Workbench(unittest.TestCase):
         self.assertEqual(weight["action"], {"command": "set_weight_penalty", "valueParam": "enabled"})
         self.assertTrue(weight["shortcut"])
         commands = {entry["name"]: entry for entry in read(MODULE / "commands.json")}
+        self.assertEqual({name for name, row in commands.items() if row.get("pureObservation")}, {
+            "status", "passive_status", "diagnostics", "list_profiles",
+            "query_selected_item", "query_humanity", "query_wheel",
+            "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_detail",
+            "save_editor_review",
+        })
+        for name in ("query_selected_item", "query_humanity", "query_wheel"):
+            self.assertTrue(commands[name]["requiresTrustedTarget"] and commands[name]["requiresTargetOwnership"])
+        self.assertTrue(commands["status"]["requiresTargetOwnership"])
+        for name in ("passive_status", "diagnostics"):
+            self.assertFalse(commands[name]["requiresTrustedTarget"] or commands[name]["requiresTargetOwnership"])
         self.assertTrue(commands["set_weight_penalty"]["requiresTargetOwnership"])
         self.assertFalse(commands["set_weight_penalty"]["supportsOfflineIntent"])
         self.assertNotIn("refill", commands)

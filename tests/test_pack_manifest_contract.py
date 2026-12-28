@@ -1120,6 +1120,164 @@ done
             reseal("workbench.json", json.dumps(dynamic))
             self.run_tool("verify-pack", pack)
 
+    def test_live_workbench_availability_contract(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-live-availability-") as td:
+            base = Path(td)
+            source = base / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], source)
+            commands = source / "commands.json"
+            rules = json.loads(commands.read_bytes())
+            for entry in rules:
+                if entry["name"] in ("status", "diagnostics"):
+                    entry["pureObservation"] = True
+            for name, trusted, ownership, observation in (
+                ("fixture_connect", True, True, False),
+                ("fixture_launch", True, True, False),
+                ("fixture_disconnect", True, True, False),
+                ("fixture_quit", True, True, False),
+                ("fixture_local_disconnect", False, False, False),
+                ("fixture_local_disable_all", False, True, False),
+                ("fixture_local_quit", False, False, False),
+                ("fixture_live_status", True, True, False),
+                ("fixture_passive_status", False, False, True),
+            ):
+                entry = dict(name=name, timeoutSeconds=6.0, requiresTrustedTarget=trusted,
+                             requiresTargetOwnership=ownership, supportsOfflineIntent=False)
+                if observation:
+                    entry["pureObservation"] = True
+                rules.append(entry)
+            commands.write_text(json.dumps(rules), encoding="utf-8")
+            declaration = source / "workbench.json"
+            original = json.loads(declaration.read_bytes())
+            original["session"].update(
+                connect={"command": "fixture_connect"},
+                disconnect={"command": "fixture_disconnect"},
+                quit={"command": "fixture_quit"},
+                localDisconnect={"command": "fixture_local_disconnect"},
+                localDisableAll={"command": "fixture_local_disable_all"},
+                localQuit={"command": "fixture_local_quit"},
+            )
+            declaration.write_text(json.dumps(original), encoding="utf-8")
+            pack = base / "pack"
+            manifest = self.stage_pack_tree("reference_pack", source, pack)
+            original_manifest = json.loads(manifest.read_bytes())
+            self.assertFalse(original_manifest["capabilities"]["recoversLostOutcomes"])
+            self.run_tool("verify-pack", pack)
+
+            def rule(document: dict, command: str) -> dict:
+                return next(entry for entry in document["commands"] if entry["name"] == command)
+
+            def fixture(change) -> None:
+                plan = json.loads(json.dumps(original))
+                document = json.loads(json.dumps(original_manifest))
+                change(plan, document)
+                workbench = pack / "workbench.json"
+                workbench.write_text(json.dumps(plan), encoding="utf-8")
+                next(entry for entry in document["files"] if entry["path"] == "workbench.json").update(
+                    sha256=hashlib.sha256(workbench.read_bytes()).hexdigest(), bytes=workbench.stat().st_size)
+                manifest.write_text(json.dumps(document), encoding="utf-8")
+
+            def explicit_passive(plan: dict, document: dict) -> None:
+                # Ordinary reads can synchronize runtime effects. The same
+                # truly passive command may supply distinct diagnostic params.
+                plan["session"].update(refresh={"command": "fixture_live_status",
+                                                 "offline": {"command": "status"}},
+                                       passiveRefresh={"command": "fixture_passive_status"})
+                rule(document, "diagnostics").pop("pureObservation")
+                plan["management"]["diagnostics"]["passive"] = {
+                    "command": "fixture_passive_status", "params": {"diagnostics": True}}
+
+            def optional_roles(plan: dict, _: dict) -> None:
+                for name in ("disableAll", "localDisableAll", "quit", "localQuit"):
+                    plan["session"].pop(name)
+
+            def durable_quit(_: dict, document: dict) -> None:
+                document["capabilities"]["quitResetSettingsPaths"] = ["reference_pack/settings.json"]
+                rule(document, "fixture_local_quit")["requiresTargetOwnership"] = True
+
+            # A live pack need not implement retained-receipt recovery or
+            # invent cleanup roles it does not offer, nor duplicate local
+            # release commands for an entirely ephemeral quit policy.
+            for valid in (
+                explicit_passive,
+                optional_roles,
+                durable_quit,
+                lambda p, _: p["session"].update(localQuit={"command": "fixture_local_disconnect"}),
+                lambda p, _: p["session"]["refresh"].update(offline={"command": "fixture_passive_status"}),
+                lambda p, _: p["session"]["quit"].update(offline={"command": "status"}),
+                lambda p, _: p["session"]["disconnect"].update(offline={"command": "status"}),
+            ):
+                fixture(valid)
+                self.run_tool("verify-pack", pack)
+
+            for fragment, change in (
+                ("session.connect live action cannot use a pureObservation command",
+                 lambda p, m: (p["session"].update(passiveRefresh={"command": "fixture_connect"}),
+                               rule(m, "fixture_connect").update(pureObservation=True, requiresTrustedTarget=False,
+                                                                 requiresTargetOwnership=False))),
+                ("session.connect offline action cannot use a pureObservation command",
+                 lambda p, _: p["session"]["connect"].update(offline={"command": "status"})),
+                ("session.launch offline action cannot use a pureObservation command",
+                 lambda p, _: p["session"].update(launch={"command": "fixture_launch", "offline": {"command": "status"}})),
+                ("session.disableAll offline action cannot use a pureObservation command",
+                 lambda p, _: p["session"]["disableAll"].update(offline={"command": "status"})),
+                ("session.quit offline action cannot use a pureObservation command",
+                 lambda p, m: (durable_quit(p, m), p["session"]["quit"].update(offline={"command": "status"}))),
+                ("session.localDisconnect is required", lambda p, _: p["session"].pop("localDisconnect")),
+                ("session.localDisableAll is required", lambda p, _: p["session"].pop("localDisableAll")),
+                ("session.localQuit is required", lambda p, _: p["session"].pop("localQuit")),
+                ("session.localQuit must be a distinct local-only action", lambda p, _: p["session"].pop("quit")),
+                ("session.localDisconnect must be a distinct local-only action",
+                 lambda p, _: p["session"].update(localDisconnect={"command": "fixture_disconnect", "params": {"local": True}})),
+                ("session.localDisableAll must be a distinct local-only action",
+                 lambda p, _: p["session"].update(localDisableAll={"command": "fixture_quit"})),
+                ("session.localQuit must be a distinct local-only action",
+                 lambda p, _: p["session"]["localQuit"].update(offline={"command": "fixture_passive_status"})),
+                ("session.localDisconnect must not require target ownership",
+                 lambda _, m: rule(m, "fixture_local_disconnect").update(requiresTargetOwnership=True)),
+                ("session.localDisconnect must use a local-only command",
+                 lambda _, m: rule(m, "fixture_local_disconnect").update(requiresTrustedTarget=True)),
+                ("session.localDisableAll must require ownership",
+                 lambda _, m: rule(m, "fixture_local_disable_all").update(requiresTargetOwnership=False)),
+                ("session.localDisableAll must use a local-only command",
+                 lambda _, m: rule(m, "fixture_local_disable_all").update(pureObservation=True)),
+                ("session.localQuit must require ownership",
+                 lambda _, m: m["capabilities"].update(quitResetSettingsPaths=["reference_pack/settings.json"])),
+                ("session.refresh (no session.passiveRefresh) must use a pureObservation command",
+                 lambda _, m: rule(m, "status").pop("pureObservation")),
+                ("session.refresh (no session.passiveRefresh) must use a pureObservation command",
+                 lambda _, m: rule(m, "status").update(requiresTrustedTarget=True)),
+                ("session.refresh (no session.passiveRefresh) must use a pureObservation command",
+                 lambda _, m: rule(m, "status").update(requiresTargetOwnership=True)),
+                ("session.refresh (no session.passiveRefresh) must use a pureObservation command",
+                 lambda p, _: p["session"]["refresh"].update(offline={"command": "fixture_live_status"})),
+                ("session.passiveRefresh must use a pureObservation command",
+                 lambda p, _: p["session"].update(passiveRefresh={"command": "fixture_live_status"})),
+                ("session.passiveRefresh must use a pureObservation command",
+                 lambda p, m: (p["session"].update(passiveRefresh={"command": "fixture_passive_status"}),
+                               rule(m, "fixture_passive_status").update(requiresTargetOwnership=True))),
+                ("management.diagnostics (no passive alternative) must use a pureObservation command",
+                 lambda _, m: rule(m, "diagnostics").pop("pureObservation")),
+                ("management.diagnostics.passive must use a pureObservation command",
+                 lambda p, _: p["management"]["diagnostics"].update(passive={"command": "fixture_live_status"})),
+                ("management.diagnostics.passive must use a pureObservation command",
+                 lambda p, m: (p["management"]["diagnostics"].update(passive={"command": "fixture_passive_status"}),
+                               rule(m, "fixture_passive_status").update(requiresTrustedTarget=True))),
+            ):
+                with self.subTest(fragment=fragment):
+                    fixture(change)
+                    result = self.run_tool("verify-pack", pack, check=False)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(fragment, result.stderr)
+
+            # Source packaging cannot bypass the same rejection that applies
+            # when a sealed bundle is verified or installed.
+            fixture(lambda p, _: p["session"].pop("localDisconnect"))
+            refused = self.run_tool("emit-pack-manifest", "--manifest", source / "module.json",
+                                    "--pack-dir", pack, "--worker", "worker/reference_pack-worker", check=False)
+            self.assertNotEqual(refused.returncode, 0, refused.stdout)
+            self.assertIn("session.localDisconnect is required", refused.stderr)
+
     def test_declared_workbench_refusals(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-workbench-") as td:
             pack = Path(td) / "pack"
@@ -1192,8 +1350,10 @@ done
                 "session.launch uses the undeclared command launch_game": lambda plan: plan["session"].update(launch={"command": "launch_game"}),
                 "session.passiveRefresh uses the undeclared command keep": lambda plan: plan["session"].update(passiveRefresh={"command": "keep"}),
                 "session.passiveRefresh has no offline alternative": lambda plan: plan["session"].update(passiveRefresh={"command": "status", "offline": {"command": "set_enabled"}}),
+                "session.passiveRefresh must use a pureObservation command": lambda plan: plan["session"].update(passiveRefresh={"command": "set_enabled"}),
                 "management.diagnostics.passive uses the undeclared command keep": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "keep"}),
                 "management.diagnostics.passive has no offline alternative": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "status", "offline": {"command": "set_enabled"}}),
+                "management.diagnostics.passive must use a pureObservation command": lambda plan: plan["management"]["diagnostics"].update(passive={"command": "set_enabled"}),
                 "session.reacquire uses the undeclared command keep": lambda plan: plan["session"].update(reacquire={"command": "keep"}),
                 "session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "params": {"stale": True}}),
                 "Pack workbench: session.reacquire has only a command": lambda plan: plan["session"].update(reacquire={"command": "status", "offline": {"command": "set_enabled"}}),

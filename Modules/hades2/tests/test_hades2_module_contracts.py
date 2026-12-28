@@ -114,10 +114,14 @@ check_feature_bindings_codegen()
 assert not (ROOT / "Modules/hades2/tools/generate_hades2_command_binding.py").exists()
 check_command_contract_codegen("hades2")
 declared = {row["name"]: row for row in load_command_rows(ROOT / "Modules/hades2/module.json")}
-for name in ("observe_status", "catalog"):
-    assert declared[name]["pureObservation"] is True and not declared[name]["requiresTrustedTarget"]
-for name in ("status", "resource_status", "connect", "disable_all", "finish_session"):
-    assert not declared[name].get("pureObservation", False)
+assert {name for name, row in declared.items() if row.get("pureObservation")} == {
+    "observe_status", "catalog", "runtime_reset", "diagnostics_passive", "list_profiles",
+    "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_detail",
+    "save_editor_review", "save_editor_preview_recovery",
+}
+assert declared["diagnostics"]["requiresTrustedTarget"]
+for name in ("observe_status", "catalog", "diagnostics_passive"):
+    assert not declared[name]["requiresTrustedTarget"] and not declared[name]["requiresTargetOwnership"]
 for name in ("local_disconnect", "local_disable_all", "local_quit"):
     assert not declared[name]["requiresTrustedTarget"] and not declared[name]["supportsOfflineIntent"]
 assert not declared["local_disconnect"]["requiresTargetOwnership"]
@@ -163,6 +167,7 @@ assert not any(resource.destination == "backend/SAVE_FORMAT_NOTICE.md" for resou
 workbench = json.loads((module / "workbench.json").read_bytes())
 management = workbench["management"]
 assert {"profiles", "diagnostics", "saveEditor"} <= management.keys()
+assert management["diagnostics"]["passive"] == {"command": "diagnostics_passive"}
 assert {item["action"]["command"] for item in management["maintenance"]} == {"prepare", "restore"}
 assert all(route in declared for route in ("list_profiles", "save_profile", "load_profile", "delete_profile", "manage_newer_profile"))
 rows = [row for section in workbench["sections"] for group in section["groups"] for row in group.get("rows", [])]

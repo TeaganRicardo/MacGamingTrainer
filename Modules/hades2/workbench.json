@@ -59,7 +59,10 @@
       "help": "hades2.profile.explanation"
     },
     "diagnostics": {
-      "help": "hades2.diagnostics.explanation"
+      "help": "hades2.diagnostics.explanation",
+      "passive": {
+        "command": "diagnostics_passive"
+      }
     },
     "saveEditor": {
       "icons": {
