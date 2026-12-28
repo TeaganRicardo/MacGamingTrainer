@@ -12,6 +12,7 @@ struct MetricPreEntry: Codable, Equatable {
     enum Phase: String, Codable { case awaitingOwner, eligibleOwner }
     var token: UUID
     var phase: Phase
+    var reportValue: BackendValue { .object(["token": .string(token.uuidString), "phase": .string(phase.rawValue)]) }
 }
 
 /// Where a game's data is, and the one file in it that the Host looks for before a
