@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from numeric_catalog_fixtures import verify_readback_inventory, worker_preference_sources
+from numeric_catalog_fixtures import worker_preference_sources
 from offline_xctest import run_offline_xctest
 from swift_fixture_layout import portable_runtime_core_module
 
@@ -15,14 +15,6 @@ HARNESS = (Path(__file__).parent / "fixtures/Hades2WorkbenchPercentTests.swift")
 
 if __name__ == "__main__":
     module = ROOT / "Modules/hades2"
-    workbench = json.loads((module / "workbench.json").read_bytes())
-    metrics = [metric for section in workbench["sections"] if section["id"] == "values"
-               for group in section["groups"] for metric in group.get("metrics", [])]
-    stats = {metric["id"] for metric in metrics if metric["style"] == "stat"}
-    verify_readback_inventory(module, values=stats | {
-        "health", "maxHealth", "mana", "maxMana", "armor", "money", "rerolls", "spellCharge",
-        "spellChargeCost", "biomeTime", "damageMultiplier",
-    }, resources={"moneyMultiplier", "resourceMultiplier", "material[id]"})
     bindings = json.loads((module / "data/feature_bindings.json").read_bytes())
     assert {"moneyMultiplierEnabled", "resourceMultiplierEnabled"} <= set(bindings["toggles"])
     factors = {

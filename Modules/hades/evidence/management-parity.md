@@ -117,7 +117,7 @@ Native source hashes and official bilingual identity extraction are owned by `Mo
 
 ## Independent acceptance for #1527
 
-Keep the comparisons while the old worker exists. The [dependency inventory](../../../docs/reference/core/backend-test-inventory.md)
+Keep the comparisons while the old worker exists. The [dependency inventory](https://github.com/TeaganRicardo/MacGamingTrainer/blob/710c02096414504efe896ee9bfeff207de6e3801/docs/reference/core/backend-test-inventory.md)
 tracks the older runners and helper imports. These are the durable checks, not a claim that all build tooling is independent:
 
 | Existing evidence in `tests/` | Replacement assertion or retained owner |

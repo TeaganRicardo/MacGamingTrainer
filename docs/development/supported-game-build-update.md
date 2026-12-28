@@ -1,22 +1,43 @@
 # Supported game build update
 
-This runbook updates **native game compatibility**, not the MacGamingTrainer product version. The only mutable supported-image identity for a module is `Modules/<id>/module.json.supportedBuild`. Keep every superseded native source snapshot and its existing hashes as historical evidence.
+Follow this when a game update changes the build we support. It is about the game's build, not our own version: leave `Info.plist` alone. `supportedBuild` in `Modules/<id>/module.json` is the only place that names the current build. Until the steps below are done, treat the new build as unverified and test writes only on temporary save trees.
 
-## Identify and preserve the input
+## Capture the new build
 
-1. Capture the untouched original game executable before Trainer preparation or patching. Record its SHA-256, exact Mach-O UUID for the game architecture, and the game's actual build identifier. For Steam installs, also record the appmanifest build ID. Use the source-backed identifier the game actually exposes.
-2. Preserve the actual game source/text tree and a file-hash manifest. Store any new research/reference snapshot under the owning game in `Modules/<id>/evidence/`; do not overwrite a frozen earlier-build snapshot. Name the new directory from the actual source build only when a versioned directory is useful.
-3. Verify the new image's ABI, symbol RVAs/signatures and native C/Lua offsets against the captured original. A matching UUID or a regenerated header does not verify these addresses.
+1. Take the untouched executable, before any preparation by the App. Record its SHA-256, the Mach-O UUID for the game's architecture, the version the game itself reports and, on Steam, the build ID from the app manifest.
+2. Save the game's scripts and texts together with a list of file hashes. New research goes into a new directory under `Modules/<id>/evidence/`. Leave the directories of earlier builds as they are, because their findings were only checked against those builds.
+3. Compare the native interfaces, symbol addresses and signatures, and C or Lua offsets with the new executable. A matching UUID or a regenerated header doesn't prove any of them.
 
-## Update the owning module and its dependents
+## Update the module
 
-4. Edit only the owning module's `module.json.supportedBuild` for the verified `architecture`, `uuid`, `originalExecutableSHA256`, `referenceDirectory`, `steamBuildID` (required when `steamAppId` is declared), and **exactly one** of `bundleVersion` / `contentBuildInfo` / `buildVersion` (use `buildVersion` for non-Steam builds). Keep `symbols.json` limited to offsets and signatures.
-5. Rebuild native reference-backed resources from the **new** source. For Hades I, regenerate the acquisition catalog and its adjacent permanent-resource catalog using `python3 Modules/hades/tools/generate_hades_catalog.py --content <captured-Content> --lua <Lua-interpreter> --output Modules/hades/data/catalog.json`, and inspect native source hashes and catalog scope before accepting changes. For Hades II, rebuild `ui_terminology.json` in the new reference directory, re-audit the picker-description coverage there as a new `resource_picker_coverage.json`, revalidate other snapshot-driven references, and regenerate `Modules/hades2/data/save_native_ids.json` from the captured `Content/Scripts` using `Modules/hades2/tools/generate_hades2_save_ids.py` when their source owners change. Review the separately curated `Modules/hades2/data/save_editor_metadata.json` tables against the new build, then render the matching Swift tables with `--swift-resources`, `--swift-history`, `--swift-arcana`, `--swift-equipment`, `--swift-relationships` and `--swift-narrative`. The extractor and all six renderers read data without loading the old adapter. For Dave the Diver, regenerate `item_catalog.json` in the new evidence directory with `Modules/dave_the_diver/tools/generate_item_catalog.py`. Verify the resulting field semantics and independent native evidence rather than copying new version literals into implementation code.
-6. For Hades II, re-verify each Save Editor owner listed in the new reference directory's `installed_source_hashes.json` (every owner names its consumer and the native behavior it trusts) against the new `Content/Scripts` sources. Only then record that file for the new build: its `target` and the SHA-256 of each listed file's exact installed bytes (for example `shasum -a 256 <file>`, with no BOM or newline normalization). Never carry the previous digests forward unverified; `Tools/supported_build.py` rejects a file whose `target` names another build, and until the new digests are recorded dialogue investigation and offline quest reward grants refuse the new installation.
-7. If the module declares `nativeUUIDHeader`, run `python3 Tools/supported_build.py --write-native-header <id>`. Review the generated header diff and rebuild every affected native library. Never manually edit the generated UUID bytes or preserve old native offsets under the new game identity without verification.
+4. Edit `supportedBuild`: `architecture`, `uuid`, `originalExecutableSHA256`, `referenceDirectory`, `steamBuildID` for a Steam game, and one of `bundleVersion`, `contentBuildInfo` or `buildVersion`. Update the offsets and signatures in `runtime/symbols.json` if the module has one.
+5. Regenerate the game's data as listed [below](#data-to-regenerate-for-each-game). Read each diff before you accept it, and check that the fields still mean the same.
+6. Run `python3 Tools/supported_build.py --write-native-header <id>`, review the header and rebuild the native libraries.
 
-## Validate and hand off
+## Verify
 
-8. Run `python3 Tools/supported_build.py` and `bash Tools/validate_game_module.sh --all`; these check the manifest, game-owned catalog/reference identity and generated headers. Run the portable and macOS test runners, [build and verify the game's pack](game-pack-workbench.md#try-a-pack), and run any native/game test needed to verify the changed ABI and behavior. While the new build is unverified, use temporary save trees for write tests. Avoid repeated intermediate CI pushes.
-9. Fix inconsistent native catalog/reference metadata at its generator or actual source, not by weakening the drift check. A changed game image is **unverified** until symbols, offsets and relevant behavior are proven. Record the precise source SHA, game build identifiers, reference hashes, generated data, checks performed and remaining acceptance work in the owning issue/PR.
-10. Do not change `Info.plist` merely because the supported **game** build changes. App product SemVer/build and release tags advance only in a separate deliberate release (see [Versions](../../AGENTS.md#versions)).
+7. Run `python3 Tools/supported_build.py` and `bash Tools/validate_game_module.sh --all`. If they report old data, fix the generator or its source, not the check.
+8. Run the Linux and macOS checks, [build and verify the pack](game-pack-workbench.md#try-a-pack), and test the changed behavior in the game. Attaching to a running game needs the owner's OK.
+9. In the pull request, record the build's identifiers, what you regenerated, what you checked and what is still open.
+
+## Data to regenerate for each game
+
+**Hades**, from the captured `Content` directory. The first command also writes `resource_catalog.json`.
+
+```bash
+python3 Modules/hades/tools/generate_hades_catalog.py --content CONTENT --lua LUA
+python3 Modules/hades/tools/generate_hades_save_catalog.py --content CONTENT
+python3 Modules/hades/tools/generate_hades_world_catalog.py --content CONTENT
+```
+
+**Hades II**
+
+- Rebuild `ui_terminology.json` in the new evidence directory and carry changed official wording into both string tables. Check which picker entries have official descriptions again and write a new `resource_picker_coverage.json`. Check any other data taken from the old snapshot.
+- Run `Modules/hades2/tools/generate_hades2_save_ids.py CONTENT/Scripts` and save its output as `data/save_native_ids.json`. Review the hand-kept tables in `data/save_editor_metadata.json`. Then print each `worker/Hades2Save*.generated.swift` with the script's `--swift-…` options, and the matching string table entries with `--worker-localizations`.
+- Check every owner in `installed_source_hashes.json` against the new scripts: does the game still behave as its `verifies` text says? Only then write the file for the new build, with the new `target` and the SHA-256 of each file's exact bytes. Until then, dialogue investigation and quest rewards refuse the new installation, which is right: copying the old hashes, or new ones without the check, would let them edit saves by outdated rules.
+
+**DAVE THE DIVER**: run `uv run --with UnityPy python Modules/dave_the_diver/tools/generate_item_catalog.py` for `item_catalog.json` and review the items it skips. Then follow the [module's own steps](../../Modules/dave_the_diver/evidence/native-direct.md#reusing-the-work-for-new-builds-and-controls) for the source hashes and Unity settings.
+
+**Dead Cells**: run `Modules/deadcells/tools/build_live_boot.py HLBOOT --direct-manifest Modules/deadcells/data/direct_overlay_patch.json`, with the installed `hlboot.dat` still beside the game's executable. Its opcode positions are fixed to one build, and `native/SupportedRuntimeImages.h` is kept by hand; see the [overlay notes](../../Modules/deadcells/evidence/20260616-23762174/direct-overlay-abi.md).
+
+**Lies of P**: check `native/SupportedLayout.h` by hand first, then run `Modules/lies_of_p/tools/symbols.py EXECUTABLE --write` for the symbol addresses. Check `data/save_rules.json` and `data/item_names.json` by hand against the new game data, set `steamBuildID` in the rules, and update both hashes in `worker/Save/LiesOfPSaveRuleData.swift`. Until they match, the Save Editor refuses every edit that needs these files.
