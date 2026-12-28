@@ -492,7 +492,17 @@ static void saveIdentity(void) {
     gameAPI = prior;
 }
 
+static void checkManagedMethodMetadata(void) {
+    const MGTManagedMethodShape instance = {2, false}, classMethod = {0, true};
+    assert(mgtManagedNameMatches("Read", "Read"));
+    assert(!mgtManagedNameMatches("read", "Read") && !mgtManagedNameMatches(NULL, "Read"));
+    assert(mgtManagedMethodKindMatches(instance, 0x0006) && !mgtManagedMethodKindMatches(instance, 0x0016));
+    assert(mgtManagedParameterCountMatches(instance, 2) && !mgtManagedParameterCountMatches(instance, 1));
+    assert(mgtManagedMethodKindMatches(classMethod, 0x0016) && mgtManagedParameterCountMatches(classMethod, 0));
+}
+
 int main(void) {
+    checkManagedMethodMetadata();
     prepare();
     saveIdentity();
     Scene scene = {.loot = allocate(NULL), .save = allocate(NULL), .signal = &signalManager, .player = &player,
