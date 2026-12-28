@@ -20,7 +20,13 @@ extension HadesColdConnect {
     ) throws -> Observation {
         func send(_ method: String, _ params: HadesPreferences.Fields) throws -> Observation {
             try perform(method, scope: action == .disableAll ? .session : .hero,
-                        deadline: deadline, current: current, validate: { $0.hasResidentPreferences },
+                        deadline: deadline, current: current, validate: { row in
+                            guard row.hasResidentPreferences else { return false }
+                            if method == "configure" || method == "disable_all" {
+                                return row.matchesMetricConfiguration(action == .disableAll ? HadesPreferences.defaults : desired)
+                            }
+                            return true
+                        },
                         dispatch: { try dispatch($0, method, params) })
         }
 
@@ -34,7 +40,7 @@ extension HadesColdConnect {
         guard let configured = observed, ready else {
             throw WorkerFailure("not_connected", "hades.error.notConnected")
         }
-        guard configured.hasResidentPreferences else {
+        guard configured.hasResidentPreferences, configured.matchesMetricConfiguration(values) else {
             throw WorkerFailure("debugger_protocol", "hades.error.connectionReplyInvalid")
         }
         var state = try restoreLocks(values, deadline: deadline, current: current,
@@ -61,6 +67,23 @@ extension HadesColdConnect {
 }
 
 extension HadesColdConnect.Observation {
+    /// A coefficient and its gate are one configuration. A correctly typed
+    /// but contradictory resident receipt cannot acknowledge the requested
+    /// configuration, nor can a missing active flag prove release.
+    func matchesMetricConfiguration(_ expected: HadesPreferences.Fields, names: Set<String> = HadesPreferences.metricFeatures) -> Bool {
+        guard let values = fields["features"] as? HadesPreferences.Fields,
+              let active = fields["activeFeatures"] as? HadesPreferences.Fields else { return false }
+        return names.allSatisfy { name in
+            let gate = HadesPreferences.metricGate(name)
+            guard let target = BackendFiles.number(expected[name]),
+                  BackendFiles.number(values[name]) == target,
+                  let enabled = expected[gate] as? Bool,
+                  HadesPreferences.receiptBool(values[gate]) == enabled,
+                  let running = HadesPreferences.receiptBool(active[gate]) else { return false }
+            return enabled || !running
+        }
+    }
+
     /// Never substitute intended values for missing readback. Validation uses
     /// the same canonical types as persistence, not equality to the request.
     var hasResidentPreferences: Bool {

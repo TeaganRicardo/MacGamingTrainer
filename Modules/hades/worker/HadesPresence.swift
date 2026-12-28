@@ -7,6 +7,7 @@ struct HadesPresence {
     struct Build {
         let bundle: URL
         let selected: Bool
+        let uniqueInstallation: Bool
         let steam: String
         let uuid: String?
         let mismatch: String?
@@ -28,6 +29,16 @@ struct HadesPresence {
             guard !ambiguous, let lifetime, let executable, let build, build.selected,
                   build.uuid != nil, build.mismatch == nil else { return nil }
             return BackendTarget(lifetime: lifetime, executable: TrainerTargetExecutable(executable.path))
+        }
+
+        /// Detached authority is only the unique verified install, not a
+        /// save, guessed process, or an old native owner.
+        var metricAcquisition: String? {
+            guard !ambiguous, let build, let uuid = build.uuid, build.mismatch == nil else { return nil }
+            if lifetime == nil {
+                guard !build.selected, build.uniqueInstallation, status == "not_running" else { return nil }
+            } else if verifiedTarget == nil { return nil }
+            return build.bundle.resolvingSymlinksInPath().path + ":" + uuid
         }
 
         func reply(preferences: [String: Any], recovery: [String: Any]?, error: Bool = false) -> WorkerReply {
@@ -93,7 +104,7 @@ struct HadesPresence {
         let active = path.flatMap { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? $0 : nil }
         let install = SteamBundleInstall.resolve(home: home, appID: appID, directory: "Hades",
                                                 appName: "Game.macOS.app", executableName: executableName,
-                                                selectedExecutable: active)
+                                                selectedExecutable: active, verifyUniqueness: target == nil)
         let exists = (try? install.executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         var result = Observation(lifetime: target?.lifetime, executable: path)
         if exists {
@@ -103,7 +114,7 @@ struct HadesPresence {
                     .lazy.map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
             }
         }
-        if exists && (active != nil || diagnostics) {
+        if exists && (active != nil || diagnostics || install.uniqueInstallation) {
             let build = SteamBundleInstall.metadata(at: install.manifest)["buildid"] as? String ?? ""
             var warnings = [String]()
             if result.version != supportedVersion {
@@ -115,7 +126,7 @@ struct HadesPresence {
             let uuid = install.sliceUUID(cpu: CPU_TYPE_X86_64)
             let mismatch = uuid == supportedUUID ? nil : "uuid \(uuid ?? "?") != \(supportedUUID)"
             if active != nil { result.warnings = warnings }
-            result.build = Build(bundle: install.bundle, selected: active != nil, steam: build,
+            result.build = Build(bundle: install.bundle, selected: active != nil, uniqueInstallation: install.uniqueInstallation, steam: build,
                                  uuid: uuid, mismatch: mismatch, warnings: warnings)
         }
         if active != nil && (!exists || result.build?.mismatch != nil) {

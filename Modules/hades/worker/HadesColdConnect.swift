@@ -26,6 +26,18 @@ final class HadesColdConnect {
         let scene: String
         let heroID: String
         let ready: Bool
+        var metricOwner: String? {
+            guard ready, let owner = fields["metricOwner"] as? String, !owner.isEmpty else { return nil }
+            return owner
+        }
+
+        /// New raw cards carry the precise native scope in their existing
+        /// opaque binding. Older Hero-scoped operations keep their own ABI.
+        func metricTargetMatches(_ target: HadesPreferences.Fields) -> Bool {
+            guard let hero = target["heroId"] as? String, !hero.isEmpty, hero.utf8.elementsEqual(heroID.utf8) else { return false }
+            return target["metricOwner"] as? String == metricOwner
+        }
+
         var hasLoadedResources: Bool {
             fields["resourcesReady"] as? Bool == true && ["house", "courtyard", "run", "loading"].contains(scene)
         }
@@ -167,7 +179,7 @@ final class HadesColdConnect {
         _ target: BackendTarget, socketPath: String, deadline: ContinuousClock.Instant,
         current: () -> ProcessLifetime?, bootstrap: (MailboxBootstrapRequest) throws -> [String: Any],
         verifiedPing: (String, ProcessLifetime) throws -> Bool, configure: (String) throws -> Receipt,
-        resume: ((String) throws -> Receipt)? = nil
+        validateConfigure: (Observation) -> Bool = { _ in true }, resume: ((String) throws -> Receipt)? = nil
     ) throws {
         let disconnected = WorkerFailure("not_connected", "hades.error.notConnected")
         let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
@@ -212,7 +224,7 @@ final class HadesColdConnect {
         case .released: break
         }
         guard try ping() else { throw disconnected }
-        try receive(.configure, owner: owner, valid: valid, dispatch: configure)
+        try receive(.configure, owner: owner, valid: valid, validate: validateConfigure, dispatch: configure)
     }
 
     /// Loading and the main menu have no ready Hero, but need another status

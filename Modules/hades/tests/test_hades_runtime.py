@@ -863,11 +863,35 @@ near(unit.properties.Duration, 0.1)
 assert(unit.properties.ClipSize == 7)
 assert(unit.OutgoingDamageModifiers[1].Name == "NativeDamage" and unit.OutgoingDamageModifiers[2].GlobalMultiplier == 3)
 do
+  local owner = runtime.status()
+  local savedMap = MapState
+  assert(owner.metricOwner and owner.metricContext and owner.metricGeneration)
+  MapState = {}
+  local replacement = runtime.status()
+  assert(replacement.heroId == owner.heroId and replacement.metricOwner ~= owner.metricOwner
+    and replacement.metricContext == owner.metricContext)
+  MapState = savedMap
+  assert(runtime.status().metricOwner == owner.metricOwner)
+  local savedHealth = unit.Health
+  unit.Health = nil
+  assert(runtime.status().health == nil, "missing bound reading must not become zero")
+  unit.Health = savedHealth
   local released = runtime.set_feature("damageMultiplierLocked", false)
-  assert(not released.activeFeatures.damageMultiplierLocked and released.features.damageMultiplier == 3)
+  assert(not released.activeFeatures.damageMultiplierLocked and released.features.damageMultiplier == 3
+    and released.metricApplied.damageMultiplier == 1)
   assert(#unit.OutgoingDamageModifiers == 1 and unit.OutgoingDamageModifiers[1].Name == "NativeDamage")
   local rearmed = runtime.set_feature("damageMultiplierLocked", true)
-  assert(rearmed.activeFeatures.damageMultiplierLocked and unit.OutgoingDamageModifiers[2].GlobalMultiplier == 3)
+  assert(rearmed.activeFeatures.damageMultiplierLocked and unit.OutgoingDamageModifiers[2].GlobalMultiplier == 3
+    and rearmed.metricApplied.damageMultiplier == 3)
+  local neutral = runtime.set_feature("damageMultiplier", 1, true)
+  assert(neutral.activeFeatures.damageMultiplierLocked and neutral.metricApplied.damageMultiplier == 1)
+  local savedSetup = SetupHeroObject
+  SetupHeroObject = function(...) return savedSetup(...) end
+  local unobserved = runtime.status()
+  assert(not unobserved.activeFeatures.damageMultiplierLocked and unobserved.dormantFeatures.damageMultiplierLocked
+    and unobserved.metricApplied.damageMultiplier == nil)
+  SetupHeroObject = savedSetup
+  runtime.set_feature("damageMultiplier", 3, true)
   local unmounted = runtime.set_feature("dashBonusLocked", false)
   assert(unit.properties.ClipSize == 2 and unmounted.features.dashBonus == 5)
   assert(runtime.set_feature("dashBonusLocked", true).activeFeatures.dashBonusLocked)

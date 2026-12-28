@@ -42,8 +42,10 @@ enum HadesPackReadings {
         case "disable_all":
             guard connected else { return "deferred" }
             guard let settings = receipt["features"] as? Fields,
-                  let active = receipt["activeFeatures"] as? [String: Bool],
-                  HadesPreferences.toggles.union(HadesPreferences.metricGates).allSatisfy({ settings[$0] as? Bool == false && active[$0] != true }) else {
+                  let active = receipt["activeFeatures"] as? Fields,
+                  HadesPreferences.toggles.union(HadesPreferences.metricGates).allSatisfy({
+                      HadesPreferences.receiptBool(settings[$0]) == false && HadesPreferences.receiptBool(active[$0]) == false
+                  }) else {
                 return "unconfirmed"
             }
             return "disabled"
@@ -311,12 +313,19 @@ enum HadesPackReadings {
                     }
                     result[id] = ["value": HadesPreferences.speedCoefficient(desired), "readback": readback]
                 }
-            } else if let lock = HadesPreferences.lockControls[id], let enabled = value as? Bool {
-                let dormant = (receipt["dormantFeatures"] as? [String: Bool])?[id] == true
-                let confirmed = ready && enabled && active[id] == true && !dormant
-                result[lock] = ["value": enabled, "active": confirmed]
+            } else if let lock = HadesPreferences.lockControls[id], let enabled = HadesPreferences.receiptBool(value) {
+                let dormant = HadesPreferences.receiptBool((receipt["dormantFeatures"] as? Fields)?[id]) == true
+                let confirmed = ready && enabled && HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[id]) == true && !dormant
+                result[lock] = ["value": enabled, "active": confirmed, "dormant": connected && enabled && dormant]
             } else if HadesPreferences.toggles.contains(id) {
                 result[id] = ["value": value, "active": ownerReady(id, in: receipt) && active[id] == true]
+            } else if HadesPreferences.metricFeatures.contains(id) {
+                var readback: Fields = ["kind": connected ? "configured" : "setting"]
+                if ready, let applied = receipt["metricApplied"] as? Fields,
+                   let coefficient = BackendFiles.number(applied[id]) {
+                    readback["value"] = coefficient
+                }
+                result[id] = ["value": value, "readback": readback]
             } else if HadesPreferences.featureKeys.contains(id) {
                 result[id] = ["value": value]
             }
@@ -330,15 +339,33 @@ enum HadesPackReadings {
 
         let target = receipt["target"] as? [String: String]
         let ownsHero = ready && target?["heroId"]?.isEmpty == false
+        let metricOwner = receipt["metricOwner"] as? String
+        let metricTarget: [String: String]? = target.map { target in
+            guard let metricOwner, !metricOwner.isEmpty else { return target }
+            return target.merging(["metricOwner": metricOwner]) { _, value in value }
+        }
         let unavailable: Fields = ["key": connected ? "hades.error.heroNotReady" : "hades.error.notConnected"]
         for id in ["health", "maxHealth", "money", "rerolls", "godGauge"] {
-            guard ownsHero, let value = receipt[id], !(value is NSNull), let target else {
+            guard ownsHero, let metricTarget else {
                 result[id] = ["issue": unavailable]
                 continue
             }
-            var state: Fields = ["value": value, "binding": ["target": target]]
-            if id == "health", let maximum = receipt["maxHealth"], !(maximum is NSNull) {
+            if id == "godGauge", HadesPreferences.receiptBool(receipt["metricGaugeReady"]) == false {
+                result[id] = ["issue": ["key": "hades.error.runtimeNotReady"]]
+                continue
+            }
+            var state: Fields = ["binding": ["target": metricTarget]]
+            if let value = receipt[id], !(value is NSNull), BackendFiles.number(value) != nil {
+                state["value"] = value
+            } else if metricOwner == nil {
+                result[id] = ["issue": unavailable]
+                continue
+            }
+            if id == "health", let maximum = receipt["maxHealth"], BackendFiles.number(maximum) != nil {
                 state["maximum"] = maximum
+                state["ceiling"] = maximum
+            } else if id == "godGauge", let maximum = receipt["maxGodGauge"], BackendFiles.number(maximum) != nil {
+                state["ceiling"] = maximum
             }
             result[id] = state
         }
@@ -350,8 +377,8 @@ enum HadesPackReadings {
                 state["issue"] = unavailable
             } else if !locked, let conflict, features[conflict] as? Bool == true {
                 state["issue"] = ["key": "host.workbench.unavailable"]
-            } else if let target {
-                state["binding"] = ["target": target]
+            } else if let metricTarget {
+                state["binding"] = ["target": metricTarget]
             }
             result[id] = state
         }
@@ -506,6 +533,28 @@ enum HadesPackReadings {
         var owners = ["hero": hero]
         if let room = world?["roomId"] as? String, !room.isEmpty { owners["room"] = room }
         return ["phase": "ready", "owners": owners]
+    }
+
+    /// Ordinary default-player health can be staged before the first owner;
+    /// run counters/Aid and selected resources require their actual scope.
+    static func addMetricGrant(_ grant: MetricPreEntry, to report: inout Fields) {
+        guard var controls = report["controls"] as? [String: Fields] else { return }
+        let wire = ["token": grant.token.uuidString, "phase": grant.phase.rawValue]
+        switch grant.phase {
+        case .awaitingOwner:
+            for id in ["health", "maxHealth", "healthLock"] {
+                guard let row = controls[id], let issue = row["issue"] as? Fields,
+                      ["hades.error.heroNotReady", "hades.error.notConnected"].contains(issue["key"] as? String ?? ""),
+                      id != "healthLock" || row["value"] as? Bool == false else { continue }
+                controls[id] = ["preEntry": wire]
+            }
+        case .eligibleOwner:
+            for id in ["health", "maxHealth", "money", "rerolls", "godGauge", "healthLock", "moneyLock", "rerollsLock"] {
+                guard let row = controls[id], row["issue"] == nil, row["binding"] != nil else { continue }
+                controls[id]?["preEntry"] = wire
+            }
+        }
+        report["controls"] = controls
     }
 
     static func report(_ receipt: Fields, rewards: [String: [Fields]], gainChoices: [Fields] = [], chamberObjects: [Fields] = []) -> Fields? {

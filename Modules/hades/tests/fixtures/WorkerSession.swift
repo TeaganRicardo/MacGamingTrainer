@@ -23,6 +23,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     private var commandWrongID: Bool { home.lastPathComponent == "command-wrong-id" }
     private lazy var speed = home.lastPathComponent == "clock-exit-refused" ? 2.5 : 1.0
     private var invincible = false
+    private var configuredFeatures: HadesPreferences.Fields?
 
     init(_ owner: ProcessLifetime) { self.owner = owner }
 
@@ -47,6 +48,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     func configure(_ id: String, features: HadesPreferences.Fields,
                    deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
         precondition(features["gameSpeed"] == nil && features["fullHealth"] != nil)
+        configuredFeatures = features
         if disconnectScenario { invincible = features["invincibility"] as? Bool == true }
         return try receive(id, "configure", deadline)
     }
@@ -71,9 +73,21 @@ private final class OwnedMailbox: HadesDirectMailbox {
             var features = HadesPreferences.residentFeatures(HadesPreferences.defaults)
             features["invincibility"] = invincible
             result = ["scene": "house", "heroReady": true, "heroId": "hero", "status": "ready",
-                      "features": features, "boonRarityTarget": "Heroic", "boonForceLegendary": false,
+                      "features": features, "activeFeatures": Dictionary(uniqueKeysWithValues: HadesPreferences.metricGates.map { ($0, false) }),
+                      "boonRarityTarget": "Heroic", "boonForceLegendary": false,
                       "boonForceDuo": false, "healthLocked": false, "moneyLocked": false,
                       "rerollsLocked": false, "resourceLocks": [String: Int]()]
+        }
+        if method == "configure", let configuredFeatures {
+            result["features"] = configuredFeatures
+            result["activeFeatures"] = Dictionary(uniqueKeysWithValues: HadesPreferences.metricGates.map { ($0, false) })
+            result["boonRarityTarget"] = "Heroic"
+            result["boonForceLegendary"] = false
+            result["boonForceDuo"] = false
+            result["healthLocked"] = false
+            result["moneyLocked"] = false
+            result["rerollsLocked"] = false
+            result["resourceLocks"] = [String: Int]()
         }
         let recovering = home.lastPathComponent.hasPrefix("lock-recovery-")
         if recovering {
@@ -152,6 +166,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
             let result: [String: Any] = [
                 "scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
                 "features": HadesPreferences.residentFeatures(HadesPreferences.defaults),
+                "activeFeatures": Dictionary(uniqueKeysWithValues: HadesPreferences.metricGates.map { ($0, false) }),
                 "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
                 "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
                 "resourceLocks": [String: Int](),

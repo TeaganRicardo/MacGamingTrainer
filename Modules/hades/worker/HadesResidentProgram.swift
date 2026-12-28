@@ -51,7 +51,10 @@ struct HadesResidentProgram {
     func command(_ id: String, method: String, values: [String: Any]) throws -> String {
         var source = try verified(id)
         if let scope = values["target"] as? [String: Any], let hero = scope["heroId"] as? String {
-            source += "\nif runtime.status().heroId ~= \(try LuaLiteral.encode(hero)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
+            source += "\nlocal observed=runtime.status()\nif observed.heroId ~= \(try LuaLiteral.encode(hero)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
+            if let metric = scope["metricOwner"] as? String {
+                source += "\nif observed.metricOwner ~= \(try LuaLiteral.encode(metric)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
+            }
         }
         let keys: [String]
         var deferred = false

@@ -24,9 +24,17 @@ extension HadesColdConnect {
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         guard WorkerRouter.validID(requestID) != nil else { throw invalid }
         var values: HadesPreferences.Fields = ["target": ["heroId": hero], "requestId": requestID]
+        if action == .setValue {
+            guard before.metricTargetMatches(target) else {
+                throw WorkerFailure("stale_target", "hades.error.staleTarget")
+            }
+            values["target"] = target
+        }
         func send(_ validate: (Observation) -> Bool) throws -> Observation {
             try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
-                        validate: { $0.hasValidLocks && validate($0) },
+                        validate: { row in
+                            row.hasValidLocks && (action != .setValue || row.metricTargetMatches(target)) && validate(row)
+                        },
                         dispatch: { try dispatch($0, action.rawValue, values) })
         }
 

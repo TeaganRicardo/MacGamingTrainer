@@ -59,6 +59,14 @@ def run(binary):
                   "malformed": "outcome_unknown", "changedHero": "outcome_unknown"}
         for name in faults:
             cases[name] = copy.deepcopy(cases["house"])
+        faults.update(metricTarget="outcome_unknown", metricGateMissing="outcome_unknown")
+        for name in ("metricTarget", "metricGateMissing"):
+            cases[name] = copy.deepcopy(cases["house"])
+            bad = cases[name]["steps"][1]["rows"][0]["result"]
+            if name == "metricTarget":
+                bad["features"]["damageMultiplier"] = 2
+            else:
+                del bad["activeFeatures"]["damageMultiplierLocked"]
         cases["malformed"]["steps"][1]["rows"][1]["result"]["features"].pop("moneyNoDecrease")
         cases["changedHero"]["steps"][1]["rows"][3]["result"]["heroId"] = "other"
         (root / "input.json").write_text(json.dumps(cases))
@@ -75,12 +83,13 @@ def run(binary):
             assert first["error"] is None and row["error"] == error
             assert row["desired"] == cases[name]["profile"] and row["shortcuts"] == cases[name]["shortcuts"]
             assert first == expected["house"][0]
-            assert row["trace"] == expected["house"][1]["trace"][:2 if name == "malformed" else 4]
+            count = 1 if name.startswith("metric") else 2 if name == "malformed" else 4
+            assert row["trace"] == expected["house"][1]["trace"][:count]
             if name == "refused":
                 assert row["recovery"] is None and row["state"]["boonForceDuo"] is True
                 assert row["state"]["fishingChance"] is None and row["state"]["chaosGateChance"] is None
             else:
                 assert row["state"] is None and row["recovery"]["method"] == row["trace"][-1]["method"]
                 assert row["recovery"]["outcome"] == ("confirmed" if name == "lostAck" else
-                                                       "unconfirmed" if name in ("malformed", "changedHero") else "unknown")
+                                                       "unconfirmed" if name in ("malformed", "changedHero", "metricTarget", "metricGateMissing") else "unknown")
         print("hades_connected_preferences_ok", len(outputs))

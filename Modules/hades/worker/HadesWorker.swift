@@ -17,6 +17,7 @@ final class HadesWorker: WorkerAdapter {
     private let lockRecovery = HadesLockRecovery()
     private var session: HadesWorkerSession?
     private var last = HadesPresence.Observation()
+    private var metricAuthority = MetricPreEntryAuthority<String, String>()
     private var committedShortcuts: Any?
     private struct TraitSelection {
         let hero: String
@@ -126,6 +127,9 @@ final class HadesWorker: WorkerAdapter {
         guard let packChoices, let packTraits, var report = HadesPackReadings.report(received.payload, rewards: packChoices.rewards,
             gainChoices: catalog.gainResourceChoices, chamberObjects: packChoices.chamberObjects) else { return received }
         packTraits.add(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
+        if let grant = metricGrant(received.payload, command: command) {
+            HadesPackReadings.addMetricGrant(grant, to: &report)
+        }
         if let command { report["shortcutFeedback"] = HadesPackReadings.shortcutFeedback(command, params: params, receipt: received.payload) }
         if let cleanup = received.payload["localCleanup"] as? String {
             report["shortcutFeedback"] = "unconfirmed"
@@ -137,6 +141,45 @@ final class HadesWorker: WorkerAdapter {
         return WorkerReply(fields, target: received.target)
     }
 
+    /// Only the Worker can grant a native acquisition. Core owns its draft
+    /// and consumes it after a fresh receipt; this never sends an edit.
+    private func metricGrant(_ receipt: [String: Any], command: String?) -> MetricPreEntry? {
+        guard let command, let action = SelectedWorkerCommand(rawValue: command),
+              ![.observeStatus, .localDisconnect, .localDisableAll, .localQuit, .disconnect,
+                .reloadPreferences, .disableAll, .finishSession, .loadProfile].contains(action),
+              receipt["localCleanup"] == nil else {
+            metricAuthority.retire()
+            return nil
+        }
+        guard loadedPreferences != nil else { metricAuthority.retire(); return nil }
+        guard let acquisition = last.metricAcquisition,
+              (receipt["pid"] as? NSNumber)?.int32Value == last.lifetime?.pid,
+              (receipt["recovery"] as? [String: Any]).map({ $0["outcome"] as? String == "unconfirmed" }) ?? true else {
+            metricAuthority.retire()
+            return nil
+        }
+        if receipt["connected"] as? Bool == true {
+            guard let session, session.matches(last), session.lockPersistenceFailure == nil,
+                  let generation = receipt["metricGeneration"] as? String, !generation.isEmpty,
+                  let observation = session.observation, observation.fields["metricGeneration"] as? String == generation else {
+                metricAuthority.retire()
+                return nil
+            }
+            let owner = observation.metricOwner
+            // A ready Hero without its precise native scope is a refusal,
+            // not a positive acquisition of a later Hero.
+            guard owner != nil || receipt["status"] as? String == "waiting" else {
+                metricAuthority.retire()
+                return nil
+            }
+            return metricAuthority.observe(acquisition: acquisition, lifetime: last.lifetime,
+                lease: session.metricLease.uuidString + ":" + generation, owner: owner,
+                context: observation.fields["metricContext"] as? String)
+        }
+        guard session == nil else { metricAuthority.retire(); return nil }
+        return metricAuthority.observe(acquisition: acquisition, lifetime: last.lifetime, lease: nil, owner: nil)
+    }
+
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
         if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
             return WorkerReply(try saves.hades(command, params: params))
@@ -144,6 +187,8 @@ final class HadesWorker: WorkerAdapter {
         guard let action = SelectedWorkerCommand(rawValue: command) else {
             throw WorkerFailure.invalid("Unknown Hades command")
         }
+        if [.localDisconnect, .localDisableAll, .localQuit, .disconnect, .reloadPreferences,
+            .disableAll, .finishSession, .loadProfile].contains(action) { metricAuthority.retire() }
         if [.localDisconnect, .localDisableAll, .localQuit].contains(action) {
             guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected local cleanup parameters") }
             return try localCleanup(reset: action != .localDisconnect)
@@ -311,6 +356,7 @@ final class HadesWorker: WorkerAdapter {
     }
 
     private func disconnect(disableEffects: Bool = false, allowSpeedReset: Bool = true) throws {
+        metricAuthority.retire()
         let lease = session
         session = nil
         if disableEffects { try lease?.disconnect() }
@@ -487,6 +533,7 @@ final class HadesWorker: WorkerAdapter {
     func stateForError() -> WorkerErrorObservation? { moduleErrorState()?.errorObservation }
 
     private func moduleErrorState() -> WorkerReply? {
+        metricAuthority.retire()
         let reply = failureState()
         guard let shortcuts = committedShortcuts else { return projected(reply) }
         committedShortcuts = nil
@@ -510,6 +557,7 @@ final class HadesWorker: WorkerAdapter {
     /// Settle a lost worker's room or world request from the game's retained
     /// receipt. Warm attach only.
     func recoverOutcome(requestID: String) throws -> Bool {
+        metricAuthority.retire()
         guard session == nil else { return false }
         let current = try presence.observe()
         guard !current.ambiguous, let target = current.verifiedTarget,

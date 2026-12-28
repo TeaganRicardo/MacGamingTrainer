@@ -124,6 +124,11 @@ enum HadesPreferences {
             keys == original.union(["boonRarityEnabled", "gameSpeed"])
     }
 
+    static func receiptBool(_ value: Any?) -> Bool? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
+    }
+
     static func number(_ value: Any?, _ range: ClosedRange<Double>, integral: Bool = false) throws -> Double {
         guard let number = BackendFiles.number(value, in: range),
               !integral || number.rounded() == number
