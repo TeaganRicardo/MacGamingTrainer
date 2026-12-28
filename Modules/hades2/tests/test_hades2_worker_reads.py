@@ -4,6 +4,7 @@
 from hades2_test_resources import localization_files
 import json
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import subprocess
@@ -199,6 +200,81 @@ def check_declared_read_ownership(root):
     print("hades2_declared_native_catalog_and_passive_receipts_ok")
 
 
+def check_metric_existing_process(root):
+    # Exercise actual Worker scan and publication against a synthetic compatible
+    # ARM64 bundle, never a retail process. The recorded probe owns the PIDs.
+    # The existing readings suite leaves recovery/profile cases in its home.
+    # This first-acquisition fixture starts with a positively clean new home.
+    isolated = root / "metric-first-process"
+    isolated.mkdir()
+    for file in ("worker", "host"):
+        shutil.copy2(root / file, isolated / file)
+    for file in ("module.json", "ui_terminology.json", *(path.name for path in localization_files(MODULE))):
+        shutil.copy2(root / file, isolated / file)
+    root = isolated
+    config = root / "module.json"
+    original = config.read_bytes()
+    manifest = json.loads(original)
+    worker_uuid = subprocess.check_output(["xcrun", "dwarfdump", "--uuid", root / "worker"], text=True)
+    match = re.search(r"UUID: ([A-Fa-f0-9-]+) \(arm64\)", worker_uuid)
+    assert match, worker_uuid
+    manifest["supportedBuild"]["uuid"] = match[1].upper()
+    supported = manifest["supportedBuild"]
+    steam = root / "Library/Application Support/Steam/steamapps"
+    bundle = steam / "common/Hades II/Hades II.app"
+    executable = bundle / "Contents/MacOS/Hades II"
+    executable.parent.mkdir(parents=True)
+    shutil.copy2(root / "worker", executable)
+    (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(dict(
+        CFBundleExecutable="Hades II", CFBundleIdentifier=manifest["targetApplication"]["bundleIdentifier"],
+        CFBundleVersion=supported["bundleVersion"])))
+    (steam / "appmanifest_1145350.acf").write_text(
+        f'"AppState" {{ "appid" "1145350" "installdir" "Hades II" "buildid" "{supported["steamBuildID"]}" }}')
+    frames = root / "scans.json"
+    marker = root / "metric-scan-fixture"
+    ordinary = ("health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "armor", "armorLock")
+    owner, replacement = {"4242": str(bundle)}, {"4243": str(bundle)}
+
+    def exercise(commands, scans):
+        frames.write_text(json.dumps(scans))
+        (root / "requests.json").write_text(json.dumps([
+            {"id": str(index), "command": command, "params": {}} for index, command in enumerate(commands)]))
+        replies = run(root, "swift", journey="hades2.declared_metric_first_process")
+        assert all(reply["ok"] for reply in replies), replies
+        return [reply["result"]["workbench"]["controls"] for reply in replies]
+
+    def awaiting(controls):
+        scope = controls["health"]["preEntry"]
+        assert scope["phase"] == "awaitingOwner", controls["health"]
+        for key in ordinary:
+            assert controls[key]["preEntry"] == scope and not {"value", "binding", "active", "issue"} & controls[key].keys(), controls[key]
+        for key in ("money", "rerolls", "grasp", "crit", "elementFire", "attackRange"):
+            assert "preEntry" not in controls[key], controls[key]
+        return scope
+
+    try:
+        marker.touch()
+        config.write_text(json.dumps(manifest))
+        first, passive, disconnected, repeated, scanned = exercise(
+            ("scan", "observe_status", "disconnect", "observe_status", "scan"), (owner, owner, owner, owner))
+        token = awaiting(first)
+        assert awaiting(passive) == token
+        assert all("preEntry" not in row["health"] for row in (disconnected, repeated, scanned))
+
+        stopped, first_pid, verified_pid, replaced, scanned = exercise(
+            ("scan", "observe_status", "scan", "observe_status", "scan"), ({}, owner, owner, replacement, replacement))
+        token = awaiting(stopped)
+        assert awaiting(first_pid) == token and awaiting(verified_pid) == token
+        assert all("preEntry" not in row["health"] for row in (replaced, scanned))
+    finally:
+        marker.unlink(missing_ok=True)
+        frames.unlink(missing_ok=True)
+        config.write_bytes(original)
+        shutil.rmtree(bundle)
+        (steam / "appmanifest_1145350.acf").unlink(missing_ok=True)
+    print("hades2_declared_default_hero_first_process_ok")
+
+
 def failed_page_release(root):
     # The old Python finally block acknowledges twice; only the first error is authoritative.
     source = root / "transcript.json"
@@ -348,6 +424,7 @@ if __name__ == "__main__":
         assert actual[19]["error"] == actual[18]["error"]
         failed_page_release(root)
         check_declared_read_ownership(root)
+        check_metric_existing_process(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies checked")
         limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
         subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,

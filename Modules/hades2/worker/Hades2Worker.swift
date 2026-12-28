@@ -375,7 +375,7 @@ final class Hades2Worker: WorkerAdapter {
         let candidate: Hades2Connection.Candidate?
         if case .waiting(let waiting) = session { candidate = waiting } else { candidate = nil }
         complete["workbenchMetricScope"] = metricOwners.observe(complete, scan: profiles?.scan.metricInstallation,
-            presence: presence, reader: reader, candidate: candidate, canOfferStopped: profiles?.isWriteBlocked == false)
+            presence: presence, reader: reader, candidate: candidate, canOfferDefaultHero: profiles?.isWriteBlocked == false)
         return WorkerReply(workbenchCatalogOverlay(complete), target: reply.target)
     }
 

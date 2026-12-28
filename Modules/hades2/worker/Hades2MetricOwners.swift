@@ -1,7 +1,7 @@
 import Foundation
 
 /// The only provisional Hades II native metric scope is the game's single
-/// default Hero from a verified stopped installation. All other controls need
+/// default Hero from a verified installation or its unique detached process. All other controls need
 /// their actual native owner. Core owns drafts, sequencing and admission;
 /// the shared Backend authority owns lifetime/lease/token retirement.
 struct Hades2MetricOwners {
@@ -21,7 +21,7 @@ struct Hades2MetricOwners {
     /// reader or unsafe local cleanup result to the shared authority.
     mutating func observe(_ state: Object, scan: Hades2DetachedScan.MetricInstallation?,
                           presence: Hades2Presence, reader: Hades2SnapshotReader?,
-                          candidate: Hades2Connection.Candidate?, canOfferStopped: Bool) -> Object {
+                          candidate: Hades2Connection.Candidate?, canOfferDefaultHero: Bool) -> Object {
         let recovery = state["recovery"] as? Object
         guard state["status"] as? String != "restart_required",
               Hades2DesiredReconciler.bool(state["runtimeImageRequired"]) != true,
@@ -54,26 +54,42 @@ struct Hades2MetricOwners {
             fields.merging(["grant": grant.token.uuidString, "phase": grant.phase.rawValue]) { _, supplied in supplied }
         }
 
-        // An absent PID may originate one awaiting grant from the existing
-        // unique verified scan. After a process is observed, only that lifetime
-        // and the exact build-verified lease/executable can continue the grant.
-        if current == nil && candidate == nil,
-           state["status"] as? String == "not_running", canOfferStopped,
-           presence.hasApplicationObservation, presence.lastApplication == nil,
-           let scan, scan.uniqueStopped, scan.lifetime == nil {
-            if defaultHero?.executable != scan.executable { authorities["hero", default: .init()].retire() }
-            defaultHero = scan
+        // A verified stopped installation or a fresh, uniquely observed
+        // compatible detached process may originate one default-Hero grant.
+        // The shared authority cannot donate a retired process/owner's scope.
+        let observed = presence.lastApplication
+        let status = state["status"] as? String
+        let detached = Hades2DesiredReconciler.bool(state["connected"]) == false
+        func matchesDetached(_ install: Hades2DetachedScan.MetricInstallation) -> Bool {
+            guard detached, status == "disconnected", presence.hasApplicationObservation, let observed,
+                  observed.lifetime.nativeReceiptStartToken != nil,
+                  observed.bundle?.resolvingSymlinksInPath() == install.bundle,
+                  Hades2DesiredReconciler.number(state["pid"]) == Double(observed.lifetime.pid),
+                  scan?.executable == install.executable else { return false }
+            // A previously stopped acquisition may continue to its first PID
+            // before the next verified scan; an already-running acquisition
+            // requires exact current scan/lifetime evidence.
+            if let initial = install.lifetime, !observed.lifetime.same(initial) { return false }
+            if let scanned = scan?.lifetime { return observed.lifetime.same(scanned) }
+            return install.lifetime == nil && scan?.uniqueStopped == true
+        }
+        if current == nil && candidate == nil, detached, canOfferDefaultHero,
+           presence.hasApplicationObservation, let scan {
+            let stopped = status == "not_running" && observed == nil && scan.uniqueStopped && scan.lifetime == nil
+            let running = defaultHero == nil && scan.lifetime != nil && matchesDetached(scan)
+            if stopped || running {
+                if defaultHero?.executable != scan.executable { authorities["hero", default: .init()].retire() }
+                defaultHero = scan
+            }
         }
         if let install = defaultHero {
-            let observed = presence.lastApplication
             let observedLifetime = liveOwner ?? observed?.lifetime
             let sameInstallation: Bool
             if let liveOwner {
                 sameInstallation = executable == install.executable && scan?.executable == install.executable &&
                     scan?.lifetime?.same(liveOwner) == true
-            } else if let observed {
-                sameInstallation = presence.hasApplicationObservation && observed.bundle?.resolvingSymlinksInPath() == install.bundle &&
-                    Hades2DesiredReconciler.number(state["pid"]) == Double(observed.lifetime.pid)
+            } else if observed != nil {
+                sameInstallation = matchesDetached(install)
             } else {
                 sameInstallation = presence.hasApplicationObservation && state["status"] as? String == "not_running" &&
                     scan?.uniqueStopped == true && scan?.executable == install.executable
