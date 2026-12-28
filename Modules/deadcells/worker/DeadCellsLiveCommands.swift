@@ -619,18 +619,24 @@ final class DeadCellsLiveController {
         let before = observation.fieldValue(fieldID)
         let decimal = field.kind == .number
         let (argument, expected) = Self.argument(value)
-        let previousLock = observation.metricLocks?[fieldID]
+        let expectedLock = observation.metricLocks?[fieldID].flatMap { previous -> Int? in
+            guard let wire = DeadCellsMetricLocks.wire(fieldID, expected.json) else { return nil }
+            let armed = DeadCellsMetricLocks.factors.contains(fieldID)
+                ? wire != DeadCellsMetricLocks.scale(fieldID) : previous != 0
+            return armed ? wire + 1 : 0
+        }
         let scoped = DeadCellsLiveFields.metricOwnerFields.contains(fieldID)
         let owner = scoped ? observation.metricOwner : nil
         guard !scoped || (owner != nil && before != nil) else {
             throw WorkerFailure("stale_run", "deadcells.live.staleRun")
         }
-        let proof = owner.map { DeadCellsLiveObservation.MetricProof(run: observation.runID, owner: $0, field: fieldID, lockTarget: nil) }
+        let proof = owner.map { DeadCellsLiveObservation.MetricProof(run: observation.runID, owner: $0, field: fieldID,
+                                                                    scalarTarget: expected, scalarLockTarget: expectedLock) }
         let result = try send("live_set", operation: operation, value: argument, target: owner ?? 0, run: run,
                               recoverable: !DeadCellsPreferences.tracks(field: fieldID),
                               recoveryContext: try proof.map { try JSONEncoder().encode($0) },
                               verdict: scalarVerdict(run: run, field: fieldID, expected: expected, before: before,
-                                                     decimal: decimal, previousLock: previousLock, owner: owner))
+                                                     decimal: decimal, expectedLock: expectedLock, owner: owner))
         let next = record(result.observation)
         pid = result.pid
         if let observedValue = next.fieldValue(fieldID) {
@@ -640,7 +646,7 @@ final class DeadCellsLiveController {
     }
 
     private func scalarVerdict(run: Int32, field: String, expected: DeadCellsLiveValue,
-                               before: DeadCellsLiveValue?, decimal: Bool, previousLock: Int? = nil,
+                               before: DeadCellsLiveValue?, decimal: Bool, expectedLock: Int? = nil,
                                owner: Int32? = nil) -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
             guard let next = Self.decodeObservation(receipt) else {
@@ -652,11 +658,7 @@ final class DeadCellsLiveController {
             guard runChanged || next.detail == "-" else { return .contradicted }
             if runChanged { return .stale }
             guard owner == nil || next.metricOwner == owner else { return .contradicted }
-            if let previousLock, let wire = DeadCellsMetricLocks.wire(field, expected.json) {
-                let armed = DeadCellsMetricLocks.factors.contains(field)
-                    ? wire != DeadCellsMetricLocks.scale(field) : previousLock != 0
-                guard next.metricLocks?[field] == (armed ? wire + 1 : 0) else { return .contradicted }
-            }
+            if let expectedLock, next.metricLocks?[field] != expectedLock { return .contradicted }
             return Self.confirmValue(next, field: field, expected: expected, before: before, decimal: decimal)
         }
     }
@@ -1187,12 +1189,7 @@ final class DeadCellsLiveController {
                                      decimal: Bool) -> DeadCellsLiveVerdict {
         let actual = observation.fieldValue(field)
         func matches(_ value: DeadCellsLiveValue?, _ target: DeadCellsLiveValue) -> Bool {
-            guard let value else { return false }
-            if decimal, case .number(let left) = value, case .number(let right) = target {
-                return (left * decimalScale).rounded(.toNearestOrEven)
-                    == (right * decimalScale).rounded(.toNearestOrEven)
-            }
-            return value == target
+            value?.matches(target, decimal: decimal) == true
         }
         if matches(actual, expected) { return .accepted }
         let outcome = actual == nil ? "unavailable" : (matches(before, actual!) ? "unchanged" : "different")

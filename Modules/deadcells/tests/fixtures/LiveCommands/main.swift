@@ -73,6 +73,12 @@ final class FakeRoute: DeadCellsLiveRoute {
         if let id = request.recoverableID {
             switch verdict {
             case .stale, .contradicted: break
+            case .mismatch where request.method == "live_set" && request.recoveryContext != nil:
+                // A present caller can diagnose a real adjusted/unchanged
+                // readback. A lost caller must not call that effect confirmed.
+                precondition(DeadCellsLiveObservation.provenRetainedReceipt(
+                    Data(text.utf8), method: request.method, requestID: id, sequence: sequence,
+                    proofContext: request.recoveryContext) == nil, text)
             default:
                 precondition(DeadCellsLiveObservation.provenRetainedReceipt(
                     Data(text.utf8), method: request.method, requestID: id, sequence: sequence,

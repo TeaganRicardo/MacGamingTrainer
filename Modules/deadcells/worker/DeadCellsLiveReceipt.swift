@@ -21,7 +21,7 @@ enum DeadCellsLivePacket {
 }
 
 /// One value a receipt reports, typed as its overlay_fields.py FIELDS kind.
-enum DeadCellsLiveValue: Equatable {
+enum DeadCellsLiveValue: Codable, Equatable {
     case integer(Int32)
     case number(Double)
     case boolean(Bool)
@@ -42,6 +42,15 @@ enum DeadCellsLiveValue: Equatable {
             guard token == "true" || token == "false" else { return nil }
             self = .boolean(token == "true")
         }
+    }
+
+    /// The scalar command and retained proof use the same wire precision.
+    func matches(_ expected: Self, decimal: Bool) -> Bool {
+        if decimal, case .number(let left) = self, case .number(let right) = expected {
+            let scale = DeadCellsLiveWrite.decimalScale
+            return (left * scale).rounded(.toNearestOrEven) == (right * scale).rounded(.toNearestOrEven)
+        }
+        return self == expected
     }
 
     var json: Any {

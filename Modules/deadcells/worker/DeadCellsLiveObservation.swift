@@ -428,6 +428,14 @@ extension DeadCellsLiveObservation {
         let owner: Int32
         let field: String
         let lockTarget: Int?
+        let scalarTarget: DeadCellsLiveValue?
+        let scalarLockTarget: Int?
+
+        init(run: Int, owner: Int32, field: String, lockTarget: Int? = nil,
+             scalarTarget: DeadCellsLiveValue? = nil, scalarLockTarget: Int? = nil) {
+            self.run = run; self.owner = owner; self.field = field
+            self.lockTarget = lockTarget; self.scalarTarget = scalarTarget; self.scalarLockTarget = scalarLockTarget
+        }
 
         func proves(_ observation: DeadCellsLiveObservation) -> Bool {
             guard observation.runID == run else { return false }
@@ -438,7 +446,14 @@ extension DeadCellsLiveObservation {
                 guard observation.outcome == "ok", observation.metricLocks?[field] == lockTarget else { return false }
                 return lockTarget == 0 || DeadCellsMetricLocks.wire(field, observation.fieldValue(field)?.json) == lockTarget - 1
             }
-            return observation.isPlainWrite && observation.detail == "-"
+            // A plain scalar outcome is not a success marker. Without the
+            // expected effect (including an already armed fixed target), a
+            // lost receipt cannot settle this mutation as confirmed.
+            guard let scalarTarget, observation.isPlainWrite, observation.detail == "-",
+                  let actual = observation.fieldValue(field),
+                  let declaration = DeadCellsLiveFields.fields.first(where: { $0.id == field }),
+                  actual.matches(scalarTarget, decimal: declaration.kind == .number) else { return false }
+            return scalarLockTarget == nil || observation.metricLocks?[field] == scalarLockTarget
         }
     }
 

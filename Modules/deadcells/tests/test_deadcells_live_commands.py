@@ -679,6 +679,8 @@ def check_lost_command_proofs(binary, work):
     overlay = harness.overlay
     # The Host may send only one-packet commands to recovery; preferences are reapplied instead.
     harness.ok("live_state")
+    scalar_proof = perform(harness.ok("live_set", field="money", value=9))["proofContext"]
+    assert scalar_proof
     for command, params, recoverable in (
         ("live_set", dict(field="money", value=9), True),
         ("live_set", dict(field="gameSpeed", value=2), False),
@@ -699,6 +701,23 @@ def check_lost_command_proofs(binary, work):
         if record is not None:
             assert record == dict(method=method, requestId="lost", ackSequence=3, runId=12, outcome=outcome), record
         return record is not None
+
+    # The exact issued proof must match both the native owner and value.
+    values_at_target = dict(Overlay().fields, money=9)
+    assert proven("live_set", "blocked", fields=values_at_target, proof_context=scalar_proof)
+    assert not proven("live_set", "blocked", fields=dict(values_at_target, money=10), proof_context=scalar_proof)
+    assert not proven("live_set", "blocked", fields=values_at_target, metric_owner=72, proof_context=scalar_proof)
+    assert proven("live_set", "stale_metric_owner", metric_owner=72, proof_context=scalar_proof)
+    # The previous fixed gate is independent proof: exact scalar alone cannot
+    # settle a lost edit that was supposed to move an already armed target.
+    harness.ok("live_set", lockField="curseCounter", value=True, runId=12)
+    locked_proof = perform(harness.ok("live_set", field="curseCounter", value=4))["proofContext"]
+    locked_values = dict(Overlay().fields, curseCounter=4)
+    locked_targets = dict(Overlay().locks, curseCounter=5)
+    assert proven("live_set", "blocked", fields=locked_values, locks=locked_targets, proof_context=locked_proof)
+    assert not proven("live_set", "blocked", fields=locked_values, locks=dict(locked_targets, curseCounter=0),
+                      proof_context=locked_proof)
+    harness.ok("live_disable", resetDesired=True)
 
     rune = {"LadderKey": {"available": False, "owned": True, "active": True}}
     # The live conversion records the exact witness before its packet, not
