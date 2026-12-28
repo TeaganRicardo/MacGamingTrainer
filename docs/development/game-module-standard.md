@@ -18,7 +18,7 @@ A new game starts from [`ContractFixtures/reference_pack`](../../ContractFixture
 
 ### 2.1 Who owns what
 
-A pack is data (`module.json`, `commands.json`, `workbench.json`, string tables), a Swift Worker and native libraries. It has no Swift UI. Core draws the page and owns drafts, search, shortcuts, admission and windows. The Worker owns the game's rules, readings and save formats. [`Sources/Backend`](../../Sources/Backend) is compiled into every Worker, so a fix there reaches a game only when its pack is rebuilt.
+A pack is data (`module.json`, `commands.json`, `workbench.json`, string tables), a Swift Worker and native libraries. It has no Swift UI. Core draws the page and owns drafts, search, shortcuts, admission and windows. The Worker owns the game's rules, readings and save formats. [`Sources/Backend`](../../Sources/Backend) and [`Native/CommandMailbox`](../../Native/CommandMailbox) are compiled into every pack, so a fix there reaches a game only when its pack is rebuilt.
 
 Core and Backend never name a game or its mechanics. The build stops Core from importing a game, and one game from importing another, but not a game term in shared code. Move a mechanism to its shared owner when a second game needs it.
 
@@ -141,8 +141,8 @@ A write is unknown when it was submitted to the game and its result was lost. Ne
 - **Not every failure is unknown.** A refusal before submission, a clean refusal by the game and a failed read are known results. A request refused because of an earlier unknown write reports that write and its ID (`WorkerFailure.aboutEarlierAction`), not a new one of its own.
 - **Record before sending.** [`RuntimeTargetSession`](../../Sources/Backend/State/RuntimeTargetSession.swift) journals the write as unknown before dispatch and clears it only on a definite result. The record survives a new Worker or App. Only a new process of the game retires it, and that does not allow a replay either.
 - **Only the game's own receipt settles it.** With `recoversLostOutcomes`, the native library keeps the last receipt (`MGT_MAILBOX_RETAINS_RECEIPT`) and the Worker implements [`recoverOutcome`](../../Sources/Backend/Mailbox/RetainedReceiptRecovery.swift). The receipt must match the process, the mailbox lease, the sequence and the exact bytes of the request ID. Accept only a receipt that shows the action's real effect.
-- **Finished is not the same as worked.** If the receipt shows that the command ended but not what it did, the route is free again and only the warning stays (`asCompletedUnconfirmed`).
-- **Block no more than necessary.** While the route is held, Core refuses commands that declare `requiresTrustedTarget`, until a receipt settles it or the game restarts. Status, diagnostics, saves, saved settings and local release go on. So set that flag only on commands that need the live game.
+- **Finished is not the same as worked.** If the receipt shows that the command ended but not what it did, the route is free again and only the warning stays (`asCompletedUnconfirmed`). If the player then presses again, that is a new action, not a replay.
+- **Block no more than necessary.** While the route is held, Core refuses commands that declare `requiresTrustedTarget`, until a receipt settles it or the game restarts. Status, diagnostics, saves, saved settings and local release go on. So set that flag only on commands that act on the game. One that can also save a setting while disconnected needs `supportsOfflineIntent` too.
 
 ### 6.2 Observed state
 
@@ -185,7 +185,7 @@ Owner decisions ([#2119](https://github.com/TeaganRicardo/MacGamingTrainer/issue
 | Disconnects | Every cheat goes off: switches, locks, multipliers and speed | Kept. Come back at the next Connect |
 | Closes the game | – | Kept. Come back when the game runs again and is ready |
 | Uses Disable All | Every cheat goes off | Cleared, even if the game cannot be reached |
-| Quits the App | Effects are reset | Up to the pack. One that clears stored settings declares `quitResetSettingsPaths` |
+| Quits the App | Effects are reset | Cleared; presets stay. A pack that keeps settings on disk lists the files in `quitResetSettingsPaths` |
 
 - Disconnect and Quit always release the local session, even when the game cannot be cleaned up. Say so if effects may remain.
 - After Disconnect, Core does not reconnect to that game process by itself.
@@ -244,9 +244,9 @@ A library's identity depends only on its source and build settings ([`NativeLibr
 
 Every stored format carries a version. This adds to [guarantee 2](../../AGENTS.md#keep-these-guarantees):
 
-- A version that cannot be read is not version 0. Refuse it like a newer one.
+- A version that is there but cannot be read is not version 0. Never overwrite such a file.
 - Only a migration may repair or clamp values. Invalid data in the current version is refused and left on disk, because repairing it silently hides a bug and loses the player's setting.
-- A file that is not even valid JSON may be moved aside, never overwritten.
+- A file that is not valid JSON or has a malformed version may be moved aside. One from a newer version stays where it is.
 
 [`VersionedDocumentStore`](../../Sources/Backend/State/VersionedDocumentStore.swift) handles versions, locking and atomic writes.
 
@@ -269,7 +269,7 @@ The module supplies the codec ([Save worker](swift-save-worker.md)). Everything 
 - Automated tests use fixtures and the temporary home that the check scripts set.
 - Test behavior: transitions, receipts, round trips, refusals. Tests that match source text, repeat constants or measure offscreen layouts broke on harmless changes and were removed ([#1193](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1193)).
 - **Numbers.** `commandContract.portableNumericTest` names a tracked Linux test, and the checks refuse a pack with a workbench that has none. Send edits through the Worker, read them back, and cover the unit that is stored for 150%, the game's own value against `0%`, both bounds, and an unchanged value that writes nothing.
-- **The page.** `tests/pack_parity/<Owner>PackParity.swift` drives the built pack in the real App on macOS ([how it runs](../../tests/fixtures/swift/pack_parity/README.md)).
+- **The page.** `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` drives the built pack in the real App on macOS ([how it runs](../../tests/fixtures/swift/pack_parity/README.md)).
 
 [AGENTS.md](../../AGENTS.md#verify-and-merge) says which commands to run and what a merge needs.
 

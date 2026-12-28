@@ -1770,8 +1770,11 @@ class Workbench(unittest.TestCase):
         self.assertTrue(commands["set_weight_penalty"]["requiresTargetOwnership"])
         self.assertFalse(commands["set_weight_penalty"]["supportsOfflineIntent"])
         self.assertNotIn("refill", commands)
-        attrs = value_groups[1]["metrics"][-6:]
-        self.assertEqual([metric["id"] for metric in attrs], ["vitality", "vigor", "capacity", "motivity", "technique", "advance"])
+        readings = value_groups[1]["metrics"][-10:]
+        attrs = readings[-6:]
+        self.assertEqual([metric["id"] for metric in readings], [
+            "level", "nextLevelErgo", "humanity", "humanityLevel",
+            "vitality", "vigor", "capacity", "motivity", "technique", "advance"])
         self.assertTrue(all("edit" not in metric for metric in attrs))
         self.assertNotIn("set_attribute", json.dumps(workbench))
 

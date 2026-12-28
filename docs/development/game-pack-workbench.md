@@ -52,7 +52,7 @@ A metric needs `id`, `title` and `icon`. Without `edit` it only shows a reading.
 | `count` (default) | A number, `edit.count` |
 | `vital` | A current value and its maximum. `edit.count` changes the current value |
 | `percent` | A multiplier, `edit.percent` (required) |
-| `stat` | A statistic. `edit.percent`, or `edit.count` with `unit`: `count`, `seconds` or `perSecond` |
+| `stat` | A statistic. `edit.percent`, or `edit.count` with the card's own `unit`: `count` (default), `seconds` or `perSecond` |
 | `clock` | Whole seconds as minutes:seconds, `edit.count` with a maximum up to 999999 |
 
 | Optional field | Does |
@@ -62,7 +62,7 @@ A metric needs `id`, `title` and `icon`. Without `edit` it only shows a reading.
 | `feature` | The ID of a toggle that the card's lock button repeats |
 | `lock: {id, action}` | A lock with its own state, instead of `feature`. The action sends a Boolean |
 | `maximumEdit: {id, count, action}` | For `vital`: an editable maximum. It reports under its own ID, not through the card's `maximum`. With a `title` (and `help`, `searchTerms`) it gets its own search result |
-| `resetTitle` | For `percent`: a button that sends `reset`, which must be a value the player could type |
+| `resetTitle` | For `percent`: a context menu entry that sends `reset`, which must be a value the player could type |
 | `relative: {measurement, resetTitle, clearTitle, clear: {id, action}}` | For a percent `stat` with a `reset`: a context menu that shows the measured value, resets the card or sends the `clear` action. The measured value is the card's `readback` of kind `configured` |
 | `edit.receiptFeedback: {waiting, saved, applied}` | For percentages: texts for an edit that runs, was saved offline or was applied live. Each gets the card's title and the percentage |
 
@@ -88,7 +88,7 @@ A row has `kind`, `id`, `title`, `icon`, `action`, and optionally `help` and `se
 | `percent` | Replaces the game's own percentage until it is cleared | `percent` with `reset`, `pairedAction` |
 | `speed` | Sets the game speed as a factor. At most one, alone in its group | `percent` |
 
-- `multiplier: {id, percent, preset, action, resetTitle?}` puts an editable percentage beside a toggle and reports under its own ID. `preset` is the placeholder, in the unit of the command. It can have its own search result, like `maximumEdit`.
+- `multiplier: {id, percent, preset, action, resetTitle?}` puts an editable percentage beside a toggle and reports under its own ID. `preset` is the placeholder, in the unit of the command; `resetTitle` adds a reset button. It can have its own search result, like `maximumEdit`.
 - `options` puts one or two plain toggles and then one `select` into the toggle's row.
 - In a `percent` row, `"reset": null` is for a game that has its own rate until it is overridden: clearing the field sends `null`, and the Worker reports `"value": null` while the game's own rate applies. A missing `value` means no reading.
 - `pairedAction: {id, button, action, help?, shortcut?, shortcutTitle?}` adds a button such as "Generate" to a `percent` row. If the player presses it while editing, Core first sends the percentage and runs the action only after a report confirms it.
@@ -103,7 +103,7 @@ An action row takes one input, two choices, or a choice followed by a number. No
 
 ### Choice editors
 
-A group `{"kind": "editor", "editor": {…}}` puts one to five `inputs` and one to six `actions` on one card, with an `id`, a `title` and an `icon`. `searchInput` names the choice that the card's search field filters.
+A group `{"kind": "editor", "editor": {…}}` puts one to five `inputs` and one to six `actions` on one card, with an `id`, a `title`, an `icon` and optional `searchTerms`. `searchInput` names the choice that the card's search field filters.
 
 | Action field | Meaning |
 | --- | --- |
@@ -167,8 +167,8 @@ Profiles, diagnostics and the Save Editor use the same names, parameters and rep
 | Request | Reply |
 | --- | --- |
 | `catalog` with `{source}` | `{sourcePath, rules}`. A rule has `id`, `category`, `titleKey`, `value` and `kind`: `boolean`, `integer` (with `minimum`, `maximum`) or `number`, a factor (with bounds and `percentPresentation`: `scale`, `chance` or `discount`) |
-| `catalog` with `{source, preview}` | `{sourcePath, changed, examples}`: the number of changes and one `{before, after}` pair of strings for each rule ID |
-| `export` with `{source, destination, changes}` | `{sourcePath, folder, changed}` |
+| `catalog` with `{source, preview}` | `{sourcePath, changed, examples}`. By rule ID, `changed` holds the number of places the rule changes and `examples` one `{before, after}` pair of strings |
+| `export` with `{source, destination, changes}` | `{sourcePath, folder, changed}`, with `changed` as above |
 
 `preview` and `changes` map rule IDs to new values. Core refuses a reply whose `sourcePath` is not exactly the requested one.
 
@@ -209,7 +209,7 @@ A reply that observes the game carries the complete state under `workbench`, nev
 
 Give the reply the target scope of what it describes: `process` or `observation` for a reading of the game, `independent` for settings that hold without it. Core drops a reply about an earlier game process and asks once more.
 
-A text is `{key, arguments?}` from the pack's tables or a Host key. When a disconnected report uses `host.status.restartRequired`, `host.backend.error.sessionRestartRequired` or `host.backend.error.targetRestartRequired` as a reason, Core takes the route as unusable and switches to the [commands that work without the game](#commands-that-work-without-the-game).
+A text is `{key, arguments?}` from the pack's tables or a Host key. When a disconnected report has `host.status.restartRequired`, `host.backend.error.sessionRestartRequired` or `host.backend.error.targetRestartRequired` in `status`, `detail` or `currentIssues` (with `observedReadiness`: as the `connect` entry of `sessionIssues`), Core takes the route as unusable and switches to the [commands that work without the game](#commands-that-work-without-the-game).
 
 | Field | Meaning |
 | --- | --- |
@@ -234,7 +234,7 @@ A control that the report leaves out is unavailable. What a value may claim, and
 | `binding` | Fields that Core returns unread with the control's next action. Put in the run, item or profile that the control describes, and refuse an action whose binding no longer matches. When it changes, Core drops what the player had typed or picked. It must not repeat a parameter name |
 | `active` | For a switch: the game reports its effect. While connected, a switch that is on without `active` shows as unconfirmed |
 | `dormant` | For a switch that is on: it works but has nothing to act on now |
-| `minimum`, `ceiling` | Narrower bounds for now, in the unit of the command. A percentage uses only `minimum` |
+| `minimum`, `ceiling` | Narrower bounds for now, in the unit of the command, for number cards, `maximumEdit` and number inputs. A percentage card uses only `minimum`; percentage rows, multipliers and game speed use neither |
 | `capacity` | A whole number shown behind a count, which also limits it. A count that only its capacity limits can declare a high `maximum` |
 | `maximum` | The shown maximum of a vital without `maximumEdit` |
 | `detail` | A short note on a `count` card |
@@ -244,7 +244,7 @@ A control that the report leaves out is unavailable. What a value may claim, and
 | `subject` | For an action in `rows` without inputs: the choice it is about to change, shown before the button. It needs a `binding` unless there is an `issue` |
 
 - Core shows every digit of a number. One that its editor could not read back unchanged stays visible but cannot be edited.
-- A number card with neither `value` nor `issue` still takes an edit if it has a `binding`: Core holds the number and sends it with the first reading of the same owner. Disconnected, a card without a binding sends it at once if its command supports offline intent. Report an `issue` to refuse both.
+- A number card with neither `value` nor `issue` still takes an edit if it has a `binding`: Core holds the number and sends it with the first reading of the same owner. Disconnected, a card without a binding sends it at once if its command supports offline intent. The card's own `lock` works the same way. Report an `issue` to refuse all of this.
 - For game speed, `value` is the speed that the player set. `readback.kind` says what is known about the game: `coefficient` (the game runs at `value`, the default while connected), `setting` (only saved, the default otherwise), `previous`, `unavailable`, or `configured`, where `readback.value` is the separately observed speed.
 
 ### Choices
@@ -261,7 +261,7 @@ A `select` row and a choice input report `choices`, or name an entry of `lists` 
 | `section` or `sectionNames` | A heading, as a text or by language |
 | `menu` | The submenu, by language, that holds the choice. To refuse a whole submenu, list one refused choice in it |
 | `button`, `destructive` | Change the action's button while this choice is picked. Only one choice input of an action in `rows` can do that |
-| `latched` | This choice's plan is in effect |
+| `latched` | This choice's plan is in effect. Core reads it from the action's last choice input |
 | `group` | The choice shows only while the choice input before it has that option |
 | `selected`, `inputEnabled` | In a group: the suggestion, and `false` for an installed choice that cannot change now. Mark at most one of each per group |
 | `repeatable` | See `repeatableChoice` |
@@ -297,7 +297,7 @@ An edit sends the item's `params`, the constants, both bindings and the value, s
 
 ### Shortcut outcomes
 
-A shortcut plays a sound for its outcome, and a connected game is no proof of an effect. The Worker says it in `shortcutFeedback`: `completed`, `enabled`, `disabled`, `deferred` or `unconfirmed`. Without it Core confirms only a toggle whose reported `value` and `active` both match the request, so an action has to report `completed` itself. While disconnected the outcome is `deferred`.
+A shortcut plays a sound for its outcome, and a connected game is no proof of an effect. The Worker says it in `shortcutFeedback`: `completed`, `enabled`, `disabled`, `deferred` or `unconfirmed`. Without it Core confirms only a toggle whose reported `value` and `active` both match the request, so an action and Disable All have to report `completed` themselves. While disconnected the outcome is `deferred`.
 
 A held speed key takes its next step only when the report confirms the requested speed, through `value` with a `coefficient` readback or through `configured`.
 

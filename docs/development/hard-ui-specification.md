@@ -54,7 +54,7 @@ The player reads three padlock states:
 Report `active` only from a reading of the game. A click or a saved preference is not proof.
 
 - **Fixed value or effect.** `lock` holds the number the player sees. `feature` switches a named effect, such as Infinite Gold, whose number can still move. Editing the number never flips a `feature`. If the game offers neither, declare neither, and the card has no padlock.
-- **Conflicts.** If an effect and a fixed lock on the same value can't both hold, turning the effect on clears the lock and disables its button. The number stays editable. Turning the effect off makes the lock available again without restoring the old target ([#1334](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1334)). If both can hold, test both activation orders before you change which one wins.
+- **Conflicts.** If an effect and a fixed lock on the same value can't both hold, turning the effect on clears the lock and disables its button. The number stays editable, and a lock that is still on can always be turned off. Turning the effect off makes the lock available again without restoring the old target ([#1334](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1334)). If both can hold, test both activation orders before you change which one wins.
 - **Infinite means nothing is spent.** An "infinite" or "keep" control blocks the cost in the game. It does not refill, refund or top up, and turning it on does not heal ([#2272](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2272)). Name in `help` any cost it doesn't cover.
 - **Setting a value early.** Core can accept a number or a lock before the reading arrives, for the same owner only, and drops it when that owner changes. The binding you report decides what counts as the same owner.
 - **Actions that can be taken back.** While a plan is waiting in the game, report the action as `latched` and change its `button` to Cancel or Undo. Without the new title the player sees a lit Apply button that cancels.
@@ -86,7 +86,7 @@ Choose from [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.sw
 
 ## Changing Core's views
 
-A change here reaches every game. Look at it in the App in English and Chinese, at the narrowest window, with a wide shortcut assigned. Many past layout defects showed in one still picture and passed the tests. [`DeclaredPackJourney`](../../tests/fixtures/swift/DeclaredPackJourney.swift) checks the geometry and lock slots of metric cards. The [release checklist](release-checklist.md) lists what to try in a release build.
+A change here reaches every game. Look at it in the App in English and Chinese, at the narrowest window, with a wide shortcut assigned. Many past layout defects passed the tests. [`DeclaredPackJourney`](../../tests/fixtures/swift/DeclaredPackJourney.swift) checks the geometry and lock slots of metric cards. The [release checklist](release-checklist.md) lists what to try in a release build.
 
 ### Looks the owner chose
 
@@ -94,6 +94,7 @@ A change here reaches every game. Look at it in the App in English and Chinese, 
 - No status banner above the page ([#646](https://github.com/TeaganRicardo/MacGamingTrainer/issues/646)). Connection state is in the sidebar card and unresolved problems are in its Current Issues.
 - Sidebar cards: one small dot whose color is the status, no focus ring on the card header, and the purple marker on the selected section rather than on the card ([#638](https://github.com/TeaganRicardo/MacGamingTrainer/issues/638)).
 - Buttons with a verb have no icon ([#644](https://github.com/TeaganRicardo/MacGamingTrainer/issues/644)). Padlocks have no border ([#645](https://github.com/TeaganRicardo/MacGamingTrainer/issues/645)).
+- Pickers and buttons of the same kind have the same width in every game ([#640](https://github.com/TeaganRicardo/MacGamingTrainer/issues/640), [#647](https://github.com/TeaganRicardo/MacGamingTrainer/issues/647)). Choose a `TrainerPickerWidthRole` or `TrainerActionWidthRole`, not a width.
 
 ### Rows keep their height
 
@@ -154,7 +155,7 @@ The Host context publishes several times per edit. If the page root reads that s
 
 Use the `TrainerMotion` roles and animate what the player did. Don't attach an animation to readings or replies, or numbers slide on every refresh. Toasts and notices fade in place.
 
-Switching a frame height between `nil` and a number can snap instead of animating. Where a clipped card has to open smoothly, animate a measured height, as [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) does.
+Switching a frame height between `nil` and a number can snap instead of animating. Where a clipped card has to open smoothly, animate a measured height, as [`TrainerSidebarCard`](../../Sources/Core/UI/TrainerSidebar.swift) does. `TrainerDisclosure` still switches between `nil` and 0, so don't copy its height.
 
 ### Search
 

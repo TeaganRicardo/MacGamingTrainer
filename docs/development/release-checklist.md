@@ -58,7 +58,7 @@ From a checkout that has the tested commit, check the App ZIP against the record
 bash Tools/verify_release_handoff.sh "$ZIP" --revision "$TESTED_COMMIT" --sha256 "$TESTED_SHA256"
 ```
 
-It fails if the bytes, version, commit, architectures or minimum macOS differ. For a pack, run `shasum -a 256 -c` on its `.sha256` file and compare that value with your record. Repacking or re-signing makes a new file that needs testing again.
+It takes only a ZIP built by CI, and fails if the bytes, version, commit, architectures or minimum macOS differ. `$TESTED_COMMIT` is the full hash. For a pack, run `shasum -a 256 -c` on its `.sha256` file and compare that value with your record. Repacking or re-signing makes a new file that needs testing again.
 
 ## Independent publication (ready for the final release switch)
 

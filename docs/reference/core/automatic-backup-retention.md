@@ -19,7 +19,7 @@ Renaming a backup protects it. In Save Management the player can also choose Kee
 
 Cleanup runs once after each successful edit. It deletes the oldest deletable copies until both the count and the byte limit are met. It always keeps the copy that edit just made, even if that copy alone exceeds the byte limit, and any copy a queued restore needs.
 
-Nothing else deletes backups: not changing the limits, starting the App, listing, renaming, making a manual backup or restoring.
+Nothing else deletes backups by itself: not changing the limits, starting the App, listing, renaming, making a manual backup or restoring.
 
 Cleanup deletes nothing while:
 
