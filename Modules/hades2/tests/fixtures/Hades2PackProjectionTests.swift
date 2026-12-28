@@ -38,6 +38,26 @@ extension FixtureContracts {
         XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start", profileToken: "G:metric:profile:1"))
         XCTAssertNil(materials.observe(state, ownerToken: "100:start").catalog)
         XCTAssertNotNil(materials.observe(state, ownerToken: "100:start", forceCatalog: true).catalog)
+        // A forced directory read after an owner change may publish only
+        // that owner's rows, never a cached directory from the old owner.
+        var missing = state, isolated = materials
+        missing["resources"] = .array([])
+        let lost = isolated.observe(missing, ownerToken: "101:start", forceCatalog: true)
+        XCTAssertNil(lost.catalog)
+        XCTAssertNil(lost.catalogVersion)
+        XCTAssertTrue(lost.items.isEmpty)
+        XCTAssertNotEqual(isolated.observe(state, ownerToken: "100:start").catalogVersion, firstVersion)
+        var accented = state, rows = Hades2PackWorkbench.rows(state["resources"])
+        rows[0]["id"] = .string("Café")
+        accented["resources"] = .array(rows.map(BackendValue.object))
+        let composed = isolated.observe(accented, ownerToken: "100:start")
+        rows[0]["id"] = .string("Cafe\u{301}")
+        accented["resources"] = .array(rows.map(BackendValue.object))
+        let decomposed = isolated.observe(accented, ownerToken: "100:start")
+        XCTAssertNotEqual(composed.catalogVersion, decomposed.catalogVersion)
+        XCTAssertFalse(isolated.admits("Café", version: decomposed.catalogVersion, ownerToken: "100:start",
+                                       profileToken: "G:metric:profile:1"))
+
         let report = try XCTUnwrap(Hades2PackWorkbench.project(state, materials: first))
         XCTAssertEqual(report.controls["health"]?.value, .integer(27))
         XCTAssertEqual(report.controls["health"]?.maximum, .integer(50))
