@@ -246,7 +246,7 @@ enum HadesPackParity: MountedPackParityOwner {
             var report = detached
             report["connected"] = true
             projection.add(to: &report, receipt: ["connected": true, "heroReady": true, "pid": 42, "target": ["heroId": hero], "traits": rows],
-                           replacement: replacement)
+                           observedPID: 42, replacement: replacement)
             model.applyBackendPayload([WorkbenchState.payloadKey: report])
         }
         func chooseEffect(_ id: String) {

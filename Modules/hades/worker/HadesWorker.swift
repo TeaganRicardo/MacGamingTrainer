@@ -100,7 +100,9 @@ final class HadesWorker: WorkerAdapter {
                            replacement: HadesPackTraitCatalog.Replacement? = nil) -> WorkerReply {
         guard let packChoices, let packTraits, var report = HadesPackReadings.report(received.payload, rewards: packChoices.rewards,
             gainChoices: catalog.gainResourceChoices, chamberObjects: packChoices.chamberObjects) else { return received }
-        packTraits.add(to: &report, receipt: received.payload, replacement: replacement)
+        packTraits.add(to: &report, receipt: received.payload,
+                       observedPID: BackendFiles.integer(received.payload["pid"]).flatMap(Int32.init(exactly:)),
+                       replacement: replacement)
         if let grant = metricGrant(received.payload, command: command) {
             HadesPackReadings.addMetricGrant(grant, to: &report)
         }

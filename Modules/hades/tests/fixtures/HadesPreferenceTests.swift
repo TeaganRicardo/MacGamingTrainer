@@ -170,7 +170,7 @@ final class HadesPreferenceTests: XCTestCase {
         let b: [String: Any] = ["instanceId": "two", "name": "AmmoReclaimTrait", "rarity": "Rare",
             "level": 3, "canEdit": false, "canRemove": false, "limitation": "duplicateName"]
         receipt["traits"] = [a, b]
-        packTraits.add(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt, observedPID: 42)
         let live = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertFalse((live["acquireExact"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
         XCTAssertFalse((live["acquireChaos"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
@@ -192,16 +192,26 @@ final class HadesPreferenceTests: XCTestCase {
         var replacement = a
         replacement["instanceId"] = "new"
         receipt["traits"] = [b, replacement]
-        packTraits.add(to: &report, receipt: receipt, replacement: .init(previous: "one", successor: "new"))
+        packTraits.add(to: &report, receipt: receipt, observedPID: 42, replacement: .init(previous: "one", successor: "new"))
         let preferred = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual(preferred["currentTrait"]?["selected"] as? String, "two")
         XCTAssertEqual(preferred["currentTrait"]?["selectionReplacement"] as? [String: String], ["previous": "one", "successor": "new"])
-        packTraits.add(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt, observedPID: 42)
         let ordinary = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual(ordinary["currentTrait"]?["selected"] as? String, "two")
         XCTAssertNil(ordinary["currentTrait"]?["selectionReplacement"])
+        // The catalogue must not infer a native owner from a raw PID, even
+        // when it has a valid replacement row; only the caller supplies it.
+        for pid in [Int32?.none, .some(0)] {
+            packTraits.add(to: &report, receipt: receipt, observedPID: pid,
+                           replacement: .init(previous: "one", successor: "new"))
+            let unowned = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+            XCTAssertNil(unowned["currentTrait"]?["selectionOwner"])
+            XCTAssertNil(unowned["currentTrait"]?["selectionReplacement"])
+            XCTAssertEqual(unowned["currentTrait"]?["selected"] as? String, "two")
+        }
         receipt["traits"] = [a, a]
-        packTraits.add(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt, observedPID: 42)
         let malformed = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual((malformed["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
         XCTAssertEqual(malformed["setTraitLevel"]?["allowedSubjects"] as? [String], [])
@@ -217,7 +227,7 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertThrowsError(try HadesPackReadings.traitComponentRequest(["instanceId": "retired", "level": 5], traits: [a, b], levelEdit: true))
 
         receipt["heroReady"] = false
-        packTraits.add(to: &report, receipt: receipt)
+        packTraits.add(to: &report, receipt: receipt, observedPID: 42)
         let retired = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual((retired["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
         XCTAssertNil(retired["setTraitLevel"]?["binding"])

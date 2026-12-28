@@ -168,10 +168,12 @@ struct HadesPackTraitCatalog {
         let successor: String
     }
 
-    func add(to report: inout Row, receipt: Row, replacement: Replacement? = nil) {
+    // The caller supplies its verified process ID; the catalogue itself
+    // projects only game evidence and has no Backend storage dependency.
+    func add(to report: inout Row, receipt: Row, observedPID: Int32? = nil, replacement: Replacement? = nil) {
         report["lists"] = lists
         var fields = report["controls"] as! [String: Row]
-        fields.merge(controls(receipt, replacement: replacement)) { _, new in new }
+        fields.merge(controls(receipt, observedPID: observedPID, replacement: replacement)) { _, new in new }
         report["controls"] = fields
     }
 
@@ -315,7 +317,7 @@ struct HadesPackTraitCatalog {
         self.lists = lists
     }
 
-    func controls(_ receipt: Row, replacement: Replacement?) -> [String: Row] {
+    func controls(_ receipt: Row, observedPID: Int32?, replacement: Replacement?) -> [String: Row] {
         var result = acquisition
         let connected = receipt["connected"] as? Bool == true
         let target = receipt["target"] as? [String: String]
@@ -405,7 +407,7 @@ struct HadesPackTraitCatalog {
         }
         var selection: Row = ["choices": options]
         selection["selected"] = options.first?["id"]
-        if ready, let pid = BackendFiles.integer(receipt["pid"]), pid > 0, !options.isEmpty {
+        if ready, let pid = observedPID, pid > 0, !options.isEmpty {
             selection["selectionOwner"] = ["pid": pid, "heroId": target!["heroId"]!] as Row
             if let replacement,
                !options.contains(where: { ($0["id"] as? String)?.utf8.elementsEqual(replacement.previous.utf8) == true }),
