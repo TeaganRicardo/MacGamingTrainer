@@ -358,6 +358,20 @@ Core connects when the game appears or the player asks. After the player disconn
 
 **Settings.** `settings` are what the Worker keeps only in memory and would lose, such as switches chosen before the game runs. Report only confirmed ones. Core gives them back unread through `restore`, but not to another version of the pack.
 
+## Show a page before it works
+
+The owner reviews a new game's functions on its real page before they are built ([§13.3](game-module-standard.md#133-get-the-list-reviewed)). That page needs no game connection:
+
+- **`module.json`:** as in the reference pack, with the game's own `id`, names and `targetApplication`. Leave out `supportedBuild`, `nativeLibraries` and `saveManagement` for now.
+- **`commands.json`:** `status` with `"pureObservation": true`, and `planned`. Neither has a trusted target, offline intent or ownership.
+- **`workbench.json`:** the complete page. `session` has only `refresh`, which sends `status`. Every control sends `planned`. A [resource editor](#resource-editors) ships a short sample `catalog`, so it needs no `refresh`.
+- **Worker:** `status` reports `connected: false` and gives every control and action an `issue` with a text of the pack, such as "Planned. Not built yet." Core then shows each one disabled, with that reason. `planned` is refused.
+- **Choices:** Core hides the later lines of a [choice editor](#choice-editors) until something is picked. Give each choice input a few example `choices` and one as `selected`, each number input a `selected`, and a dependent input its `variants`. Leave out their `issue`, so the owner can look through them. A resource editor reports an empty `resource.items`. Say in `status` that the page shows examples, not readings.
+
+[Build the pack](#try-a-pack) and drop it on the App. Keep it on the work branch: the checks for a merge expect tests that it doesn't have. Later the real commands replace `planned`, and the page stays.
+
+In a shipped pack, add `planned` for the new controls only and leave the others as they are.
+
 ## Install, update and remove
 
 The player drops a pack on the window or copies it into `~/Library/Application Support/MacGamingTrainer/Modules`. That folder is what is installed, but Core runs its own verified copy under `.active`, so replacing or deleting an item cannot change a version in use ([`TrainerPackStore`](../../Sources/Core/Pack/TrainerPackStore.swift)). A ZIP is refused with a note to open it in Finder: files that Finder unpacks stay marked as downloaded. If two items hold the same game, the higher `packVersion` wins.

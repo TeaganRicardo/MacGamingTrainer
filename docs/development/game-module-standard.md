@@ -296,89 +296,78 @@ Look here before writing one of these in a Worker.
 
 ## 13. New Module End-to-End Checklist
 
-Applies to new standalone game packs and to adding a new capability type to an existing pack. **Prove one complete vertical player journey first, then expand by semantic difference; verify every distinct behavioral semantic with a near-neighbor counterexample that would falsify a broken implementation.** A green build, an enabled toggle, or a successful command receipt is not proof of actual in-game effect.
+A new game starts with its full function list. The owner reviews that list before anything is built. In a shipped pack, a new function takes the same steps with only its own rows. The history behind each step is in [#2324](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2324).
 
-### 13.1 Existing Owners & Sources of Truth
+### 13.1 Claim the work
 
-| Question | Single Owner & Reference |
-| --- | --- |
-| What players need and whether it conflicts with existing semantics | Product owner; [AGENTS.md](../../AGENTS.md), decisions in open/closed issues, [§1](#1-product-decisions-owner) |
-| Target build, effect semantics, state ownership, native settlement, save format | Pack; [§4](#4-manifest-build-identity--packaging)–[§10](#10-persistence--saves), [Supported-build runbook](supported-game-build-update.md), module `evidence/` |
-| Shared components, declared workbench, drafts, search, shortcuts, feedback, admission | Core; [Hard UI](hard-ui-specification.md), [Pack Workbench](game-pack-workbench.md), [§6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes), [§8](#8-transport-in-game-libraries--injection)–[§10](#10-persistence--saves) |
-| Shared Worker/Save/Pack transactions, build tooling, and release | Shared mechanism owner; [Save contract](swift-save-worker.md), [§11](#11-tests--checks)–[§12](#12-shared-code-to-reuse), [README](../../README.md#build), [Release checklist](release-checklist.md) |
+Start from current `main` and the installed game build. Search with `gh pr list --state all --search "<feature>"`, and look at the issue, remote and local branches, worktrees, and any handed-over build or patch. If someone is building the same result, or replacing what you would build on, join them or stop. Otherwise say on the issue that you have it.
 
-When a spec conflicts with a newer product decision or verified game fact, mark the conflict and update the single source of truth once. Unmerged implementations do not establish standards; an explicit owner-approved target guides new work even while its rollout is pending.
+### 13.2 List every function
 
-### 13.2 Four-Step Delivery Flow
+Write `Modules/<id>/evidence/functions.md`. Read three sources to the end:
 
-| Stage | Owner / Inputs | Minimum Work & Output | Exit Criteria |
-| --- | --- | --- | --- |
-| 1. Define outcomes & gather evidence | Pack lead / user goal, installed game, current `main` | Track delivery in one issue. Audit merged and unmerged PRs, local branches, and handoff patches; record base SHA, game build/channel, inherited facts, and open hypotheses. Fill initial semantic feature cards (§13.3). | Player-visible outcomes and explicit non-goals are clear; escalate to the owner only on ambiguities that change product behavior. |
-| 2. Prove one vertical journey | Pack author (Core owner fixes only real shared gaps) / feature cards | Scaffold an independent pack from `ContractFixtures/reference_pack/` and run the most discriminating first action plus its counterexample through real Core -> real Worker. Observe actual game effect when authorized; otherwise label fixture stand-ins. Offline editors verify real file transactions directly. | End-to-end production path distinguishes intent, receipt, and observed effect. Fix any shared Core gap exposed by the first journey before adding more controls. |
-| 3. Expand by semantic difference & review | Capability owners, reviewer / working first journey | Reuse verified mechanisms; add a new case only when target object, settlement, numeric type, lifetime, or entry point differs. Verify per §13.4 through real consumers; review against the counterexamples most likely to produce false greens. | Planned capabilities are implemented with explicit evidence boundaries and in-scope defects resolved. |
-| 4. Integrate, verify & stop | Single integration owner / reviewed candidate | Build, verify, and mount the real pack, run applicable scoped checks, and pass required checks on the exact head per [AGENTS.md](../../AGENTS.md#verify-and-merge). Record exact artifacts, verified actions, and remaining live-game items. Release follows the release checklist separately. | Software delivery stops cleanly with an explicit handoff of any unverified live-game or release steps. Never cite another build or candidate as evidence. |
+1. **Trainers for this game:** FLiNG, Wand (formerly WeMod) and Fearless Revolution. Take every entry, including options inside an entry. A Cheat Engine table is text, and its scripts show which value or instruction they change. If a page or table needs a login, ask the owner for the file. Read it, and never run a trainer or table.
+2. **Our other packs:** their `workbench.json` and texts. A function they share keeps its name and what the player gets, with every later fix.
+3. **The game itself:** everything the player spends, loses, waits for, rolls for or chooses. This gives the additions that no trainer has.
 
-**Parallel & Branch Discipline:** Multiple experiments may run independently, but each pack delivery has one integration owner and one final integration head. Start from current `main`; account for intervening changes when they affect a capability or its evidence. When closing a superseded PR, record what was incorporated or abandoned. Remove temporary branches and worktrees once their useful evidence is preserved and no active work needs them.
+Every entry you found gets a row, also when you merge or drop it:
 
-### 13.3 Semantic Feature Cards & Falsification Counterexamples
+| Control | From | Decision and why | Player gets; not covered | Root hook |
+| --- | --- | --- | --- | --- |
+| `keepStamina` | FLiNG "Infinite Stamina" | change: it refills, ours blocks the cost | Dodging costs nothing, even at 0. Not covered: scripted drains | `ConsumeStamina`; all 6 callers read, one is a cutscene |
+| – | Wand "Unlimited Dodges" | merge into `keepStamina` | | |
 
-Record one compact row per distinct behavioral semantic in the tracking issue or `Modules/<id>/evidence/` (linking existing facts rather than adding parallel config schemas or meta-governance frameworks):
+| Decide | When | Past example |
+| --- | --- | --- |
+| **keep** | A player wants the effect. Cover every case they would expect | Damage counts by who caused it, not by weapon ([#1339](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1339)) |
+| **change** | It refills, covers only some cases, only improves odds, or replaces something the game can do itself | Infinite Gold blocks the cost and gains still count ([#536](https://github.com/TeaganRicardo/MacGamingTrainer/issues/536)). The game's own reroll button is enabled instead of adding ours ([#377](https://github.com/TeaganRicardo/MacGamingTrainer/issues/377)) |
+| **merge** | Two entries serve one intention. Different results stay apart | Battery and tool uses became one switch ([#2238](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2238)). Wearing an outfit doesn't unlock it (#1339) |
+| **drop** | The game has no such mechanic, or another row already gives the result | Hades has no plants or mining ([#572](https://github.com/TeaganRicardo/MacGamingTrainer/issues/572)). A rarity multiplier gave way to a minimum rarity ([#395](https://github.com/TeaganRicardo/MacGamingTrainer/issues/395)) |
+| **add** | The game has a system worth changing that no trainer covers. Mark it as an addition | Choosing the next room and its reward ([#832](https://github.com/TeaganRicardo/MacGamingTrainer/issues/832)) |
+| **ask** | It skips the game, such as instant cooking or unlocking everything. Mark it "skips the game" | The owner decides each one |
 
-| Feature / Stable ID | Player Action -> Observed Result; Not Equivalent To | Actual Owner, Invalidation Boundary & Offline Semantics | Evidence / Counterexample & Unverified Scope |
-| --- | --- | --- | --- |
-| Example: non-consuming currency | Spending below max completes without deducting balance while natural gains still add; not freezing balance or refilling to max | Active game resource owner; drop stale observation on save switch; restore intent only per feature contract | Spend + same-action game outcome, natural gain, and spend after disabling. Record build, candidate SHA, verified and unverified scope. |
+Add only functions for playing the game. The owner doesn't want side tools such as Workshop Export. [What a pack decides](hard-ui-specification.md#what-a-pack-decides) covers sections, names, locks and warnings.
 
-Select the applicable semantic class and verify its near-neighbor counterexample:
+**Root hook.** Find the one place where the game decides the cost or effect, so that every case passes through it. Follow the callers in REA, or in the game's scripts, until nothing goes around it. A symptom, or one of several callers, is not the root. Hades game speed was built three times before someone found the engine's own time scale ([#744](https://github.com/TeaganRicardo/MacGamingTrainer/pull/744)). Write down who else uses the place: a scripted death may share it. If there is no single place, name them all. If you can't settle a row, write `open` and what is missing, and leave it on the list.
 
-| Semantic Class | Decide First & Near-Neighbor Counterexample |
-| --- | --- |
-| Read-only / instant numeric edit | Separate live observation, saved setting, and suggested value; missing reading is unavailable (`—`), never `0`. Declare unit, encoding, bounds, precision, and unchanged-no-write. Bind edits to the observed target/save instance. |
-| Durable preference / sustained toggle | Offline saved intent is not active in-game effect. Define ready, disconnect, quit, and owner-replacement rules explicitly; never fake completion. |
-| Fixed-value lock | Define locked owner/value, lifetime, and whether saved intent restores across reconnect or save switch. Follow the unified metric-card lock and pre-entry/pre-arming decided in [#2279](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2279): writable metric cards get one genuine lock or linked feature lock, read-only telemetry stays read-only, and reset is secondary. Allow local pre-entry and lock pre-arming before observation unless the declared control or session trust disallows it. Consume the staged intent once for an admissible current owner; display gray for idle, orange for waiting, and purple only for confirmed effect. Editability alone is not proof that a lock works. |
-| Non-consuming / penalty prevention | Prefer native hooks and debit interception when they directly preserve the intended game behavior; do not substitute pre-funding, replenishment, or refunds for a non-consuming effect. Verify that the original action still succeeds without deducting, normal gains still apply, and unrelated capacities remain untouched. Where life protection is promised, distinguish preventing loss from restoring health afterward. Native maintenance for an explicit fixed-value lock or periodic effect is a separate contract. |
-| Multiplier / continuous rate | Distinguish additive delta vs. multiplicative factor; prevent self-compounding on repeated ticks; restore baseline on disable. For a held step action, verify two steps against effective readback at the appropriate precision and stop when effect confirmation is missing; independent offline clicks may still save supported intent. |
-| One-shot / multi-target action | Target object, settlement, and receipt are distinct facts; selection/preview/confirm is not execution. Action for target A must never land on B; verify cancellation or partial writes where applicable. |
+### 13.3 Get the list reviewed
 
-All entries for the same capability (Values cards, Quick Controls, shortcuts, workbench search) share one control/action semantic and one admission gate without double-executing a single user action.
+Build [the real page with nothing working](game-pack-workbench.md#show-a-page-before-it-works), with every kept, changed and added function in its place. In a shipped pack, the existing controls keep working and only the new ones are planned. Each `help` says what the player gets. Give the owner the pack, a screenshot and the table, and ask everything at once: the `ask` rows, the additions and the `open` rows.
 
-### 13.4 Build & Verification: Run Checks That Separate Bugs
+Until the owner approves, build nothing that acts on the game. Afterwards, come back only if what the player gets would change. Hooks, order and code are yours.
 
-Create `Modules/<id>/` from [`ContractFixtures/reference_pack/`](../../ContractFixtures/reference_pack). Declare stable module/control/action IDs, unique localization prefix, `packVersion`, Worker build requirements, commands, resources, and capabilities in `module.json`, `commands.json`, and `workbench.json`, with complete bilingual tables and a sidebar icon. Apply §6.7's pure-observation and local-release declaration contract before the first mount. Real games declare verified `supportedBuild` identity and native libraries (§4); declare `residentResources`, `recoversLostOutcomes`, and `quitResetSettingsPaths` only with matching evidence (§4.2, §6.1).
+### 13.4 Build and test
 
-Use the prerequisites and toolchain in the [README](../../README.md#build), and reuse matching Core artifacts when Core inputs are unchanged:
+Work from the approved rows. Playing the real game is not a required step. Reading the game settles most questions, and these stand-in tests cover much of the rest. Each one that applies has to fail once its guard is removed:
+
+- **Another owner.** Prepare a write, replace its save, run, character or item, then send it. It is refused and the new value is untouched.
+- **Starting and loading.** Another library is loaded first. The trainer connects at the title and a run starts later. Frames are drawn while updates stop past the timeout. If the request provably never started, the connection stays and no setting is reset. A route that may be damaged still closes ([§6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes)).
+- **Reads.** A status read changes nothing in the game, even with effects stored.
+- **"Keep" switches.** Turning it on leaves a half-full value as it is. Spending then works without the cost, a gain still counts, and after switching off the cost is back. A success reply alone proves nothing: in #2238 every request succeeded and the switch never took effect.
+
+Take addresses, replies and saves from the game's files or a capture. A value you typed into both the code and the test repeats your mistake. The stand-in waits where the game waits and lacks what it lacks.
+
+These cover the shared risks. Each different kind of effect also needs one test that shows it working and one that a plausible wrong version fails, such as a game speed that leaves the menus or enemies behind.
+
+### 13.5 Merge
+
+Only working controls ship. A function that you can't finish, such as an `open` row, stays on the list and off the page. Leaving out an approved one is the owner's decision.
+
+This prints every gameplay control and action, nested ones and locks included, that the list doesn't name. Management entries such as signature preparation are not part of the list. A row can name several in its first column:
 
 ```sh
-./build.sh  # when a matching Core artifact is absent (requires full Xcode)
-tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
-"$tool" build-pack --module-dir "Modules/<id>" --output "/tmp/<id>.mgtpack"
-"$tool" verify-pack "/tmp/<id>.mgtpack"
+m=Modules/<id>
+jq -r '.sections[].groups[]|..|objects|select(.id and (.action or .edit or .icon))|.id' $m/workbench.json |
+while read -r c; do grep -q "^|[^|]*\`$c\`" $m/evidence/functions.md || echo "$c"; done
 ```
 
-**Choose counterexamples by change type rather than full Cartesian matrices.** Exercise the real consumer path against an independent oracle (game script/log, on-disk file, prior artifact, or live product behavior) rather than regenerating a second copy of the same declared table:
+Another session reviews the exact head and posts its findings. The PR names:
 
-| Change Area | Required Verification & Counterexamples |
-| --- | --- |
-| Connection, readiness & lifecycle events | Normal launch -> attach -> first real action; where applicable, verify menu-to-run and mid-run attach. Test loading, owner changes and recovery from a missed readiness signal according to the verified game's lifecycle. Zero periodic status requests from a connected idle Host (§6.8); prefer native hooks/events where they improve correctness or cost, without prohibiting necessary in-game maintenance or command pumping. |
-| Readback, numeric values & toggles | Start from non-full / non-default values; verify readback, natural change, and post-disable behavior while confirming the underlying game action still succeeds. Test `0`, precision boundaries, and unchanged no-write where applicable. |
-| Sustained features, owner switch & unknown outcomes | Verify same-owner restore vs. owner replacement from distinct initial values, and no stale-owner write. Reuse the shared §6.1/§6.9 Core/Worker regression: one unresolved mutation, repeated reads, independent work, Disable All and local release, same-lifetime Worker/App replacement, and genuine target replacement. Assert one original submission and identity, no new unknown for an interrupted pure observation or definitely not-sent operation, truthful cleanup and settlement, and availability of unaffected work. Reuse the existing pack-validator rejection cases for missing or unsafe applicable routes and the actual Core/Worker fault-injection witness for passive reads and local release. Verify both settled and genuinely unresolved outcomes, including retained evidence where supported. Add pack-specific cases only for differing owners, effects or routes. |
-| Input, pickers, shortcuts & UI parity | Real Core handles default -> edit -> action and repeated triggers on the same target. Test pre-entry and pre-arming without bypassing admission or claiming an active effect before confirmation, and preserve legal independent offline clicks; automatic held speed steps require a current effective receipt. Check metric-card lock accessories and bilingual/narrow layouts for new control shapes. |
-| Persisted formats, Save ownership & upgrades | Verify actual on-disk transaction results, independent readback, and migration where a persisted format changes; refuse unsupported newer or unreadable schemas without overwriting, per §10. Where readings and edits belong to a loaded save, require its confirmed identity, retire stale drafts/locks as specified, and test same-save versus different-save behavior. Separately, preserve the pack-version hold and accessible Save Management after an unknown save-write outcome according to the existing Pack/Save contract. Exercise read-after-load, quit and recovery-copy handling where the changed path uses them. |
-| Shared Core / protocol / install / update | Mount one or more real packaged representatives to verify coexistence and isolation; shared protocol changes use the existing all-pack path. |
+- the commit, supported game build and Core version, and the SHA-256 of the signed pack that ran through its [mounted page test](#11-tests--checks). Two builds with the same name can differ
+- for each kind of effect, what was shown working and which wrong version was caught
+- what only the running game would show, such as a start from Steam or how an effect looks. This doesn't block the merge
+- for a fix, whether each other command and pack with the same mechanism has the fault
 
-For a **new pack's first integration**, run the existing [pack manifest](../../tests/test_pack_manifest_contract.py), [pack runtime/lifecycle](../../tests/test_pack_root_resolution_macos.py), and mounted parity owner fixtures to verify hold/pin, compatible replacement, rejection/rollback, cross-pack isolation, §11 numeric checks, and the shared Save contract where applicable. Run the cheapest scoped checks first (`bash Tools/run_linux_checks.sh --scope <scope>`, `bash Tools/run_macos_checks.sh --scope <scope>`, and mounted Worker acceptance), then run required CI once on the reviewed, stable head. Do not use repeated CI retries for exploration, skip required checks, or introduce a second build/CI path.
+### 13.6 Replacing something that works
 
-### 13.5 Handoff, Evidence Layers & Rule Feedback
-
-Every artifact handoff uses one complete identity line (record only applicable fields if no pack or Core artifact has been built yet): `base/head (plus replayable patch or tree digest if dirty) | game build/channel & environment | Core version | Pack SHA-256 | verified actions/evidence & remaining unverified items with owner`. A matching ZIP filename, version number, or `HEAD` alone never identifies a dirty-tree artifact.
-
-| Evidence Layer | Proves Only |
-| --- | --- |
-| Source / target binary evidence | Mechanism, symbol/hook offsets, and ownership boundaries have static basis. |
-| Portable / native fixture | Behavior under stated stand-in and counterexample conditions; not live commercial game behavior. |
-| Real Core / Worker / signed Pack build, verify & mount | Production packaging and Core<->Worker interaction path; scripted targets are not the live game. |
-| Live game | Specific player actions and observed outcomes on that exact artifact + game build (connecting, receiving a toggle receipt, or observing already-full HP does not prove all features work); verify save reload when persistence matters. |
-| Release | Actual published download/install artifact per the release checklist; CI ZIPs are not releases. |
-
-Merging does not require full commercial live-game acceptance when hardware or owner testing is deferred; finish independent software work cleanly without shrinking scope, and record exact pending live-game actions and artifacts for follow-up. Stop exploration that no longer advances player outcomes or has been falsified by evidence.
-
-Feed lessons back only where they prevent recurrence: unfollowed existing rules -> harden the real consumer, Core type, `verify-pack` check, or `reference_pack` example; repeated cross-game misjudgments -> add one behavior contract and discriminating fixture at the shared owner; new game facts -> module `evidence/`; new product decisions -> the single owning spec. Retire redundant checks whose meaningful behavior remains covered at its owner.
+First list what the old one does: every control, the selection after an action, a second press, refusals, what it checks and how often, help and layout. Compare both, then delete the old one in the same PR. Keep both for a while only if a migration needs it. If you delete a test, name what catches that fault now. A format that no release ever wrote needs no migration.
