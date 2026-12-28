@@ -72,6 +72,13 @@ for line in sys.stdin:
         result = {"workspaceId": workspace, "baselineGeneration": baseline,
                   "source": dict(slots[0], kind="live"), "sourceSHA256": "a" * 64, "target": target,
                   "domains": [{"id": "general", "title": "General"}], "review": review()}
+        forged = Path(__file__).with_name("wrong-retarget")
+        if command == "save_editor_target" and forged.exists():
+            which = forged.read_text()
+            if which == "workspace": result["workspaceId"] = "another-editor"
+            elif which == "target": result["target"] = slots[0]
+            elif which == "source": result["source"] = dict(slots[1], kind="live")
+            elif which == "review": result["review"]["baselineGeneration"] = "another-baseline"
     elif command == "save_editor_query":
         # The pre-Apply refresh must not replace the current page after Apply invalidates it.
         name = "Obsolete" if params["query"] == "old" else "Amount"
@@ -141,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert [r["params"]["query"] for r in commands if r["command"] == "save_editor_query"] == ["", "old", "old", "old"]
     assert [r["command"] for r in commands if r["command"] in {
         "save_editor_target", "save_editor_stage", "save_editor_apply", "save_editor_close",
-    }] == ["save_editor_target", "save_editor_target", "save_editor_stage", "save_editor_close"]
+    }] == ["save_editor_target", "save_editor_target", "save_editor_stage"] + ["save_editor_target"] * 5 + ["save_editor_close"]
     print("core_save_editor_ownership_macos_ok", flush=True)
     shutil.copytree(ROOT / "Resources/Localization/en.lproj", base / "en.lproj")
     launch_fixture(

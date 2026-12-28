@@ -5,21 +5,10 @@ import Foundation
 /// `moduleReply`; this file only turns their results into rows and text, so
 /// Core never meets a Lua type.
 extension WorkerSave where Codec == Hades2SaveCodec {
-    func contractReply(_ command: String, params: SaveObject, baseline: String?) throws -> SaveObject {
-        try admitSelection(command, params)
+    func contractReply(_ command: String, params: SaveObject) throws -> SaveObject {
         var input = params
         if input["language"] == nil { input["language"] = "en" }
         let language = input["language"] as? String ?? "en"
-        switch command {
-        case "save_editor_query", "save_editor_detail", "save_editor_review":
-            // Core's reads name no baseline; every reply names the one it read.
-            input["baselineGeneration"] = baseline
-        case "save_editor_open", "save_editor_close": break
-        default:
-            guard params["baselineGeneration"] as? String == baseline else {
-                throw WorkerFailure("stale_baseline", "host.saveEditor.staleBaseline", diagnostic: "Stale baseline.")
-            }
-        }
         switch command {
         case "save_editor_open":
             // A new workspace has no edits, so Core's own empty review is already in shape.

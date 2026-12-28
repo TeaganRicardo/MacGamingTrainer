@@ -279,11 +279,46 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return TrainerSaveEditorContract.version
     }
 
-    /// The current baseline of an open workspace that asked for Core's shapes.
-    func contractBaseline(_ params: SaveObject) -> String? {
+    /// Omitting an optional source may select the codec's default. An explicit
+    /// null is not that request, and retargeting must not change the source.
+    static func admitsSelection(_ command: String, _ params: SaveObject) -> Bool {
+        !["source", "target", "snapshotId"].contains(where: { params[$0] is NSNull })
+            && !(command == "save_editor_target" && (params["source"] != nil || params["snapshotId"] != nil))
+    }
+
+    /// A projection may inspect only the workspace that negotiated this shape.
+    /// The same gate runs again at dispatch, before any edit or retarget.
+    func versionedParameters(_ command: String, _ params: SaveObject,
+                             invalidSelection: SaveFailure = .editor("Ambiguous file selection.")) throws -> SaveObject? {
+        // Inventory and slot recovery are independent operations, not edits to a workspace.
+        guard command.hasPrefix("save_editor_"),
+              !["save_editor_inventory", "save_editor_preview_recovery", "save_editor_confirm_recovery"].contains(command) else { return nil }
+        if command == "save_editor_open" {
+            guard params["contract"] != nil else { return nil }
+            guard Self.admitsSelection(command, params) else { throw invalidSelection }
+            _ = try contract(requested: params["contract"])
+            return params
+        }
         guard let id = params["workspaceId"] as? String,
               let doc = documents.first(where: { $0.id == id }), doc.contract != nil else { return nil }
-        return doc.generation
+        guard Self.admitsSelection(command, params) else { throw invalidSelection }
+        return try workspaceParameters(command, params, doc)
+    }
+
+    private func workspaceParameters(_ command: String, _ params: SaveObject, _ doc: Document) throws -> SaveObject {
+        switch command {
+        case "save_editor_query", "save_editor_detail", "save_editor_review":
+            var input = params
+            if doc.contract != nil { input["baselineGeneration"] = doc.generation }
+            return input
+        case "save_editor_close": return params
+        default:
+            guard let baseline = params["baselineGeneration"] as? String,
+                  baseline.utf8.elementsEqual(doc.generation.utf8) else {
+                throw SaveFailure("stale_baseline", "host.saveEditor.staleBaseline", "Stale baseline.")
+            }
+            return params
+        }
     }
 
     private func targetFile(_ key: SaveKey, codec: Codec) throws -> SaveFile {
@@ -640,9 +675,10 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         return output
     }
 
-    func dispatch(_ command: String, params: SaveObject,
+    func dispatch(_ command: String, params raw: SaveObject,
                   inspect: ((Codec, Codec.Document, String, Int) throws -> SaveObject)? = nil,
                   detail: ((Codec.Document, String, () throws -> Codec.Document) throws -> SaveObject)? = nil) throws -> SaveObject {
+        let params = try versionedParameters(command, raw) ?? raw
         guard let language = (params["language"] ?? "en") as? String, ["en", "zh-CN"].contains(language) else {
             throw SaveFailure.editor("Invalid editor language.")
         }
@@ -672,10 +708,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
         }
         let doc = documents[index]
         if command == "save_editor_close" { documents.remove(at: index); return ["closed": true] }
-        if !["save_editor_query", "save_editor_detail", "save_editor_review"].contains(command),
-           params["baselineGeneration"] as? String != doc.generation {
-            throw SaveFailure("stale_baseline", "host.saveEditor.staleBaseline", "Stale baseline.")
-        }
+        if doc.contract == nil { _ = try workspaceParameters(command, params, doc) }
         documents.append(documents.remove(at: index))
         switch command {
         case "save_editor_target":

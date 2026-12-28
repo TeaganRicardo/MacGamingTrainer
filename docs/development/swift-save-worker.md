@@ -27,6 +27,7 @@ Core draws one Save Editor for all games. Its commands, `save_editor_open` and t
 - Core sends the version as `contract` with `open`. The Worker refuses one it doesn't know before it reads a file.
 - `inventory` lists what can be opened, written and recovered. `open` and `target` return the workspace: its baseline, its `domains` and the current review. `query` returns pages of rows, `detail` one complete row.
 - `stage`, `unstage`, `cancel` and `review` return the review: each edit with its name, the text before and after, its value and any linked changes. `apply` returns the verified receipt. Its `runtimeReloaded: false` means that a running game has not loaded the file.
+- Omit an optional source to request its default; do not send null. Retargeting names only the new target, not a new source or snapshot.
 - Every workspace reply names its baseline. A change must name the current one, so an edit based on an old view is refused. `query`, `detail` and `review` need none.
 - If changing the target fails, the previous target stays selected. Otherwise the next edit could go to a file the player never saw.
 - The Worker decides which edits are legal and writes all display text, including the reason for a refusal. Core shows it unchanged.

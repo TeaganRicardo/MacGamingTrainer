@@ -42,6 +42,18 @@ import SwiftUI
         model.resolveClose(discard: false)
         precondition(quit == false && model.canApply && model.review.actions.first?.value == .int(46))
 
+        let pinned = model.workspaceID, draft = model.review
+        let forged = peer.deletingLastPathComponent().appendingPathComponent("wrong-retarget")
+        for field in ["workspace", "target", "source", "review"] {
+            try Data(field.utf8).write(to: forged)
+            model.selectTarget("main/Slot2.json", baseline: "original")
+            wait("wrong retarget " + field) { !model.busy && model.failures["target"]?.key == "host.saveEditor.invalidResponse" }
+            precondition(model.workspaceID == pinned && model.selectedTargetID.isEmpty && !model.canApply && model.review == draft)
+        }
+        try FileManager.default.removeItem(at: forged)
+        model.selectTarget("main/Slot1.json", baseline: "original")
+        wait("explicit target restores draft") { !model.busy && model.canApply && model.review == draft }
+
         var window: Bool?
         quit = nil
         precondition(!content.approveClose(.window) { window = $0 })

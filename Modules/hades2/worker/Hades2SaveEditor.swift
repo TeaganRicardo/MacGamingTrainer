@@ -5,19 +5,13 @@ import Foundation
 extension WorkerSave where Codec == Hades2SaveCodec {
     /// A workspace keeps the shapes it was opened with until it closes.
     func hades2(_ command: String, params: SaveObject) throws -> SaveObject {
-        let baseline = editor.contractBaseline(params)
-        let core = command == "save_editor_open" ? params["contract"] != nil : baseline != nil
-        return try core ? contractReply(command, params: params, baseline: baseline) : moduleReply(command, params: params)
-    }
-
-    /// Which file a request may select. Both reply shapes apply this first.
-    func admitSelection(_ command: String, _ params: SaveObject) throws {
-        // An explicit null selection must not open the default live profile, and
-        // choosing a target never changes what the workspace was read from.
-        if ["source", "target", "snapshotId"].contains(where: { params[$0] is NSNull })
-            || command == "save_editor_target" && (params["source"] != nil || params["snapshotId"] != nil) {
-            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
-        }
+        do {
+            let invalid = SaveFailure("invalid_request", "hades2.saveEditor.error.invalidQuery", "Ambiguous file selection.")
+            if let input = try editor.versionedParameters(command, params, invalidSelection: invalid) {
+                return try contractReply(command, params: input)
+            }
+            return try moduleReply(command, params: params)
+        } catch let failure as SaveFailure { throw failure.workerFailure }
     }
 
     func moduleReply(_ command: String, params: SaveObject) throws -> SaveObject {
@@ -36,7 +30,9 @@ extension WorkerSave where Codec == Hades2SaveCodec {
             }
         default: break
         }
-        try admitSelection(command, input)
+        guard CoreSaveEditor<Codec>.admitsSelection(command, input) else {
+            throw WorkerFailure("invalid_request", "hades2.saveEditor.error.invalidQuery")
+        }
         switch command {
         case "save_editor_inventory", "save_editor_close",
              "save_editor_preview_recovery", "save_editor_confirm_recovery":
