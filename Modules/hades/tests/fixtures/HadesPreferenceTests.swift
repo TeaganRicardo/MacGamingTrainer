@@ -60,6 +60,7 @@ final class HadesPreferenceTests: XCTestCase {
         receipt.removeValue(forKey: "health")
         receipt["maxHealth"] = 50
         receipt["metricGaugeReady"] = false
+        receipt["godGauge"] = 22
         receipt["metricApplied"] = ["damageMultiplier": 1]
         var configured = receipt["features"] as! HadesPreferences.Fields
         configured["damageMultiplier"] = 3
@@ -76,6 +77,16 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["health"]?["preEntry"] as? [String: String],
                        ["token": token.uuidString, "phase": "eligibleOwner"])
         XCTAssertNil(controls["godGauge"]?["preEntry"])
+        XCTAssertNotNil(controls["godGauge"]?["issue"])
+        XCTAssertEqual(controls["godGauge"]?["value"] as? Int, 22)
+        receipt["health"] = 30
+        receipt["healthLocked"] = true
+        receipt["healthLock"] = ["current": 29, "max": 50]
+        XCTAssertFalse(HadesPreferences.matchesRawLock("healthLock", locked: true, receipt: receipt))
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["healthLock"]?["active"] as? Bool, false)
+        receipt["healthLock"] = ["current": 30, "max": 50]
+        XCTAssertTrue(HadesPreferences.matchesRawLock("healthLock", locked: true, receipt: receipt))
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["healthLock"]?["active"] as? Bool, true)
         XCTAssertEqual(controls["damageMultiplier"]?["value"] as? Int, 3)
         XCTAssertEqual((controls["damageMultiplier"]?["readback"] as? [String: Any])?["value"] as? Double, 1)
     }

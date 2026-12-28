@@ -403,7 +403,8 @@ extension HadesWorkerSession {
             throw WorkerFailure("stale_target", "hades.error.staleTarget")
         }
         let result = try connection.perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
-            validate: { $0.hasValidLocks && $0.metricTargetMatches(target) && HadesPreferences.receiptBool($0.fields[key + "ed"]) == locked },
+            validate: { $0.hasValidLocks && $0.metricTargetMatches(target) &&
+                HadesPreferences.matchesRawLock(key, locked: locked, receipt: $0.fields) },
             dispatch: { try self.mailbox.send($0, method: action.rawValue, values: params, deadline: deadline) })
         preferences[key] = locked ? result.fields[key] : NSNull()
         try HadesPreferences.save(preferences, to: store)

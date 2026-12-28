@@ -350,10 +350,6 @@ enum HadesPackReadings {
                 result[id] = ["issue": unavailable]
                 continue
             }
-            if id == "godGauge", HadesPreferences.receiptBool(receipt["metricGaugeReady"]) == false {
-                result[id] = ["issue": ["key": "hades.error.runtimeNotReady"]]
-                continue
-            }
             var state: Fields = ["binding": ["target": metricTarget]]
             if let value = receipt[id], !(value is NSNull), BackendFiles.number(value) != nil {
                 state["value"] = value
@@ -367,12 +363,16 @@ enum HadesPackReadings {
             } else if id == "godGauge", let maximum = receipt["maxGodGauge"], BackendFiles.number(maximum) != nil {
                 state["ceiling"] = maximum
             }
+            if id == "godGauge", HadesPreferences.receiptBool(receipt["metricGaugeReady"]) == false {
+                state["issue"] = ["key": "hades.error.runtimeNotReady"]
+            }
             result[id] = state
         }
 
         for (id, conflict) in [("healthLock", nil), ("moneyLock", "infiniteMoney"), ("rerollsLock", "infiniteRerolls")] as [(String, String?)] {
-            guard let locked = receipt[id + "ed"] as? Bool else { continue }
-            var state: Fields = ["value": locked, "active": ownsHero && locked]
+            guard let locked = HadesPreferences.receiptBool(receipt[id + "ed"]) else { continue }
+            var state: Fields = ["value": locked, "active": ownsHero && locked &&
+                HadesPreferences.matchesRawLock(id, locked: true, receipt: receipt)]
             if !ownsHero {
                 state["issue"] = unavailable
             } else if !locked, let conflict, features[conflict] as? Bool == true {
