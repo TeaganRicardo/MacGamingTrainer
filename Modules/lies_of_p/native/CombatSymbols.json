@@ -1,0 +1,12 @@
+{
+  "LOP_GAME_DATA": "__ZN11FLSystemMgr8GameDataEv",
+  "LOP_LEVEL": "__ZN16ULGameDataSystem17GetCharacterLevelEv",
+  "LOP_LEVEL_COST": "__ZN16ULGameDataSystem21GetLevelUpRequireErgoEi",
+  "LOP_HUMANITY_LEVEL": "__ZN16ULGameDataSystem16GetHumanityLevelEv",
+  "LOP_HUMANITY": "__ZN16ULGameDataSystem18GetCurrentHumanityEv",
+  "LOP_GET_ATTRIBUTE": "__ZNK13ALPCCharacter12GetFirstStatE19ELFirstStatDataType11ELFirstStat",
+  "LOP_SELECTED_WEAPON": "__ZNK11ALCharacter9GetWeaponEv",
+  "LOP_WEAPON_ITEM": "__ZN8ALWeapon7GetItemEv",
+  "LOP_WEAPON_FULL": "__ZNK12ULWeaponItem14IsSharpnessMaxEv",
+  "LOP_WEAPON_CAPACITY": "__ZNK12ULWeaponItem20GetMaxSharpnessPointEb15ELReinforceDiffb"
+}
