@@ -657,15 +657,27 @@ done
                     plan = json.loads((pack_dir / plan_path).read_bytes())
                     follows_subject = any(group.get("editor", {}).get("layout", {}).get("settingsSubject")
                                           for section in plan["sections"] for group in section["groups"])
-                    cap = "editor_subject_settings_v1"
-                    self.assertEqual(cap in pack["requiredCoreCapabilities"], follows_subject, game_id)
-                    if follows_subject:
-                        understated = {**pack, "requiredCoreCapabilities": [c for c in pack["requiredCoreCapabilities"] if c != cap]}
-                        pack_json_path.write_text(json.dumps(understated))
-                        rejected = self.run_tool("verify-pack", pack_dir, check=False)
-                        self.assertNotEqual(rejected.returncode, 0, game_id)
-                        self.assertIn("omits a capability", rejected.stderr)
-                        pack_json_path.write_text(json.dumps(pack))
+                    def owner_retained_choice(value):
+                        if isinstance(value, dict):
+                            return (value.get("kind") == "choice" and value.get("retainChoice") is True
+                                    and value.get("dependsOn") is None) or any(
+                                        owner_retained_choice(child) for child in value.values())
+                        if isinstance(value, list):
+                            return any(owner_retained_choice(child) for child in value)
+                        return False
+
+                    for cap, required in [
+                        ("editor_subject_settings_v1", follows_subject),
+                        ("owner_retained_choice_v1", owner_retained_choice(plan)),
+                    ]:
+                        self.assertEqual(cap in pack["requiredCoreCapabilities"], required, game_id)
+                        if required:
+                            understated = {**pack, "requiredCoreCapabilities": [c for c in pack["requiredCoreCapabilities"] if c != cap]}
+                            pack_json_path.write_text(json.dumps(understated))
+                            rejected = self.run_tool("verify-pack", pack_dir, check=False)
+                            self.assertNotEqual(rejected.returncode, 0, game_id)
+                            self.assertIn("omits a capability", rejected.stderr)
+                            pack_json_path.write_text(json.dumps(pack))
                 self.assertTrue(
                     FORBIDDEN_TOP_LEVEL_KEYS.isdisjoint(pack.keys()),
                     f"{game_id} leaked build keys: {FORBIDDEN_TOP_LEVEL_KEYS & set(pack.keys())}",
@@ -1586,16 +1598,28 @@ done
 
             # Only the existing single/dual choice and the actual mixed row
             # are admitted. A third input still belongs to an acquisition.
+            def owner_choice_capability(required: bool):
+                current = json.loads(manifest.read_bytes())
+                cap = "owner_retained_choice_v1"
+                capabilities = [name for name in current["requiredCoreCapabilities"] if name != cap]
+                if required:
+                    capabilities.append(cap)
+                current["requiredCoreCapabilities"] = capabilities
+                manifest.write_text(json.dumps(current), encoding="utf-8")
+
             mixed = json.loads(original)
             entry = own(mixed, "setQuality")
             entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
             entry["retainsSelection"] = True
             entry["inputs"][0]["retainChoice"] = True
             reseal(workbench, json.dumps(mixed))
+            verify_refused("omits a capability")
+            owner_choice_capability(True)
             self.run_tool("verify-pack", pack)
             entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third", "retainChoice": False})
             reseal(workbench, json.dumps(mixed))
             verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
+            owner_choice_capability(False)
 
             from fixtures.pack_choice_editor import declaration
             def editor_plan():
@@ -1608,7 +1632,10 @@ done
             owner_editor = editor_plan()
             owner_editor["sections"][1]["groups"][-1]["editor"]["inputs"][0]["retainChoice"] = True
             reseal(workbench, json.dumps(owner_editor))
+            verify_refused("omits a capability")
+            owner_choice_capability(True)
             self.run_tool("verify-pack", pack)
+            owner_choice_capability(False)
             for change, reason in [
                 (lambda e: e["inputs"][0].update(retainChoice=True, preference="badSharedOwner"), "retained top-level choice needs its own observed owner"),
                 (lambda e: e["inputs"][0].update(dependsOn="editSubject"), "needs an earlier choice"),

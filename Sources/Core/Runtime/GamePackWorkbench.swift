@@ -8,9 +8,12 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     /// The Core capability a pack with a declared workbench requires.
     public static let coreCapability = "workbench_v1"
     public static let subjectSettingsCapability = "editor_subject_settings_v1"
+    public static let ownerRetainedChoiceCapability = "owner_retained_choice_v1"
 
     public var requiredCoreCapabilities: [String] {
-        [Self.coreCapability] + (editors.contains { $0.layout.settingsSubject != nil } ? [Self.subjectSettingsCapability] : [])
+        [Self.coreCapability]
+            + (editors.contains { $0.layout.settingsSubject != nil } ? [Self.subjectSettingsCapability] : [])
+            + (rows.contains { $0.inputs.contains(where: \.retainsOwnerChoice) } ? [Self.ownerRetainedChoiceCapability] : [])
     }
 
     /// A fixed command parameter.

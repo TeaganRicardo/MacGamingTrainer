@@ -99,7 +99,7 @@ A row has `kind`, `id`, `title`, `icon`, `action`, and optionally `help` and `se
 
 ### Inputs
 
-An action row takes one input, two choices, or a choice followed by a number. Nothing is sent until the action is. An input has `kind` (`choice`, or `number` with a `count`), `id`, `title` and `param`, the parameter that carries it. `"sorted": true` on a choice or a `select` row lists the options by name in the player's language; otherwise they keep the Worker's order. A leading choice can declare `retainChoice` with the same observed-owner rule as a top-level editor choice.
+An action row takes one input, two choices, or a choice followed by a number. Nothing is sent until the action is. An input has `kind` (`choice`, or `number` with a `count`), `id`, `title` and `param`, the parameter that carries it. `"sorted": true` on a choice or a `select` row lists the options by name in the player's language; otherwise they keep the Worker's order. A leading choice can declare `retainChoice` with the same observed-owner rule as a top-level editor choice. A pack using either form requires `owner_retained_choice_v1`.
 
 ### Choice editors
 
