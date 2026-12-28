@@ -141,6 +141,18 @@ private func checkUniqueInstall(_ home: URL) throws {
     check(discovered.uniqueInstallation && discovered.bundle.resolvingSymlinksInPath().path == first.resolvingSymlinksInPath().path, "one physical bundle via aliases: \(discovered.uniqueInstallation), \(discovered.bundle.path) vs \(first.path)")
     check(!resolve(false).uniqueInstallation && resolve(false).bundle.path == first.path, "default resolution unchanged")
     check(!resolve(selected: first).uniqueInstallation, "explicit selection is not unique discovery")
+    // Existing best-effort install selection must keep working with partially
+    // readable Steam metadata, but it cannot establish uniqueness from it.
+    let registry = steam.appendingPathComponent("steamapps/libraryfolders.vdf")
+    try write(Data(vdf.dropLast().utf8), registry)
+    check(!resolve().uniqueInstallation && resolve(false).bundle.path == first.path && uniqueExecutable() == nil,
+          "truncated library registry is not a uniqueness proof")
+    try write(Data(vdf.utf8), registry)
+    let manifest = other.appendingPathComponent("steamapps/appmanifest_42.acf")
+    try write(Data("\"AppState\" { \"installdir\" \"Sample Game\"".utf8), manifest)
+    check(!resolve().uniqueInstallation && resolve(false).bundle.path == first.path && uniqueExecutable() == nil,
+          "truncated installation manifest is not a uniqueness proof")
+    try files.removeItem(at: manifest)
     check(uniqueExecutable()?.resolvingSymlinksInPath().path == first.appendingPathComponent("Contents/MacOS/sample").resolvingSymlinksInPath().path,
           "unique wrapped native executable")
     let bare = other.appendingPathComponent("steamapps/common/Sample Game/sample")
