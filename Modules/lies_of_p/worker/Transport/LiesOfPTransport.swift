@@ -324,7 +324,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 do {
                     let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.listener(for: lifetime.pid))
                     channel = LiesOfPReceiptChannel(lifetime: lifetime, mailbox: mailbox, journal: journal,
-                                                    version: installation.version)
+                                                    version: installation.version, lifecycle: lifecycle)
                 } catch MailboxFailure.restartRequired { throw Self.observationFailure }
                 connected = target
                 initialReadPending = true

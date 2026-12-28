@@ -730,7 +730,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     char reply[LOP_REPORT_CAPACITY];
     int status = LOP_INVALID;
     if (lop_decode(request->source, request->length, &packet)) {
-        // Apply owns event policies. HP restoration is exclusive to the activation edge.
+        // Explicit Apply owns event policies; ordinary reads never activate them.
         const bool disable=packet.operation==LOP_DISABLE_ALL;
         const bool apply=packet.operation==LOP_APPLY||disable;
         const bool balance = packet.operation == LOP_ERGO_LOCK;
@@ -757,7 +757,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             // the previous owner's marker is stale until a genuine ready event.
             if(!lop_waiting_ready_event && hooks && !lop_event_binding.token) {
                 void *actor=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
-                if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_ready(actor,true,false);
+                if(actor && lop_pc_ready_marker(actor)) (void)lop_lifecycle_observe_ready(actor);
             }
 #endif
             if(lop_waiting_ready_event || (hooks && !lop_event_binding.token)) {
@@ -775,9 +775,18 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     command.binding=(one_shot || balance)?packet.binding:0;
                 }
                 status=lop_command(&api,&session,&command,&scene);
-                if(lop_event_binding.token && session.token!=lop_event_binding.token) {
+                if(session.sample_missing) {
+                    lop_query_retire();
+                    if(disable) {
+                        // Explicit cleanup can still act on retained exact
+                        // ownership even without a readable combat sample.
+                        lop_lifecycle_invalidate(true);
+                        scene=(LOPScene){.ergo=-1};
+                        status=0;
+                    }
+                } else if(lop_event_binding.token && session.token!=lop_event_binding.token) {
                     lop_waiting_ready_event=true;
-                    lop_lifecycle_reset(true);
+                    lop_lifecycle_invalidate(true);
                     if(one_shot || balance)status=LOP_CHANGED;
                     else if(!status && !apply && packet.operation!=LOP_READ) status=LOP_UNCONFIRMED;
                     else if(!status) scene=(LOPScene){.ergo=-1,.speed=0};
@@ -799,16 +808,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                         lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
                         if(lop_weight_restore_result()==LOP_WEIGHT_UNKNOWN) {lop_weight_uncertain();status=LOP_UNCONFIRMED;}
                     }
-                    bool activate_hp = session.token && (packet.mask & 1u) &&
-                        !(atomic_load(&lop_stat_effects) & LOP_EFFECT_KEEP_HEALTH);
                     if(!status)status=lop_world_speed_apply(packet.speed,packet.binding);
-                    if(!status && activate_hp) {
-                        // Speed may already have been evaluated. Never classify a partial
-                        // application or owner change as a retryable refusal.
-                        if(lop_activate_health(&api,&session,&scene) || packet.binding!=session.token ||
-                           lop_event_binding.token!=session.token || !lop_stat_lease_current(epoch))
-                            status=LOP_UNCONFIRMED;
-                    }
                     if(!status) {
                     lop_factor_locks = packet.reserved;
                     atomic_store(&lop_stat_desired,packet.mask);
@@ -819,6 +819,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                     bool ready=lop_event_binding.epoch==epoch && lop_event_binding.token &&
                         lop_event_binding.token==session.token && lop_stat_lease_current(epoch);
                     lop_event_admit_policy(packet.mask,packet.ergo_gain,ready);
+                    if(ready)lop_ready_observed=false; // explicit command performed activation
                     }
                 }
             }
@@ -908,8 +909,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                               status == LOP_CHANGED ? "Character changed" :
                               status == LOP_NOT_READY ? "One or more gauges are not ready" :
                               status == LOP_EVENT_UNAVAILABLE ? "Event effect is not verified" : "Unconfirmed result";
-        finishRequest(lease, request, mgtMailboxStatusProvesUnevaluated(status)
-                      ? MGT_MAILBOX_ERROR : MGT_MAILBOX_UNKNOWN, status, message, strlen(message), started);
+        // This exact game-thread invocation has returned. An inconclusive
+        // business readback is a terminal ERROR envelope, not a lost
+        // transport. Genuine unsafe resident ownership paths (speed/weight,
+        // invalid lease) explicitly taint before reaching this dispatch.
+        if(status==LOP_UNCONFIRMED)lop_query_retire();
+        const bool terminal=mgtMailboxStatusProvesUnevaluated(status) ||
+            (status==LOP_UNCONFIRMED && !process_tainted);
+        finishRequest(lease, request, terminal ? MGT_MAILBOX_ERROR : MGT_MAILBOX_UNKNOWN,
+                      status, message, strlen(message), started);
     }
 }
 

@@ -403,8 +403,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             game: UUID(uuidString: "11223344-5566-7788-99AA-BBCCDDEEFF01")!,
             helperFile: URL(fileURLWithPath: params["helper"] as! String), cpu: CPU_TYPE_ARM64,
             isCurrent: current)
-        let mailbox = try CommandMailbox(endpoint, wakeConsumer: true)
-        let channel = LiesOfPReceiptChannel(lifetime: owner, mailbox: mailbox, journal: journal, version: "fixture")
+        let lifecycle = LiesOfPLifecycle()
+        let listener = lifecycle.listener(for: pid)
+        let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: listener)
+        let channel = LiesOfPReceiptChannel(lifetime: owner, mailbox: mailbox, journal: journal,
+                                           version: "fixture", lifecycle: lifecycle)
         defer { try? channel.close() }
 
         func read() throws -> LiesOfPObservation { try channel.exchange(.read, current: current) }
@@ -417,6 +420,42 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(waiting?.awaitingObservation == true && waiting?.binding == nil)
         }
         let first = try read()
+        if mode == "lifecycle-inflight" {
+            // The native command has a definitive receipt; deliver a newer
+            // lifecycle event between native execution and its final owner
+            // check/ACK. No arbitrary delay is needed to order the race.
+            var ownerChecks = 0
+            let receipt = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "write-1", current: {
+                ownerChecks += 1
+                if ownerChecks == 2 { listener(3) }
+                return current()
+            })
+            try require(receipt.ergo == 100 && receipt.binding == "17" && receipt.retiredByLifecycle)
+            let projected = receipt.currentProjection
+            try require(projected.awaitingObservation && projected.binding == nil && projected.ergo == nil)
+            try require(try channel.passive(for: owner, current: current)?.awaitingObservation == true && clear())
+            let fresh = try read()
+            try require(fresh.ergo == 100 && !fresh.retiredByLifecycle && !channel.awaitingObservation)
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
+        if mode == "lifecycle-cache" {
+            try require(first.binding == "17" && first.ergo == 90)
+            listener(3)
+            let retired = try channel.passive(for: owner, current: current)
+            try require(retired?.awaitingObservation == true && retired?.binding == nil && retired?.ergo == nil)
+            try expect("runtime_not_ready") {
+                _ = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "old-scene", current: current)
+            }
+            let replacement = lifecycle.listener(for: pid)
+            _ = try read()
+            listener(3) // retired socket cannot invalidate the replacement
+            try require(try channel.passive(for: owner, current: current)?.binding == "17")
+            replacement(2)
+            try require(try channel.passive(for: owner, current: current)?.awaitingObservation == true)
+            let fresh = try read()
+            try require(fresh.binding == "17" && !channel.awaitingObservation && clear())
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
         if ["loading-write", "loading-read", "read-lost", "read-malformed"].contains(mode) {
             let write = mode == "loading-write"
             let stalled = write || mode == "loading-read"
@@ -551,7 +590,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             let accepted=try channel.exchange(.apply,settings:desired,requestID:"menu-1",current:current)
             try require(accepted.binding == nil && accepted.activeMask==0 && accepted.ergoGainFactor == nil && clear())
             let ready=try read()
-            try require(ready.binding=="17" && ready.activeMask==3 && ready.health?.current==100 && ready.ergoGainFactor==2.5 && !ready.speedOwned && clear())
+            try require(ready.binding=="17" && ready.activeMask==3 && ready.health?.current==20 && ready.ergoGainFactor==2.5 && !ready.speedOwned && clear())
             return WorkerReply(["confirmed":true]).wireResponse
         }
         try require(first.binding == "17" && first.ergo == 90 && first.stamina?.current == -2 && !first.freshDefaultLease)
@@ -711,12 +750,12 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(armed.activeMask==32 && armed.health?.current==20 && clear())
             desired.health=true
             let both=try channel.exchange(.apply,settings:desired,requestID:"invul-both",current:current)
-            try require(both.activeMask==33 && both.health?.current==100 && clear())
+            try require(both.activeMask==33 && both.health?.current==20 && clear())
             desired.invulnerability=false
             let debit=try channel.exchange(.apply,settings:desired,requestID:"health-only",current:current)
-            try require(debit.activeMask==1 && debit.health?.current==100 && clear())
+            try require(debit.activeMask==1 && debit.health?.current==20 && clear())
             let off=try channel.exchange(.disableAll,requestID:"disable-1",current:current)
-            try require(off.activeMask==0 && off.health?.current==100 && clear())
+            try require(off.activeMask==0 && off.health?.current==20 && clear())
             return WorkerReply(["confirmed":true]).wireResponse
         }
         if mode.hasPrefix("event-p2") {
@@ -862,7 +901,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
                 return WorkerReply(["unconfirmed": true]).wireResponse
             }
             let applied = try apply()
-            try require(applied.activeMask == 3 && applied.binding == "17" && applied.health?.current == 100 && clear())
+            try require(applied.activeMask == 3 && applied.binding == "17" && applied.health?.current == 20 && clear())
             try require(applied.stamina == first.stamina && applied.fable == first.fable && applied.legion == first.legion)
             try require(try read().activeMask == 3)
             let disabled = try channel.exchange(.apply, requestID: "disable-1", current: current)
@@ -956,6 +995,26 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             return current() && LiesOfPTransport.matchesCurrent(target, observed: owner, bundle: executable.bundle,
                                                                  path: path, reidentified: owner) &&
                 (diskProof?.isCurrent(at: executable.url) ?? true)
+        }
+        if mode == "terminal-error" {
+            try expect("outcome_unknown", earlier: false, completed: true) {
+                _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1", current: current)
+            }
+            try unconfirmedRow("write-1")
+            let bytes = try Data(contentsOf: journal.path)
+            try require(try read().ergo == 101)
+            do {
+                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "write-1", current: current)
+                try require(false)
+            } catch let failure as WorkerFailure {
+                try require(failure.earlierAction && failure.completedUnconfirmed && failure.earlierRequestID == "write-1")
+            }
+            try require(try Data(contentsOf: journal.path) == bytes && channel.isUsable && channel.awaitingObservation)
+            try require(try read().ergo == 101)
+            let new = try channel.exchange(.ergo, value: 111, binding: "17", requestID: "new-after-terminal", current: current)
+            try require(new.ergo == 111 && channel.isUsable && !channel.awaitingObservation)
+            try require(try journal.unconfirmed(in: owner).count == 1 && Data(contentsOf: journal.path) == bytes)
+            return WorkerReply(["confirmed": true]).wireResponse
         }
         if ["binding", "value", "badjson"].contains(mode) {
             try expect("outcome_unknown", earlier: false, completed: true) {

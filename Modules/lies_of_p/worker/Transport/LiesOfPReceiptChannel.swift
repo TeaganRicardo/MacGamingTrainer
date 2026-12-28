@@ -9,6 +9,8 @@ final class LiesOfPReceiptChannel {
     private let mailbox: CommandMailbox
     private let journal: RuntimeRecoveryJournal
     private let version: String
+    private let lifecycle: LiesOfPLifecycle
+    private var observationRevision: UUID
     private var lastConfirmed: LiesOfPObservation?
     private(set) var awaitingObservation = false
     private var closed = false
@@ -31,11 +33,23 @@ final class LiesOfPReceiptChannel {
         awaitingObservation = true
     }
 
-    init(lifetime: ProcessLifetime, mailbox: CommandMailbox, journal: RuntimeRecoveryJournal, version: String) {
+    private func refreshRevision() -> UUID {
+        let current = lifecycle.observationRevision()
+        if current != observationRevision {
+            observationRevision = current
+            invalidateObservation()
+        }
+        return current
+    }
+
+    init(lifetime: ProcessLifetime, mailbox: CommandMailbox, journal: RuntimeRecoveryJournal,
+         version: String, lifecycle: LiesOfPLifecycle) {
         self.lifetime = lifetime
         self.mailbox = mailbox
         self.journal = journal
         self.version = version
+        self.lifecycle = lifecycle
+        observationRevision = lifecycle.observationRevision()
     }
 
     var isUsable: Bool { !closed && !mailbox.tainted && !mailbox.receiptPending }
@@ -47,6 +61,7 @@ final class LiesOfPReceiptChannel {
             lastConfirmed = nil
             return nil
         }
+        _ = refreshRevision()
         return awaitingObservation
             ? .init(state: .connected, pid: lifetime.pid, awaitingObservation: true, gameVersion: version)
             : lastConfirmed
@@ -63,6 +78,7 @@ final class LiesOfPReceiptChannel {
                   value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
                   acquisitionNonce: String? = nil, confirmed: Bool = false, requestID: String? = nil,
                   timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
+        let admittedRevision = refreshRevision()
         let readOnly = operation == .read || operation == .querySelectedItem || operation == .queryHumanity || operation == .queryWheel
         // An earlier unconfirmed command or a proved no-start has retired the
         // old owner/captures. Require a newly observed scope before editing.
@@ -120,7 +136,13 @@ final class LiesOfPReceiptChannel {
                 // begin checks and records under the same journal lock. A
                 // competing reservation cannot pass a stale preliminary read.
                 do { reservation = try journal.begin(lifetime, method: String(describing: operation), requestID: requestID) }
-                catch is RecoveryFailure { throw earlierAction() }
+                catch is RecoveryFailure {
+                    if let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
+                        invalidateObservation()
+                        throw Self.unconfirmed.aboutEarlierAction(requestID: earlier)
+                    }
+                    throw earlierAction()
+                }
             }
         } catch {
             lastConfirmed = nil
@@ -292,11 +314,23 @@ final class LiesOfPReceiptChannel {
             } catch {
                 throw uncertain()
             }
-            lastConfirmed = result
             balanceMayBeLocked = result.ergoTarget != nil
-            awaitingObservation = false
             speedMayBeOwned = result.speedOwned
             weightMayBeOwned = result.weightArmed || result.weightPending || result.weightActive == true
+            if refreshRevision() != admittedRevision {
+                // A newer scene hint retires this snapshot, not the
+                // authenticated terminal business result of an actual edit.
+                // Never replay a completed command because of this event.
+                if operation == .read {
+                    return .init(state: .connected, pid: lifetime.pid, awaitingObservation: true, gameVersion: version)
+                }
+                if readOnly { throw Self.waiting }
+                var retired = result
+                retired.retiredByLifecycle = true
+                return retired
+            }
+            lastConfirmed = result
+            awaitingObservation = false
             return result
         } catch let failure as WorkerFailure {
             throw failure

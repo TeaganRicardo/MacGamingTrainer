@@ -123,9 +123,6 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // Legion deliberately reports no active effect to exercise feedback.
         // The native speed contract requires exact setter readback, not a
         // silently accepted clamp. Attribute observations are read-only.
-        if desired.health, bound.contains(.health), session.activeMask & 1 == 0, let hp = session.health {
-            session.health = .init(current: hp.maximum, maximum: hp.maximum)
-        }
         session.criticalRate = bound.contains(.criticalRate) ? desired.criticalRate : nil
         session.activeMask = desired.mask & bound.rawValue & ~UInt32(8)
         if (session.durability?.current ?? 0) <= 0 { session.activeMask &= ~UInt32(16) }
@@ -490,6 +487,13 @@ final class LiesOfPTransport: LiesOfPTransporting {
         clearCaptures()
         if session.ergoTarget != nil { session.ergoTarget = value }
         session.ergo = value
+        if requestID == "retired-success" {
+            var receipt = reported()
+            receipt.retiredByLifecycle = true
+            enterScene()
+            session.awaitingObservation = true
+            return receipt
+        }
         return reported()
     }
 

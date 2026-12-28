@@ -264,7 +264,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // then the next explicit read witnesses native readiness. No replay.
         static bool chosen=false;
         static const char menu[]="{\"binding\":\"0\",\"vitals\":[[0,0],[0,0],[0,0],[0,0]],\"valid\":0,\"active\":0,\"capabilities\":0,\"intentCapabilities\":271,\"dilation\":0,\"speedOwned\":false,\"ergoGain\":0,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
-        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[100,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
+        static const char ready[]="{\"binding\":\"17\",\"vitals\":[[20,100],[-2,80],[0,300],[35,100]],\"valid\":15,\"active\":3,\"capabilities\":335,\"intentCapabilities\":271,\"dilation\":1065353216,\"speedOwned\":false,\"ergoGain\":1075838976,\"damageFactor\":0,\"defenseFactor\":0,\"movementFactor\":0,\"guardFactor\":0,\"attackSpeedFactor\":0,\"enemyAnimationFactor\":0,\"ergo\":90,\"activeAttributes\":0,\"durabilityOrdinaryVerified\":false,\"weapon\":false,\"weightArmed\":false,\"weightPending\":false}";
         const char *reply=menu;
         if(words[0]==1) {
             if(words[1]||words[3]||words[4]||words[5]||hasActiveReservation()) _exit(77);
@@ -309,7 +309,6 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             (nondefault?words[4]!=binding:words[4]!=0)) _exit(76);
         reservation(words[0]==6?"disableAll":"apply",nondefault?(grindstone_mode?(words[1]==UINT32_C(536870912)?"grindstone-1":words[1]==UINT32_C(805306368)?"grindstone-both":"grindstone-other"):reinforcement_mode?"reinforcement-1":invul_mode?(words[1]==32?"invul-only":words[1]==33?"invul-both":"health-only"):p2_mode?"p2-1":ordinary_mode?"ordinary-1":vd_mode?"vd-1":p1_mode?"p1-1":damage_mode?"damage-1":p0_mode?"p0-1":speed_mode?"speed-1":"policy-1"):"disable-1");
         mark(grindstone_mode?"grindstone":reinforcement_mode?"reinforcement":invul_mode?"invul":p2_mode?"p2":ordinary_mode?"ordinary":vd_mode?"sight-death":p1_mode?"p1":damage_mode?"damage":p0_mode?"p0":speed_mode?"speed":"policy");
-        if ((words[1] & 1) && !(active & 1)) health = 100;
         active=words[1];
         if(!strcmp(mode,"event-grindstone-malformed")&&nondefault)active&=~UINT32_C(536870912);
         if(!strcmp(mode,"event-reinforcement-malformed")&&nondefault)active&=~UINT32_C(268435456);
@@ -328,7 +327,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     } else if (words[0] == 4) {
         bool afterLoading = !strcmp(mode, "loading-write") || !strcmp(mode, "loading-read") ||
                             !strcmp(mode, "read-malformed");
-        reservation("ergo", afterLoading ? "new-after-reading" : words[4] == binding ? "write-1" : "stale-1");
+        static unsigned terminalWrites;
+        const bool terminalMode=!strcmp(mode,"terminal-error");
+        reservation("ergo", afterLoading ? "new-after-reading" : terminalMode&&terminalWrites ?
+            "new-after-terminal" : words[4] == binding ? "write-1" : "stale-1");
         if (words[4] != binding) {
             mark("refused");
             finishRequest(lease, request, MGT_MAILBOX_ERROR, -42, "changed", 7, started);
@@ -337,6 +339,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         mark("write");
         ergo = words[3];
         returned = ergo;
+        if(terminalMode && terminalWrites++==0) {
+            finishRequest(lease,request,MGT_MAILBOX_ERROR,-43,"unconfirmed",11,started);return;
+        }
         if (!strcmp(mode, "lost")) usleep(900000);
         if (!strcmp(mode, "badjson")) {
             finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{bad", 4, started);
