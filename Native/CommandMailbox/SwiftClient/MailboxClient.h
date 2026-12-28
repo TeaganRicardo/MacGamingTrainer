@@ -4,6 +4,7 @@
 #include "../MailboxRendezvousProtocol.h"
 #include "../MailboxImageUUID.h"
 #include "../LuaMailboxStatus.h"
+#include "../ProcessTimeWarpReceipt.h"
 #include <sys/socket.h>
 
 enum {
