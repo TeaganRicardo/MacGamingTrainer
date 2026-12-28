@@ -739,6 +739,16 @@ done
             self.assertEqual(files(output), prior)
             manifest.write_bytes(original_manifest)
 
+            # Independent packs may share resource names, but a single declaration
+            # must not claim the same packaged path under case-variant spelling.
+            duplicate = json.loads(original_manifest)
+            duplicate["appResources"].append({"source": "commands.json", "destination": "COMMANDS.json"})
+            manifest.write_text(json.dumps(duplicate))
+            result = build(output, check=False)
+            self.assertIn("Packaged module path conflict", result.stderr)
+            self.assertEqual(files(output), prior)
+            manifest.write_bytes(original_manifest)
+
             # External module declarations must follow the normal native source
             # and output rules *before* invoking either compiler.
             (module / "fixture.c").write_text("int fixture(void) { return 0; }\n")

@@ -1,5 +1,6 @@
 """Check Hades offline profiles/preferences against the pre-migration wire and disk contract."""
 
+import base64
 import json
 from pathlib import Path
 import sys
@@ -30,7 +31,7 @@ def preference_records():
     records = {
         "Current": {"schemaVersion": 10, "features": current, "shortcuts": {"_layoutVersion": 1}},
         "旧版": {"schemaVersion": 1, "features": legacy},
-        "Future": {"schemaVersion": 11},
+        "Future": {"schemaVersion": 12},
         "Invalid": {"schemaVersion": 10, "features": dict(current, gameSpeed=True)},
     }
     previous = dict(current)
@@ -56,9 +57,49 @@ def check_profile_worker(native, run, records):
     folder = directory / "profiles"
     folder.mkdir(parents=True)
     fixture = Path(__file__).with_name("fixtures") / "hades_profile_contract.json.gz"
+    # Keep the v10 archive immutable. Its legacy settings always applied
+    # non-neutral effects. The edit batch can return a target to neutral
+    # without releasing its already enabled lock.
+    metrics = {key: value for key, value in FEATURES.items()
+               if key.endswith(("Multiplier", "Bonus")) and key not in ("moneyMultiplier", "resourceMultiplier")}
+    editing = False
+    armed = set()
+
+    def with_locks(fields):
+        enabled = {key for key, neutral in metrics.items() if fields[key] != neutral}
+        if editing:
+            armed.update(enabled)
+            enabled = armed
+        return fields | {key + "Locked": key in enabled for key in metrics}
+
+    def reply_v11(row):
+        for key in ("result", "state"):
+            state = row.get(key, {})
+            if "features" in state:
+                state["features"] = with_locks(state["features"])
+            for profile in state.get("profiles", []):
+                if profile.get("newerSchemaVersion") == "11":
+                    profile["newerSchemaVersion"] = "12"
+            if "profileBytes" in state:
+                raw = base64.b64decode(state["profileBytes"])
+                state["profileBytes"] = base64.b64encode(raw.replace(b'"schemaVersion": 11,', b'"schemaVersion": 12,')).decode()
+        return row
+
+    def documents_v11(documents):
+        for path, document in documents.items():
+            if document.get("schemaVersion") == 11:
+                document["schemaVersion"] = 12
+            elif document.get("schemaVersion") == 10 and (
+                    path == "preferences.json" or document.get("name") in ("Opaque", "预设", "Edited")):
+                document["schemaVersion"] = 11
+                fields = document["features"]
+                document["features"] = fields | {key + "Locked": fields[key] != neutral for key, neutral in metrics.items()}
+        return documents
+
     comparator = ProfileArchiveComparator(
         fixture, directory, run,
         saved_name=lambda item, reply: item["params"]["name"].strip(),
+        transform_reply=reply_v11, transform_documents=documents_v11,
     )
     compare = comparator.compare
 
@@ -137,7 +178,9 @@ def check_profile_worker(native, run, records):
                   request(boon, target="Rare", forceLegendary=False),
                   request(boon, target="Rare", forceLegendary=False, forceDuo=0),
                   request(boon, target="unknown", forceLegendary=False, forceDuo=False)])
+    editing = True
     compare(*edits, request("save_profile", "Edited"), request("status"))
+    editing = False
     compare(request("status"), request("disable_all"), request("status"))
     compare(request("status"), request("load_profile", "Edited"), request("reload_preferences"))
     for name in ("Invalid", "Future"):

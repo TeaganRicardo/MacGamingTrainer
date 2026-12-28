@@ -59,7 +59,7 @@ struct HadesResidentProgram {
         case "configure": keys = ["features"]
         case "configure_locks": keys = ["health", "money", "rerolls", "resourceLocks"]
         case "disable_all", "open_sell_traits": keys = []
-        case "set_feature": keys = ["feature", "value"]
+        case "set_feature": keys = values["metricEnabled"] == nil ? ["feature", "value"] : ["feature", "value", "metricEnabled"]
         case "set_boon_rarity": keys = ["target", "forceLegendary", "forceDuo"]
         case "set_fishing_chance", "set_chaos_gate_chance": keys = ["chance"]
         case "set_value": keys = ["field", "value"]

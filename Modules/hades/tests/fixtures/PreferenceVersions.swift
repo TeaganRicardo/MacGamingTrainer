@@ -6,7 +6,7 @@ enum PreferenceVersions {
     static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let input = try BackendFiles.json(Data(contentsOf: root.appendingPathComponent("versions.json")))
-        precondition(HadesPreferences.versions == 1...10)
+        precondition(HadesPreferences.versions == 1...11)
         let cases = input["cases"] as! [String: Row]
         var results = [String: Row]()
         for (name, document) in cases {
@@ -37,7 +37,7 @@ enum PreferenceVersions {
         }
         let legacy = try profiles.load("Legacy")
         do { _ = try profiles.load("Future"); fatalError("loaded a future profile") }
-        catch BackendStorageError.unsupportedVersion(11) {}
+        catch BackendStorageError.unsupportedVersion(12) {}
         for (name, original) in bytes {
             let now = try Data(contentsOf: profiles.path(name))
             precondition(now == original, name)

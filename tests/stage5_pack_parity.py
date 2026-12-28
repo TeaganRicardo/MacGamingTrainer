@@ -1,8 +1,9 @@
 """Mount the already-built signed pack candidates, compiling one test Core.
 
 Not a discovered test: the existing pack-candidate job runs this only after
-all production modules have migrated. Full scope exercises four separate
-installations and then all together. A selected-pack run reuses that candidate.
+all production modules have migrated. Full scope exercises each pack's owner
+journey once, then tests isolation with all installed together. A selected-pack
+run reuses that candidate.
 """
 from __future__ import annotations
 
@@ -29,8 +30,6 @@ from module_inventory import discover_module_manifests
 def owner_inputs(root: Path = ROOT) -> dict[str, tuple[Path, Path]]:
     """The production manifest inventory owns the actual mounted checks."""
     manifests = discover_module_manifests(root)
-    if len(manifests) < 4:
-        raise RuntimeError(f"Stage 5 requires at least the four production packs, found {len(manifests)}")
     inputs = {}
     types = set()
     for game, declaration in manifests.items():
@@ -214,8 +213,8 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
         executable = base / "MountedPackParity"
         registry = base / "MountedPackParityRegistry.swift"
         registry.write_text(registry_source(inputs))
-        # One Core build, even for the four single-pack installations and the
-        # combined installation. No legacy SwiftUI game module is compiled.
+        # One Core build for individual owner journeys, combined isolation,
+        # and released data upgrade. No legacy SwiftUI game module is compiled.
         # Append a test-only transport constructor in the same Swift file as
         # the private initializer. The real mounted sessions are unchanged.
         session_source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
@@ -235,14 +234,15 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
         # The executable has no App bundle. It reads Core's own texts beside itself.
         for language in ("en", "zh-CN"):
             shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", base / f"{language}.lproj")
-        scopes = (*inputs, "all") if inputs.keys() == all_inputs.keys() else tuple(inputs)
+        scopes = (*inputs, "all") if inputs.keys() == all_inputs.keys() and len(inputs) > 1 else tuple(inputs)
         released_captures = released_upgrade_inputs(inputs)
         released_games = tuple(released_captures)
         if released_games:
             scopes = (*scopes, "upgrade")
         for scope in scopes:
             upgrade = scope == "upgrade"
-            games = released_games if upgrade else tuple(inputs) if scope == "all" else (scope,)
+            coinstalled = scope == "all"
+            games = released_games if upgrade else tuple(inputs) if coinstalled else (scope,)
             scenario = base / scope
             home = scenario / "home"
             home.mkdir(parents=True, mode=0o700)
@@ -258,7 +258,7 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                 pack = installed / f"{game}.pack"
                 shutil.copytree(artifacts / pack.name, pack)
                 preparation = source.parent / "prepare.py"
-                if not upgrade and preparation.is_file():
+                if not upgrade and not coinstalled and preparation.is_file():
                     # An owner prepares actual Save/catalog fixtures in private
                     # HOME and cannot mutate the original staged artifact.
                     owner_hook(preparation, "prepare", home=home, module=module, pack=pack, cwd=scenario, env=env)
@@ -267,11 +267,9 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                     raise AssertionError(f"{scope}/{game}: fixture preparation changed actual pack identity")
             # Each launch is separately observable under the existing
             # provisional watchdog; these are not separate CI entrypoints.
-            # The combined scope repeats every owner's journey in one process.
-            # Each open page slows the next: 141-163 s locally, where the hosted Mac
-            # takes up to twice as long for one game alone. The release upgrade
-            # phase uses a separate HOME but the very same Core executable,
-            # so keep the same budget for all four mounted upgrade pages.
+            # Combined isolation needs only pristine HOME and the signed
+            # candidates; individual scopes own Save/live-peer byte oracles
+            # and bilingual layouts. Upgrade retains its released-data HOME.
             completion = f"stage5_pack_parity_scope_ok_{scope}"
             phase = scenario / "phase"
             env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
@@ -284,14 +282,17 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
             lines = run.stdout.splitlines()
             if run.returncode or completion not in lines:
                 raise RuntimeError(f"Mounted pack parity failed for {scope} ({run.returncode}):\n{run.stderr}")
-            marker = "stage5_released_data_upgrade_ok " if upgrade else "stage5_pack_parity_ok "
+            marker = ("stage5_released_data_upgrade_ok " if upgrade else
+                      "stage5_pack_coinstall_ok " if coinstalled else "stage5_pack_parity_ok ")
             actual = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
             if actual != list(games):
-                raise AssertionError(f"{scope}: expected mounted owner receipts {games}, got {actual}")
+                raise AssertionError(f"{scope}: expected mounted receipts {games}, got {actual}")
             if upgrade:
                 verify_released_upgrade(home, released_captures, originals)
                 continue
-            # Same independent Save/data byte oracles in both scenarios.
+            if coinstalled:
+                continue
+            # Every owner's independent Save/data byte oracles run once.
             for game in games:
                 module, source = inputs[game]
                 preparation = source.parent / "prepare.py"

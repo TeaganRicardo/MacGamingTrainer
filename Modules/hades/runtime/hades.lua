@@ -17,6 +17,18 @@ local defaults = {
   criticalBonus = 0, enemyProjectileSpeedMultiplier = 1, enemyHealthMultiplier = 1,
   attackHitboxMultiplier = 1, specialHitboxMultiplier = 1, castDurationMultiplier = 1,
 }
+-- A metric's configured coefficient is distinct from its native override
+-- gate. Releasing the gate withdraws only the trainer contribution.
+local metricGates = {}
+for _, name in ipairs({
+  "damageMultiplier", "incomingDamageMultiplier", "moveSpeedMultiplier", "attackSpeedMultiplier",
+  "dashBonus", "dodgeBonus", "criticalBonus", "dashIntervalMultiplier",
+  "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier",
+  "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
+}) do
+  local gate = name .. "Locked"
+  metricGates[name], defaults[gate] = gate, false
+end
 local resourceNames = {
   "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
 }
@@ -47,6 +59,9 @@ local runtime = {
 }
 runtime.generationId = tostring(runtime)
 for name, value in pairs(defaults) do runtime.features[name] = value end
+local function metricValue(name)
+  return runtime.features[metricGates[name]] and runtime.features[name] or defaults[name]
+end
 local arrayType = {}
 local function array() return setmetatable({}, arrayType) end
 local function finite(value)
@@ -212,15 +227,15 @@ local function mountIncomingDamage(unit)
   for index, modifier in pairs(unit.IncomingDamageModifiers or {}) do
     if modifier.Name == trainerFlag then
       found = modifier
-      if runtime.features.incomingDamageMultiplier == 1 then
+      if metricValue("incomingDamageMultiplier") == 1 then
         unit.IncomingDamageModifiers[index] = nil
-      else modifier.GlobalMultiplier = runtime.features.incomingDamageMultiplier end
+      else modifier.GlobalMultiplier = metricValue("incomingDamageMultiplier") end
       break
     end
   end
-  if not found and runtime.features.incomingDamageMultiplier ~= 1 then
+  if not found and metricValue("incomingDamageMultiplier") ~= 1 then
     AddIncomingDamageModifier(unit, { Name = trainerFlag,
-      GlobalMultiplier = runtime.features.incomingDamageMultiplier, Multiplicative = true })
+      GlobalMultiplier = metricValue("incomingDamageMultiplier"), Multiplicative = true })
   end
 end
 local suspendProperties
@@ -384,10 +399,10 @@ local function mountProjectileTuning(unit, mounted, desired)
   if mounted.projectileMap ~= MapState then
     mounted.projectileMap, mounted.projectiles = MapState, {}
   end
-  if next(mounted.projectiles) == nil and (not desired or (desired.attackHitboxMultiplier == 1
-        and desired.specialHitboxMultiplier == 1 and desired.castDurationMultiplier == 1)) then return end
+  if next(mounted.projectiles) == nil and (not desired or (metricValue("attackHitboxMultiplier") == 1
+        and metricValue("specialHitboxMultiplier") == 1 and metricValue("castDurationMultiplier") == 1)) then return end
   for feature, control in pairs(projectileTuning) do
-    local requested = desired and desired[feature] or 1
+    local requested = desired and metricValue(feature) or 1
     for _, route in ipairs(control.routes) do
       local mountedFactor = mounted.projectiles[route] or 1
       local factor = requested ~= 1 and supportsProjectileRoute(unit, route) and requested or 1
@@ -429,37 +444,37 @@ local function mount(unit, rebuilt)
     UpdateHealthUI()
   end
   local damage = damageModifier(unit, "OutgoingDamageModifiers")
-  if desired.damageMultiplier == 1 then
+  if metricValue("damageMultiplier") == 1 then
     if damage then removeDamageModifier(unit) end
   elseif damage then
-    damage.GlobalMultiplier = desired.damageMultiplier
+    damage.GlobalMultiplier = metricValue("damageMultiplier")
   else
     assert(type(AddOutgoingDamageModifier) == "function", "hades.error.outcomeUnknown")
-    AddOutgoingDamageModifier(unit, { Name = trainerFlag, GlobalMultiplier = desired.damageMultiplier, Multiplicative = true })
+    AddOutgoingDamageModifier(unit, { Name = trainerFlag, GlobalMultiplier = metricValue("damageMultiplier"), Multiplicative = true })
   end
   mounted.damageMultiplier = damageModifier(unit, "OutgoingDamageModifiers")
   mounted.incomingDamageMultiplier = damageModifier(unit, "IncomingDamageModifiers")
   local movement = runtime.movementOwners[unit]
   local scriptedMovement = movement and movement.run == CurrentRun and movement.objectId == unit.ObjectId
   scriptedMovement = scriptedMovement or (CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition)
-  if not scriptedMovement and mounted.move ~= desired.moveSpeedMultiplier then
-    nativeChange(unit, { UnitProperty = "Speed", ChangeValue = desired.moveSpeedMultiplier / mounted.move, ChangeType = "Multiply" })
-    mounted.move = desired.moveSpeedMultiplier
+  if not scriptedMovement and mounted.move ~= metricValue("moveSpeedMultiplier") then
+    nativeChange(unit, { UnitProperty = "Speed", ChangeValue = metricValue("moveSpeedMultiplier") / mounted.move, ChangeType = "Multiply" })
+    mounted.move = metricValue("moveSpeedMultiplier")
   end
-  if mounted.attack ~= desired.attackSpeedMultiplier then
-    applyAttack(unit, mounted.attack / desired.attackSpeedMultiplier)
-    mounted.attack = desired.attackSpeedMultiplier
+  if mounted.attack ~= metricValue("attackSpeedMultiplier") then
+    applyAttack(unit, mounted.attack / metricValue("attackSpeedMultiplier"))
+    mounted.attack = metricValue("attackSpeedMultiplier")
   end
-  if mounted.dash ~= desired.dashBonus then
+  if mounted.dash ~= metricValue("dashBonus") then
     assert(type(WeaponSets) == "table" and type(WeaponSets.HeroRushWeapons) == "table", "hades.error.outcomeUnknown")
     nativeChange(unit, { WeaponNames = WeaponSets.HeroRushWeapons, WeaponProperty = "ClipSize",
-      ChangeValue = desired.dashBonus - mounted.dash, ChangeType = "Add" })
-    mounted.dash = desired.dashBonus
+      ChangeValue = metricValue("dashBonus") - mounted.dash, ChangeType = "Add" })
+    mounted.dash = metricValue("dashBonus")
   end
   local canDash = playable(unit) and unit.Weapons and unit.Weapons.RushWeapon
   local readyForCombat = playable(unit)
-  setCombatProperties(unit, mounted, readyForCombat and desired.dodgeBonus or 0,
-    readyForCombat and desired.criticalBonus or 0, canDash and desired.dashIntervalMultiplier or 1)
+  setCombatProperties(unit, mounted, readyForCombat and metricValue("dodgeBonus") or 0,
+    readyForCombat and metricValue("criticalBonus") or 0, canDash and metricValue("dashIntervalMultiplier") or 1)
   mountProjectileTuning(unit, mounted, desired)
   if finite(runtime.moneyLock) and finite(CurrentRun.Money) then
     CurrentRun.Money = runtime.moneyLock
@@ -530,17 +545,17 @@ function enemyTuning.apply(enemy, speed, health)
   enemyTuning.records[enemy] = (record.speed ~= 1 or record.health ~= 1) and record or nil
 end
 function enemyTuning.mount(enemy)
-  if runtime.features.enemyProjectileSpeedMultiplier == 1 and runtime.features.enemyHealthMultiplier == 1
+  if metricValue("enemyProjectileSpeedMultiplier") == 1 and metricValue("enemyHealthMultiplier") == 1
       and not (enemyTuning.records and enemyTuning.records[enemy]) then return end
   if enemyTuning.eligible(enemy) then
-    enemyTuning.apply(enemy, runtime.features.enemyProjectileSpeedMultiplier, runtime.features.enemyHealthMultiplier)
+    enemyTuning.apply(enemy, metricValue("enemyProjectileSpeedMultiplier"), metricValue("enemyHealthMultiplier"))
   elseif enemyTuning.records and enemyTuning.records[enemy] then
     enemyTuning.apply(enemy, 1, 1)
   end
 end
 function enemyTuning.sync()
   if not activeRunRoom() or type(ActiveEnemies) ~= "table" then return end
-  if runtime.features.enemyProjectileSpeedMultiplier == 1 and runtime.features.enemyHealthMultiplier == 1
+  if metricValue("enemyProjectileSpeedMultiplier") == 1 and metricValue("enemyHealthMultiplier") == 1
       and not enemyTuning.records then return end
   for _, enemy in pairs(ActiveEnemies) do enemyTuning.mount(enemy) end
 end
@@ -1323,7 +1338,7 @@ function runtime.status()
   local resourcesReady = resourceOwner() ~= nil
   for name, value in pairs(runtime.features) do
     features[name] = value
-    local requested = value ~= defaults[name]
+    local requested = (metricGates[name] and metricValue(name) or value) ~= defaults[name]
     -- Desired intent waits for its native owner: no hero, one dying in a run,
     -- or, for a run-only toggle, no run room. The resource multiplier's owner
     -- is the loaded save's resources.
@@ -1355,41 +1370,52 @@ function runtime.status()
     and runtime.hooks.PostEncounterDrainSuper ~= nil and runtime.hooks.PostEncounterDrainSuper == PostEncounterDrainSuper and type(IsSuperValid) == "function" and IsSuperValid() or false
   activeFeatures.moneyMultiplierEnabled = activeFeatures.moneyMultiplierEnabled and runtime.hooks.AddMoney ~= nil or false
   activeFeatures.resourceMultiplierEnabled = activeFeatures.resourceMultiplierEnabled and runtime.hooks.AddResource ~= nil or false
+  -- A neutral target can still have an enabled native override gate. The
+  -- configured number or saved intent alone is not evidence of its effect.
+  local sameMounted = alive and mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId
+  local function metricStatus(name, applied)
+    local gate = metricGates[name]
+    local enabled = runtime.features[gate] == true
+    local confirmed = enabled and applied == true
+    local nonNeutral = enabled and runtime.features[name] ~= defaults[name]
+    activeFeatures[gate], dormantFeatures[gate] = confirmed, enabled and not confirmed
+    activeFeatures[name], dormantFeatures[name] = nonNeutral and confirmed, nonNeutral and not confirmed
+  end
   for feature, field in pairs({ damageMultiplier = "OutgoingDamageModifiers", incomingDamageMultiplier = "IncomingDamageModifiers" }) do
     local modifier = ready and damageModifier(unit, field)
-    activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
-      and mounted.objectId == unit.ObjectId and modifier ~= nil and mounted[feature] == modifier
-      and modifier.GlobalMultiplier == runtime.features[feature] and modifier.Multiplicative == true or false
+    local wanted = metricValue(feature)
+    local applied = sameMounted and (wanted == 1 and modifier == nil
+      or wanted ~= 1 and modifier ~= nil and mounted[feature] == modifier
+        and modifier.GlobalMultiplier == wanted and modifier.Multiplicative == true)
+    metricStatus(feature, applied)
   end
-  if features.dashIntervalMultiplier ~= 1 and not (alive and unit.Weapons and unit.Weapons.RushWeapon) then
-    activeFeatures.dashIntervalMultiplier, dormantFeatures.dashIntervalMultiplier = false, true
-  end
+  local movement = ready and runtime.movementOwners[unit]
+  local scriptedMovement = movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition)
   for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash",
     dodgeBonus = "dodge", criticalBonus = "crit", dashIntervalMultiplier = "dashInterval" }) do
     local tracksMap = property == "dodge" or property == "crit" or property == "dashInterval"
-    activeFeatures[feature] = activeFeatures[feature] and mounted and mounted.unit == unit
-      and mounted.objectId == unit.ObjectId and (not tracksMap or mounted.combatMap == MapState)
-      and mounted[property] == runtime.features[feature] or false
+    local applied = sameMounted and (not tracksMap or mounted.combatMap == MapState)
+      and mounted[property] == metricValue(feature)
+    if feature == "moveSpeedMultiplier" and scriptedMovement then applied = false end
+    if feature == "dashIntervalMultiplier" and not (alive and unit.Weapons and unit.Weapons.RushWeapon) then applied = false end
+    metricStatus(feature, applied)
   end
   for feature, control in pairs(projectileTuning) do
-    local active = false
-    local requested = features[feature] ~= 1
-    if requested and mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId
-        and mounted.projectileMap == MapState then
+    local applied = false
+    if sameMounted and mounted.projectileMap == MapState then
       for _, route in ipairs(control.routes) do
-        if mounted.projectiles[route] == features[feature] and supportsProjectileRoute(unit, route) then
-          active = true
+        if (mounted.projectiles[route] or 1) == metricValue(feature) and supportsProjectileRoute(unit, route) then
+          applied = true
           break
         end
       end
     end
-    activeFeatures[feature], dormantFeatures[feature] = active, requested and not active
+    metricStatus(feature, applied)
   end
-  local movement = ready and runtime.movementOwners[unit]
-  if movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition) then
-    activeFeatures.moveSpeedMultiplier = false
-    dormantFeatures.moveSpeedMultiplier = runtime.features.moveSpeedMultiplier ~= defaults.moveSpeedMultiplier
-  end
+  local enemyGateReady = alive and runRoom and runtime.hooks.SetupEnemyObject ~= nil
+    and runtime.hooks.SetupEnemyObject == SetupEnemyObject
+  metricStatus("enemyProjectileSpeedMultiplier", enemyGateReady)
+  metricStatus("enemyHealthMultiplier", enemyGateReady)
   if alive then
     -- These intents also wait for their native environment: an available Aid
     -- and an equipped GunWeapon for native MaxAmmo = -1.
@@ -1472,6 +1498,14 @@ function runtime.configure(features)
   for name, value in pairs(features) do validateFeature(name, value) end
   installHooks()
   for name, value in pairs(features) do runtime.features[name] = value end
+  -- Partial resident fixture calls may omit a gate; full Worker configure
+  -- always includes it explicitly. A legacy edit of a non-neutral target
+  -- requests the native effect exactly as before.
+  for name, gate in pairs(metricGates) do
+    if features[name] ~= nil and features[gate] == nil and features[name] ~= defaults[name] then
+      runtime.features[gate] = true
+    end
+  end
   runtime.boonRarityTarget = "Heroic"
   runtime.boonForceLegendary, runtime.boonForceDuo = false, false
   runtime.fishingChance, runtime.chaosGateChance = nil, nil
@@ -1483,16 +1517,25 @@ function runtime.configure(features)
   enemyTuning.sync()
   return runtime.status()
 end
-function runtime.set_feature(name, value)
+function runtime.set_feature(name, value, metricEnabled)
   validateFeature(name, value)
+  local gate = metricGates[name]
+  if metricEnabled ~= nil then assert(gate and type(metricEnabled) == "boolean", "hades.error.invalidValue") end
   installHooks()
   runtime.features[name] = value
+  if gate then
+    if metricEnabled ~= nil then runtime.features[gate] = metricEnabled
+    elseif value ~= defaults[name] then runtime.features[gate] = true end
+  end
   if name == "moneyNoDecrease" and value then runtime.moneyLock = nil end
   if name == "rerollsNoDecrease" and value then runtime.rerollsLock = nil end
   if name == "forceRerolls" and not value then restoreRerollDoors() end
   local unit = hero()
   if unit then mount(unit, false) end
-  if name == "enemyProjectileSpeedMultiplier" or name == "enemyHealthMultiplier" then enemyTuning.sync() end
+  if name == "enemyProjectileSpeedMultiplier" or name == "enemyHealthMultiplier"
+      or name == metricGates.enemyProjectileSpeedMultiplier or name == metricGates.enemyHealthMultiplier then
+    enemyTuning.sync()
+  end
   return runtime.status()
 end
 function runtime.set_boon_rarity(target, forceLegendary, forceDuo)

@@ -26,7 +26,9 @@ resumes the session; the export's top-level identity identifies the exporter.
 
 For pre-release smoke, download the `MacGamingTrainer-<full-source-SHA>` artifact from the successful [Build 2 macOS](../../.github/workflows/build2-macos.yml) App job for the exact candidate commit. Launch the App extracted from the included `MacGamingTrainer.zip` rather than building another App with the same version and build number. Compare `shasum -a 256 MacGamingTrainer.zip` with the App job summary and record the hash, full source SHA and test OS. This is the hash of the **inner App ZIP**, not the digest of GitHub Actions' artifact wrapper. This check does not publish a release.
 
-Ordinary main pushes use the changed paths in that push; a newer waiting push can replace an older one, so not every main SHA has a unified ZIP. Nightly and manual runs, and PRs carrying `full-ci` on open/synchronize/ready_for_review, build and verify all packages. The App job uploads the unified ZIP when selected on main or a full run. Ordinary PRs verify the unified ZIP or their selected diagnostic ZIP (not both) without uploading it. To obtain the exact candidate ZIP, apply `full-ci` before pushing or marking ready, or dispatch Build 2 on a branch at that commit; a later SHA's ZIP is not a substitute.
+Ordinary Linux PRs and main pushes verify the affected scopes in their checked Git range. Shared inputs or a range that cannot be validated select all portable checks. A pushed range has its own Linux run so a newer range cannot replace it. Manual runs and PRs carrying `full-ci` on open, synchronize or ready-for-review still run the full portable suite.
+
+Build 2 separately selects the Core App and independent Pack archives. Ordinary PRs verify the selected archives without uploading them. Main and full runs upload the archives they actually verified; a new waiting Mac push can replace an older one, so not every main SHA has every artifact. Existing macOS nightly and manual runs and `full-ci` PRs verify all packages. To obtain the exact candidate ZIP, apply `full-ci` before pushing or marking ready, or dispatch Build 2 on a branch at that commit. A later SHA's ZIP is not a substitute.
 
 The hosted App job may reuse the compiled application asset catalog within that
 job when the inputs, SDK and compilation settings match (#1826). Each selected
@@ -43,10 +45,10 @@ in [#1836](https://github.com/TeaganRicardo/MacGamingTrainer/pull/1836)
 historical discovery at `145d25fc` selected 150 unique entrypoints (115 Linux,
 35 macOS, no overlap). The #2121 F8 audit found 155 (116 Linux, 66 macOS, 27
 shared). Consolidating duplicate Hades II resident and reroll fixture runners
-keeps every prior case in an isolated Lua process. Current discovery has 149
-unique entries (110 Linux, 66 macOS, 27 shared); add the scheduled foreground
+keeps every prior case in an isolated Lua process. Current discovery has 147
+unique entries (113 Linux, 66 macOS, 32 shared); add the scheduled foreground
 speed preview (one additional independent macOS invocation when selected) for
-**150 total scheduled entrypoints**. Its independent result is separate from
+**148 total scheduled entrypoints**. Its independent result is separate from
 the required regular Build 2 gate. Verify the current revision with
 `bash Tools/test_platform.sh linux --scope all` and the corresponding `macos`
 command, counting the union plus scheduled tests outside discovery.
@@ -59,7 +61,7 @@ At handoff, use the **recorded** values, not a checksum computed from the file b
 bash Tools/verify_release_handoff.sh "$ZIP" --revision "$TESTED_COMMIT" --sha256 "$TESTED_INNER_SHA256"
 ```
 
-Keep the JSON receipt with the Build 2 run and artifact ID. It checks the ZIP bytes, clean unified CI stamp, declared version, build, architectures, minimum OS and modules against that commit. Renaming is fine; repacking changes the hash. A mismatch means the earlier smoke result does not cover this file. The command does not build, launch, sign, check tag eligibility or publish anything. Once publication is enabled, any independently rebuilt release ZIP needs its own verification.
+Keep the JSON receipt with the Build 2 run and artifact ID. It checks the ZIP bytes, clean Core-only CI stamp, declared version, build, architectures, minimum OS and modules against that commit. Renaming is fine; repacking changes the hash. A mismatch means the earlier smoke result does not cover this file. The command does not build, launch, sign, check tag eligibility or publish anything. Once publication is enabled, any independently rebuilt release ZIP needs its own verification.
 
 Verify the actual release ZIP separately if it differs from the tested ZIP. A strict signature check is not a Gatekeeper or notarization check. Launching on a newer macOS version does not test the declared minimum.
 

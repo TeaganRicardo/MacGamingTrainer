@@ -43,8 +43,21 @@ enum HadesPackParity: MountedPackParityOwner {
         ], "Hades numeric cards changed")
         journey.require(metrics.first { $0.id == "health" }?.maximumEdit?.id == "maxHealth",
                         "the independent maximum health editor is missing")
-        journey.require(Set(metrics.compactMap { $0.lock?.id ?? $0.feature }) ==
-                        ["healthLock", "moneyLock", "rerollsLock", "fullGodGauge"], "numeric lock inventory changed")
+        journey.require(metrics.allSatisfy { $0.id == "godGauge" ? $0.feature == "fullGodGauge" : $0.lock?.id == $0.id + "Lock" },
+                        "numeric lock inventory changed")
+        let damage = metrics.first { $0.id == "damageMultiplier" }!
+        let lock = damage.lock!
+        model.set(damage, to: 1.5, generation: model.controlGeneration(damage.id))
+        journey.wait("offline 150% damage is a requested effect") {
+            settled() && value(damage.id)?.number == 1.5 && value(lock.id) == .bool(true)
+                && model.state?.controls[lock.id]?.active == false
+        }
+        model.toggle(lock, title: damage.title, generation: model.controlGeneration(lock.id))
+        journey.wait("release keeps the configured factor") {
+            settled() && value(damage.id)?.number == 1.5 && value(lock.id) == .bool(false)
+        }
+        model.set(damage, to: 1, generation: model.controlGeneration(damage.id))
+        journey.wait("restore default") { settled() && value(damage.id)?.number == 1 }
         journey.require(!model.connected && model.reading("health") == nil && model.reading("maxHealth") == nil,
                         "an offline page rendered placeholder Hero data as a reading")
 

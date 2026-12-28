@@ -9,13 +9,16 @@ extension Router {
 
     func facts(base: String, paths: [String], macos: Bool) -> RoutingFacts {
         let candidates = macos ? paths.filter { testEntrypoint($0) && !buildInput($0) } : []
-        let shared = paths.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
-            paths.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
+        // A Core App-only input no longer selects all module tests. Still
+        // trace any mixed shared fixture to its actual consuming modules.
+        let relevant = paths.filter { !coreAppInput($0) }
+        let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
+            relevant.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
         guard shared || !candidates.isEmpty else { return .empty }
         do {
             let index = try SourceIndex(router: self)
             let analysis = try index.macosImpacts(base: base, candidates: candidates)
-            let remaining = paths.filter { !analysis.excluded.contains($0) }
+            let remaining = relevant.filter { !analysis.excluded.contains($0) }
             let uses = analysis.unknown == nil && remaining.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
                 ? index.sharedImpacts(remaining.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }) : (nil, nil)
             return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.sorted(),

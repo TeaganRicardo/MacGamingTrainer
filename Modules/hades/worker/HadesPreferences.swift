@@ -8,7 +8,7 @@ import Foundation
 /// files stay untouched: enumerating profiles must never migrate them on disk.
 enum HadesPreferences {
     typealias Fields = [String: Any]
-    static let versions = 1...10
+    static let versions = 1...11
     static let aliases = ["fullHealth": "infiniteHealth", "moneyNoDecrease": "infiniteMoney",
                           "rerollsNoDecrease": "infiniteRerolls", "forceRerolls": "forceEnableRerolls"]
     static let toggles: Set<String> = [
@@ -21,9 +21,12 @@ enum HadesPreferences {
         "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier",
         "attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier",
     ]
-    static let featureKeys = toggles.union(multipliers).union([
-        "dashBonus", "dodgeBonus", "criticalBonus", "moneyMultiplier", "resourceMultiplier",
-    ])
+    static let metricFeatures = multipliers.union(["dashBonus", "dodgeBonus", "criticalBonus"])
+    /// Configured values remain when their native contribution is released.
+    static func metricGate(_ name: String) -> String { name + "Locked" }
+    static let lockControls = Dictionary(uniqueKeysWithValues: metricFeatures.map { (metricGate($0), $0 + "Lock") })
+    static let metricGates = Set(lockControls.keys)
+    static let featureKeys = toggles.union(metricFeatures).union(metricGates).union(["moneyMultiplier", "resourceMultiplier"])
     static let rarities: Set<String> = ["Common", "Rare", "Epic", "Heroic"]
     static let resources: Set<String> = [
         "MetaPoints", "Gems", "SuperGems", "LockKeys", "SuperLockKeys", "GiftPoints", "SuperGiftPoints",
@@ -35,7 +38,7 @@ enum HadesPreferences {
             "chaosGateChance": NSNull(), "gameSpeed": 1, "healthLock": NSNull(), "moneyLock": NSNull(),
             "rerollsLock": NSNull(), "resourceLocks": Fields(),
         ]
-        for key in toggles { values[key] = false }
+        for key in toggles.union(metricGates) { values[key] = false }
         for key in multipliers { values[key] = 1 }
         return values
     }
@@ -97,6 +100,7 @@ enum HadesPreferences {
 
     private static func shape(_ keys: Set<String>, _ version: Int) -> Bool {
         var required = Set(defaults.keys)
+        if version < 11 { required.subtract(metricGates) }
         if version < 10 { required.subtract(["attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"]) }
         if version < 9 { required.subtract(["criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"]) }
         if version < 8 { required.subtract(["dodgeBonus", "dashIntervalMultiplier"]) }
@@ -145,7 +149,7 @@ enum HadesPreferences {
         guard shape(Set(raw.keys), version) else { throw BackendStorageError.malformed }
         var values = defaults
         for (name, value) in raw { values[aliases[name] ?? name] = value }
-        for name in toggles.union(["boonForceLegendary", "boonForceDuo"]) {
+        for name in toggles.union(metricGates).union(["boonForceLegendary", "boonForceDuo"]) {
             guard let field = values[name] as? NSNumber, CFGetTypeID(field) == CFBooleanGetTypeID()
             else { throw BackendStorageError.malformed }
         }
@@ -161,6 +165,13 @@ enum HadesPreferences {
         values["dashBonus"] = Int(try number(values["dashBonus"], 0...20, integral: true))
         values["dodgeBonus"] = try number(values["dodgeBonus"], 0...100)
         values["criticalBonus"] = try number(values["criticalBonus"], 0...100)
+        // Previously every non-neutral setting was always applied. Preserve
+        // that effect when reading a v1–v10 preference or profile.
+        if version < 11 {
+            for name in metricFeatures {
+                values[metricGate(name)] = (values[name] as? NSNumber)?.doubleValue != (multipliers.contains(name) ? 1 : 0)
+            }
+        }
         if !(values["healthLock"] is NSNull) {
             guard let pair = values["healthLock"] as? Fields, pair.count == 2 else { throw BackendStorageError.malformed }
             let max = try number(pair["max"], 1...Double.greatestFiniteMagnitude)
@@ -183,6 +194,14 @@ enum HadesPreferences {
             guard let key = params["feature"] as? String, featureKeys.contains(key) || key == "gameSpeed"
             else { throw invalid }
             next[key] = params["value"]
+            // Preserve the previous immediate effect of editing a non-neutral
+            // metric. Editing the neutral target does not secretly flip the
+            // explicit effect lock; releasing it never discards this target.
+            if metricFeatures.contains(key),
+               let target = params["value"] as? NSNumber,
+               target.doubleValue != (multipliers.contains(key) ? 1 : 0) {
+                next[metricGate(key)] = true
+            }
             if params["value"] as? Bool == true {
                 if key == "infiniteMoney" { next["moneyLock"] = NSNull() }
                 if key == "infiniteRerolls" { next["rerollsLock"] = NSNull() }

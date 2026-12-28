@@ -8,14 +8,14 @@ on:
   workflow_dispatch:
 
 env:
-  MGT_CI_FULL: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  MGT_CI_FULL: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
   contents: read
 
 concurrency:
-  # A main push replaces only a waiting push; manual and rerun groups stay isolated.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
+  # Each main push verifies its own range; another push must not drop it.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -42,8 +42,8 @@ jobs:
             # A pull_request checkout is the merge commit, so HEAD^1 is the base.
             base=HEAD^1
           elif [ "$GITHUB_EVENT_NAME" = push ]; then
-            # Keep full main coverage except for an entirely non-build docs push.
-            # Validate the whole pushed range, not just its final commit.
+            # Select checks for the whole pushed range, not just its final commit.
+            # An unverified base leaves HEAD in place, selecting all checks.
             if [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$PUSH_BEFORE" != "$GITHUB_SHA" ] &&
                [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]; then
               if ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null &&
