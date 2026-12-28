@@ -560,6 +560,20 @@ struct DeclaredPackJourney {
         let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
             if case .metrics(let cards, _, _) = group { return cards }; return []
         }.first { $0.id == "health" }!
+        // The established declaration accepts positive local grant metadata
+        // only for editable metrics, not arbitrary controls or fake owners.
+        let grant = WorkbenchState.PreEntry(token: UUID(), phase: .awaitingOwner)
+        try WorkbenchState(connected: false, controls: [health.id: .init(preEntry: grant)])
+            .check(for: model.workbench)
+        for bad in [
+            WorkbenchState(connected: false, controls: ["enabled": .init(preEntry: grant)]),
+            WorkbenchState(connected: false, controls: [health.id: .init(value: .integer(1), preEntry: grant)]),
+            WorkbenchState(connected: false, controls: [health.id: .init(inputEnabled: false, preEntry: grant)]),
+            WorkbenchState(connected: false, controls: [health.id: .init(preEntry: .init(token: grant.token, phase: .eligibleOwner))]),
+        ] {
+            do { try bad.check(for: model.workbench); fail("invalid first-owner grant accepted") }
+            catch is DecodingError {}
+        }
         guard model.applyDecodedBackendReply(unobserved), model.reading(health) == nil, model.metricEditIssue(health) == nil else {
             fail("explicitly admitted offline value cannot be entered without a reading")
         }

@@ -96,6 +96,19 @@ final class JSONNumericInputTests: XCTestCase {
                           WorkbenchState(connected: false, controls: ["field": minusValue]))
     }
 
+    func testExplicitMetricPreEntryWire() throws {
+        let grant = MetricPreEntry(token: UUID(), phase: .awaitingOwner)
+        let control = WorkbenchState.Control(preEntry: grant)
+        let serialized = try JSONEncoder().encode(control)
+        XCTAssertEqual(try JSONDecoder().decode(WorkbenchState.Control.self, from: serialized), control)
+        XCTAssertNotEqual(control, .init(preEntry: .init(token: grant.token, phase: .eligibleOwner)))
+        XCTAssertNotEqual(control, .init(preEntry: .init(token: UUID(), phase: .awaitingOwner)))
+        XCTAssertNil(try JSONDecoder().decode(WorkbenchState.Control.self, from: Data("{}".utf8)).preEntry)
+        XCTAssertThrowsError(try JSONDecoder().decode(WorkbenchState.Control.self, from:
+            Data(#"{"preEntry":{"token":"not-a-uuid","phase":"awaitingOwner"}}"#.utf8)))
+        XCTAssertEqual(grant.reportValue, .object(["token": .string(grant.token.uuidString), "phase": .string("awaitingOwner")]))
+    }
+
     func testNumericPrefillRoundTrip() throws {
         for text in ["0", "-0.0", "4.9406564584124654e-324", "0.1"] {
             let restored = TrainerJSONNumericInput.jsonObject(from: text) as? NSNumber
