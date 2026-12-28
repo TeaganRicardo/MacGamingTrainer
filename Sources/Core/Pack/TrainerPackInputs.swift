@@ -45,7 +45,7 @@ extension TrainerPackModel {
         }
         let before = settings(old)
         for reader in editor.rows where reader.subjectInput == old {
-            for input in reader.inputs where input.retainChoice && editor.layout.header.contains(input.id)
+            for input in reader.inputs where input.retainChoice && !input.retainsOwnerChoice && editor.layout.header.contains(input.id)
                 && retainedChoiceValues[input.preferenceKey] == nil {
                 if case .string(let choice) = before[input.param] { retainedChoiceValues[input.preferenceKey] = choice }
             }
@@ -176,8 +176,11 @@ extension TrainerPackModel {
                 return .string(frozen[0].id)
             }
             if input.retainChoice, let previous = retainedChoiceValues[input.preferenceKey] {
-                if options.contains(.string(previous)) { return .string(previous) }
-                if let order = state?.controls[input.id]?.choiceOrder {
+                if input.retainsOwnerChoice {
+                    if state?.canRetainSelection(previous, inputID: input.id) == true,
+                       options.contains(.string(previous)) { return .string(previous) }
+                } else if options.contains(.string(previous)) { return .string(previous) }
+                if !input.retainsOwnerChoice, let order = state?.controls[input.id]?.choiceOrder {
                     let legal = options.compactMap { if case .string(let id) = $0 { return id }; return nil }
                     if let next = TrainerOrderedOptionReconciler.resolve(previous: previous, supported: legal, preferredOrder: order).option {
                         return .string(next)
@@ -295,7 +298,9 @@ extension TrainerPackModel {
         } ?? []
         let was = value(of: input, in: row)
         drafts[input.id] = choice
-        if input.retainChoice {
+        if input.retainsOwnerChoice {
+            retainedChoiceValues[input.preferenceKey] = state?.canRetainSelection(choice, inputID: input.id) == true ? choice : nil
+        } else if input.retainChoice {
             retainedChoiceValues[input.preferenceKey] = choice
             for other in workbench.editors where other.inputs.contains(where: { $0.preferenceKey == input.preferenceKey }) {
                 for dependent in other.inputs where dependent.preferenceKey == input.preferenceKey {
@@ -343,7 +348,7 @@ extension TrainerPackModel {
     func needsAdjustmentReview(_ row: Row) -> Bool {
         row.inputs.contains { input in
             if adjustedInputs.contains(input.id) { return true }
-            guard input.retainChoice, !inputOmitted(input, in: row),
+            guard input.retainChoice, !input.retainsOwnerChoice, !inputOmitted(input, in: row),
                   let preferred = retainedChoiceValues[input.preferenceKey],
                   let actual = value(of: input, in: row) else { return false }
             return actual != .string(preferred)
@@ -401,6 +406,23 @@ extension TrainerPackModel {
             adjustedInputs.remove(id)
             reviewedAdjustments.remove(id)
         }
+    }
+
+    /// Retention is limited to declared top-level choices. The same owner can
+    /// change its native action bindings, but never resurrect a stale callback
+    /// or preserve a value/operation draft from those bindings.
+    func ownerRetainedSelections(in next: WorkbenchState) -> [String: String] {
+        guard let previous = state else { return [:] }
+        var retained: [String: String] = [:]
+        for input in workbench.rows.flatMap(\.inputs) where input.retainsOwnerChoice {
+            guard let choice = retainedChoiceValues[input.preferenceKey] else { continue }
+            if next.retainsSelection(choice, inputID: input.id, from: previous) {
+                retained[input.preferenceKey] = choice
+            } else if let replacement = next.replacementSelection(of: choice, inputID: input.id, from: previous) {
+                retained[input.preferenceKey] = replacement
+            }
+        }
+        return retained
     }
 
     struct EditorInputScope: Equatable {
@@ -615,7 +637,22 @@ extension WorkbenchState {
                control.value != nil || control.selected != nil || control.choices != nil || control.list != nil {
                 throw fail("dependent input \(id) has no scoped reading")
             }
-            if control.choiceOrder != nil, scoped[id]?.retainChoice != true { throw fail("choice order has no retained input") }
+            if control.choiceOrder != nil, scoped[id]?.retainChoice != true || scoped[id]?.dependsOn == nil {
+                throw fail("choice order has no retained dependent input")
+            }
+            if let owner = control.selectionOwner {
+                guard connected, !owner.isEmpty,
+                      workbench.rows.contains(where: { $0.inputs.contains { $0.id == id && $0.retainsOwnerChoice } }),
+                      choices(id).allSatisfy({ $0.group == nil }) else {
+                    throw fail("invalid retained selection owner for \(id)")
+                }
+            }
+            if let replacement = control.selectionReplacement {
+                guard !replacement.previous.isEmpty, !choices(id).contains(where: { $0.id.utf8.elementsEqual(replacement.previous.utf8) }),
+                      canRetainSelection(replacement.successor, inputID: id) else {
+                    throw fail("invalid replacement selection for \(id)")
+                }
+            }
             if control.allowedSubjects != nil || control.subjectActions != nil {
                 guard let subject = editorActions[id]?.subjectInput else { throw fail("unexpected subject permissions for \(id)") }
                 let known = Set(allChoices(subject).map(\.id)), allowed = control.allowedSubjects ?? []

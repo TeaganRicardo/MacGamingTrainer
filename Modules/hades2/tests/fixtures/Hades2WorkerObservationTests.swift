@@ -25,6 +25,19 @@ final class FixtureContracts: XCTestCase {
     }
 
     func testObservationReceipts() throws {
+        // A partial read or a late reply cannot create or rebind a baseline.
+        var cache = OwnerBoundObservation<Data, Int>()
+        let a = Data([1]), b = Data([2])
+        cache.bind(a)
+        XCTAssertFalse(cache.update(for: a) { $0 += 1 })
+        XCTAssertTrue(cache.publish(7, for: a))
+        cache.bind(b)
+        XCTAssertNil(cache.value(for: b))
+        XCTAssertFalse(cache.publish(9, for: a))
+        XCTAssertFalse(cache.update(for: a) { $0 += 1 })
+        XCTAssertTrue(cache.publish(10, for: b))
+        XCTAssertTrue(cache.update(for: b) { $0 += 1 })
+        XCTAssertEqual(cache.value(for: b), 11)
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_CORPUS"])
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         let corpus = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Object)

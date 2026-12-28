@@ -277,6 +277,19 @@ struct WorkbenchState: Codable, Equatable {
         /// Parameters Core returns unread with the control's next action. The Worker
         /// uses them to refuse an action meant for an earlier run, item or profile.
         var binding: BackendFields?
+        /// The read-only lifetime of an opted-in top-level UI selection.
+        /// Never sent with an action or used as its mutation authority.
+        var selectionOwner: BackendFields?
+        /// The one confirmed native operation replaced an exact physical
+        /// entity. Separate from the default choice; never mutation authority.
+        struct SelectionReplacement: Codable, Equatable {
+            let previous: String
+            let successor: String
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.previous.utf8.elementsEqual(rhs.previous.utf8) && lhs.successor.utf8.elementsEqual(rhs.successor.utf8)
+            }
+        }
+        var selectionReplacement: SelectionReplacement?
         var choices: [Choice]?
         /// The name of an entry in `lists` that holds the choices instead.
         var list: String?
@@ -313,12 +326,14 @@ struct WorkbenchState: Codable, Equatable {
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
-             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil) {
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil, selectionOwner: BackendFields? = nil, selectionReplacement: SelectionReplacement? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
             self.issue = issue
             self.binding = binding
+            self.selectionOwner = selectionOwner
+            self.selectionReplacement = selectionReplacement
             self.choices = choices
             self.list = list
             self.selected = selected
@@ -341,6 +356,22 @@ struct WorkbenchState: Codable, Equatable {
             self.preEntry = preEntry
         }
 
+        /// Shared declared-editor admission. A named subject and a dependent
+        /// option must actually occur in the report, not merely parse as IDs.
+        func admitsSubject(_ id: String) -> Bool {
+            guard issue == nil, allowedSubjects?.contains(where: { $0.utf8.elementsEqual(id.utf8) }) == true else { return false }
+            let action = subjectActions?.first(where: { $0.key.utf8.elementsEqual(id.utf8) })?.value
+            return action?.issue == nil && action?.hidden != true
+        }
+
+        func admitsVariantChoice(_ id: String, subject: String) -> Bool {
+            guard let variant = variants?.first(where: { $0.key.utf8.elementsEqual(subject.utf8) })?.value,
+                  variant.issue == nil, variant.omitted != true else { return false }
+            return variant.choices?.contains(where: { $0.id.utf8.elementsEqual(id.utf8) && $0.enabled != false }) == true
+        }
+
+        /// Bindings are opaque wire values. Changing the sign of a real zero
+        /// (including inside an aggregate binding) changes the receipt identity.
         static func sameBinding(_ lhs: BackendFields?, _ rhs: BackendFields?) -> Bool {
             BackendValue.object(lhs ?? [:]).sameWireIdentity(as: .object(rhs ?? [:]))
         }
@@ -353,6 +384,8 @@ struct WorkbenchState: Codable, Equatable {
         static func == (lhs: Control, rhs: Control) -> Bool {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
+                && (lhs.selectionOwner == nil) == (rhs.selectionOwner == nil) && sameBinding(lhs.selectionOwner, rhs.selectionOwner)
+                && lhs.selectionReplacement == rhs.selectionReplacement
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
@@ -427,6 +460,34 @@ struct WorkbenchState: Codable, Equatable {
         return control.choices ?? control.list.flatMap { lists?[$0] } ?? []
     }
 
+    /// A retained choice is a local presentation preference, not an installed
+    /// effect. A missing/disabled/frozen option cannot later revive itself.
+    func canRetainSelection(_ choice: String, inputID: String) -> Bool {
+        guard connected, let input = controls[inputID], input.issue == nil,
+              input.inputEnabled != false, input.latched != true, input.selectionOwner?.isEmpty == false else { return false }
+        return choices(inputID).contains {
+            $0.id.utf8.elementsEqual(choice.utf8) && $0.enabled != false && $0.inputEnabled != false && $0.latched != true && $0.group == nil
+        }
+    }
+
+    func retainsSelection(_ choice: String, inputID: String, from previous: Self) -> Bool {
+        previous.canRetainSelection(choice, inputID: inputID) && canRetainSelection(choice, inputID: inputID)
+            && Control.sameBinding(previous.controls[inputID]?.selectionOwner, controls[inputID]?.selectionOwner)
+    }
+
+    /// Only a receipt proving an exact native successor may move an already
+    /// picked value. A normal new default, an old receipt or another owner
+    /// cannot adopt a replacement.
+    func replacementSelection(of choice: String, inputID: String, from previous: Self) -> String? {
+        guard previous.canRetainSelection(choice, inputID: inputID),
+              let input = controls[inputID], let replacement = input.selectionReplacement,
+              replacement.previous.utf8.elementsEqual(choice.utf8),
+              Control.sameBinding(previous.controls[inputID]?.selectionOwner, input.selectionOwner),
+              !choices(inputID).contains(where: { $0.id.utf8.elementsEqual(choice.utf8) }),
+              canRetainSelection(replacement.successor, inputID: inputID) else { return nil }
+        return replacement.successor
+    }
+
     /// Rebuild a read-only choice input solely from independently marked
     /// static definitions. A dependent directory needs a retained static
     /// parent; old runtime variant state is never copied.
@@ -453,6 +514,18 @@ struct WorkbenchState: Codable, Equatable {
     /// A group freeze changes which choice may be sent, even without a changed row binding.
     func frozenChoices(_ id: String) -> Set<Choice.Identity> {
         Set(choices(id).filter { $0.group != nil && $0.inputEnabled == false }.map(\.identity))
+    }
+}
+
+extension WorkbenchState {
+    /// A pack can add its own receipt evidence to a typed workbench. Decode
+    /// its JSON as a receipt, not as a request: the token -0 is signed here.
+    func wireFields() throws -> BackendFields {
+        let data = try JSONEncoder().encode(self)
+        guard let fields = try TrainerJSON.object(with: data) as? [String: Any] else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        return try fields.mapValues(BackendValue.init)
     }
 }
 

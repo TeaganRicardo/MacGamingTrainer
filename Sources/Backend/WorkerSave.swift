@@ -26,14 +26,20 @@ struct SaveManagementWorkerReply: WorkerResponse {
     }
 }
 
+extension SaveFailure {
+    var workerFailure: WorkerFailure {
+        WorkerFailure(code, presentation, diagnostic: description,
+                      arguments: recoveryPath.map { [$0] } ?? [], recoveryPath: recoveryPath)
+    }
+}
+
 extension CoreSaveService {
     /// Normal Host requests keep their typed tokens through command validation.
     func managementReply(_ command: String, fields: BackendFields) throws -> SaveManagementWorkerReply {
         do {
             return SaveManagementWorkerReply(result: try manageResult(TrainerSaveRequest(command: command, fields: fields)))
         } catch let failure as SaveFailure {
-            throw WorkerFailure(failure.code, failure.presentation, diagnostic: failure.description,
-                                arguments: failure.recoveryPath.map { [$0] } ?? [], recoveryPath: failure.recoveryPath)
+            throw failure.workerFailure
         }
     }
 
@@ -76,8 +82,7 @@ struct WorkerSave<Codec: SaveEditorCodec> {
             }
             return try editor.dispatch(command, params: params, inspect: inspect, detail: detail)
         } catch let error as SaveFailure {
-            throw WorkerFailure(error.code, error.presentation, diagnostic: error.description,
-                                arguments: error.recoveryPath.map { [$0] } ?? [], recoveryPath: error.recoveryPath)
+            throw error.workerFailure
         }
     }
 }

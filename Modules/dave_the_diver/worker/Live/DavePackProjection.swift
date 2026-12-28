@@ -35,27 +35,22 @@ struct DavePackInventory {
         let generation: UInt32
         let saveToken: UInt64
     }
-    private(set) var scope: Scope?
-    private var counts: [String: [String: Int]]?
+    private var inventory = OwnerBoundObservation<Scope, [String: [String: Int]]>()
+    var scope: Scope? { inventory.scope }
     private var stale = true
 
     mutating func observe(_ evidence: DavePackEvidence, command: SelectedWorkerCommand?, payload: [String: Any]) {
         guard let owner = evidence.owner, let snapshot = evidence.snapshot, snapshot.region != 0,
               snapshot.saveToken != 0, snapshot.available & DaveLive.actions["storage"]! != 0 else {
-            scope = nil
-            counts = nil
+            inventory.bind(nil)
             stale = true
             return
         }
         let next = Scope(owner: owner, generation: snapshot.generation, saveToken: snapshot.saveToken)
-        if scope != next {
-            scope = next
-            counts = nil
-            stale = true
-        }
+        if inventory.bind(next) { stale = true }
         if command == .status || command == .observeScene || command == .connect { stale = true }
         if let observed = payload["items"] as? [String: [String: Int]] {
-            counts = observed
+            inventory.publish(observed, for: next)
             stale = false
         } else if command == .observeItems {
             // The game may not start this read; only the next eligible receipt
@@ -64,8 +59,8 @@ struct DavePackInventory {
         }
         if let update = payload["itemUpdate"] as? [String: Any],
            let store = update["store"] as? String, let item = update["item"] as? NSNumber,
-           let count = update["count"] as? NSNumber, counts?[store] != nil {
-            counts?[store]?[String(item.intValue)] = count.intValue
+           let count = update["count"] as? NSNumber {
+            inventory.update(for: next) { counts in counts[store]?[String(item.intValue)] = count.intValue }
         }
     }
 
@@ -73,7 +68,7 @@ struct DavePackInventory {
 
     func report(catalog: DavePackCatalog) -> BackendFields {
         var items = BackendFields()
-        if let counts {
+        if let counts = inventory.value {
             for item in catalog.items {
                 guard let store = counts[item.params.store] else { continue }
                 items[item.id] = .object(["value": .integer(Int64(store[String(item.params.item)] ?? 0))])

@@ -119,7 +119,7 @@ def native_sources(full):
         core = ROOT / "Sources/Core/Runtime"
         sources += [
             core / "BackendWire.swift", core / "TrainerJSON.swift",
-            backend / "WorkerAdapter.swift", backend / "State/BackendFiles.swift",
+            backend / "WorkerAdapter.swift", backend / "State/BackendFiles.swift", backend / "State/AtomicFilePublication.swift",
             ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
             *sorted((backend / "Save").glob("*.swift")),
             *(file for file in sorted(worker.glob("Hades2Save*.swift")) if file.name not in ("Hades2SaveEditor.swift", "Hades2SaveContract.swift")),

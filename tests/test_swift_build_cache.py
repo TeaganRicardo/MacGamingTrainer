@@ -194,10 +194,35 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         native.mkdir(parents=True)
         (native / "module.modulemap").write_text('module CacheNative { header "CacheNative.h" export * }')
         self.header = native / "CacheNative.h"
-        self.header.write_text("#define CACHE_NATIVE_VALUE 1\n")
+        self.readback_header = None
+        if sys.platform == "darwin":
+            # The actual Swift client imports this shared receipt header via
+            # the mailbox SDK's bridge. Stage the same cross-directory input
+            # in the synthetic project, instead of weakening the cache key.
+            bridge = "ProcessTimeWarpReceipt.h"
+            shutil.copy2(ROOT / "Native/CommandMailbox" / bridge, native.parent / bridge)
+            self.readback_header = self.project / "Native/ProcessTimeWarp/TimeWarpReadback.h"
+            self.readback_header.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "Native/ProcessTimeWarp/TimeWarpReadback.h", self.readback_header)
+            with self.readback_header.open("a") as file:
+                file.write("\n#define MGT_FIXTURE_READBACK_CHANGED 0\n")
+        self.write_header(1)
         env = mock.patch.dict(os.environ, {WORKER_SCRATCH_ENV: str(self.root / "scratch")})
         env.start()
         self.addCleanup(env.stop)
+
+    def write_header(self, value):
+        if self.readback_header is not None:
+            self.header.write_text(
+                '#include "../ProcessTimeWarpReceipt.h"\n'
+                '#if MGT_FIXTURE_READBACK_CHANGED\n'
+                '#define CACHE_NATIVE_VALUE 7\n'
+                '#else\n'
+                f'#define CACHE_NATIVE_VALUE {value}\n'
+                '#endif\n'
+            )
+        else:
+            self.header.write_text(f"#define CACHE_NATIVE_VALUE {value}\n")
 
     def configure_name(self, name):
         manifest = json.loads(self.declaration.read_text())
@@ -264,7 +289,7 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         self.source.write_text("let swiftValue = 2\n")
         self.assertEqual(self.read(self.build("source-edit")), "debug ordinary 2 1")
         stamp = self.header.stat()
-        self.header.write_text("#define CACHE_NATIVE_VALUE 4\n")
+        self.write_header(4)
         os.utime(self.header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
         header_edit = self.build("header-edit")
         clean = self.root / "header-oracle"
@@ -272,9 +297,22 @@ class FixtureWorkerBuildTests(unittest.TestCase):
                              scratch=self.root / "clean-header-scratch")
         self.assertEqual(self.read(header_edit), "debug ordinary 2 4")
         self.assertEqual(self.read(header_edit), self.read(clean))
+        native_value = 4
+        if self.readback_header is not None:
+            # Apply a same-length edit to the transitive header alone and
+            # keep its timestamps. Both hashing and compilation must see it.
+            stamp = self.readback_header.stat()
+            original = self.readback_header.read_bytes()
+            old = b"#define MGT_FIXTURE_READBACK_CHANGED 0"
+            self.assertEqual(original.count(old), 1)
+            self.readback_header.write_bytes(original.replace(old, old[:-1] + b"1"))
+            os.utime(self.readback_header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(self.read(self.build("transitive-header-edit")), "debug ordinary 2 7")
+            self.assertEqual(self.read(header_edit), "debug ordinary 2 4")
+            native_value = 7
         self.configure_name("alternate")
-        self.assertEqual(self.read(self.build("manifest-input")), "debug alternate 2 4")
-        self.assertEqual(self.read(self.build("optimized", optimize=True)), "release alternate 2 4")
+        self.assertEqual(self.read(self.build("manifest-input")), f"debug alternate 2 {native_value}")
+        self.assertEqual(self.read(self.build("optimized", optimize=True)), f"release alternate 2 {native_value}")
         self.assertTrue(self.product("release").is_file())
         self.assertEqual(self.read(first), "debug ordinary 1 1")
 

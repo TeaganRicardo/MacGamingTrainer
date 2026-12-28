@@ -22,7 +22,7 @@ enum DeadCellsPackNativeLayout {
         precondition(baseline != nil && !model.connected)
         func report(_ live: [String: Any]) {
             let projection = DeadCellsPackWorkbench(live: live, desired: desired, waiting: false,
-                                                    selectedSlot: nil, descriptions: [:], statusKey: nil)
+                                                    descriptions: [:], statusKey: nil)
             model.applyBackendPayload(["workbench": projection.report])
         }
         func popup(_ root: NSView, _ id: String) -> NSPopUpButton? {
@@ -92,6 +92,50 @@ enum DeadCellsPackNativeLayout {
             return menu()?.itemArray.map(\.title) == ["Vine Rune", "Teleportation Rune · 已拥有", "Ram Rune · 当前局内不可用"]
         }
         localization.language = .en
+
+        // Selection and drafts are Core-only. A changed slot/token map
+        // retires rendered callbacks even when the slot names are identical.
+        let editor = model.workbench.editors.first { $0.id == "equipmentEditor" }!
+        let gearLevel = editor.rows.first { $0.id == "gearLevel" }!
+        let slotInput = editor.inputs.first { $0.id == "equippedSlot" }!
+        let levelInput = editor.inputs.first { $0.id == "gearLevelInput" }!
+        let gearEditor = NSHostingView(rootView: TrainerPackChoiceEditor(model: model, editor: editor)
+            .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
+        window.contentView = gearEditor
+        var inventory = ready
+        var equipment: [[String: Any]] = [
+            ["slot": "weapon1", "token": 71, "itemId": "QuickSword", "level": 3, "quality": 1],
+            ["slot": "skill1", "token": 72, "itemId": "WolfTrap", "level": 6, "quality": 0],
+        ]
+        inventory["equipment"] = equipment
+        report(inventory)
+        wait("mounted equipment subject picker and level reading") {
+            gearEditor.layoutSubtreeIfNeeded()
+            return popup(gearEditor, "trainer.input.equippedSlot")?.numberOfItems == 2
+                && model.value(of: levelInput, in: gearLevel)?.number == 3
+        }
+        let projected = model.state
+        model.choose("skill1", for: slotInput, in: gearLevel, generation: model.inputGeneration(slotInput, in: gearLevel))
+        precondition(model.value(of: slotInput, in: gearLevel) == .string("skill1"))
+        precondition(model.value(of: levelInput, in: gearLevel)?.number == 6)
+        precondition(model.state == projected && !context.session.currentStatus.busy)
+        let oldOwner = model.controlGeneration(gearLevel.id)
+        let oldSelection = model.inputGeneration(slotInput, in: gearLevel)
+        let oldLevel = model.inputGeneration(levelInput, in: gearLevel)
+        let oldIntent = model.actionIntent(gearLevel)
+        model.type("9", for: levelInput, in: gearLevel, generation: oldLevel)
+        precondition(model.value(of: levelInput, in: gearLevel)?.number == 9)
+        equipment[1]["token"] = 73; equipment[1]["level"] = 7
+        inventory["equipment"] = equipment
+        report(inventory)
+        precondition(model.controlGeneration(gearLevel.id) != oldOwner)
+        model.choose("skill1", for: slotInput, in: gearLevel, generation: oldSelection)
+        model.type("9", for: levelInput, in: gearLevel, generation: oldLevel)
+        model.perform(gearLevel, intent: oldIntent, generation: oldOwner)
+        precondition(model.value(of: slotInput, in: gearLevel) == .string("weapon1"))
+        precondition(model.value(of: levelInput, in: gearLevel)?.number == 3 && !context.session.currentStatus.busy)
+        model.choose("skill1", for: slotInput, in: gearLevel, generation: model.inputGeneration(slotInput, in: gearLevel))
+        precondition(model.value(of: levelInput, in: gearLevel)?.number == 7)
 
         let acquisition = model.workbench.rows.first { $0.id == "acquireEquipment" }!
         let equip = NSHostingView(rootView: TrainerPackAcquisition(model: model, row: acquisition)

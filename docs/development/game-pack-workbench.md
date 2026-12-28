@@ -99,7 +99,7 @@ A row has `kind`, `id`, `title`, `icon`, `action`, and optionally `help` and `se
 
 ### Inputs
 
-An action row takes one input, two choices, or a choice followed by a number. Nothing is sent until the action is. An input has `kind` (`choice`, or `number` with a `count`), `id`, `title` and `param`, the parameter that carries it. `"sorted": true` on a choice or a `select` row lists the options by name in the player's language; otherwise they keep the Worker's order.
+An action row takes one input, two choices, or a choice followed by a number. Nothing is sent until the action is. An input has `kind` (`choice`, or `number` with a `count`), `id`, `title` and `param`, the parameter that carries it. `"sorted": true` on a choice or a `select` row lists the options by name in the player's language; otherwise they keep the Worker's order. A leading choice can declare `retainChoice` with the same observed-owner rule as a top-level editor choice. A pack using either form requires `owner_retained_choice_v1`.
 
 ### Choice editors
 
@@ -117,7 +117,7 @@ A group `{"kind": "editor", "editor": {…}}` puts up to five `inputs` per subje
 | --- | --- |
 | `dependsOn` | An earlier choice that decides this input's options and value |
 | `optional` | The Worker may leave the input out for some choices |
-| `retainChoice` | For a dependent choice: keep the player's pick when the owner changes, or take the next lower option in `choiceOrder`, else the lowest |
+| `retainChoice` | For a dependent choice: keep the player's pick when the owner changes, or take the next lower option in `choiceOrder`, else the lowest. For a top-level choice: keep the exact still-available picked option only within its reported `selectionOwner` (no shared preference or fallback order) |
 | `preference` | A name under which several editors share one retained choice |
 
 The required `layout` places every input and every action exactly once:
@@ -280,6 +280,7 @@ An input reports under its own ID, and its `issue` blocks the action too. Only t
 
 A [choice editor](#choice-editors) reports each input and each action under its own ID.
 
+- An opted-in top-level choice may report a nonempty `selectionOwner` object containing its exact observed owner identity. This is local selection evidence, never sent as the action's `binding`. Owner loss/change, disappearance of the picked option, and frozen or latched choices end retention; numeric drafts and installed plans are not retained. A confirmed native rebuild can report `selectionReplacement: {previous, successor}` for the retired exact ID and its uniquely verified successor. Only the previously picked ID under the same observed owner may follow that one operation's receipt; this is separate from the default `selected` choice.
 - A dependent input reports `variants`, keyed by the option of its owner: `{value, selected, choices or list, minimum, ceiling, inputEnabled, issue}`, or `{"omitted": true}` for an `optional` input that does not apply.
 - `choiceOrder` lists the option IDs of a retained choice from lowest to highest.
 - An action reports `allowedSubjects`, the option IDs it can act on now, and a `binding`. Without its subject in that list the button stays off.

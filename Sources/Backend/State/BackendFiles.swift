@@ -96,6 +96,16 @@ package enum BackendFiles {
         try json(moduleManifestData(at: url))
     }
 
+    /// Read only the declared build identifier. The caller still owns all
+    /// architecture, compatibility, installed-file and live-target evidence.
+    package static func supportedBuildUUID(at url: URL) throws -> UUID {
+        struct Manifest: Decodable {
+            struct Build: Decodable { let uuid: UUID }
+            let supportedBuild: Build
+        }
+        return try JSONDecoder().decode(Manifest.self, from: moduleManifestData(at: url)).supportedBuild.uuid
+    }
+
     package static func isFloat(_ number: NSNumber) -> Bool {
         #if canImport(Darwin)
         return CFNumberIsFloatType(number)

@@ -58,6 +58,58 @@ final class ReferenceSaveArchiveTests: XCTestCase {
         }
     }
 
+    func testApplyChecksTheConfirmedTargetBeforeWritingOrBackingUp() throws {
+        // Reference's ordinary fixture exposes only Slot1; use the same byte codec with two explicit members.
+        struct MultiSlotCodec: SaveEditorCodec {
+            typealias Document = ReferenceSaveCodec.Document
+            let reference = ReferenceSaveCodec()
+            func sources(_ files: [SaveFile]) -> [SaveObject] { files.map { $0.key.identity } }
+            func defaultSource(_ files: [SaveFile]) -> SaveKey? { files.first?.key }
+            func decode(_ bytes: Data) throws -> Document { try reference.decode(bytes) }
+            func encode(_ document: Document) -> Data { reference.encode(document) }
+            func domains(_ document: Document, language: String) -> [SaveObject] { reference.domains(document, language: language) }
+            func rows(_ document: Document, language: String) -> [SaveObject] { reference.rows(document, language: language) }
+            func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
+                try reference.edit(&draft, entryID: entryID, operation: operation, value: value)
+            }
+        }
+        try withHome { home in
+            let f = try RetentionFixture(home, "retarget-without-receipt")
+            let editor = CoreSaveEditor(service: f.service, codec: MultiSlotCodec())
+            let opened = try editor.dispatch("save_editor_open", params: [
+                "contract": TrainerSaveEditorContract.version, "source": f.key.identity, "target": f.key.identity
+            ])
+            let scope = opened.filter { ["workspaceId", "baselineGeneration"].contains($0.key) }
+            _ = try editor.dispatch("save_editor_stage", params: scope.merging([
+                "entryId": "gold", "operation": "set", "value": 46
+            ]) { _, new in new })
+
+            // The Worker changed the write target but the old Host never received that retarget receipt.
+            _ = try editor.dispatch("save_editor_target", params: scope.merging(["target": f.peer.identity]) { _, new in new })
+            try Self.expectSaveFailure("save_target_changed") {
+                _ = try editor.dispatch("save_editor_apply", params: scope.merging([
+                    "expectedTarget": f.key.identity
+                ]) { _, new in new })
+            }
+            try Self.require(f.service.live(f.key).data() == f.value(1) && f.service.live(f.peer).data() == f.value(2),
+                             "A rejected target write altered a save")
+            try Self.require(f.rows().isEmpty, "A wrong target request made a backup before refusal")
+            let draft = try editor.dispatch("save_editor_review", params: ["workspaceId": scope["workspaceId"]!])
+            XCTAssertEqual(draft["count"] as? Int, 1)
+
+            // A new explicit target selection can apply the same preserved draft without replay or guessing.
+            _ = try editor.dispatch("save_editor_target", params: scope.merging(["target": f.peer.identity]) { _, new in new })
+            let applied = try editor.dispatch("save_editor_apply", params: scope.merging([
+                "expectedTarget": f.peer.identity
+            ]) { _, new in new })
+            XCTAssertEqual(applied["target"] as? [String: String], f.peer.identity)
+            XCTAssertEqual(applied["verified"] as? Bool, true)
+            try Self.require(f.service.live(f.key).data() == f.value(1)
+                && ReferenceSaveCodec().decode(f.service.live(f.peer).data()).gold == 46,
+                "The confirmed target did not receive exactly the staged edit")
+        }
+    }
+
     func testHistoricalArchivesRestoreAndEditExactBytes() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

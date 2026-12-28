@@ -5,23 +5,23 @@ import Foundation
 struct Hades2PackMaterials {
     typealias Observation = WorkbenchState.ResourceObservation
     typealias Item = WorkbenchState.ResourceItem
-    private var gameVersion: String?
-    private var catalogVersion: String?
-    private var directory: BackendValue?
-    private var generation: String?
-    private var owner: String?
-    private var profile: String?
-    private var currentItems: Set<String> = []
+    private struct Scope: Equatable {
+        let gameVersion: Data?
+        let generation: Data
+        let owner: Data?
+        let profile: Data?
+    }
+    private struct Directory: Equatable {
+        let payload: BackendValue
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.payload.sameWireIdentity(as: rhs.payload) }
+    }
+    private var gameVersion: Data?
+    private var directory = VersionedObservationDirectory<Scope, Directory>()
+    private var currentItems: Set<Data> = []
 
     mutating func observe(_ state: BackendFields, ownerToken: String?, forceCatalog: Bool = false) -> Observation {
-        let version = Hades2PackWorkbench.string(state["version"])
-        if let version, !version.isEmpty, gameVersion != version {
-            gameVersion = version
-            directory = nil
-            generation = nil
-            owner = nil
-            profile = nil
-            catalogVersion = UUID().uuidString
+        if let version = Hades2PackWorkbench.string(state["version"]), !version.isEmpty {
+            gameVersion = Data(version.utf8)
         }
         let live = state["connected"] == .bool(true) &&
             state["hasCurrentRuntimeObservations"] != .bool(false)
@@ -29,7 +29,7 @@ struct Hades2PackMaterials {
         let nativeScopes = Hades2PackWorkbench.object(state["metricOwnerScope"])
         let nativeProfile = Hades2PackWorkbench.string(Hades2PackWorkbench.object(nativeScopes["profile"])["token"])
         let nextProfile = nextGeneration.flatMap { generation in
-            nativeProfile.flatMap { $0.hasPrefix(generation + ":metric:profile:") ? $0 : nil }
+            nativeProfile.flatMap { $0.utf8.starts(with: (generation + ":metric:profile:").utf8) ? $0 : nil }
         }
         let validOwner = ownerToken != nil && nextGeneration != nil && nextProfile != nil && state["status"] != .string("restart_required")
         let canEdit = validOwner &&
@@ -37,26 +37,21 @@ struct Hades2PackMaterials {
         let rows = live ? Hades2PackWorkbench.rows(state["resources"]).filter {
             Hades2PackWorkbench.string($0["id"]) != "Money" && Hades2PackWorkbench.number($0["count"]) != nil
         } : []
-        let newDirectory = Self.catalog(rows)
-        let ownerChanged = generation.map { Data($0.utf8) } != nextGeneration.map { Data($0.utf8) }
-            || owner.map { Data($0.utf8) } != ownerToken.map { Data($0.utf8) }
-            || profile.map { Data($0.utf8) } != nextProfile.map { Data($0.utf8) }
-        let directoryChanged = newDirectory != nil && newDirectory != directory
-        if let newDirectory, directoryChanged || ownerChanged || catalogVersion == nil {
-            directory = newDirectory
-            catalogVersion = UUID().uuidString
+        // A live directory without an editable profile can be shown read-only.
+        // A missing observation cannot supply an earlier owner's directory.
+        let scope = nextGeneration.map {
+            Scope(gameVersion: gameVersion, generation: Data($0.utf8), owner: ownerToken.map { Data($0.utf8) },
+                  profile: nextProfile.map { Data($0.utf8) })
         }
-        generation = validOwner && newDirectory != nil ? nextGeneration : nil
-        owner = generation != nil ? ownerToken : nil
-        profile = generation != nil ? nextProfile : nil
+        let published = directory.observe(Self.catalog(rows).map(Directory.init), for: scope, force: forceCatalog)
         currentItems = []
         var items: [String: Item] = [:]
-        if let generation, let profile, let catalogVersion, newDirectory != nil {
+        if validOwner, let generation = nextGeneration, let profile = nextProfile, let catalogVersion = directory.revision {
             for row in rows {
                 guard let id = Hades2PackWorkbench.string(row["id"]),
                       let value = Hades2PackWorkbench.number(row["count"]) else { continue }
                 let locked: Bool? = if case .bool(let flag) = row["locked"] { flag } else { nil }
-                if canEdit { currentItems.insert(id) }
+                if canEdit { currentItems.insert(Data(id.utf8)) }
                 items[id] = .init(value: value, locked: locked,
                     issue: canEdit ? nil : .init("host.workbench.unavailable"),
                     binding: canEdit ? [
@@ -66,9 +61,8 @@ struct Hades2PackMaterials {
                     ] : nil)
             }
         }
-        let sendDirectory = forceCatalog || directoryChanged || ownerChanged
-        return .init(catalogVersion: catalogVersion,
-                     catalog: sendDirectory ? directory : nil, items: items,
+        return .init(catalogVersion: directory.revision,
+                     catalog: published?.payload, items: items,
                      refreshNeeded: nil, missingIssue: .init("host.workbench.unavailable"))
     }
 
@@ -76,10 +70,10 @@ struct Hades2PackMaterials {
     /// the same game PID, resident generation and resource catalog may
     /// describe a different profile. The native action rechecks this token.
     func admits(_ resource: String, version: String?, ownerToken: String?, profileToken: String?) -> Bool {
-        guard generation != nil, let owner, let ownerToken, owner.utf8.elementsEqual(ownerToken.utf8),
-              let profile, let profileToken, profile.utf8.elementsEqual(profileToken.utf8),
-              let version, let catalogVersion else { return false }
-        return version.utf8.elementsEqual(catalogVersion.utf8) && currentItems.contains(resource)
+        guard let scope = directory.scope, let ownerToken, scope.owner == Data(ownerToken.utf8),
+              let profileToken, scope.profile == Data(profileToken.utf8),
+              let version, let revision = directory.revision else { return false }
+        return revision.utf8.elementsEqual(version.utf8) && currentItems.contains(Data(resource.utf8))
     }
 
     private static func catalog(_ rows: [BackendFields]) -> BackendValue? {

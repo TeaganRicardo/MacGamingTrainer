@@ -125,19 +125,3 @@ final class DirectBootstrapBridge {
         try child.handoff(request, target: target, mode: Self.mode)
     }
 }
-
-extension Data {
-    mutating func mgtPut<Value>(_ value: Value, at offset: Int) {
-        Swift.withUnsafeBytes(of: value) { bytes in
-            precondition(offset >= 0 && offset <= count && count - offset >= bytes.count)
-            replaceSubrange(offset..<(offset + bytes.count), with: bytes)
-        }
-    }
-
-    /// The terminating zero comes from the cleared buffer.
-    mutating func mgtPut(_ text: String, at offset: Int) {
-        let utf8 = Data(text.utf8)
-        precondition(offset >= 0 && offset <= count && count - offset >= utf8.count)
-        replaceSubrange(offset..<(offset + utf8.count), with: utf8)
-    }
-}

@@ -55,7 +55,7 @@ struct WorkshopRule: Decodable {
         case integer(String)
     }
 
-    func edit(_ values: DeadCellsJSON, at index: Int, change: NSNumber, scalar: Bool) throws -> Edit? {
+    func edit(_ values: LosslessJSONScalars, at index: Int, change: NSNumber, scalar: Bool) throws -> Edit? {
         let original = values[index]
         if operation == .clear {
             if let original, CFGetTypeID(original) == CFBooleanGetTypeID() {

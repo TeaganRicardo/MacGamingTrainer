@@ -40,6 +40,9 @@ def serve(fixture, stdin=sys.stdin, stdout=sys.stdout):
             overlay.no_infection = state.get("omitInfection", False)
             if "ammo" in state:
                 overlay.loadout[0]["ammo"] = state["ammo"]
+            for slot, readings in state.get("equipmentReadings", {}).items():
+                item = next(item for item in overlay.loadout if item and item["slot"] == slot)
+                item.update(readings)
             if state.get("refusePreferences", False):
                 overlay.force_outcome[142] = "blocked"
             else:

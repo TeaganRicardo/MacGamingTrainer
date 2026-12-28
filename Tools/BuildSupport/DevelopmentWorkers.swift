@@ -90,8 +90,13 @@ enum BuildDevelopmentWorkers {
         // SwiftClient includes headers next to its own directory.
         let native = headers.deletingLastPathComponent()
         #endif
-        let nativeHashes = try hashes(BuildIO.sourceFiles(root: root, directory: native)
-            .filter { ["h", "modulemap"].contains($0.pathExtension) })
+        var nativeInputs = try BuildIO.sourceFiles(root: root, directory: native)
+            .filter { ["h", "modulemap"].contains($0.pathExtension) }
+        #if os(macOS)
+        // The shared Clang module imports the SDK's read-only receipt contract.
+        nativeInputs.append(root.appendingPathComponent("Native/ProcessTimeWarp/TimeWarpReadback.h"))
+        #endif
+        let nativeHashes = try hashes(nativeInputs)
         let environment = [
             "DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "SWIFT_DRIVER_SWIFT_FRONTEND_EXEC",
             "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",

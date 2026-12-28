@@ -23,7 +23,7 @@ final class DeadCellsPreferenceTests: XCTestCase {
     private func report(live: [String: Any]?, desired: [String: Any],
                         preEntry: [String: Any]? = nil) throws -> WorkbenchState {
         let projection = DeadCellsPackWorkbench(live: live, desired: desired, waiting: false,
-                                                selectedSlot: nil, descriptions: [:], statusKey: nil, preEntry: preEntry)
+                                                descriptions: [:], statusKey: nil, preEntry: preEntry)
         return try JSONDecoder().decode(WorkbenchState.self, from: JSONSerialization.data(withJSONObject: projection.report))
     }
 

@@ -36,8 +36,7 @@ final class LiesOfPWorker: WorkerAdapter {
             guard SelectedWorkerCommand(rawValue: request.command) != nil else {
                 throw WorkerFailure.invalid("Unknown Save Editor command.")
             }
-            let params = try LiesOfPSaveAdmission.parameters(request.command, request.moduleParameters())
-            return WorkerReply(try saves.dispatch(request.command, params: params)).wireResponse
+            return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse
         }
         guard let command = SelectedWorkerCommand(rawValue: request.command) else {
             throw WorkerFailure.invalid("unknown command")

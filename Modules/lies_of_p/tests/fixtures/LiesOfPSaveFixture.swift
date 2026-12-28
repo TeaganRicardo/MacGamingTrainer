@@ -67,7 +67,7 @@ private final class Probe: SaveProvider {
         let editor = CoreSaveEditor(service: service, codec: LiesOfPSaveCodec())
         func call(_ suffix: String, _ params: SaveObject = [:]) throws -> SaveObject {
             let command = "save_editor_" + suffix
-            return try editor.dispatch(command, params: LiesOfPSaveAdmission.parameters(command, params))
+            return try editor.dispatch(command, params: params)
         }
         func member(_ value: SaveKey) throws -> Data { try service.live(value).data() }
         func open(_ source: SaveKey? = nil, extra: SaveObject = [:]) throws -> SaveObject {
@@ -156,6 +156,7 @@ private final class Probe: SaveProvider {
         try FileManager.default.removeItem(at: service.live(tooLarge).url)
         let all = try service.resolve()
         let originals = try Dictionary(uniqueKeysWithValues: all.map { ($0.key, try $0.data()) })
+        try refused("codec requires a versioned open") { try call("open", ["source": key.identity]) }
         let unsupportedValues: [Any] = [2, 1.0, true, NSNull()]
         for unsupported in unsupportedValues {
             try refused { try open(extra: ["contract": unsupported]) }
@@ -372,8 +373,10 @@ private final class Probe: SaveProvider {
             _ = try call("apply", own)
             try check(false, "expected interruption did not fire")
         }
+        try refused("malformed allowRunning") { try call("apply", own.merging(["allowRunning": 1]) { _, v in v }) }
         probe.running = true
-        try refused { try call("apply", own.merging(["allowRunning": true]) { _, v in v }) }
+        try refused("stopped-only by default") { try call("apply", own) }
+        try refused("caller cannot widen stopped-only") { try call("apply", own.merging(["allowRunning": true]) { _, v in v }) }
         try check(try member(key) == original, "stopped-only refusal wrote")
         try check(try service.snapshotRows().isEmpty, "running refusal created backup")
         probe.running = false

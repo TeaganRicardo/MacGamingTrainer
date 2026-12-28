@@ -38,6 +38,26 @@ extension FixtureContracts {
         XCTAssertFalse(materials.admits("Ash", version: firstVersion, ownerToken: "101:start", profileToken: "G:metric:profile:1"))
         XCTAssertNil(materials.observe(state, ownerToken: "100:start").catalog)
         XCTAssertNotNil(materials.observe(state, ownerToken: "100:start", forceCatalog: true).catalog)
+        // A forced directory read after an owner change may publish only
+        // that owner's rows, never a cached directory from the old owner.
+        var missing = state, isolated = materials
+        missing["resources"] = .array([])
+        let lost = isolated.observe(missing, ownerToken: "101:start", forceCatalog: true)
+        XCTAssertNil(lost.catalog)
+        XCTAssertNil(lost.catalogVersion)
+        XCTAssertTrue(lost.items.isEmpty)
+        XCTAssertNotEqual(isolated.observe(state, ownerToken: "100:start").catalogVersion, firstVersion)
+        var accented = state, rows = Hades2PackWorkbench.rows(state["resources"])
+        rows[0]["id"] = .string("Café")
+        accented["resources"] = .array(rows.map(BackendValue.object))
+        let composed = isolated.observe(accented, ownerToken: "100:start")
+        rows[0]["id"] = .string("Cafe\u{301}")
+        accented["resources"] = .array(rows.map(BackendValue.object))
+        let decomposed = isolated.observe(accented, ownerToken: "100:start")
+        XCTAssertNotEqual(composed.catalogVersion, decomposed.catalogVersion)
+        XCTAssertFalse(isolated.admits("Café", version: decomposed.catalogVersion, ownerToken: "100:start",
+                                       profileToken: "G:metric:profile:1"))
+
         let report = try XCTUnwrap(Hades2PackWorkbench.project(state, materials: first))
         XCTAssertEqual(report.controls["health"]?.value, .integer(27))
         XCTAssertEqual(report.controls["health"]?.maximum, .integer(50))
@@ -367,18 +387,28 @@ extension FixtureContracts {
         XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("currentRunTrait"))
         XCTAssertNil(WorkbenchState(connected:true,controls:c).browseChoiceControl("worldExitTarget"))
 
-        // The exit and the effect that the player changed last stay selected.
-        var picked = state
-        guard case .array(let traits) = state["currentRunTraits"], case .object(var other) = traits[0] else { return XCTFail("traits") }
-        other["instanceId"] = .string("i2")
-        picked["currentRunTraits"] = .array(traits + [.object(other)])
-        let last = try XCTUnwrap(Hades2PackScenes.project(picked)["currentRunTrait"]?.choices?.last?.id)
-        picked["workbenchExit"] = .string("d2"); picked["workbenchTrait"] = .string(last)
-        let kept = Hades2PackScenes.project(picked)
-        XCTAssertEqual(kept["worldExitDoor"]?.selected,.string("d2"))
-        XCTAssertEqual(kept["worldExitTarget"]?.selected,.string(two.id))
-        XCTAssertEqual(kept["currentRunTrait"]?.selected,.string(last))
+        // Core owns the retained choice. Workers declare native identity and
+        // defaults only; rebuilding an apply/cancel plan must not replace it.
+        let doorOwner = try XCTUnwrap(c["worldExitDoor"]?.selectionOwner)
+        let traitOwner = try XCTUnwrap(c["currentRunTrait"]?.selectionOwner)
+        XCTAssertNotNil(doorOwner["doors"])
+        XCTAssertEqual(traitOwner["run"], .string("run"))
+        let sourceTraits = Hades2PackWorkbench.rows(state["currentRunTraits"])
+        var edited = state, sameTrait = sourceTraits[0]
+        sameTrait["level"] = .integer(4)
+        edited["currentRunTraits"] = .array([.object(sameTrait)])
+        XCTAssertTrue(WorkbenchState.Control.sameBinding(traitOwner, Hades2PackScenes.project(edited)["currentRunTrait"]?.selectionOwner))
+        var otherRun = sameTrait
+        otherRun["runId"] = .string("different")
+        edited["currentRunTraits"] = .array([.object(sameTrait), .object(otherRun)])
+        XCTAssertNil(Hades2PackScenes.project(edited)["currentRunTrait"]?.selectionOwner)
+        var changed = state
+        changed["catalogGeneration"] = .string("B")
+        let replacement = Hades2PackScenes.project(changed)
+        XCTAssertFalse(WorkbenchState.Control.sameBinding(doorOwner, replacement["worldExitDoor"]?.selectionOwner))
+        XCTAssertFalse(WorkbenchState.Control.sameBinding(traitOwner, replacement["currentRunTrait"]?.selectionOwner))
         XCTAssertEqual(c["worldExitDoor"]?.selected,.string("d1"))
+        XCTAssertEqual(c["worldExitTarget"]?.selected,.string(one.id))
 
         XCTAssertEqual(c["traitLevel"]?.variants?[subject]?.minimum,.integer(4))
         let edit = try XCTUnwrap(c["set_trait_level"]?.binding).mapValues(\.foundation).merging(["subject":subject,"targetLevel":4]){_,n in n}
