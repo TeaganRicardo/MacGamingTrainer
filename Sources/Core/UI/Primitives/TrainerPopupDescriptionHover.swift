@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// Only one pending dwell is tracked, regardless of menu size. Selection,
 /// keyboard navigation and hit-testing stay owned by AppKit.
@@ -24,6 +25,16 @@ package final class TrainerPopupDescriptionButton: NSPopUpButton {
         )
         addTrackingArea(area)
         descriptionTracking = area
+    }
+
+    package override func viewDidHide() {
+        super.viewDidHide()
+        descriptionHover?.reset()
+    }
+
+    package override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        descriptionHover?.ownerWindowChanged()
     }
 
     package override func mouseEntered(with event: NSEvent) {
@@ -107,7 +118,7 @@ enum TrainerPopupDescriptionText {
 
 @MainActor
 final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
-    private struct Target {
+    struct Target {
         let key: ObjectIdentifier
         let text: String
         let frame: NSRect
@@ -140,7 +151,17 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
 
     weak var button: NSPopUpButton?
-    weak var pageVisibility: TrainerGamePageVisibility?
+    weak var pageVisibility: TrainerGamePageVisibility? {
+        didSet {
+            guard pageVisibility !== oldValue else { return }
+            visibilityChange = pageVisibility?.$isVisible.sink { [weak self] visible in
+                if !visible { self?.reset() }
+            }
+        }
+    }
+    private var visibilityChange: AnyCancellable?
+    private var windowVisibilityChanges = Set<AnyCancellable>()
+
     var closedText: String? {
         didSet {
             if closedText != oldValue {
@@ -181,25 +202,38 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         panel?.orderOut(nil)
     }
 
-    func closedPointerEntered() {
-        guard trackedMenus.isEmpty else { return }
-        closedHovered = true
-        guard NSApp.isActive, ownerIsVisible, let closedText, !closedText.isEmpty else {
-            cancelAndHide()
-            return
+    func ownerWindowChanged() {
+        reset()
+        windowVisibilityChanges.removeAll()
+        guard let window = button?.window else { return }
+        // A floating description panel has its own native window. A hidden
+        // owner may stop receiving mouse events without resigning the App.
+        for name in [NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification] {
+            NotificationCenter.default.publisher(for: name, object: window).sink { [weak self] _ in
+                self?.reset()
+            }.store(in: &windowVisibilityChanges)
         }
-        if let button, presented == ObjectIdentifier(button) { return }
-        if case .closed = pending, dwellTask != nil { return }
-        scheduleDwell(for: .closed)
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: window)
+            .sink { [weak self, weak window] _ in
+                if window?.isVisible != true { self?.reset() }
+            }.store(in: &windowVisibilityChanges)
+    }
+
+    func closedPointerEntered() {
+        closedPointerMoved()
     }
 
     func closedPointerMoved() {
-        guard trackedMenus.isEmpty, closedHovered else { return }
+        guard trackedMenus.isEmpty else { return }
         guard NSApp.isActive, ownerIsVisible, let button, let closedText, !closedText.isEmpty,
               let frame = visibleFrame, frame.contains(NSEvent.mouseLocation) else {
+            closedHovered = false
             cancelAndHide()
             return
         }
+        // A changed menu/selection can reset hover while the pointer remains
+        // in the same tracking area. The next move can reclaim that area.
+        closedHovered = true
         if presented == ObjectIdentifier(button) {
             if shownFrame != frame {
                 show(Target(key: ObjectIdentifier(button), text: closedText, frame: frame, anchor: frame, opened: false))
@@ -228,6 +262,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
             trackedMenus.removeSubrange(index...)
         }
         cancelAndHide()
+        if trackedMenus.isEmpty { closedPointerMoved() }
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
@@ -325,10 +360,11 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         }
     }
 
-    private func show(_ target: Target) {
+    @discardableResult
+    func show(_ target: Target) -> NSPanel? {
         let visible = NSScreen.screens.first { $0.frame.intersects(target.frame) }?.visibleFrame
             ?? NSScreen.main?.visibleFrame ?? .zero
-        guard !visible.isEmpty else { return }
+        guard !visible.isEmpty else { return nil }
         let horizontalPad: CGFloat = 8
         let verticalPad: CGFloat = 6
         let gap: CGFloat = 6
@@ -342,7 +378,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         let maxHeight = beside ? visible.height - 4 * verticalPad : max(below, above)
         guard maxWidth > 2 * horizontalPad, maxHeight > 2 * verticalPad,
               let text = TrainerPopupDescriptionText.make(target.text, maxWidth: maxWidth - 2 * horizontalPad,
-                                                           maxHeight: maxHeight - 2 * verticalPad) else { return }
+                                                           maxHeight: maxHeight - 2 * verticalPad) else { return nil }
         let width = text.size.width + 2 * horizontalPad
         let height = text.size.height + 2 * verticalPad
         let useBelow = height <= below || height > above
@@ -377,6 +413,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         self.panel = panel
         presented = target.key
         shownFrame = target.frame
+        return panel
     }
 
     private func hidePanel() {

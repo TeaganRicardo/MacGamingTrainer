@@ -587,6 +587,32 @@ class DirectOverlayTests(unittest.TestCase):
                     check=True,
                 )
 
+    def test_malaise_uses_exact_observed_hero_even_in_same_run(self):
+        code = _make_synthetic_bytecode()
+        u = LiveUpdate(code)
+        hero, data, inv, profile = (u.register(kind) for kind in
+            ("en.Hero", "tool.GameData", "tool.Inventory", "tool.ItemMetaManager"))
+        run, sequence = (u.register(3) for _ in range(2))
+        u.metric_locks.observe_owner(hero, data, inv, profile, run, sequence)
+        scope, u.instructions = u.instructions, []
+        operation, target, owner, length = (u.register(3) for _ in range(4))
+        packet, heal = u.register(14), u.register(3)
+        scoped, stale, _ = u.guard_metric_owner(operation, target, packet, length, owner, heal)
+        outputs = [u.new_global(3) for _ in range(3)]
+        for slot, reg in zip(outputs, (operation, scoped, stale), strict=True):
+            u.emit("SetGlobal", **{"global": slot, "src": reg})
+        vm = _MiniVM(code, u)
+        inventory, game_data, account = {}, {}, {}
+        for serial, player in ((21, {"identity": 1}), (22, {"identity": 2})):
+            vm.run(scope, u.function.regs, args={hero: player, data: game_data, inv: inventory,
+                                                profile: account, run: 12, sequence: serial})
+            self.assertEqual(vm.globals[u.metric_locks.owner_generation], serial)
+        infection = EDITABLE["heroInfection"][0]
+        for supplied, expected in ((21, (0, 1, 1)), (22, (infection, 1, 0))):
+            vm.run(u.instructions, u.function.regs, args={operation: infection, target: supplied,
+                owner: 22, length: REQUEST_HEADER.size, packet: None, heal: 1})
+            self.assertEqual(tuple(vm.globals[x] for x in outputs), expected)
+
     def test_metric_lock_commands_and_idle_frames(self):
         code = _make_synthetic_bytecode()
         u = LiveUpdate(code)

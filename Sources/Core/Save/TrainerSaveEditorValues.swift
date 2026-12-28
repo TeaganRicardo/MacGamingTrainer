@@ -398,6 +398,7 @@ package struct TrainerSaveEditorReceipt: Decodable, Equatable {
         package let id, name, displayValue: String
     }
 
+    package let workspaceId: String
     package let baselineGeneration: String
     package let applied: Bool
     package let verified: Bool

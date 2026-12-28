@@ -209,9 +209,15 @@ final class HadesWorkerSession {
                                                         deadline: deadline, current: current) { id, method, values in
                 try self.mailbox.send(id, method: method, values: values, deadline: deadline)
             }
+        } catch let failure as WorkerFailure where failure.code == "effects_unconfirmed" {
+            // The resident receipt was authenticated and acknowledged. Its
+            // known incomplete release doesn't prevent an independent clock
+            // reset on the same healthy lease.
+            try close()
+            throw failure
         } catch {
             // Closing the lease is still necessary. Never follow a failed
-            // resident reset with a new speed write, even on a definite refusal.
+            // resident reset with a new speed write on an unverified route.
             connection.detach()
             try? mailbox.close()
             throw error
@@ -283,9 +289,14 @@ extension HadesWorkerSession {
                 pendingPreferences = desired
                 return try setSpeed((desired["gameSpeed"] as! NSNumber).doubleValue, deadline: deadline)
             }
+            var incompleteResidentCleanup = false
             if action == .loadProfile || action == .disableAll {
-                _ = try connection.applyResidentPreferences(action, desired: desired, deadline: deadline,
-                                                              current: current, dispatch: send)
+                do {
+                    _ = try connection.applyResidentPreferences(action, desired: desired, deadline: deadline,
+                                                                  current: current, dispatch: send)
+                } catch let failure as WorkerFailure where action == .disableAll && failure.code == "effects_unconfirmed" {
+                    incompleteResidentCleanup = true
+                }
             } else if !speedOnly {
                 var values = params
                 if action == .setFeature, let key = params["feature"] as? String {
@@ -317,6 +328,9 @@ extension HadesWorkerSession {
                 }
             }
             if let saveFailure { throw saveFailure }
+            if incompleteResidentCleanup {
+                throw WorkerFailure("effects_unconfirmed", "host.backend.error.intentClearedEffectsUnconfirmed")
+            }
             if action == .disableAll, let failure = lockPersistenceFailure {
                 // Use the existing reset only. Its success does not replace
                 // the requirement for an explicit fresh Connect.
@@ -373,7 +387,8 @@ extension HadesWorkerSession {
         guard let flag = params["locked"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw invalid }
         let locked = flag.boolValue
         if action == .lockResource, let name = params["resource"] as? String, name != "Money" {
-            _ = try connection.changePermanentLock(resource: name, locked: locked, requestID: requestID,
+            _ = try connection.changePermanentLock(resource: name, locked: locked,
+                expectedOwner: params["expectedResourceOwner"] as? String, requestID: requestID,
                 preferences: store, deadline: deadline, current: current, onPersistenceFailure: { failure in
                     // The acknowledged edit is not an outstanding game request.
                     // Retire stale profile restoration without replay or rollback.

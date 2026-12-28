@@ -75,6 +75,7 @@ final class TrainerHotkeyDelivery {
     typealias Timing = (delay: Duration, interval: Duration)
 
     private struct Binding {
+        let registration = UUID()
         let action: @MainActor () -> Void
         let hold: TrainerHeldHotkey?
         var holdEpoch: UInt64 = 0
@@ -119,7 +120,12 @@ final class TrainerHotkeyDelivery {
                 }
                 if binding.hold == nil {
                     guard kind == UInt32(kEventHotKeyPressed) else { return OSStatus(eventNotHandledErr) }
-                    DispatchQueue.main.async { binding.action() }
+                    let registration = binding.registration
+                    DispatchQueue.main.async { [weak delivery] in
+                        // Unregister, page switch, capture and rebind retire queued taps too.
+                        guard let current = delivery?.bindings[id], current.registration == registration else { return }
+                        current.action()
+                    }
                 } else if kind == UInt32(kEventHotKeyPressed) {
                     delivery.press(id)
                 } else {
@@ -155,6 +161,7 @@ final class TrainerHotkeyDelivery {
 
     private func press(_ id: UInt32) {
         guard presses[id] == nil, let binding = bindings[id], let hold = binding.hold else { return }
+        let registration = binding.registration
         let holdEpoch = binding.holdEpoch
         let press = Press()
         presses[id] = press
@@ -162,8 +169,8 @@ final class TrainerHotkeyDelivery {
         DispatchQueue.main.async { [weak self, press] in
             // Even a quick down/up is one tap. If the binding/owner changed
             // before dispatch, do not hand that old press to its replacement.
-            guard let self, self.bindings[id]?.holdEpoch == holdEpoch,
-                  hold.owner() == generation else { return }
+            guard let self, self.bindings[id]?.registration == registration,
+                  self.bindings[id]?.holdEpoch == holdEpoch, hold.owner() == generation else { return }
             self.send(hold, for: press)
             guard self.presses[id] === press, let generation,
                   let timing = self.timing(), press.accepted,

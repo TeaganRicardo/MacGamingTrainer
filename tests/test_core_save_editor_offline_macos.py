@@ -96,7 +96,7 @@ for line in sys.stdin:
                                           "presentation": "host.save.error.rollbackFailed", "arguments": [path]})
         else:
             original, draft, baseline = draft, None, "verified"
-            result = {"baselineGeneration": baseline, "applied": True, "verified": True,
+            result = {"workspaceId": params["workspaceId"], "baselineGeneration": baseline, "applied": True, "verified": True,
                       "installedSHA256": "b" * 64, "target": target}
     elif command == "save_editor_preview_recovery":
         assert set(params) == {"source", "target", "language"}

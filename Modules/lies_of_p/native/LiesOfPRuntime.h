@@ -28,6 +28,7 @@ static inline bool lop_current_stat_owner(const LOPFunctions *api,void *player,v
 
 typedef struct {
     uint64_t world, player, save, component, list, token;
+    bool sample_missing; // verified structural owner, temporarily unreadable vitals
 } LOPSession;
 
 typedef struct {
@@ -77,16 +78,32 @@ static inline void lop_resolve_scene(const LOPFunctions *api, LOPSession *sessio
         component=mgt_unreal_identity(&api->ue,stats_owner.component);
         list=mgt_unreal_identity(&api->ue,stats_owner.list);
     }
-    bool sampled=false;
+    bool sampled=false, same_structure=false;
     if(save && component && list) {
         if(full_sample) sampled=lop_stats_sample(&api->stats,stats_owner,&scene->stats);
         else if(lop_stats_sample_one(&api->stats,stats_owner,0,&scene->stats.values[0])) {
             scene->stats.valid=1;
             sampled=true;
         }
-        sampled=sampled && lop_stats_same_owner(&api->stats,player,stats_owner) &&
+        same_structure=lop_stats_same_owner(&api->stats,player,stats_owner) &&
             mgt_unreal_identity(&api->ue,stats_owner.component)==component &&
-            mgt_unreal_identity(&api->ue,stats_owner.list)==list;
+            mgt_unreal_identity(&api->ue,stats_owner.list)==list &&
+            mgt_unreal_identity(&api->ue,lop_combat_pointer(data,LOP_GAME_DATA_SAVE_OFFSET))==save;
+        sampled=sampled && same_structure;
+    }
+    session->sample_missing=!sampled && same_structure && session->token &&
+        session->world==world && session->player==pawn && session->save==save &&
+        session->component==component && session->list==list &&
+        scene->world==mgt_unreal_world(&api->ue) &&
+        mgt_unreal_identity(&api->ue,scene->world)==world &&
+        player==mgt_unreal_player(&api->ue,scene->world,api->stats.player_class) &&
+        mgt_unreal_identity(&api->ue,player)==pawn &&
+        lop_current_data_candidate(api,player)==data;
+    if(session->sample_missing) {
+        // No readings or edits until a fresh usable HP sample, but this is
+        // not a different save or a native end/ready event.
+        scene->stats=(LOPStats){0};
+        return;
     }
     if(sampled) {
         scene->player=player;
@@ -209,25 +226,10 @@ static inline bool lop_update(const LOPFunctions *api,LOPSession *session,LOPSce
     return lop_scope_current(&scope);
 }
 
-// Only the rising edge of Unlimited Health can restore a deficit. Recheck the
-// exact weak owner after the native delegate, before acknowledging the policy.
-static inline int lop_activate_health(const LOPFunctions *api, LOPSession *session, LOPScene *scene) {
-    LOPExecutionScope scope = lop_scope(api, session, scene);
-    if (!session->token || !lop_scope_stats(&scope) || !lop_scope_current(&scope) ||
-        scope.component_identity != session->component || scope.list_identity != session->list)
-        return LOP_NOT_READY;
-    LOPOwnerFence fence = {lop_scope_current, &scope};
-    LOPStatsOwner owner;
-    LOPGaugeResult result = lop_stats_refill_result(&api->stats, scene->player, 1u, &scene->stats, fence, true, &owner);
-    if (result != LOP_GAUGES_CONFIRMED)
-        return result == LOP_GAUGES_NOT_EVALUATED ? LOP_NOT_READY : LOP_UNCONFIRMED;
-    return lop_owner_current(fence) && lop_stats_same_owner(&api->stats, scene->player, owner) &&
-           lop_stats_full(&scene->stats, 1u) && lop_owner_current(fence) ? 0 : LOP_UNCONFIRMED;
-}
-
 static inline int lop_command(const LOPFunctions *api, LOPSession *session,
                               const LOPPacket *packet, LOPScene *scene) {
     lop_resolve(api, session, scene);
+    if (session->sample_missing) return LOP_NOT_READY;
     if (packet->binding && packet->binding != session->token) return LOP_CHANGED;
     LOPExecutionScope scope = lop_scope(api, session, scene);
     LOPOwnerFence fence = {lop_scope_current, &scope};
@@ -249,6 +251,7 @@ static inline int lop_command(const LOPFunctions *api, LOPSession *session,
     }
     if (packet->binding) {
         lop_resolve(api, session, scene);
+        if(session->sample_missing)return attempted ? LOP_UNCONFIRMED : LOP_NOT_READY;
         if (packet->binding != session->token) return attempted ? LOP_UNCONFIRMED : LOP_CHANGED;
     }
     if (!lop_update(api, session, scene, false, true) ||

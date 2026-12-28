@@ -37,6 +37,10 @@ static bool lop_balance_maintain(uint64_t generation) {
     LOPSession sample = session;
     lop_resolve_scene(&api, &sample, &scene, false);
     if (sample.token != owner.token) return false;
+    // An active explicit balance lock can wait for a temporarily
+    // unreadable gauge of the exact same owner, without a write or a
+    // replacement token. Actual owner loss still cancels it above.
+    if (sample.sample_missing) return true;
     LOPStatHookScope scope = {owner.epoch, owner, lop_scope(&api, &session, &scene)};
     if (!lop_scope_stats(&scope.scope) || scope.scope.component_identity != owner.component ||
         scope.scope.list_identity != owner.list || !lop_stat_hook_current(&scope)) return false;

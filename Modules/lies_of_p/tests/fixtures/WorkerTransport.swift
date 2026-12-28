@@ -118,20 +118,19 @@ final class LiesOfPTransport: LiesOfPTransporting {
         if scenario == "speed-non-grid" { session.speed = Double(Float(1.105)) }
     }
 
-    private func measureEffects() {
+    private func measureEffects(preserveSpeed: Bool = false) {
         guard session.binding != nil else { return }
         // Legion deliberately reports no active effect to exercise feedback.
         // The native speed contract requires exact setter readback, not a
         // silently accepted clamp. Attribute observations are read-only.
-        if desired.health, bound.contains(.health), session.activeMask & 1 == 0, let hp = session.health {
-            session.health = .init(current: hp.maximum, maximum: hp.maximum)
-        }
         session.criticalRate = bound.contains(.criticalRate) ? desired.criticalRate : nil
         session.activeMask = desired.mask & bound.rawValue & ~UInt32(8)
         if (session.durability?.current ?? 0) <= 0 { session.activeMask &= ~UInt32(16) }
-        session.speed = ["acq-ordinary-mounted", "speed-float32"].contains(scenario)
-            ? Double(Float(desired.speed)) : desired.speed
-        session.speedOwned = desired.speed != 1
+        if !preserveSpeed {
+            session.speed = ["acq-ordinary-mounted", "speed-float32"].contains(scenario)
+                ? Double(Float(desired.speed)) : desired.speed
+            session.speedOwned = desired.speed != 1
+        }
         session.factorLocks = desired.factorLocks.intersection(bound)
         session.ergoGainFactor = bound.contains(.ergoGain) ? desired.ergoGain : nil
         session.damageFactor = bound.contains(.damage) ? desired.damageFactor : nil
@@ -250,11 +249,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
         return first
     }
 
-    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation {
+    func apply(_ settings: LiesOfPSettings, requestID: String, preserveSpeed: Bool) throws -> LiesOfPObservation {
         precondition(session.state == .connected)
         // Any effect not advertised by this fake lease is a fixture failure,
         // independent of whether the Workbench claimed it was unavailable.
         precondition(!settings.weightPenalty && settings == settings.nativeProjection(policy))
+        precondition(!preserveSpeed || settings.speed == 1)
         record("apply:\(requestID)")
         clearCaptures()
         if requestID == "unknown" {
@@ -265,6 +265,12 @@ final class LiesOfPTransport: LiesOfPTransporting {
         // Refusal injection is before any durable setting is applied. The
         // explicit scenarios distinguish same lease, replacement and poison.
         switch requestID {
+        case "speed-clamp":
+            precondition(!preserveSpeed && settings.speed == 3)
+            session.speed = 2
+            session.speedOwned = true
+            session.awaitingObservation = true
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
         case "definite-invalid": throw WorkerFailure.invalid("Fixture rejected packet")
         case "definite-value": throw WorkerFailure("invalid_value", "liesOfP.error.ergoGain")
         case "definite-not-ready": throw WorkerFailure("not_ready", "liesOfP.error.notReady")
@@ -291,8 +297,10 @@ final class LiesOfPTransport: LiesOfPTransporting {
             throw WorkerFailure("target_changed", "liesOfP.error.changed")
         default: break
         }
+        let priorSpeed = desired.speed
         desired = settings
-        measureEffects()
+        if preserveSpeed { desired.speed = priorSpeed }
+        measureEffects(preserveSpeed: preserveSpeed)
         return reported()
     }
 
@@ -490,6 +498,13 @@ final class LiesOfPTransport: LiesOfPTransporting {
         clearCaptures()
         if session.ergoTarget != nil { session.ergoTarget = value }
         session.ergo = value
+        if requestID == "retired-success" {
+            var receipt = reported()
+            receipt.retiredByLifecycle = true
+            enterScene()
+            session.awaitingObservation = true
+            return receipt
+        }
         return reported()
     }
 

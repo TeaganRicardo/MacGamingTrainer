@@ -1,11 +1,11 @@
 # Release checklist
 
-Use this for a release, not for every fix. The Core App contains no games; each game is a separate pack with its own version. [Release](../../.github/workflows/release.yml) stops on purpose until the owner decides how packs are published and how downloads are signed, in [#2267](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2267). Until then you can build, test and hand over candidates, but not publish.
+Use this for a release, not for every fix. Core contains no games; each game is a separate pack with its own version and release tag. The agreed distribution uses independent GitHub Releases and the existing ad hoc signing policy. [#2267](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2267) tracks first-download/game acceptance; [#2322](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2322) tracks the 0.7.0 blockers. Do not publish until the selected exact candidates have passed their release acceptance.
 
 ## 1. Set the version
 
 - **Core:** raise the version and build number in [Info.plist](../../Info.plist). A larger feature is a minor bump, a fix a patch. The build number must exceed that of every released tag.
-- **Pack:** raise `packVersion` in the game's `module.json`.
+- **Pack:** raise `packVersion` in the game's `module.json` relative to its own released tags, never reset it or tie it to the Core version. For the first standalone release the four existing Packs are 1.0.0 and Lies of P 1.1.0; Core is 0.7.0/build 13.
 - **Notes:** take the macOS version and architectures from `app.json` and the pack's `module.json`, not from the last release.
 
 The plan command prints the resulting tag and refuses a build number or pack version that isn't higher than the released ones:
@@ -19,14 +19,14 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 
 ## 2. Get the candidate
 
-After the version change is on `main`, run [Build 2 macOS](../../.github/workflows/build2-macos.yml) by hand there. A manual run builds and uploads everything for that commit; an ordinary push uploads only what it affects, and a pull request run is stamped with GitHub's temporary merge commit. Artifacts are kept for 14 days.
+After the version change and release fixes are on `main`, freeze that commit. Run [Build 2 macOS](../../.github/workflows/build2-macos.yml) by hand on main for the first all-products release. A successful manual run builds and uploads everything for that commit; an ordinary successful main push is usable for a later independently selected product if it uploaded that product. A PR's temporary merge-commit artifact is not a release candidate. Artifacts are kept for 14 days.
 
 | Artifact | Contains |
 | --- | --- |
 | `MacGamingTrainer-<commit>` | `MacGamingTrainer.zip`; its SHA-256 is in the App job summary |
 | `MGT-pack-candidates-<commit>` | One ZIP per game, each with a `.sha256` file |
 
-Record the commit, run and SHA-256 of each inner ZIP. The digest GitHub shows belongs to its own wrapper. Test these files: another local build with the same version is a different file.
+Record the full commit, successful Build 2 run ID and SHA-256 of each inner ZIP from the verified job output/sidecar. The digest of the GitHub Actions wrapper is not the inner ZIP digest. Test these files: another local build with the same version is a different file. Keep the recorded values independently of the downloaded files.
 
 ### Build a candidate locally
 
@@ -60,31 +60,35 @@ bash Tools/verify_release_handoff.sh "$ZIP" --revision "$TESTED_COMMIT" --sha256
 
 It takes only a ZIP built by CI, and fails if the bytes, version, commit, architectures or minimum macOS differ. `$TESTED_COMMIT` is the full hash. For a pack, run `shasum -a 256 -c` on its `.sha256` file and compare that value with your record. Repacking or re-signing makes a new file that needs testing again.
 
-## Independent publication (ready for the final release switch)
+## 5. Publish the accepted inner ZIPs
 
-Nothing calls these commands yet. In a manual Release run on `main`, one of them would build one product, verify it, claim its tag and publish the ZIP with its checksum:
+Before the first independent release, extend the active `release-tag-immutability` ruleset to include `refs/tags/pack-*-v*`, retaining the existing Core tag rules. Confirm all six candidates' acceptance and the chosen ad hoc signing policy. Do not change or reuse any claimed tag.
+
+Dispatch [Release](../../.github/workflows/release.yml) on the same final `main` revision:
+
+- `target=all` for the first independent set; leave `pack_id` blank. Supply the successful `candidate_run` from step 2 and `tested_sha256` as a JSON object keyed by `core` and the five actual module IDs, each value the independently recorded 64-character inner ZIP checksum.
+- Later: `target=core` with only the Core digest, or `target=pack`, its `pack_id`, and only that pack's digest. A Pack version advances independently. If recovering the first cohort with `target=core`, supply the entire originally accepted digest map: Release downloads every previously published Pack ZIP and checksum and matches them against the recorded values and exact source tags before publishing Core.
+
+Release fetches the exact successful main Build 2 artifacts, checks the recorded digests, verifies the same extracted archive against the source and native signature/SDK/entitlements, and plans every selected tag **before** claiming any. It does not build, re-sign or repackage the accepted ZIPs; the generic App artifact is renamed without changing its bytes. The native publication command accepts the verified versioned archive and recorded digest:
 
 ```bash
-"$tool" publish-independent-release core OUTPUT_DIR
-"$tool" publish-independent-release pack GAME_ID OUTPUT_DIR
+"$tool" verify-tested-independent-release core ARCHIVE TESTED_SHA256
+"$tool" verify-tested-independent-release pack GAME_ID ARCHIVE TESTED_SHA256
+
+# Only in the authorized main Release dispatch, after native verification:
+"$tool" publish-independent-release core ARCHIVE TESTED_SHA256
+"$tool" publish-independent-release pack GAME_ID ARCHIVE TESTED_SHA256
 ```
 
-Core tags are `vX.Y.Z`, or `vX.Y.Z+bN` for a later build of the same version. Pack tags are `pack-GAME_ID-vX.Y.Z` and never become the repository's latest release. [ReleasePublication.swift](../../Tools/BuildSupport/ReleasePublication.swift) holds the checks.
+Core tags are `vX.Y.Z`, or `vX.Y.Z+bN` for a later build of the same version. Pack tags are `pack-GAME_ID-vX.Y.Z`, never repository latest. During the first cohort, publish the five Packs first and Core last, so players following the latest App have game downloads available. [ReleasePublication.swift](../../Tools/BuildSupport/ReleasePublication.swift) preserves exact tag/repository/source identity and non-force tag claim.
 
-Before connecting them to the workflow:
-
-- Get the owner's decision on publishing and signing.
-- Extend the `release-tag-immutability` ruleset to `pack-*-v*`. Today it covers only Core tags.
-- Keep the workflow's `release` concurrency group, so that only one release runs at a time.
-- Upload the ZIP and checksum as workflow artifacts even if the job fails, so the same file can still be published by hand.
-
-If a run fails after claiming a tag, inspect the tag and any draft release, then finish by hand with the same ZIP. Never delete, move or reuse the tag. The published ZIP comes from its own build, so verify and test it again if it differs from the one you tested.
+The Release workflow serializes publications in the `release` concurrency group. If any upload/tag claim fails, stop instead of changing/reusing a tag. Inspect the remote tag/release and any draft, recover by hand with the same accepted ZIP and checksum; the original Build 2 artifacts and failed publication's versioned files are retained. If a candidate itself changes, re-test it before publishing a new version. No release is overwritten.
 
 ### Signing and downloads
 
-Everything is signed ad hoc today, without Hardened Runtime, a secure timestamp or notarization. The App and native libraries have no entitlements. Each Worker has only `com.apple.security.cs.debugger`, from its module's `signing/trainer-entitlements.plist`, because it attaches to the game. The archive check refuses anything else. Preparing a game changes that game's own signature, not ours.
+Everything is signed ad hoc today, without Hardened Runtime, a secure timestamp or notarization. The App and native libraries have no entitlements. Each Worker has only `com.apple.security.cs.debugger`, from its module's `signing/trainer-entitlements.plist`, because it attaches to the game. The archive check verifies the exact expected entitlements. Preparing a game changes that game's own signature, not ours.
 
-If the owner chooses Developer ID, every executable and library in the App and the packs needs [Apple's notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), and the current signature checks must change with it.
+A future switch to Developer ID would require every executable and library in the App and the packs to meet [Apple's notarization requirements](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), and the current signature checks must change with it.
 
 Don't say downloads are supported until this passes on a Mac that never had the App, with Gatekeeper on and the declared minimum macOS:
 

@@ -104,6 +104,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
     package func refreshRecoveryInventory() { refreshInventory() }
     package let client: TrainerStructuredSaveEditorClient
+    weak var saveManager: TrainerSaveManagerModel?
     @Published package var recovery = TrainerSaveRecoveryDraft()
     @Published package private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
     @Published private var repairTargets: [TrainerSaveEditorFile] = []
@@ -928,6 +929,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func apply(baseline: String?) {
         guard canApply, baseline == baselineGeneration, let workspaceID else { return }
         let drafts = textDrafts
+        let manager = saveManager
+        let writeID = UUID()
+        let targetID = selectedTargetID
         applying = true
         readyGeneration = nil
         receipt = nil
@@ -943,8 +947,22 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             explicitBaseline: baseline,
             isApplyCommand: true,
             invalidatesReview: true,
+            onWriteOutcome: { outcome in
+                let unknown: Bool
+                switch outcome {
+                case .reply(let reply):
+                    unknown = reply.success ? Self.verifiedApplyReceipt(reply.result, workspace: workspaceID, targetID: targetID, baseline: baseline) == nil
+                        : reply.failure?.outcomeUnknown == true
+                case .failure(let failure): unknown = failure.outcomeUnknown
+                }
+                if unknown { manager?.recordUnconfirmedWrite(id: writeID, operation: "host.saveEditor.applyChanges") }
+            },
             onFailureReply: { [weak self] failure in
                 guard let self else { return false }
+                if failure.outcomeUnknown {
+                    self.applyUnconfirmed()
+                    return true
+                }
                 if failure.code == "save_target_changed" {
                     // Preserve the source and draft, but require a fresh target choice.
                     self.selectedTargetID = ""
@@ -955,11 +973,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             onFinished: { [weak self] in self?.applying = false }
         ) { [weak self] result in
             guard let self else { return }
-            guard let receipt: TrainerSaveEditorReceipt = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReceipt.self, from: result),
-                  receipt.applied,
-                  receipt.verified,
-                  TrainerSaveRecoveryPlan.isDigest(receipt.installedSHA256),
-                  receipt.baselineGeneration != baseline else {
+            guard let receipt = Self.verifiedApplyReceipt(result, workspace: workspaceID, targetID: targetID, baseline: baseline) else {
                 self.applyUnconfirmed()
                 return
             }
@@ -1032,6 +1046,18 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         client.retireAndClose()
     }
 
+    private static func verifiedApplyReceipt(_ result: [String: Any]?, workspace: String,
+                                            targetID: String, baseline: String?) -> TrainerSaveEditorReceipt? {
+        guard let result,
+              let receipt = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReceipt.self, from: result),
+              receipt.applied, receipt.verified, TrainerSaveRecoveryPlan.isDigest(receipt.installedSHA256),
+              receipt.workspaceId.utf8.elementsEqual(workspace.utf8),
+              receipt.target.id.utf8.elementsEqual(targetID.utf8),
+              !receipt.baselineGeneration.isEmpty,
+              baseline.map({ !receipt.baselineGeneration.utf8.elementsEqual($0.utf8) }) == true else { return nil }
+        return receipt
+    }
+
     private func applyUnconfirmed() {
         client.invalidateDocument()
         readyGeneration = nil
@@ -1069,6 +1095,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         isOpenCommand: Bool = false,
         isApplyCommand: Bool = false,
         invalidatesReview: Bool = false,
+        onWriteOutcome: ((TrainerStructuredSaveEditorClient.WriteOutcome) -> Void)? = nil,
         onFailureReply: ((BackendFailure) -> Bool)? = nil,
         onFailed: @escaping () -> Void = {},
         onFinished: @escaping () -> Void = {},
@@ -1095,6 +1122,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 self?.failures["workspace"] = TrainerTextToken(key: "host.save.error.workspaceExpired")
                 onFinished()
             },
+            onWriteOutcome: onWriteOutcome,
             onReply: { [weak self] reply in
                 guard let self else { return }
                 if reply.success, let result = reply.result {
@@ -1112,6 +1140,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                         self.failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                     }
                     onFailed()
+                } else if isApplyCommand, reply.success {
+                    self.applyUnconfirmed()
                 } else {
                     self.failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                     onFailed()
@@ -1121,8 +1151,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 guard let self else { return }
                 self.failures[scope] = transport.token
                 if isApplyCommand, transport.outcomeUnknown {
-                    self.readyGeneration = nil
-                    self.applying = false
+                    self.applyUnconfirmed()
                 } else {
                     onFailed()
                 }

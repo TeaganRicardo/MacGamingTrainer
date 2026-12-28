@@ -731,6 +731,40 @@ do
   M.dispatch("disable_all", {includeCatalogs=false})
   check(observe().metricOwnerScope.hero.token ~= nextOwner, "Disable All reused scope")
 end
+-- A profile can replace the inventory in the same native process and Lua
+-- generation, keeping the entire material catalog. The old Host draft must
+-- never target the new save, even before another status has reached the Worker.
+do
+  M.dispatch("disable_all", {includeCatalogs=false})
+  CurrentRun, CurrentHubRoom = nil, {}
+  ResourceData = {Money={}, PlantFMoly={}}
+  ResourceDisplayOrderData = {"Money", "PlantFMoly"}
+  GameState = { Resources={Money=12, PlantFMoly=7}, LifetimeResourcesGained={}, LifetimeResourcesSpent={}, RunHistory={} }
+  local oldInventory = GameState.Resources
+  local first = M.observe("status", {includeCatalogs=false}, "metric-owner-fixture", nil)
+  local owner = first.metricOwnerScope.profile.token
+  GameState = { Resources={Money=12, PlantFMoly=50}, LifetimeResourcesGained={}, LifetimeResourcesSpent={}, RunHistory={} }
+  local function edit(witness, requestId)
+    return M.dispatch("set_resource", {resource="PlantFMoly", amount=9, requestId=requestId,
+      expectedMetricOwner=witness, includeCatalogs=false})
+  end
+  check(not pcall(function() edit(owner, "stale-material-draft") end), "old profile draft entered replacement inventory")
+  check(not pcall(function() M.dispatch("lock_resource", {resource="PlantFMoly",locked=true,
+      expectedMetricOwner=owner,includeCatalogs=false}) end), "old profile scope armed replacement lock")
+  eq(oldInventory.PlantFMoly, 7, "previous profile changed")
+  eq(GameState.Resources.PlantFMoly, 50, "stale edit overwrote new material count")
+  check(M.resourceLocks.PlantFMoly == nil, "stale lock changed native intent")
+  local next = M.observe("status", {includeCatalogs=false}, "metric-owner-fixture", nil)
+  local nextOwner = next.metricOwnerScope.profile.token
+  check(nextOwner ~= owner and next.__trainerObservation.generation == first.__trainerObservation.generation,
+      "replacement profile was not a separate native owner in the same resident")
+  edit(nextOwner, "fresh-material-draft")
+  eq(GameState.Resources.PlantFMoly, 9, "fresh explicit material owner refused")
+  M.dispatch("lock_resource", {resource="PlantFMoly",locked=true,expectedMetricOwner=nextOwner,includeCatalogs=false})
+  eq(M.resourceLocks.PlantFMoly, 9, "fresh exact profile lock")
+  M.dispatch("lock_resource", {resource="PlantFMoly",locked=false,expectedMetricOwner=nextOwner,includeCatalogs=false})
+end
+print("hades2_material_profile_scope_ok")
 print("hades2_metric_owner_binding_ok")
 print("hades2_scene_owner_availability_ok")
 '''

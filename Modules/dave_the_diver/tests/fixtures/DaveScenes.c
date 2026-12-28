@@ -35,7 +35,7 @@ static DaveFrame sample(DaveFlags watch) {
     f.shared = shared;
     f.moneyRate = moneyNow;
     f.itemRate = itemsNow;
-    if (f.region != NONE && !watch) f.actions = DAVE_STORAGE | DAVE_CROPS;
+    if (f.region != NONE && !watch) f.actions |= DAVE_STORAGE | DAVE_CROPS;
     return f;
 }
 
@@ -80,7 +80,7 @@ static void share(DaveFlags mask, float money, float items) {
 }
 
 static int farm(DaveRun job, uint32_t *changed) {
-    CHECK(job == RIPEN_CROPS);
+    CHECK(job == WATER_CROPS || job == RIPEN_CROPS || job == BREED_FISH);
     ++jobs;
     *changed = 6;
     return outcome;
@@ -261,6 +261,19 @@ static void replacedSave(void) {
     CHECK(stockWrites == previous + 4 && shells == 26);
     send(shellsStock, false, 0, 1015001, 28, true);
     CHECK(stockWrites == previous + 5 && shells == 28);
+
+    // All three farm operations bind the observed save, not merely a valid
+    // action on whichever save happens to be loaded when the request arrives.
+    world.actions = DAVE_BREEDING;
+    observe();
+    const unsigned previousJobs = jobs;
+    for (DaveRun job = WATER_CROPS; job < RUN_COUNT; ++job) {
+        world.saveObject++;
+        send(DAVE_RUN | job, false, 0, 0, 0, false);
+        CHECK(jobs == previousJobs + (unsigned)(job - WATER_CROPS));
+        send(DAVE_RUN | job, false, 0, 0, 0, true);
+        CHECK(jobs == previousJobs + (unsigned)(job - WATER_CROPS) + 1);
+    }
 }
 
 static void sendPlanWithLocks(DaveFlags action, float speed, float money, float item,

@@ -30,7 +30,6 @@ typedef struct {
     bool (*is_dead)(void *player);
     void *(*stat_component)(void *player);
     void (*get_stat_info)(void *component, uint8_t stat, int32_t *current, int32_t *maximum, float *ratio);
-    bool (*recover_stat)(void *component, uint8_t stat, int32_t amount);
 } LOPStatsAPI;
 
 static inline bool lop_stats_bind(MGTUnrealImage image, LOPStatsAPI *api) {
@@ -41,11 +40,10 @@ static inline bool lop_stats_bind(MGTUnrealImage image, LOPStatsAPI *api) {
         .player_class = (__typeof__(api->player_class))mgt_unreal_address(image, LOP_PC_CLASS),
         .is_dead = (__typeof__(api->is_dead))mgt_unreal_address(image, LOP_IS_DEAD),
         .stat_component = (__typeof__(api->stat_component))mgt_unreal_address(image, LOP_STAT_COMPONENT),
-        .get_stat_info = (__typeof__(api->get_stat_info))mgt_unreal_address(image, LOP_STAT_INFO),
-        .recover_stat = (__typeof__(api->recover_stat))mgt_unreal_address(image, LOP_RECOVERY_STAT)
+        .get_stat_info = (__typeof__(api->get_stat_info))mgt_unreal_address(image, LOP_STAT_INFO)
     };
     if (!bound.player_class || !bound.is_dead || !bound.stat_component ||
-        !bound.get_stat_info || !bound.recover_stat) return false;
+        !bound.get_stat_info) return false;
     *api = bound;
     return true;
 }
@@ -121,79 +119,6 @@ static inline bool lop_stats_read(const LOPStatsAPI *api, void *player, LOPStats
 static inline bool lop_stats_same_owner(const LOPStatsAPI *api, void *player, LOPStatsOwner owner) {
     LOPStatsOwner fresh;
     return lop_stats_owner(api, player, &fresh) && fresh.component == owner.component && fresh.list == owner.list;
-}
-
-static inline bool lop_stats_full(const LOPStats *stats, uint32_t targets) {
-    if ((stats->valid & targets) != targets) return false;
-    for (unsigned i = 0; i < LOP_STAT_COUNT; ++i)
-        if ((targets & (1u << i)) && stats->values[i].current != stats->values[i].maximum) return false;
-    return true;
-}
-
-static inline bool lop_stats_refillable(const LOPStats *stats, uint32_t targets) {
-    if ((stats->valid & targets) != targets) return false;
-    for (unsigned i = 0; i < LOP_STAT_COUNT; ++i)
-        if ((targets & (1u << i)) && (int64_t)stats->values[i].maximum - stats->values[i].current > INT32_MAX) return false;
-    return true;
-}
-
-typedef enum { LOP_GAUGES_CONFIRMED, LOP_GAUGES_NOT_EVALUATED, LOP_GAUGES_UNKNOWN } LOPGaugeResult;
-
-// Each RecoveryStat can synchronously run game delegates. Re-read before
-// touching another gauge and retire the observation if the owner changed.
-// An all-gauge one-shot must admit *every* gauge/deficit before any write;
-// ongoing independent maintenance may still operate on its available subset.
-static inline LOPGaugeResult lop_stats_refill_result(const LOPStatsAPI *api, void *player, uint32_t mask,
-                                                     LOPStats *stats, LOPOwnerFence fence,
-                                                     bool require_all, LOPStatsOwner *confirmed_owner) {
-    if (confirmed_owner) *confirmed_owner = (LOPStatsOwner){0};
-    if (!stats) return LOP_GAUGES_NOT_EVALUATED;
-    *stats = (LOPStats){0};
-    LOPStatsOwner owner;
-    if (!mask || (mask & ~LOP_ALL_STATS) || !lop_owner_current(fence) || !lop_stats_owner(api, player, &owner) ||
-        !api->get_stat_info || !api->recover_stat || !lop_stats_sample(api, owner, stats) ||
-        !lop_owner_current(fence) || !lop_stats_same_owner(api, player, owner)) return LOP_GAUGES_NOT_EVALUATED;
-    const uint32_t targets = mask & stats->valid;
-    if (!targets || (require_all && (targets != mask || !lop_stats_refillable(stats, targets)))) return LOP_GAUGES_NOT_EVALUATED;
-    bool accepted = true, attempted = false;
-    uint32_t processed = 0;
-    for (unsigned i = 0; i < LOP_STAT_COUNT; i++) {
-        const uint32_t bit = 1u << i;
-        if (!(targets & bit) || !(stats->valid & bit)) continue;
-        const LOPStatValue value = stats->values[i];
-        // RecoveryMaxStat adds the full capacity, which underfills negative stamina.
-        const int64_t missing = (int64_t)value.maximum - value.current;
-        if (!missing) { processed |= bit; continue; }
-        if (missing > INT32_MAX || !lop_owner_current(fence) || !lop_stats_same_owner(api, player, owner) || !lop_owner_current(fence)) {
-            *stats = (LOPStats){0};
-            return attempted ? LOP_GAUGES_UNKNOWN : LOP_GAUGES_NOT_EVALUATED;
-        }
-        attempted = true;
-        if (!api->recover_stat(owner.component, lop_stat_ids[i], (int32_t)missing)) {
-            accepted = false;
-            if (require_all) return LOP_GAUGES_UNKNOWN;
-        }
-        if (!lop_owner_current(fence) || !lop_stats_same_owner(api, player, owner) || !lop_stats_sample(api, owner, stats) ||
-            !lop_owner_current(fence) || !lop_stats_same_owner(api, player, owner)) {
-            *stats = (LOPStats){0};
-            return LOP_GAUGES_UNKNOWN;
-        }
-        processed |= bit;
-        if (require_all && (!lop_stats_refillable(stats, targets) || !lop_stats_full(stats, processed))) return LOP_GAUGES_UNKNOWN;
-    }
-    if (!accepted || !lop_stats_full(stats, targets) || !lop_owner_current(fence) || !lop_stats_same_owner(api, player, owner) || !lop_owner_current(fence))
-        return attempted ? LOP_GAUGES_UNKNOWN : LOP_GAUGES_NOT_EVALUATED;
-    if (confirmed_owner) *confirmed_owner = owner;
-    return LOP_GAUGES_CONFIRMED;
-}
-
-static inline bool lop_stats_refill_checked(const LOPStatsAPI *api, void *player, uint32_t mask,
-                                             LOPStats *stats, LOPOwnerFence fence) {
-    return lop_stats_refill_result(api, player, mask, stats, fence, false, NULL) == LOP_GAUGES_CONFIRMED;
-}
-
-static inline bool lop_stats_refill(const LOPStatsAPI *api, void *player, uint32_t mask, LOPStats *stats) {
-    return lop_stats_refill_checked(api, player, mask, stats, (LOPOwnerFence){0});
 }
 
 #endif

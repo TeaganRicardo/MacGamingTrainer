@@ -138,7 +138,7 @@ class Overlay:
 
     counters = ("brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments")
     factors = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
-    scoped = frozenset(("life", "cells", "money", "healings", "gameTimeS", "extraJumps") + counters)
+    scoped = frozenset(("life", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection") + counters)
 
     def __init__(self):
         self.run_id = 12
@@ -681,6 +681,7 @@ def check_lost_command_proofs(binary, work):
     harness.ok("live_state")
     scalar_proof = perform(harness.ok("live_set", field="money", value=9))["proofContext"]
     assert scalar_proof
+    issued = {}
     for command, params, recoverable in (
         ("live_set", dict(field="money", value=9), True),
         ("live_set", dict(field="gameSpeed", value=2), False),
@@ -689,7 +690,11 @@ def check_lost_command_proofs(binary, work):
         ("live_disable", dict(resetDesired=True), False),
         ("live_grant_rune", dict(runId=12, profileGeneration=41, runeId="LadderKey"), True),
     ):
-        assert perform(harness.ok(command, **params))["recoverable"] is recoverable, (command, params)
+        call = perform(harness.ok(command, **params))
+        assert call["recoverable"] is recoverable, (command, params)
+        if recoverable:
+            assert call["proofContext"], (command, params)
+            issued[command] = call["proofContext"]
 
     def proven(method, outcome, detail="-", sequence=3, proof_context=None, **changes):
         overlay = Overlay()
@@ -730,21 +735,98 @@ def check_lost_command_proofs(binary, work):
     assert conversion["recoverable"] and proof
     locked = Overlay().runes
     locked["TeleportKey"] = dict(locked["TeleportKey"], active=False)
-    for method, accepted, rejected in (
-        ("live_set", [("blocked",), ("-",), ("ok",), ("stale_item",)], [("blocked", "-,IceShield"), ("lost",)]),
-        ("live_disable", [("blocked",)], [("ok",), ("blocked", "-,IceShield"), ("stale_scene",)]),
-        ("live_refill_flasks", [("ok",), ("blocked",), ("stale_scene",)], [("-",), ("invalid",), ("ok", "-", 4)]),
-        ("live_refresh_shop", [("ok", "2,1"), ("shop_unavailable",)], [("ok",), ("ok", "2"), ("ok", "2,x")]),
-        ("live_restock_shop", [("ok", "2")], [("ok",), ("ok", "4")]),
-        ("live_blueprint_discovery", [("ok", "IceShield"), ("ok", "-,IceShield,GuillainThief")],
-         [("ok",), ("ok", "QuickSword"), ("ok", "-,IceShield,QuickSword")]),
+    # No old context can prove a success for an unidentified target.
+    for method, outcome, detail in (
+        ("live_set", "blocked", "-"), ("live_set", "-", "-"), ("live_set", "ok", "-"),
+        ("live_disable", "blocked", "-"), ("live_refill_flasks", "ok", "-"),
+        ("live_refresh_shop", "ok", "2,1"), ("live_restock_shop", "ok", "2"),
+        ("live_blueprint_discovery", "ok", "IceShield"), ("live_spawn_equipment", "ok", "1"),
+        ("live_mutation", "ok", "-"), ("live_grant_rune", "ok", "-"),
+        ("live_outfit", "ok", "-"), ("live_complete_collector", "ok", "QuickSword"),
     ):
-        for case in accepted:
-            assert proven(method, *case), (method, case)
-        for case in rejected:
-            assert not proven(method, *case), (method, case)
-    assert proven("live_spawn_equipment", "ok", "1", spawned=["QuickSword", "3"])
-    assert not proven("live_spawn_equipment", "ok", "1")
+        assert not proven(method, outcome, detail), method
+    for method, refusal in (("live_set", "stale_item"), ("live_refill_flasks", "blocked"),
+                            ("live_refill_flasks", "stale_scene"), ("live_refresh_shop", "shop_unavailable")):
+        assert proven(method, refusal), method
+
+    # Actual emitted contexts, opposite/requested outcomes, and stale runs.
+    def capture(method, **params):
+        call = perform(harness.ok(method, **params))
+        assert call["recoverable"] and call["proofContext"], (method, params)
+        return call["proofContext"]
+
+    run, scene, profile = 12, 35, 41
+    disable = issued["live_disable"]
+    assert proven("live_disable", "blocked", proof_context=disable)
+    assert not proven("live_disable", "blocked", fields=dict(Overlay().fields, invincible=True), proof_context=disable)
+    assert not proven("live_disable", "blocked", locks=dict(Overlay().locks, curseCounter=3), proof_context=disable)
+
+    refill = capture("live_refill_flasks", runId=run)
+    assert proven("live_refill_flasks", "ok", proof_context=refill)
+    assert not proven("live_refill_flasks", "ok", run_id=13, proof_context=refill)
+    assert not proven("live_refill_flasks", "-", proof_context=refill)
+    assert not proven("live_restock_shop", "ok", "2", proof_context=refill)
+
+    refresh = capture("live_refresh_shop", runId=run, sceneId=scene)
+    assert proven("live_refresh_shop", "ok", "2,1", proof_context=refresh)
+    assert not proven("live_refresh_shop", "ok", "2,x", proof_context=refresh)
+    restock = capture("live_restock_shop", runId=run, sceneId=scene)
+    assert proven("live_restock_shop", "ok", "2", proof_context=restock)
+    assert not proven("live_restock_shop", "ok", "4", proof_context=restock)
+
+    mutation = capture("live_mutation", action="add", runId=run, id="Frenzy")
+    assert proven("live_mutation", "ok", mutations=["Poison", "Frenzy"], proof_context=mutation)
+    assert not proven("live_mutation", "ok", mutations=["Poison"], proof_context=mutation)
+
+    reveal = capture("live_encounter", action="reveal", runId=run, sceneId=scene)
+    assert proven("live_encounter", "ok", map_revealed=True, proof_context=reveal)
+    assert not proven("live_encounter", "ok", map_revealed=False, proof_context=reveal)
+    teleporters = capture("live_encounter", action="teleporters", runId=run, sceneId=scene)
+    assert proven("live_encounter", "ok", "2", proof_context=teleporters)
+    assert not proven("live_encounter", "ok", "-", proof_context=teleporters)
+
+    ammo = capture("live_set", field="ammo", value=5, runId=run, slot="weapon1", token=2)
+    magazine = Overlay().loadout
+    magazine[0] = dict(magazine[0], ammo=[5, 12])
+    assert proven("live_set", "ok", loadout=magazine, proof_context=ammo)
+    assert not proven("live_set", "ok", proof_context=ammo)
+    magazine[0] = dict(magazine[0], token=99)
+    assert not proven("live_set", "ok", loadout=magazine, proof_context=ammo)
+
+    material = capture("live_set", field="heroInfection", value=25.5)
+    assert proven("live_set", "blocked", fields=dict(Overlay().fields, heroInfection=25.5), proof_context=material)
+    assert not proven("live_set", "blocked", fields=dict(Overlay().fields, heroInfection=25), proof_context=material)
+    assert not proven("live_set", "blocked", fields=dict(Overlay().fields, heroInfection=25.5),
+                      metric_owner=72, proof_context=material)
+
+    spawn = capture("live_spawn_equipment", runId=run, sceneId=scene, id="QuickSword", level=3, quality=1)
+    assert proven("live_spawn_equipment", "ok", "1", spawned=["QuickSword", "3"], proof_context=spawn)
+    assert not proven("live_spawn_equipment", "ok", "1", spawned=["BeginnerBow", "3"], proof_context=spawn)
+    assert not proven("live_spawn_equipment", "ok", "1", spawned=["QuickSword", "4"], proof_context=spawn)
+    assert not proven("live_spawn_equipment", "ok", "2", spawned=["QuickSword", "3"], proof_context=spawn)
+
+    blueprint = capture("live_blueprint_discovery", runId=run, profileGeneration=profile, action="options")
+    assert proven("live_blueprint_discovery", "ok", "-", proof_context=blueprint)
+    assert proven("live_blueprint_discovery", "ok", "-,IceShield,GuillainThief", proof_context=blueprint)
+    assert not proven("live_blueprint_discovery", "ok", "-,IceShield,QuickSword", proof_context=blueprint)
+    discovered = capture("live_blueprint_discovery", runId=run, profileGeneration=profile, action="discover", id="IceShield")
+    assert proven("live_blueprint_discovery", "ok", "IceShield", proof_context=discovered)
+    assert not proven("live_blueprint_discovery", "ok", "GuillainThief", proof_context=discovered)
+    assert not proven("live_blueprint_discovery", "ok", "IceShield", profile_generation=42, proof_context=discovered)
+
+    outfit = capture("live_outfit", runId=run, generation=61, id="GuillainThief")
+    assert proven("live_outfit", "ok", wardrobe=[62, "GuillainThief", "BaseFlame"], proof_context=outfit)
+    assert not proven("live_outfit", "ok", proof_context=outfit)
+    head = capture("live_head", runId=run, generation=62, id="FreeFlame")
+    assert proven("live_head", "ok", wardrobe=[63, "GuillainThief", "FreeFlame"], proof_context=head)
+    assert not proven("live_head", "ok", wardrobe=[63, "GuillainThief", "BaseFlame"], proof_context=head)
+
+    affix = capture("live_affix", action="add", runId=run, slot="weapon1", token=2, id="Freeze")
+    added = Overlay().loadout
+    added[0] = dict(added[0], affixes=added[0]["affixes"] + ["Freeze"])
+    assert proven("live_affix", "ok", loadout=added, proof_context=affix)
+    assert not proven("live_affix", "ok", proof_context=affix)
+
     # Same exact predicate and issued run on live and retained paths.
     assert proven("live_make_legendary", "ok", loadout=legendary, proof_context=proof)
     assert not proven("live_make_legendary", "ok", loadout=legendary)  # legacy keyed row
@@ -772,13 +854,36 @@ def check_lost_command_proofs(binary, work):
     wrong = legendary.copy()
     wrong[2] = None
     assert not proven("live_make_legendary", "ok", loadout=wrong, proof_context=proof)
-    assert proven("live_grant_rune", "ok", runes=locked | rune)
-    assert not proven("live_grant_rune", "ok", runes=locked)
-    assert proven("live_outfit", "ok") and not proven("live_outfit", "ok", wardrobe=None)
+    rune_proof = issued["live_grant_rune"]
+    assert proven("live_grant_rune", "ok", runes=locked | rune, proof_context=rune_proof)
+    assert not proven("live_grant_rune", "ok", proof_context=rune_proof)  # existing TeleportKey isn't requested LadderKey
+    assert not proven("live_grant_rune", "ok", runes=locked | rune, profile_generation=42, proof_context=rune_proof)
+    collector_proof = capture("live_complete_collector", runId=run, profileGeneration=profile, menuID=7, id="QuickSword")
     paid = [7, "QuickSword", 20, 0, True, True]
-    assert proven("live_complete_collector", "ok", "QuickSword", collector=paid)
-    assert not proven("live_complete_collector", "ok", "Whip", collector=paid)
-    assert not proven("live_complete_collector", "ok", "QuickSword")
+    assert proven("live_complete_collector", "ok", "QuickSword", collector=paid, proof_context=collector_proof)
+    wrong = [7, "Whip", 20, 0, True, True]
+    assert not proven("live_complete_collector", "ok", "Whip", collector=wrong, proof_context=collector_proof)
+    assert not proven("live_complete_collector", "ok", "QuickSword", collector=[8, *paid[1:]], proof_context=collector_proof)
+    assert not proven("live_complete_collector", "ok", "QuickSword", profile_generation=42, collector=paid, proof_context=collector_proof)
+    # Re-applying already saved settings has its own exact readback, including
+    # the lock state; a nominal success for a partial plan is not settlement.
+    harness.ok("set_desired", feature="invincible", value=True)
+    harness.ok("set_desired", feature="damageMultiplier", value=1.5)
+    preferences = capture("live_apply_preferences", pid=1234, runId=run)
+    applied_fields, applied_locks = dict(overlay.fields), dict(overlay.locks)
+    assert proven("live_apply_preferences", "ok", fields=applied_fields, locks=applied_locks, proof_context=preferences)
+    assert not proven("live_apply_preferences", "ok", fields=dict(applied_fields, invincible=False),
+                      locks=applied_locks, proof_context=preferences)
+    assert not proven("live_apply_preferences", "ok", fields=applied_fields,
+                      locks=dict(applied_locks, damageMultiplier=0), proof_context=preferences)
+    # Known incomplete cleanup is a real readback, not terminal transport
+    # uncertainty. It uses the same selected-effect proof as retained recovery.
+    overlay.skip_effect.add(101)
+    incomplete = harness.fail("live_disable", "effects_unconfirmed")
+    assert not incomplete["completedUnconfirmed"] and values(incomplete["state"]["live"])["invincible"]
+    assert harness.ok("live_state")["result"]["connected"]
+    overlay.skip_effect.clear()
+    harness.ok("live_disable", resetDesired=True)
     whole = Overlay()
     whole.spawned, whole.outcome, whole.detail = ["-", "0"], "ok", "-"
     text = whole.receipt(3)
@@ -883,6 +988,33 @@ def check_workbench_percent_writes(binary, work):
     finally:
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
+
+
+def check_malaise_metric_owner(binary, work):
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    try:
+        offline = harness.ok("pack_status")["result"]["workbench"]["controls"]
+        assert "preEntry" not in offline["malaise"] and "binding" not in offline["malaise"]
+        ready = harness.ok("pack_connect")["result"]["workbench"]["controls"]
+        old = ready["malaise"]["binding"]
+        assert old["metricOwner"] == 71 and ready["clearMalaise"]["binding"] == old
+        assert "preEntry" not in ready["malaise"]
+        # The same run may publish another Hero/metric owner.
+        overlay.metric_owner = 72
+        refused = harness.fail("pack_action", "stale_run", control="malaise", value=90, **old)
+        assert perform(refused)["target"] == 71 and overlay.fields["heroInfection"] == 12.5
+        current = harness.ok("pack_status")["result"]["workbench"]["controls"]
+        new_owner = current["clearMalaise"]["binding"]
+        assert new_owner["metricOwner"] == 72
+        missing = dict(new_owner)
+        del missing["metricOwner"]
+        assert not harness.fail("pack_action", "stale_run", control="clearMalaise", **missing)["calls"]
+        cleared = harness.ok("pack_action", control="clearMalaise", **new_owner)
+        assert perform(cleared)["target"] == 72 and overlay.fields["heroInfection"] == 0
+    finally:
+        harness.close()
+    print("deadcells_malaise_exact_owner_ok")
 
 
 def check_metric_locks(binary, work):
@@ -1524,6 +1656,7 @@ def check_commands(binary, work):
     check_health_preference_restore(binary, work)
     check_pack_workbench(binary, work)
     check_metric_locks(binary, work)
+    check_malaise_metric_owner(binary, work)
     check_pack_mutation_group_retention(binary, work)
     check_pack_preference_refusal(binary, work)
 

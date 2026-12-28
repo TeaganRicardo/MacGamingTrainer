@@ -87,7 +87,8 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
         other = root / ("lock-recovery-" + boundary)
         other.mkdir()
         (other / "received").touch()
-        edit = dict(command="lock_resource", params={"resource": "Gems", "locked": True})
+        edit = dict(command="lock_resource", params={"resource": "Gems", "locked": True,
+                                                    "expectedResourceOwner": "fixture/save-A"})
         requests = [
             dict(id="seed", command="disable_all"),
             dict(id="initial", command="connect"),

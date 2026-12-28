@@ -679,7 +679,7 @@ if __MacGamingTrainerV1 == nil then
     end
     local function requireCurrent(command, params)
       if type(params) ~= "table" or params.expectedMetricOwner == nil then return end
-      local domain = (command == "set_resource" or command == "lock_resource") and params.resource == "Money" and "money"
+      local domain = (command == "set_resource" or command == "lock_resource") and (params.resource == "Money" and "money" or "profile")
         or (command == "set_rerolls" or command == "lock_rerolls") and "run"
         or (command == "set_element" or command == "lock_element") and "elements"
         or command == "set_stat" and sessionStats[params.stat] and "session" or "hero"

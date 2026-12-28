@@ -1,0 +1,128 @@
+#!/bin/bash
+# One explicit release dispatch. Consume the accepted, exact inner ZIPs
+# from a successful main Build 2 run; never rebuild or replace them.
+set -euo pipefail
+[[ "$GITHUB_ACTIONS" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
+[[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
+gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" | jq -e \
+  --arg revision "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
+  '.head_sha == $revision and .head_branch == "main" and
+   .repository.full_name == $repository and
+   (.path | split("@")[0]) == ".github/workflows/build2-macos.yml" and
+   (.event == "push" or .event == "workflow_dispatch") and
+   .status == "completed" and .conclusion == "success"' >/dev/null
+
+if [[ "$RELEASE_TARGET" != core ]]; then
+  bash Tools/ci_prerequisites/lua52.sh
+  # GITHUB_ENV applies only to subsequent workflow steps; this verifier
+  # runs in the same shell as setup and needs the actual binary now.
+  export MGT_LUA52="${MGT_PREREQUISITES_CACHE_DIR:-$RUNNER_TEMP/ci-prerequisites}/lua-5.2.4/src/lua"
+fi
+
+verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
+trap 'rm -f "$verifier"' EXIT
+bash Tools/BuildSupport/compile.sh "$verifier"
+export MGT_BUILD_ROOT="$PWD"
+root="$RUNNER_TEMP/tested-release"
+mkdir -p "$root/core" "$root/packs" "$root/extracted"
+all_packs=()
+for manifest in Modules/*/module.json; do
+  all_packs+=("$(jq -er '.id' "$manifest")")
+done
+case "$RELEASE_TARGET" in
+  core) [[ -z "$PACK_ID" ]]; products=(core) ;;
+  pack) [[ "$PACK_ID" =~ ^[a-z][a-z0-9_]*$ ]] && [[ -f "Modules/$PACK_ID/module.json" ]]; products=("$PACK_ID") ;;
+  all) [[ -z "$PACK_ID" ]]; products=("${all_packs[@]}" core) ;;
+  *) exit 2 ;;
+esac
+# A first Core-only dispatch is recovery from the initial cohort, not
+# a later independent App update. Require the recorded cohort digests.
+first_core=false
+if [[ "$RELEASE_TARGET" == core ]]; then
+  previous="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+  if [[ -n "$previous" ]] && [[ "$(git show "$previous:app.json" | jq '.modules | length')" -gt 0 ]]; then
+    first_core=true
+  fi
+fi
+digest_products=("${products[@]}")
+if [[ "$first_core" == true ]]; then digest_products=("${all_packs[@]}" core); fi
+requested="$(printf '%s\n' "${digest_products[@]}" | jq -R . | jq -s 'sort')"
+jq -e --argjson requested "$requested" \
+  'type == "object" and (keys == $requested) and all(.[]; type == "string" and test("^[0-9a-f]{64}$"))' \
+  <<< "$TESTED_SHA256" >/dev/null
+
+if [[ "$RELEASE_TARGET" != pack ]]; then
+  gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
+    --name "MacGamingTrainer-$GITHUB_SHA" --dir "$root/core"
+fi
+if [[ "$RELEASE_TARGET" != core ]]; then
+  gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
+    --name "MGT-pack-candidates-$GITHUB_SHA" --dir "$root/packs"
+fi
+
+# Preflight the entire chosen cohort before claiming any tag. The
+# existing archive verifier checks the fresh extraction; do NOT
+# pass --archive here (that would create a different ZIP).
+archives=()
+digests=()
+for product in "${products[@]}"; do
+  digest="$(jq -er --arg id "$product" '.[$id]' <<< "$TESTED_SHA256")"
+  if [[ "$product" == core ]]; then
+    target=(core)
+    plan="$("$verifier" plan-independent-release "${target[@]}")"
+    version="$(jq -er '.version' <<< "$plan")"
+    build="$(jq -er '.build' <<< "$plan")"
+    short="$(jq -er '.shortRevision' <<< "$plan")"
+    archive="$root/core/MacGamingTrainer-Core-$version-b$build-$short.zip"
+    mv "$root/core/MacGamingTrainer.zip" "$archive"
+    printf '%s  %s\n' "$digest" "$(basename "$archive")" > "$archive.sha256"
+  else
+    target=(pack "$product")
+    plan="$("$verifier" plan-independent-release "${target[@]}")"
+    version="$(jq -er '.version' <<< "$plan")"
+    short="$(jq -er '.shortRevision' <<< "$plan")"
+    archive="$root/packs/MacGamingTrainer-$product-$version-$short.zip"
+  fi
+  "$verifier" verify-tested-independent-release "${target[@]}" "$archive" "$digest"
+  extracted="$root/extracted/$product"
+  mkdir -p "$extracted"
+  ditto -x -k "$archive" "$extracted"
+  if [[ "$product" == core ]]; then
+    "$verifier" verify-module-build core-only --dist-dir "$extracted" \
+      --linked-sdk "$MGT_PACKAGING_SDK" --require-python-free --require-lldb-free
+  else
+    "$verifier" verify-pack "$extracted/$product.pack" --module-dir "Modules/$product" \
+      --linked-sdk "$MGT_PACKAGING_SDK" --probe-local-worker
+  fi
+  archives+=("$archive")
+  digests+=("$digest")
+done
+
+# Recovering the first Core release requires the previously published
+# packs' actual ZIP and SHA files to equal the independently recorded
+# accepted cohort, not merely the same tag or asset names.
+if [[ "$first_core" == true ]]; then
+  for pack in "${all_packs[@]}"; do
+    version="$(jq -er '.packVersion' "Modules/$pack/module.json")"
+    tag="pack-$pack-v$version"
+    name="MacGamingTrainer-$pack-$version-$(git rev-parse --short=8 HEAD).zip"
+    gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets | \
+      jq -e --arg name "$name" '.isDraft == false and .isPrerelease == false and
+        ([.assets[].name] | index($name) != null and index($name + ".sha256") != null)' >/dev/null
+    [[ "$(git ls-remote --refs --exit-code origin "refs/tags/$tag")" == "$GITHUB_SHA"$'\t'"refs/tags/$tag" ]]
+    prior="$root/published/$pack"
+    mkdir -p "$prior"
+    gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --pattern "$name.sha256" --dir "$prior"
+    digest="$(jq -er --arg id "$pack" '.[$id]' <<< "$TESTED_SHA256")"
+    cmp -s "$prior/$name.sha256" <(printf '%s  %s\n' "$digest" "$name")
+    (cd "$prior" && shasum -a 256 -c "$name.sha256")
+  done
+fi
+
+# In all mode, publish the independent games first (non-latest),
+# then Core, so the latest App always has its matching downloads.
+for i in "${!products[@]}"; do
+  product="${products[$i]}"
+  if [[ "$product" == core ]]; then target=(core); else target=(pack "$product"); fi
+  "$verifier" publish-independent-release "${target[@]}" "${archives[$i]}" "${digests[$i]}"
+done

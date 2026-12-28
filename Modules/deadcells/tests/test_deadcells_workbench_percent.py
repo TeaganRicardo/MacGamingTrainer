@@ -63,10 +63,6 @@ if __name__ == "__main__":
     run_offline_xctest(
         "deadcells_workbench_percent",
         test_class="DeadCellsPreferenceTests",
-        methods=[
-            "testEachMultiplierRequiresItsOwnExactReceiptAndLiveOwner",
-            "testOfflineNumericSchemaAndHistoricalPreferences",
-        ],
         modules=[core],
         test_sources=[
             ROOT / "Sources/Backend/State/BackendFiles.swift",

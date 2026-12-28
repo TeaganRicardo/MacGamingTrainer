@@ -376,7 +376,8 @@ final class DeadCellsPackSession {
         switch id {
         case "ammo", "ammoSecondary": return try only(["value"], "live_set", ["field": "ammo"], ownerKeys: item)
         case "liftCurse": return try only([], "live_set", ["field": "curseCounter", "value": 0], ownerKeys: ["runId", "metricOwner"])
-        case "clearMalaise": return try only([], "live_set", ["field": "heroInfection", "value": 0])
+        case "clearMalaise": return try only([], "live_set", ["field": "heroInfection", "value": 0],
+                                            ownerKeys: ["runId", "metricOwner"])
         case "refillFlasks": return try only([], "live_refill_flasks", ownerKeys: run)
         case "addScroll": return try only([], "live_add_scroll", ownerKeys: run)
         case "revealMap": return try only([], "live_encounter", ["action": "reveal"], ownerKeys: scene)

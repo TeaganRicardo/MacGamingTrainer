@@ -363,7 +363,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_exact_speed_ownership_and_restore(self):
         for mode, result, rows, pending in (
-            ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed"], False),
+            ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed-preserved", "reserved", "speed"], False),
             ("event-speed-malformed", {"unconfirmed": True}, ["read", "reserved", "speed"], True),
         ):
             with self.subTest(mode=mode):
@@ -385,6 +385,26 @@ class ReceiptTests(unittest.TestCase):
                 "read", "read", "reserved", "write", "read", "read", "read",
                 "reserved", "refused", "read",
             ])
+            self.assertFalse(journal.exists())
+
+    def test_inflight_success_receipt_does_not_republish_retired_owner(self):
+        mode = "lifecycle-inflight"
+        work = self.base / mode
+        work.mkdir(mode=0o700)
+        journal, trace = work / "journal.json", work / "trace"
+        with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), {"confirmed": True})
+            self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read"])
+            self.assertFalse(journal.exists())
+
+    def test_passive_cache_retires_on_current_lease_event_not_old_socket(self):
+        mode = "lifecycle-cache"
+        work = self.base / mode
+        work.mkdir(mode=0o700)
+        journal, trace = work / "journal.json", work / "trace"
+        with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), {"confirmed": True})
+            self.assertEqual(trace.read_text().splitlines(), ["read", "read", "read"])
             self.assertFalse(journal.exists())
 
     def test_unstarted_and_failed_reads_do_not_create_unknown_writes(self):
@@ -416,6 +436,16 @@ class ReceiptTests(unittest.TestCase):
                     self.assertEqual(self.invoke(work, journal, pid, "birth-A", "completed-same-lifetime"), {"allowed": True})
                     self.assertEqual(journal.read_bytes(), before)
                     self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read"])
+
+    def test_authenticated_terminal_error_preserves_original_and_allows_new_action(self):
+        mode = "terminal-error"
+        work = self.base / mode
+        work.mkdir(mode=0o700)
+        journal, trace = work / "journal.json", work / "trace"
+        with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode, image=str(self.host)), {"confirmed": True})
+            self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read", "read", "reserved", "write"])
+            self.assertEqual(json.loads(journal.read_text())["requests"][0]["requestId"], "write-1")
 
     def test_unknown_never_replayed_after_worker_restart(self):
         for mode in ("lost", "retired", "disk-replaced"):

@@ -2,6 +2,7 @@
 -- no game process or debugger; UI callbacks record effects in memory.
 SaveIgnores = {}
 RoomSetData = {}
+MapState = {}
 GameState = { Resources = { MetaPoints = 5 } }
 CurrentRun = {
   Hero = { ObjectId = 40000, Health = 50, MaxHealth = 50, Traits = {}, InvulnerableFlags = {}, IsDead = true },

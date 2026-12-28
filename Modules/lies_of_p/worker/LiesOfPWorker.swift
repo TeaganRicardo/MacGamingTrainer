@@ -8,6 +8,7 @@ final class LiesOfPWorker: WorkerAdapter {
     private let profiles: LiesOfPProfiles
     private let diagnostics = WorkerDiagnosticsReport()
     private var observation = LiesOfPObservation(state: .unchecked)
+    private var awaitingPlayer: String? // retain only identity, never stale readings
     private var settings = LiesOfPSettings()
     private var acquisitionDraft: LiesOfPAcquisitionDraft?
     private var errorState: WorkerErrorObservation?
@@ -63,9 +64,9 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .diagnostics: return diagnose()
         case .status, .passiveStatus:
-            let previous = observation.player
+            let previous = observation.player ?? awaitingPlayer
             observation = try native { try transport.status(passive: command == .passiveStatus) }
-            if previous != nil, previous != observation.player { settings.retireUnlockedFactors() }
+            reconcileOwner(previous)
             target = observation.scope
         case .launch:
             guard !observation.connected else { throw WorkerFailure.invalid("already connected") }
@@ -74,8 +75,10 @@ final class LiesOfPWorker: WorkerAdapter {
                 return .init(state: .launching)
             }
         case .connect:
+            let previous = observation.player ?? awaitingPlayer
             let deadline = request.replyDeadline(timeout: command.timeout)
             observation = try native(refreshConnectionRefusal: true) { try transport.connect(until: deadline) }
+            reconcileOwner(previous)
             // A fresh verified mailbox installation resets resident defaults
             // after releasing the prior lease. Only that one-shot proof can
             // eliminate a redundant mutation; active bits alone miss dormant
@@ -103,6 +106,7 @@ final class LiesOfPWorker: WorkerAdapter {
             observation = try native { try transport.prepare(restore: command == .restore) }
             target = observation.scope
         case .disconnect, .quit:
+            awaitingPlayer = nil
             if command == .quit { settings = .init() }
             if observation.connected {
                 observation = try native {
@@ -117,6 +121,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 }
             }
         case .disconnectLocal, .disableAllLocal, .quitLocal:
+            awaitingPlayer = nil
             // The Host selected an explicitly local action. Retire this
             // Worker/lease, never post native Disable All on an unsafe route.
             if command != .disconnectLocal { settings = .init() }
@@ -408,6 +413,7 @@ final class LiesOfPWorker: WorkerAdapter {
             feedback = !observation.connected ? .deferred : released && neutral && observation.criticalRate == nil && !observation.weightArmed && observation.weightActive != true ? .disabled : .unconfirmed
         default: throw WorkerFailure.invalid("unknown command")
         }
+        retireCompletedObservation()
         if acquisitionDraft?.isCurrent(in: observation) != true { acquisitionDraft = nil }
         var report = observation.workbench(settings: settings, acquisitionDraft: acquisitionDraft)
         report.notice = notice
@@ -416,6 +422,27 @@ final class LiesOfPWorker: WorkerAdapter {
 
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
         transport.makeLifecycleObserver(emit: emit)
+    }
+
+    // Command-specific validation and feedback have used the actual
+    // terminal receipt. Only now replace its stale frame before storing or
+    // projecting current gameplay state; the action is never replayed.
+    private func retireCompletedObservation() {
+        guard observation.retiredByLifecycle else { return }
+        awaitingPlayer = observation.player ?? awaitingPlayer
+        observation = observation.currentProjection
+        acquisitionDraft = nil
+    }
+
+    // Missing readings are not evidence of a changed character. Keep only
+    // its last identity until an actual fresh owner (or menu) is observed.
+    private func reconcileOwner(_ previous: String?) {
+        if observation.awaitingObservation {
+            awaitingPlayer = previous
+        } else {
+            if previous != nil, previous != observation.player { settings.retireUnlockedFactors() }
+            awaitingPlayer = nil
+        }
     }
 
     private func owner(_ params: BackendFields, available: Bool) throws -> String {
@@ -437,6 +464,7 @@ final class LiesOfPWorker: WorkerAdapter {
     }
 
     private func weightCleanupFailure() -> WorkerFailure {
+        retireCompletedObservation()
         let failure=WorkerFailure("cleanup_pending","liesOfP.error.weightCleanupPending")
         var report=observation.workbench(settings:settings)
         report.notice = .init(text: .init(failure.presentation,arguments:failure.presentationArguments),tone:.warning)
@@ -459,11 +487,13 @@ final class LiesOfPWorker: WorkerAdapter {
     private func apply(_ next: LiesOfPSettings, requestID: String, authorizeSpeed: Bool = false) throws {
         if observation.connected {
             var admitted = next.nativeProjection(observation.policyCapabilities)
-            // Pure policy updates must never silently install an old speed
-            // preference on a new world. Only an explicit speed/Connect or
-            // profile choice, or preservation of current owned speed, permits it.
-            if !authorizeSpeed && !observation.speedOwned { admitted.speed = 1 }
-            observation = try native(recoverDefiniteRefusal: true) { try transport.apply(admitted, requestID: requestID) }
+            // Non-speed updates carry no coefficient intent. In
+            // particular, a native clamp or externally changed coefficient
+            // must not be replaced by an older desired setting.
+            if !authorizeSpeed { admitted.speed = 1 }
+            observation = try native(recoverDefiniteRefusal: true) {
+                try transport.apply(admitted, requestID: requestID, preserveSpeed: !authorizeSpeed)
+            }
         }
         settings = next
     }
@@ -531,8 +561,11 @@ final class LiesOfPWorker: WorkerAdapter {
                         fresh.state == .restartRequired || fresh.state == .transportUnavailable { confirmed = fresh }
                 } catch { /* Never manufacture a reason from a stale observation. */ }
             }
-            if let confirmed { observation = confirmed }
-            else {
+            if let confirmed {
+                if confirmed.awaitingObservation { awaitingPlayer = previous.player ?? awaitingPlayer }
+                observation = confirmed
+            } else {
+                awaitingPlayer = nil
                 transport.close()
                 observation = .init(state: needsRestart ? .restartRequired : routeUnavailable ? .transportUnavailable : .unchecked,
                                     pid: previous.pid, earlierRequestID: previous.earlierRequestID)
@@ -558,6 +591,7 @@ final class LiesOfPWorker: WorkerAdapter {
         let rows = try result["profiles"].map(BackendValue.init)
         let shortcuts = try result["shortcuts"].map(BackendValue.init)
         try apply(loaded, requestID: request.id, authorizeSpeed: true)
+        retireCompletedObservation()
         return LiesOfPReceipt(state: observation.workbench(settings: settings), target: target,
                               profiles: rows, shortcuts: shortcuts)
     }

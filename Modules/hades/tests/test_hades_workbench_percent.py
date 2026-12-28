@@ -18,25 +18,6 @@ from swift_fixture_layout import (
     portable_runtime_core_module,
 )
 
-HADES_PREFERENCE_METHODS = [
-    "testPackReadingsFollowTheirOwnerNotDetachedPlaceholders",
-    "testMetricGrantOnlyCoversProvenOwnerAndActualCoefficient",
-    "testPackAcquisitionAndCurrentEffectsUseActualCatalogAndPhysicalInstance",
-    "testPackNativeProbabilityAndWaitingAreDistinctReadbacks",
-    "testPackRoomAndBoonControlsReturnExistingActionArguments",
-    "testPackExitChoicesKeepPerDoorDefaultsAndOpaqueLease",
-    "testPackOccurrenceRetainsAndCancelsTheExactReportedLease",
-    "testNativeFloat32SpeedContinuesExactPercentageShortcuts",
-    "testPackShortcutFeedbackUsesReceiptOwnerAndEffect",
-    "testPackSuccessfulHubWarningUsesExactHeroAndOwnedEffect",
-    "testPermanentResourceStateBelongsToTheLoadedSaveNotTheActiveHero",
-    "testMetricLockReceiptsAndReleasePreserveTheConfiguredValue",
-    "testOfflineCatalogAndLegacyPreferenceFactors",
-    "testBilingualGlobalResourceSearchUsesActualDeclaredCatalog",
-    "testReleasedShortcutSlotsConflictsAndPersistenceOnDeclaredPack",
-    "testCommandFlags",
-]
-
 if __name__ == "__main__":
     module = ROOT / "Modules/hades"
     core = SwiftModule(
@@ -62,7 +43,6 @@ if __name__ == "__main__":
         run_offline_xctest(
             "hades_workbench_percent",
             test_class="HadesPreferenceTests",
-            methods=HADES_PREFERENCE_METHODS,
             modules=[core],
             test_sources=[
                 ROOT / "Sources/Backend/State/BackendFiles.swift",

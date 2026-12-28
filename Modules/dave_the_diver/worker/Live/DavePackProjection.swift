@@ -346,8 +346,10 @@ struct DavePackProjection {
         controls["ownedItems"] = .object(owned)
         for (id, code) in [("waterCrops", "crops"), ("ripenCrops", "crops"), ("breedFish", "breeding")] {
             var control = BackendFields()
-            control["issue"] = liveIssue ?? (!connected ? detail : snapshot.map { $0.available & DaveLive.actions[code]! != 0 } == true
+            let available = snapshot.map { $0.saveToken != 0 && $0.available & DaveLive.actions[code]! != 0 } == true
+            control["issue"] = liveIssue ?? (!connected ? detail : available
                 ? nil : Self.text(code == "breeding" ? "daveTheDiver.status.fishFarm" : "daveTheDiver.status.farm"))
+            control["binding"] = available ? binding : nil
             controls[id] = .object(control)
         }
         for id in ["prepare", "restore"] {
