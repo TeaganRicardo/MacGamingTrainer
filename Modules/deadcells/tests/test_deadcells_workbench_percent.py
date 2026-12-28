@@ -5,13 +5,13 @@ from decimal import Decimal
 import json
 import re
 from pathlib import Path
-import subprocess
 import sys
-import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from numeric_catalog_fixtures import verify_readback_inventory
+from offline_xctest import run_offline_xctest
+from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module
 
 
 def check_offline_matrix():
@@ -56,9 +56,32 @@ if __name__ == "__main__":
     equipment = {f"ammunition.{slot}.{part}" for slot in ("weapon1", "weapon2") for part in ("current", "capacity")}
     verify_readback_inventory(module, values=cells | equipment | {"movementSpeed", "damageMultiplier", "cellsMultiplier"})
     check_offline_matrix()
-    with tempfile.TemporaryDirectory(prefix="mgt-deadcells-workbench-percent-") as temp:
-        directory = Path(temp)
-        subprocess.run([
-            "swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", str(directory / "swiftpm"),
-            "--filter", "DeadCellsPreferenceTests",
-        ], check=True)
+    fixtures = Path(__file__).with_name("fixtures")
+    core = SwiftModule(
+        SWIFT_CORE_MODULE,
+        (
+            *portable_runtime_core_module(ROOT).sources,
+            ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
+            ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
+        ),
+    )
+    run_offline_xctest(
+        "deadcells_workbench_percent",
+        test_class="DeadCellsPreferenceTests",
+        methods=[
+            "testEachMultiplierRequiresItsOwnExactReceiptAndLiveOwner",
+            "testOfflineNumericSchemaAndHistoricalPreferences",
+        ],
+        modules=[core],
+        test_sources=[
+            ROOT / "Sources/Backend/State/BackendFiles.swift",
+            ROOT / "Sources/Backend/WorkerAdapter.swift",
+            module / "worker/DeadCellsLiveFields.swift",
+            module / "worker/DeadCellsPackWorkbench.swift",
+            module / "worker/DeadCellsPreferences.swift",
+            fixtures / "DeadCellsPreferenceTests.swift",
+            fixtures / "OfflineWorkbenchPreferences.swift",
+        ],
+        inputs={"ROOT": ROOT},
+        cwd=ROOT,
+    )

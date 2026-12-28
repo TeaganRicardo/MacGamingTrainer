@@ -1,8 +1,8 @@
 # mgt-test: both
 """Run the synthetic Dave Save XCTest under the same process watchdog."""
 
-import os
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,37 +13,46 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests")]
 
 from macos_fixture_policy import launch_fixture
+from offline_xctest import build_offline_xctest
+from swift_fixture_layout import portable_linux_flags, portable_save_support_module
 
 with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     folder = Path(scratch)
-    options = ["--package-path", str(Path(__file__).with_name("SwiftPM")), "--scratch-path", str(folder / "swiftpm")]
-    if sys.platform == "linux":
-        # The native builder emits a directly selectable XCTest executable.
-        # SwiftBuild instead emits its own test-runner front end on Linux.
-        options.extend(["--build-system", "native"])
-    subprocess.run(["swift", "build", *options, "--build-tests"], check=True)
-    binaries = Path(subprocess.check_output(
-        ["swift", "build", *options, "--show-bin-path"], text=True,
-    ).strip())
-    aggregate = binaries / "DaveOfflineSaveFixturePackageTests.xctest"
-    selector = "DaveOfflineSaveTests.DaveOfflineSaveTests/testSyntheticSnapshotLabelsAndRestore"
+    artifact = build_offline_xctest(
+        "dave_the_diver_offline_save",
+        modules=[portable_save_support_module(ROOT)],
+        test_sources=[
+            MODULE / "worker/Save/DaveTheDiverSaves.swift",
+            Path(__file__).with_name("fixtures") / "DaveOfflineSaveTests.swift",
+        ],
+        support_flags=portable_linux_flags(ROOT),
+        cwd=ROOT,
+    )
+    selector = "OfflineFixtureTests.DaveOfflineSaveTests/testSyntheticSnapshotLabelsAndRestore"
     if sys.platform == "darwin":
-        # SwiftBuild emits a target bundle; the native builder emits the
-        # package bundle. The scratch directory is fresh for each invocation.
-        candidates = [p for p in (binaries / "DaveOfflineSaveTests.xctest", aggregate) if p.is_dir()]
-        if len(candidates) != 1:
-            raise RuntimeError(f"Expected one Dave Save test bundle in {binaries}, found {len(candidates)}")
         xctest = subprocess.check_output(["xcrun", "--find", "xctest"], text=True).strip()
-        command = [xctest, "-XCTest", selector, candidates[0]]
+        command = [xctest, "-XCTest", selector, artifact]
     else:
-        if not aggregate.is_file():
-            raise RuntimeError(f"Dave Save test executable was not built: {aggregate}")
-        command = [aggregate, selector]
+        command = [artifact, selector]
     # Run the built test directly: the watchdog owns the process that exercises
     # the fixture, not a SwiftPM parent that starts it later.
+    locales = [
+        str(MODULE / row["source"])
+        for row in json.loads((MODULE / "module.json").read_bytes())["appResources"]
+        if row["destination"] in ("dave_the_diver.en.json", "dave_the_diver.zh-CN.json")
+    ]
     result = launch_fixture(
-        command, journey="dave_the_diver.offline_snapshot", budgets={"dave_the_diver.offline_snapshot": 20.0},
-        env=dict(os.environ, TMPDIR=str(folder), MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(MODULE / row["source"]) for row in json.loads((MODULE / "module.json").read_bytes())["appResources"] if row["destination"] in ("dave_the_diver.en.json", "dave_the_diver.zh-CN.json")])), capture_output=True, text=True,
+        command,
+        journey="dave_the_diver.offline_snapshot",
+        budgets={"dave_the_diver.offline_snapshot": 20.0},
+        env=dict(
+            os.environ,
+            TMPDIR=str(folder),
+            MGT_XCTEST_MODULE=str(MODULE),
+            MGT_WORKER_LOCALIZATION_FILES=json.dumps(locales),
+        ),
+        capture_output=True,
+        text=True,
     )
     print(result.stdout, end="")
     print(result.stderr, file=sys.stderr, end="")

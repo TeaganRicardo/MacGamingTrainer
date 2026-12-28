@@ -41,11 +41,13 @@ private struct GraphExecution {
     let diagnostic: String?
     let workingDirectory: String?
     let methods: [String]?
+    let testClass: String?
+    let buildTestsOnly: Bool
 }
 
 private struct DriverError: Error { let message: String }
 private struct ChildError: Error { let status: Int32; let output: Data }
-private struct MissingCase: Error { let method: String }
+private struct MissingCase: Error { let testClass: String; let method: String }
 private let fm = FileManager.default
 
 private func checkPOSIX(_ code: Int32, _ operation: String) throws {
@@ -150,7 +152,10 @@ private func stage(_ target: GraphExecution.Target, package: URL) throws -> [Str
 private func declaration(_ target: GraphExecution.Target, files: [String]) throws -> String {
     let name = literal(target.name)
     let common = ".\(target.kind)(name: \(name), dependencies: \(literals(target.dependencies)), path: \(name), sources: \(literals(files))"
-    if target.kind == "testTarget" { return common + ")" }
+    if target.kind == "testTarget" {
+        if target.flags.isEmpty { return common + ")" }
+        return common + ", swiftSettings: [.unsafeFlags(\(literals(target.flags)))])"
+    }
     var swift: [String] = [], link: [String] = []
     var flags = target.flags.makeIterator()
     while let flag = flags.next() {
@@ -173,7 +178,7 @@ private func build(_ request: GraphExecution) throws {
     let declarations = try request.targets.map { try declaration($0, files: stage($0, package: package)) }
     let executable = request.targets.filter { $0.kind == "executableTarget" }
     let products = executable.map { ".executable(name: \(literal($0.name)), targets: \(literals([$0.name])))" }
-    let productList = request.methods == nil ? "products: [\(products.joined(separator: ", "))], " : ""
+    let productList = request.methods == nil && !request.buildTestsOnly ? "products: [\(products.joined(separator: ", "))], " : ""
     let mac = request.sdk.isEmpty ? "" : "platforms: [.macOS(\(literal(request.minimumMacOS)))], "
     let manifest = "// swift-tools-version: 6.1\nimport PackageDescription\n"
         + "let package = Package(name: \(literal(request.packageName)), \(mac)\(productList)"
@@ -181,15 +186,40 @@ private func build(_ request: GraphExecution) throws {
     try write(Data(manifest.utf8), to: package.appendingPathComponent("Package.swift"))
     let base = ["--build-system", "native", "--package-path", package.path,
                 "--scratch-path", root.appendingPathComponent("build").path]
+    if request.buildTestsOnly {
+        let command = ["build"] + base + ["--manifest-cache", "local", "--build-tests"] + sdk
+        try run(swift, command, cwd: request.workingDirectory)
+        let bin = try run(swift, ["build"] + base + ["--manifest-cache", "local", "--show-bin-path"] + sdk, cwd: request.workingDirectory, capture: true)
+        let binaries = URL(fileURLWithPath: String(decoding: bin, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
+        let aggregate = binaries.appendingPathComponent("\(request.packageName)PackageTests.xctest")
+        let targetBundle = binaries.appendingPathComponent("OfflineFixtureTests.xctest")
+        #if os(macOS)
+        let candidates = [targetBundle, aggregate].filter {
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
+        }
+        guard candidates.count == 1 else {
+            throw DriverError(message: "Expected one XCTest bundle in \(binaries.path), found \(candidates.count)")
+        }
+        FileHandle.standardOutput.write(Data((candidates[0].path + "\n").utf8))
+        #else
+        guard fm.fileExists(atPath: aggregate.path) else {
+            throw DriverError(message: "XCTest executable was not built: \(aggregate.path)")
+        }
+        FileHandle.standardOutput.write(Data((aggregate.path + "\n").utf8))
+        #endif
+        return
+    }
     if let methods = request.methods {
-        let filter = "FixtureContracts/(" + methods.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")$"
+        let testClass = request.testClass ?? "FixtureContracts"
+        let filter = "\(testClass)/(" + methods.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")$"
         let command = ["test"] + base + ["--manifest-cache", "none", "--filter", filter] + sdk
         let result = try run(swift, command, cwd: request.workingDirectory, capture: true, combine: true)
         FileHandle.standardOutput.write(result)
         let transcript = String(decoding: result, as: UTF8.self)
         for method in methods {
             let pattern = #"Test Case '[^'\n]*\b"# + NSRegularExpression.escapedPattern(for: method) + #"\]?' passed"#
-            guard transcript.range(of: pattern, options: .regularExpression) != nil else { throw MissingCase(method: method) }
+            guard transcript.range(of: pattern, options: .regularExpression) != nil else { throw MissingCase(testClass: testClass, method: method) }
         }
         return
     }
@@ -248,6 +278,7 @@ private struct Recipe: Decodable {
     let flags: [String]
     let supportFlags: [String]?
     let methods: [String]
+    let testClass: String?
     let executables: [Executable]
 }
 
@@ -256,6 +287,8 @@ private struct Graph {
     let isPrivate: Bool
     let targets: [GraphExecution.Target]
     let testMethods: [String]?
+    let testClass: String?
+    let buildTestsOnly: Bool
 }
 
 private func jsonLiteral(_ value: String) -> String {
@@ -360,9 +393,11 @@ private func stagePlan(_ recipe: Recipe) throws -> Graph {
                                       sources: recipe.sources.map(pathSource), flags: runnerFlags(recipe.flags, count: recipe.sources.count),
                                       kind: "executableTarget", publishTo: output))
         return Graph(key: try supportKey(recipe, recipe.modules, flags),
-                     isPrivate: recipe.forcePrivate || recipe.modules.contains(where: \.isPrivate), targets: targets, testMethods: nil)
-    case "xctest":
-        guard !recipe.methods.isEmpty else { throw DriverError(message: "Specify the XCTest methods to run") }
+                     isPrivate: recipe.forcePrivate || recipe.modules.contains(where: \.isPrivate), targets: targets,
+                     testMethods: nil, testClass: nil, buildTestsOnly: false)
+    case "xctest", "xctest-build":
+        let buildOnly = recipe.kind == "xctest-build"
+        if !buildOnly { guard !recipe.methods.isEmpty else { throw DriverError(message: "Specify the XCTest methods to run") } }
         let flags = supportFlags(recipe.flags)
         var targets = try recipe.modules.map {
             GraphExecution.Target(name: $0.name, dependencies: $0.dependencies, sources: try frozenSources($0.sources),
@@ -370,11 +405,14 @@ private func stagePlan(_ recipe: Recipe) throws -> Graph {
         }
         let snapshots: [[Any]] = try targets.map { [$0.name, $0.dependencies, try fingerprints($0.sources)] }
         let sources = try frozenSources(recipe.sources)
+        let testClassKey: [Any] = (recipe.testClass == nil || recipe.testClass == "FixtureContracts") ? [] : [recipe.testClass!]
         let key = try identity([recipe.swift, recipe.sdk, recipe.developerDirectory, recipe.platform, recipe.profile,
-                                snapshots, try fingerprints(sources), recipe.flags] + deploymentKey(recipe), length: 20)
+                                snapshots, try fingerprints(sources), recipe.flags] + deploymentKey(recipe) + testClassKey, length: 20)
         targets.append(GraphExecution.Target(name: "OfflineFixtureTests", dependencies: targets.map(\.name), sources: sources,
-                                      flags: [], kind: "testTarget", publishTo: nil))
-        return Graph(key: "xctest-" + key, isPrivate: recipe.modules.contains(where: \.isPrivate), targets: targets, testMethods: recipe.methods)
+                                      flags: recipe.flags, kind: "testTarget", publishTo: nil))
+        let prefix = buildOnly ? "xctest-build-" : "xctest-"
+        return Graph(key: prefix + key, isPrivate: recipe.modules.contains(where: \.isPrivate), targets: targets,
+                     testMethods: buildOnly ? nil : recipe.methods, testClass: recipe.testClass, buildTestsOnly: buildOnly)
     case "batch":
         guard !recipe.executables.isEmpty else { throw DriverError(message: "Specify the offline executable products to build") }
         var libraries: [GraphExecution.Target] = [], runners: [GraphExecution.Target] = [], workspaces = Set<String>(), isPrivate = false
@@ -404,7 +442,8 @@ private func stagePlan(_ recipe: Recipe) throws -> Graph {
             key = "batch-" + (try identity([recipe.profile, recipe.swift, recipe.developerDirectory, recipe.sdk, recipe.platform,
                                             try inputs(libraries), try inputs(runners)] + deploymentKey(recipe), length: 20))
         }
-        return Graph(key: key, isPrivate: isPrivate, targets: libraries + runners, testMethods: nil)
+        return Graph(key: key, isPrivate: isPrivate, targets: libraries + runners,
+                     testMethods: nil, testClass: nil, buildTestsOnly: false)
     default: throw DriverError(message: "Unknown SwiftPM fixture recipe: \(recipe.kind)")
     }
 }
@@ -441,7 +480,8 @@ private func execute(_ recipe: Recipe) throws {
         try build(GraphExecution(swift: recipe.swift, sdk: recipe.sdk, minimumMacOS: recipe.minimumMacOS,
                           workspace: root.path, packageName: recipe.packageName,
                           targets: graph.targets, diagnostic: recipe.diagnostic,
-                          workingDirectory: recipe.workingDirectory, methods: graph.testMethods))
+                          workingDirectory: recipe.workingDirectory, methods: graph.testMethods,
+                          testClass: graph.testClass, buildTestsOnly: graph.buildTestsOnly))
     }
 }
 
@@ -458,7 +498,7 @@ do {
     FileHandle.standardOutput.write(child.output)
     exit(child.status)
 } catch let missing as MissingCase {
-    FileHandle.standardError.write(Data("XCTest did not report a passing FixtureContracts.\(missing.method)\n".utf8))
+    FileHandle.standardError.write(Data("XCTest did not report a passing \(missing.testClass).\(missing.method)\n".utf8))
     exit(86)
 } catch {
     FileHandle.standardError.write(Data("SwiftPM fixture: \((error as? DriverError)?.message ?? String(describing: error))\n".utf8))

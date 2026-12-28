@@ -4,8 +4,6 @@
 
 import json
 from pathlib import Path
-import os
-import subprocess
 import struct
 import sys
 import tempfile
@@ -17,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
 
 from hades_save import Entries, RawNumber
 from hades_save_deep_details import verify_deep_details, wire, write_deep_details
+from offline_xctest import run_offline_xctest
+from swift_fixture_layout import portable_linux_flags, portable_save_support_module
 
 
 
@@ -53,9 +53,21 @@ with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as tempora
     # existing Linux/macOS test entry. A static package supplies the native
     # digest dependency and compiles these same production source files.
     write_deep_details(base)
-    subprocess.run(["swift", "test", "--package-path", str(Path(__file__).with_name("SwiftPMValueWire")),
-                    "--scratch-path", str(base / "build"), "--filter", "FixtureContracts"],
-                   env=dict(os.environ, MGT_XCTEST_DIRECTORY=str(base)), check=True)
+    module = ROOT / "Modules/hades"
+    run_offline_xctest(
+        "hades_save_value_wire",
+        methods=["testWirePrecision", "testDeepDetails"],
+        modules=[portable_save_support_module(ROOT)],
+        test_sources=[
+            module / "worker/HadesSavePack.swift",
+            module / "worker/HadesSaveValue.swift",
+            module / "worker/HadesSaveValueWire.swift",
+            Path(__file__).with_name("fixtures") / "HadesSaveValueTests.swift",
+        ],
+        inputs={"DIRECTORY": base},
+        support_flags=portable_linux_flags(ROOT),
+        cwd=ROOT,
+    )
 
     failures = []
     for name, file, verify in (

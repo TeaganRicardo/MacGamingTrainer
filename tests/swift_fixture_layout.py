@@ -224,6 +224,11 @@ def _patch_modules(
     return tuple(result)
 
 
+def portable_linux_flags(root: Path = ROOT) -> tuple[str, ...]:
+    """Header search path for MGTLinuxWorker on Linux; empty on macOS."""
+    return ("-I", str(root / "Native/LinuxWorker")) if sys.platform == "linux" else ()
+
+
 def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
     """Shared Foundation-only TrainerCore module for portable runtime & command checks."""
     return SwiftModule(
@@ -248,6 +253,77 @@ def portable_runtime_core_module(root: Path = ROOT) -> SwiftModule:
             root / "Sources/Core/Runtime/GameModuleDescriptor.swift",
         ),
     )
+
+
+def portable_save_support_module(root: Path = ROOT) -> SwiftModule:
+    """Shared Foundation-only Core/Backend Save and state module for portable Save checks."""
+    return SwiftModule(
+        "TrainerSaveSupport",
+        (
+            root / "Sources/Core/Input/TrainerJSONNumericInput.swift",
+            root / "Sources/Core/Input/TrainerPercentField.swift",
+            root / "Sources/Core/Runtime/BackendWire.swift",
+            root / "Sources/Core/Runtime/TrainerJSON.swift",
+            root / "Sources/Core/Save/TrainerSaveEditorValues.swift",
+            root / "Sources/Core/Save/TrainerSaveRequest.swift",
+            root / "Sources/Core/Save/TrainerSaveTypes.swift",
+            root / "Sources/Backend/Save/SaveBackup.swift",
+            root / "Sources/Backend/Save/SaveEditor.swift",
+            root / "Sources/Backend/Save/SaveFiles.swift",
+            root / "Sources/Backend/Save/SaveManagement.swift",
+            root / "Sources/Backend/Save/SaveRecovery.swift",
+            root / "Sources/Backend/Save/SaveRetention.swift",
+            root / "Sources/Backend/Save/SaveSnapshots.swift",
+            root / "Sources/Backend/Save/SaveTransaction.swift",
+            root / "Sources/Backend/State/BackendFiles.swift",
+            root / "Sources/Backend/State/LinuxSHA256.swift",
+        ),
+    )
+
+
+def portable_worker_state_module(root: Path = ROOT) -> SwiftModule:
+    """Shared Foundation-only Worker preference and state module for portable preference checks."""
+    return SwiftModule(
+        "TrainerWorkerState",
+        (
+            root / "Sources/Core/Runtime/BackendWire.swift",
+            root / "Sources/Core/Runtime/TrainerJSON.swift",
+            root / "Sources/Backend/State/BackendFiles.swift",
+            root / "Sources/Backend/State/LinuxSHA256.swift",
+            root / "Sources/Backend/State/OpaqueProfile.swift",
+            root / "Sources/Backend/State/ProfileStore.swift",
+            root / "Sources/Backend/State/VersionedDocumentStore.swift",
+            root / "Sources/Backend/WorkerAdapter.swift",
+        ),
+    )
+
+
+def generate_command_fixture(
+    module_dir: Path,
+    output_dir: Path,
+    *,
+    checkout: Path = ROOT,
+    swiftc: str | None = None,
+) -> Path:
+    """Generate a module's SelectedCommand.swift fixture via the cached BindingGenerator tool."""
+    swift, env, _ = fixture_driver(swiftc)
+    binary = _fixture_layout_program(swift, env)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        [
+            str(binary),
+            str(Path(checkout).resolve()),
+            str(output_dir),
+            "--command-fixture",
+            str(Path(module_dir).resolve()),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise SwiftCompilerError(f"{module_dir} could not generate SelectedCommand.swift:\n{result.stderr}")
+    return output_dir / "SelectedCommand.swift"
 
 
 def main_actor_entrypoint(body: str) -> str:

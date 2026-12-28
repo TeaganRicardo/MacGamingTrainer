@@ -1,1 +1,0 @@
-../../../worker/HadesCatalog.swift

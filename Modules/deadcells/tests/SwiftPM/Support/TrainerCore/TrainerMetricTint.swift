@@ -1,1 +1,0 @@
-../../../../../../Sources/Core/UI/TrainerMetricTint.swift
