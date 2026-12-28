@@ -101,17 +101,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - &restore_lua
-        name: Restore Lua 5.2
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/ci-prerequisites
-          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
-
-      - &install_lua
-        name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
       - name: Identify App asset compiler and SDK
         id: app-asset-toolchain
         shell: bash
@@ -130,7 +119,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/app-asset-cache
-          key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'Modules/*/module.json', 'build.sh') }}
+          key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'build.sh') }}
 
       - name: Build and verify Core App
         shell: bash
@@ -139,11 +128,11 @@ jobs:
           verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
           trap 'rm -f "$verifier"; echo "Core App build, verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
           bash Tools/BuildSupport/compile.sh "$verifier"
-          MGT_BUILD_TOOL="$verifier" ./build.sh | tee "$RUNNER_TEMP/app-build.log"
-          grep -F "MGT_BUILD_TIMING mode=release selection=all phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
+          MGT_BUILD_TOOL="$verifier" ./build.sh --core-only | tee "$RUNNER_TEMP/app-build.log"
+          grep -F "MGT_BUILD_TIMING mode=release selection=:core phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
           # Verify a fresh extraction of the ZIP; the upload uses this file unchanged.
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
-          MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build all --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
+          MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build core-only --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$archive" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save compiled App assets
@@ -175,8 +164,15 @@ jobs:
     steps:
       - *checkout
       - uses: ./.github/actions/macos-python
-      - *restore_lua
-      - *install_lua
+      - name: Restore Lua 5.2
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/ci-prerequisites
+          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
+
+      - name: Install Lua 5.2
+        run: bash Tools/ci_prerequisites/lua52.sh
+
       - name: Build and verify independent pack candidates
         shell: bash
         run: |

@@ -24,6 +24,19 @@ from verify_module_build import _verify_linked_host_modules
 
 
 
+def test_app_publication_transaction():
+    # Compile the actual filesystem transaction, not a separate Python model.
+    with TemporaryDirectory(prefix="mgt-app-publication-") as temporary:
+        executable = Path(temporary) / "app-publication"
+        subprocess.run(
+            ["swiftc", "-swift-version", "6", "-strict-concurrency=targeted", "-warnings-as-errors",
+             ROOT / "Tools/BuildSupport/AppPublication.swift", ROOT / "tests/BuildSupport/AppPublicationChecks.swift",
+             "-o", executable],
+            check=True, timeout=60,
+        )
+        subprocess.run([executable], check=True, timeout=30)
+
+
 def test_core_only_verifier_selectors():
     # The canonical archive identity must resolve the explicit empty selection
     # without game discovery, just as the original :core selector does.
@@ -814,6 +827,7 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
 
 
 if __name__ == "__main__":
+    test_app_publication_transaction()
     test_core_only_verifier_selectors()
     test_native_direct_inputs_and_worker_routes()
     test_mounted_core_save_group_is_private_and_complete()
