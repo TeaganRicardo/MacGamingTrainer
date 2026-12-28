@@ -283,12 +283,28 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
         page.convert(window.convertFromScreen(control.frame), from: nil)
     }
     func paintedSize(_ card: NSRect) -> NSSize {
+        let canvasRect = NSRect(x: 0, y: 0, width: 4, height: 4).intersection(page.bounds)
+        guard let canvasBitmap = page.bitmapImageRepForCachingDisplay(in: canvasRect) else {
+            fail("Missing metric canvas paint")
+        }
+        page.cacheDisplay(in: canvasRect, to: canvasBitmap)
+        guard let canvas = canvasBitmap.colorAt(x: canvasBitmap.pixelsWide / 2, y: canvasBitmap.pixelsHigh / 2)?
+            .usingColorSpace(.sRGB),
+              canvas.alphaComponent > 0.5,
+              canvas.redComponent - canvas.greenComponent > 0.25,
+              canvas.blueComponent - canvas.greenComponent > 0.25 else {
+            fail("Metric test canvas did not paint magenta background")
+        }
         let rect = card.insetBy(dx: -2, dy: -2).integral.intersection(page.bounds)
         guard let bitmap = page.bitmapImageRepForCachingDisplay(in: rect) else { fail("Missing metric card paint") }
         page.cacheDisplay(in: rect, to: bitmap)
         func painted(_ x: Int, _ y: Int) -> Bool {
             guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
-            return pixel.alphaComponent > 0.5 && !(pixel.redComponent > 0.9 && pixel.greenComponent < 0.1 && pixel.blueComponent > 0.9)
+            return pixel.alphaComponent > 0.5 && (
+                abs(pixel.redComponent - canvas.redComponent) > 0.08 ||
+                abs(pixel.greenComponent - canvas.greenComponent) > 0.08 ||
+                abs(pixel.blueComponent - canvas.blueComponent) > 0.08
+            )
         }
         // Straight middle sections exclude the rounded corners.
         let width = (0..<bitmap.pixelsWide).filter { painted($0, bitmap.pixelsHigh / 2) }.count
@@ -313,7 +329,8 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             let controls = nativeAccessibilityControls(page)
             func text(_ text: String, card: Int) -> NSRect? {
                 controls.filter { $0.role == "AXStaticText" && $0.text == text }
-                    .map(shown).first { !$0.isEmpty && cards[card].intersects($0) }
+                    .map { control in MainActor.assumeIsolated { shown(control) } }
+                    .first { !$0.isEmpty && cards[card].intersects($0) }
             }
             let titlesAndPieces = titles.enumerated().compactMap { text($0.element, card: $0.offset) }
                 + [text("/", card: 0), text(values.digits, card: 0), text("%", card: 1),
