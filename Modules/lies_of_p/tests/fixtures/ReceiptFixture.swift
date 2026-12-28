@@ -425,13 +425,18 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             // The native command has a definitive receipt; deliver a newer
             // lifecycle event between native execution and its final owner
             // check/ACK. No arbitrary delay is needed to order the race.
-            var ownerChecks = 0
+            var ownerChecks = 0, provedBeforeACK = false
             let receipt = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "write-1", current: {
                 ownerChecks += 1
                 if ownerChecks == 2 { listener(3) }
+                if mailbox.receiptPending, let row = try journal.read()?.requests.first, row.outcome == .confirmed {
+                    try require(row.requestID == "write-1" && row.receipt?["binding"] as? String == "17" &&
+                                (row.receipt?["ackSequence"] as? Int ?? 0) > 0)
+                    provedBeforeACK = true
+                }
                 return current()
             })
-            try require(receipt.ergo == 100 && receipt.binding == "17" && receipt.retiredByLifecycle)
+            try require(provedBeforeACK && receipt.ergo == 100 && receipt.binding == "17" && receipt.retiredByLifecycle)
             let projected = receipt.currentProjection
             try require(projected.awaitingObservation && projected.binding == nil && projected.ergo == nil)
             try require(try channel.passive(for: owner, current: current)?.awaitingObservation == true && clear())
