@@ -1,7 +1,7 @@
 # Process Time Warp compatibility and ordering
 
-The helper ABI is declared by `MGT_TIME_WARP_ABI` in `ProcessTimeWarp.c` and
-expected by `ProcessTimeWarpController.ABI_VERSION`. An incompatible helper
+The helper and its client share the ABI version, receipt codes and coefficient
+readback predicates in `TimeWarpReadback.h`. An incompatible helper
 stays loaded for its process lifetime and requires a game restart.
 
 `MGTTimeWarpInstallState` observes uninstalled, installed, partial or in-progress

@@ -272,7 +272,7 @@ struct DeadCellsLiveObservation: Equatable {
         blueprintDiscovery = nil
     }
 
-    private static func isIdentifier(_ value: String) -> Bool {
+    static func isIdentifier(_ value: String) -> Bool {
         !value.isEmpty && value != "-" && !value.contains(",") && !value.contains(":")
     }
 

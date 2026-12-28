@@ -177,14 +177,25 @@
       "title": "deadcells.section.equipment",
       "icon": "box",
       "groups": [
-        {"kind": "rows", "rows": [
-          {"kind": "select", "id": "equippedSlot", "title": "deadcells.feature.equipment.equippedSlot", "icon": "armor", "action": {"command": "pack_select_equipment", "params": {"control": "equippedSlot"}, "valueParam": "value"}},
-          {"kind": "action", "id": "gearLevel", "title": "deadcells.feature.gearLevel", "icon": "level", "button": "deadcells.feature.gearLevel.action", "action": {"command": "pack_action", "params": {"control": "gearLevel"}}, "inputs": [{"id": "gearLevelInput", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}]},
-          {"kind": "action", "id": "quality", "title": "deadcells.feature.quality", "icon": "gem", "button": "deadcells.feature.quality.action", "action": {"command": "pack_action", "params": {"control": "quality"}}, "inputs": [{"id": "gearQualityInput", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}]},
-          {"kind": "action", "id": "makeLegendary", "title": "deadcells.feature.makeLegendary", "icon": "crown", "button": "deadcells.feature.makeLegendary.action", "action": {"command": "pack_action", "params": {"control": "makeLegendary"}}, "help": "deadcells.feature.makeLegendary.help"},
-          {"kind": "action", "id": "setModifier", "title": "deadcells.feature.setModifier", "icon": "hexStar", "button": "deadcells.feature.setModifier.action", "action": {"command": "pack_action", "params": {"control": "setModifier"}}, "inputs": [{"id": "modifierChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.setModifier", "param": "id"}]},
-          {"kind": "action", "id": "reforge", "title": "deadcells.feature.reforge", "icon": "hammer", "button": "deadcells.feature.reforge.action", "action": {"command": "pack_action", "params": {"control": "reforge"}}, "help": "deadcells.feature.reforge.help"}
-        ]},
+        {"kind": "editor", "editor": {
+          "id": "equipmentEditor",
+          "title": "deadcells.feature.equipment.equippedSlot",
+          "icon": "armor",
+          "inputs": [
+            {"kind": "choice", "id": "equippedSlot", "title": "deadcells.feature.equipment.equippedSlot", "param": "slot", "retainChoice": true},
+            {"id": "gearLevelInput", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}, "dependsOn": "equippedSlot"},
+            {"id": "gearQualityInput", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality", "dependsOn": "equippedSlot"},
+            {"id": "modifierChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.setModifier", "param": "id", "dependsOn": "equippedSlot"}
+          ],
+          "actions": [
+            {"id": "gearLevel", "button": "deadcells.feature.gearLevel.action", "action": {"command": "pack_action", "params": {"control": "gearLevel"}}, "inputIDs": ["equippedSlot", "gearLevelInput"], "subject": "equippedSlot", "changes": ["gearLevelInput"], "searchTerms": ["deadcells.feature.gearLevel"]},
+            {"id": "quality", "button": "deadcells.feature.quality.action", "action": {"command": "pack_action", "params": {"control": "quality"}}, "inputIDs": ["equippedSlot", "gearQualityInput"], "subject": "equippedSlot", "changes": ["gearQualityInput"], "searchTerms": ["deadcells.feature.quality"]},
+            {"id": "makeLegendary", "button": "deadcells.feature.makeLegendary.action", "action": {"command": "pack_action", "params": {"control": "makeLegendary"}}, "inputIDs": ["equippedSlot"], "subject": "equippedSlot", "help": "deadcells.feature.makeLegendary.help", "searchTerms": ["deadcells.feature.makeLegendary"]},
+            {"id": "setModifier", "button": "deadcells.feature.setModifier.action", "action": {"command": "pack_action", "params": {"control": "setModifier"}}, "inputIDs": ["equippedSlot", "modifierChoice"], "subject": "equippedSlot", "changes": ["modifierChoice"], "searchTerms": ["deadcells.feature.setModifier"]},
+            {"id": "reforge", "button": "deadcells.feature.reforge.action", "action": {"command": "pack_action", "params": {"control": "reforge"}}, "inputIDs": ["equippedSlot"], "subject": "equippedSlot", "help": "deadcells.feature.reforge.help", "searchTerms": ["deadcells.feature.reforge"]}
+          ],
+          "layout": {"header": ["equippedSlot"], "rows": [["gearLevelInput", "gearLevel", "gearQualityInput", "quality"], ["modifierChoice", "setModifier"], ["makeLegendary", "reforge"]]}
+        }},
         {"kind": "acquisition", "row": {"kind": "action", "id": "acquireEquipment", "title": "deadcells.feature.acquireEquipment", "icon": "gift", "button": "deadcells.feature.acquireEquipment.action", "action": {"command": "pack_action", "params": {"control": "acquireEquipment"}}, "inputs": [{"id": "spawnLevel", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}}, {"id": "spawnQuality", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality"}, {"id": "spawnChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.acquireEquipment.item", "param": "id"}]}},
         {"kind": "rows", "rows": [
           {"kind": "action", "id": "wearOutfit", "title": "deadcells.feature.wearOutfit", "icon": "outfit", "button": "deadcells.feature.wearOutfit.action", "action": {"command": "pack_action", "params": {"control": "wearOutfit"}}, "help": "deadcells.feature.wearOutfit.help", "inputs": [{"id": "wearOutfitChoice", "kind": "choice", "title": "deadcells.feature.wearOutfit", "param": "id"}]},

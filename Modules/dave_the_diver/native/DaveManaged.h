@@ -1,6 +1,7 @@
 #ifndef MGT_DAVE_MANAGED_H
 #define MGT_DAVE_MANAGED_H
 #include "DaveRuntime.h"
+#include "ManagedMethodMetadata.h"
 #include <math.h>
 #include <string.h>
 
@@ -70,7 +71,7 @@ static Class *nestedClass(Class *owner, const char *name) {
     Class *candidate;
     while ((candidate = engine.class_get_nested_types(owner, &cursor))) {
         const char *candidateName = engine.class_get_name(candidate);
-        if (candidateName && !strcmp(candidateName, name)) return candidate;
+        if (mgtManagedNameMatches(candidateName, name)) return candidate;
     }
     return NULL;
 }
@@ -81,12 +82,13 @@ static const Method *signature(Class *owner, const char *name, bool isStatic, Cl
                                unsigned count, Class *const params[]) {
     if (!owner) return NULL;
     void *cursor = NULL;
+    const MGTManagedMethodShape shape = {count, isStatic};
     const Method *m;
     while ((m = engine.class_get_methods(owner, &cursor))) {
         uint32_t implementation;
-        if (strcmp(engine.method_get_name(m), name) || engine.method_is_generic(m) ||
-            ((engine.method_get_flags(m, &implementation) & 0x10) != 0) != isStatic ||
-            engine.method_get_param_count(m) != count ||
+        if (!mgtManagedNameMatches(engine.method_get_name(m), name) || engine.method_is_generic(m)) continue;
+        const uint32_t flags = engine.method_get_flags(m, &implementation);
+        if (!mgtManagedMethodKindMatches(shape, flags) || !mgtManagedParameterCountMatches(shape, engine.method_get_param_count(m)) ||
             (result && engine.class_from_type(engine.method_get_return_type(m)) != result)) continue;
         unsigned i = 0;
         while (i < count && params[i] && engine.class_from_type(engine.method_get_param(m, i)) == params[i]) ++i;

@@ -886,6 +886,9 @@ final class TrainerPackModel: TrainerHostModel {
                 if next.controls[id]!.binding != nil {
                     next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
+                if next.controls[id]!.selectionOwner != nil {
+                    next.controls[id]!.selectionOwner = try (raw["selectionOwner"] as! [String: Any]).mapValues(BackendValue.init)
+                }
             }
             if !currentResourceReadings {
                 next.connected = connected
@@ -943,6 +946,7 @@ final class TrainerPackModel: TrainerHostModel {
             }
             let connectedChanged = next.connected != connected
             let oldScopes = connectedChanged ? [:] : editorInputScopes()
+            let retainedSelections = connectedChanged ? [:] : ownerRetainedSelections(in: next)
             var retiredEditors = Set<String>()
             if connectedChanged {
                 retirePendingMetricIntents(keepingAwaiting: acceptingMetricGrants)
@@ -958,6 +962,7 @@ final class TrainerPackModel: TrainerHostModel {
                     let old = previous.controls[id], new = next.controls[id]
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
+                        || !WorkbenchState.Control.sameBinding(old?.selectionOwner, new?.selectionOwner)
                         || old?.preEntry != new?.preEntry
                         || (old?.inputEnabled != false) != (new?.inputEnabled != false)
                         || (old?.lockVisible != false) != (new?.lockVisible != false)
@@ -1027,6 +1032,12 @@ final class TrainerPackModel: TrainerHostModel {
             }
             if next.waiting == true, !waiting { following.connects = true }
             if !pendingLocalDisableAll { settings = next.settings ?? settings }
+            for input in workbench.rows.flatMap(\.inputs) where input.retainsOwnerChoice {
+                retainedChoiceValues[input.preferenceKey] = retainedSelections[input.preferenceKey]
+                // A missing owner or a retired selected option may not reappear
+                // as a cached draft, even with unchanged action bindings.
+                if retainedSelections[input.preferenceKey] == nil { drafts[input.id] = nil }
+            }
             if state != next {
                 state = next
                 findChoices()
@@ -1473,7 +1484,7 @@ final class TrainerPackModel: TrainerHostModel {
                 if let issue = selectedSubjectAction(row)?.issue { return issue.token }
                 guard selectedSubjectAction(row)?.hidden != true, let input = inputs.first(where: { $0.id == subject }),
                       case .string(let selected) = value(of: input, in: row),
-                      state?.controls[row.id]?.allowedSubjects?.contains(selected) == true else { return .nothingToChoose }
+                      state?.controls[row.id]?.admitsSubject(selected) == true else { return .nothingToChoose }
             }
             return inputs.lazy.compactMap {
                 if self.inputOmitted($0, in: row) { return nil }
@@ -1857,12 +1868,21 @@ final class TrainerPackModel: TrainerHostModel {
         reviewedAdjustments.remove(row.id)
         adjustedInputs.subtract(row.inputs.map(\.id))
         for input in row.inputs where input.retainChoice {
-            if case .string(let chosen) = value(of: input, in: row) { retainedChoiceValues[input.preferenceKey] = chosen }
+            if case .string(let chosen) = value(of: input, in: row),
+               !input.retainsOwnerChoice || state?.canRetainSelection(chosen, inputID: input.id) == true {
+                retainedChoiceValues[input.preferenceKey] = chosen
+            }
         }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
              reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
+        // Editor mutations consume the values they edit, not the selected subject.
+        // Acquisition inputs have no changed fields and intentionally stay as typed.
+        for id in row.changedInputs ?? [] {
+            dropDrafts(of: id)
+            inputRevisions[id, default: 0] &+= 1
+        }
     }
 
     /// The choice may change what other controls describe, so they wait for the answer.

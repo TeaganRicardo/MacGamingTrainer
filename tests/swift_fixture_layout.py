@@ -268,6 +268,7 @@ def portable_save_support_module(root: Path = ROOT) -> SwiftModule:
             root / "Sources/Core/Save/TrainerSaveRequest.swift",
             root / "Sources/Core/Save/TrainerSaveTypes.swift",
             root / "Sources/Backend/Save/SaveBackup.swift",
+            root / "Sources/Backend/State/AtomicFilePublication.swift",
             root / "Sources/Backend/Save/SaveEditor.swift",
             root / "Sources/Backend/Save/SaveFiles.swift",
             root / "Sources/Backend/Save/SaveManagement.swift",

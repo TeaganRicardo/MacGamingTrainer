@@ -365,7 +365,7 @@ enum Hades2PackWorkbench {
     }
 
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
-        "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope", "metricOwnerScope",
+        "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope", "metricOwnerScope",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
         "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
@@ -389,7 +389,7 @@ enum Hades2PackWorkbench {
         guard var state = project(input, materials: materials) else { return input }
         state.notice = notice
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
-        var report = object(try JSONDecoder().decode(BackendValue.self, from: JSONEncoder().encode(state)))
+        var report = try state.wireFields()
         if string(input["localCleanup"]) != nil {
             report["shortcutFeedback"] = .string("unconfirmed")
         } else if let request, let feedback = shortcutFeedback(request, state: input) {

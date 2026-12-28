@@ -28,6 +28,7 @@ def settings(home, preference=True, profile=True):
         old[PROFILE] = (json.dumps(dict(schemaVersion=1, name="Classic", gameID="hades",
                                         updatedAt="2026-01-01", features=LEGACY)) + "\n").encode()
         old["profiles/support/raw.bin"] = b"\xfe\0raw"
+        (data / "profiles/empty").mkdir(parents=True)
     for path, content in {**old, **WITNESSES}.items():
         leaf = data / path
         leaf.parent.mkdir(parents=True, exist_ok=True)
@@ -47,8 +48,17 @@ def check_legacy_settings_backup(root, host, invoke):
         backup = data / "legacy-settings/v0.5.1"
         manifest = json.loads((backup / "manifest.json").read_bytes())
         assert manifest["release"] == "v0.5.1"
-        assert (manifest["preferencesSHA256"] is not None) == (PREF in expected)
-        assert (manifest["profileEntries"] is not None) == (PROFILE in expected or empty_profiles)
+        assert manifest["preferencesSHA256"] == (sha256(expected[PREF]).hexdigest() if PREF in expected else None)
+        entries = None
+        if PROFILE in expected:
+            entries = [{"path": "empty"}, {"path": "support"}]
+            entries += [{"path": path.removeprefix("profiles/"), "sha256": sha256(content).hexdigest()}
+                        for path, content in expected.items() if path.startswith("profiles/")]
+            entries.sort(key=lambda row: row["path"].encode())
+            assert (backup / "profiles/empty").is_dir()
+        elif empty_profiles:
+            entries = []
+        assert manifest["profileEntries"] == entries, manifest
         actual = {p.relative_to(backup).as_posix(): p.read_bytes()
                   for p in backup.rglob("*") if p.is_file() and p.name != "manifest.json"}
         assert actual == expected, actual
@@ -98,6 +108,23 @@ def check_legacy_settings_backup(root, host, invoke):
     assert send(home, "load_profile", name="Classic")["ok"]
     verify(home, data, original)
     assert (stage / PREF).read_bytes() == b"partial staging bytes"
+
+    # A symlink must never be treated as a regular snapshot member. An
+    # interrupted/invalid archive is not overwritten, even on retry.
+    home = root / "legacy-settings-symbolic-member"
+    data, original = settings(home)
+    outside = home / "unrelated.bin"
+    outside.write_bytes(b"must never enter archive")
+    link = data / "profiles/support/redirect.bin"
+    link.symlink_to(outside)
+    reply = send(home, "save_profile", name="Candidate")
+    assert not reply["ok"] and reply["error"]["presentation"] == "hades.error.legacySettingsBackupFailed", reply
+    assert not (data / "legacy-settings/v0.5.1").exists()
+    assert all((data / path).read_bytes() == content for path, content in original.items())
+    assert outside.read_bytes() == b"must never enter archive"
+    link.unlink()
+    assert send(home, "save_profile", name="Candidate")["ok"]
+    verify(home, data, original)
 
     # Absence is distinct from a directory created by the active profile write.
     for preference, profile, empty in (

@@ -1243,7 +1243,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     activities = directory / "DaveActivities"
     subprocess.run([
         "xcrun", "clang", "-arch", "arm64", "-std=c11", "-Wall", "-Wextra", "-Werror",
-        "-Wno-unused-function", MODULE / "tests/fixtures/DaveActivities.c", "-o", activities,
+        "-Wno-unused-function", "-I", ROOT / "Native/CommandMailbox",
+        MODULE / "tests/fixtures/DaveActivities.c", "-o", activities,
     ], check=True)
     launch_fixture(
         [str(activities)], env=dict(os.environ), check=True,

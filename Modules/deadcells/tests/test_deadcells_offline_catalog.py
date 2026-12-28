@@ -168,7 +168,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
         "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
         "CastleDatabase.swift", "WorkshopRule.swift",
     )]
-    sources += [WORKER / "DeadCellsJSON.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
+    sources += [ROOT / "Sources/Backend/State/BackendFiles.swift",
                 ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
     flags = ("-I", ROOT / "Native/LinuxWorker") if sys.platform == "linux" else ()
     (work / "tables.json").write_text(json.dumps({"rows": rows, "names": names}))

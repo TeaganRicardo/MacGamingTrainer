@@ -300,6 +300,30 @@ private func checkMetricPreEntryAuthority() {
           "a waiting intent cannot cross a selected process replacement")
 }
 
+/// The Swift byte encoder must match the v1 C header, including the cleared
+/// done/status/reserved fields and UUID byte order. The game-specific tail
+/// starts untouched, regardless of the module's total argument size.
+private func checkArm64BootstrapHeader() {
+    let helper = UUID(uuidString: "21324354-6576-8798-a9ba-cbdcedfe0f10")!
+    let expected = Data([
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        8, 7, 6, 5, 4, 3, 2, 1,
+        0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11,
+        0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87, 0x98,
+        0xa9, 0xba, 0xcb, 0xdc, 0xed, 0xfe, 0x0f, 0x10,
+    ])
+    check(Arm64BootstrapHeader.byteCount == expected.count &&
+          Arm64BootstrapHeader.doneOffset == 4 && Arm64BootstrapHeader.statusOffset == 8,
+          "native bootstrap prefix layout")
+    for size in [4400, 5440] {
+        let arguments = Arm64BootstrapHeader.arguments(size: size, imageBase: 0x0102030405060708,
+            deadlineNanoseconds: 0x1112131415161718, helperUUID: helper)
+        check(arguments.count == size && arguments.prefix(expected.count) == expected
+              && arguments.dropFirst(expected.count).allSatisfy { $0 == 0 },
+              "the shared bootstrap prefix and cleared module tail")
+    }
+}
+
 @main
 enum WorkerGameTargetTest {
     static func main() throws {
@@ -315,6 +339,7 @@ enum WorkerGameTargetTest {
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
         try checkUniqueInstall(uniqueHome)
         checkMetricPreEntryAuthority()
+        checkArm64BootstrapHeader()
         print("worker_game_target_ok")
     }
 }

@@ -268,8 +268,51 @@ func checkReadyLifecycleScoping() {
     print("deadcells_ready_lifecycle_scoping_ok")
 }
 
+// Feed the real Pack projection full/partial observations without a live game.
+func checkWardrobeChoiceScope() {
+    typealias Fields = [String: Any]
+    let pack = DeadCellsPackSession { [:] }, prefs = DeadCellsPreferences()
+    let witness: Fields = ["generation": 7, "outfitID": "Coat", "headID": "Head"]
+    let base: Fields = ["phase": "ready", "pid": 31, "runId": 27, "permanentRunes": ["profileGeneration": 4],
+                        "wardrobeWitness": witness, "ownedDlc": ["one", "two"], "rows": []]
+    func lists(_ input: Fields, full: Bool = false) -> [[String]] {
+        var live = input
+        if full {
+            for (key, id) in [("outfitSelection", "Coat"), ("headSelection", "Head")] {
+                live[key] = ["currentID": id, "choices": [["id": id]] ] as Fields
+            }
+        }
+        let result = pack.errorState(WorkerReply(["live": live], scope: .process(31)), prefs: prefs)!
+        let page = result.fields["workbench"]!.foundation(exactIntegers: true) as! Fields
+        let controls = page["controls"] as! [String: Fields]
+        return ["wearOutfitChoice", "wearHeadChoice"].map { key in
+            (controls[key]?["choices"] as? [Fields] ?? []).compactMap { $0["id"] as? String }
+        }
+    }
+    let expected = [["Coat"], ["Head"]], empty: [[String]] = [[], []]
+    precondition(lists(base, full: true) == expected)
+    var reordered = base; reordered["ownedDlc"] = ["two", "one"]
+    precondition(lists(reordered) == expected)
+    for (key, changed) in [("pid", 32 as Any), ("runId", 28), ("permanentRunes", ["profileGeneration": 5]),
+                           ("wardrobeWitness", ["generation": 8, "outfitID": "Coat", "headID": "Head"] as Fields),
+                           ("wardrobeWitness", ["generation": 7, "outfitID": "Other", "headID": "Head"] as Fields),
+                           ("ownedDlc", ["one"]), ("phase", "waiting")] {
+        _ = lists(base, full: true)
+        var other = base; other[key] = changed
+        precondition(lists(other) == empty && lists(base) == empty)
+    }
+    // nil == nil is not evidence. An actual local list may still be displayed
+    // once, but a subsequent partial observation cannot inherit it.
+    for key in ["pid", "runId", "permanentRunes", "wardrobeWitness", "ownedDlc"] {
+        var missing = base; missing[key] = nil
+        _ = lists(missing, full: true)
+        precondition(lists(missing) == empty)
+    }
+}
+
 if CommandLine.arguments[1] == "--runtime-ready-lifecycle" {
     checkReadyLifecycleScoping()
+    checkWardrobeChoiceScope()
     exit(0)
 }
 

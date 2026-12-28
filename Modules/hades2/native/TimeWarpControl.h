@@ -1,3 +1,4 @@
+#include "ProcessTimeWarpReceipt.h"
 /* Hades II direct control receiver. Included after the image and lease owner. */
 enum {
     MGT_H2_TW_CURRENT = 1u,
@@ -5,17 +6,6 @@ enum {
     MGT_H2_TW_RESET = 3u
 };
 
-enum {
-    TW_RES_OK = 0u,
-    TW_RES_ABI_MISMATCH = 1u,
-    TW_RES_INSTALL_ERR = 2u,
-    TW_RES_STATE_UNKNOWN = 3u,
-    TW_RES_NO_CLOCK_BINDINGS = 4u,
-    TW_RES_SET_FAILED = 5u,
-    TW_RES_HELPER_MISSING = 6u,
-    TW_RES_LOAD_FAILED = 7u,
-    TW_RES_LOADED_SYMBOLS_MISSING = 8u
-};
 
 typedef struct {
     double speed;
@@ -94,7 +84,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
     MGTH2TimeWarpControlHeader request;
     memcpy(&request, payload, sizeof(request));
     if (memcmp(request.helper_uuid, time_warp_helper_uuid, sizeof(request.helper_uuid)) != 0) {
-        *u32_out = TW_RES_LOAD_FAILED;
+        *u32_out = MGT_TW_RESULT_LOAD_FAILED;
         return failure(output, capacity, INSTALL_FAILURE, "Time Warp request UUID does not match this build");
     }
 
@@ -103,13 +93,13 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
         struct stat helper_stat;
         if (!timeWarpHelperPath(helper_path)
             || lstat(helper_path, &helper_stat) != 0 || !S_ISREG(helper_stat.st_mode)) {
-            *u32_out = TW_RES_HELPER_MISSING;
+            *u32_out = MGT_TW_RESULT_HELPER_MISSING;
             return failure(output, capacity, INSTALL_FAILURE, "Packaged Time Warp helper is unavailable");
         }
         uint8_t disk_uuid[16];
         if (!mgtRdvReadFileUuid(helper_path, CPU_TYPE_ARM64, 6u, disk_uuid)
             || memcmp(disk_uuid, time_warp_helper_uuid, sizeof(disk_uuid)) != 0) {
-            *u32_out = TW_RES_LOAD_FAILED;
+            *u32_out = MGT_TW_RESULT_LOAD_FAILED;
             return failure(output, capacity, INSTALL_FAILURE,
                            "Packaged Time Warp helper UUID does not match expected image");
         }
@@ -122,7 +112,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
             helper = dlopen(helper_path, RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
             if (helper == NULL) {
                 const char *detail = dlerror();
-                *u32_out = TW_RES_LOAD_FAILED;
+                *u32_out = MGT_TW_RESULT_LOAD_FAILED;
                 return failure(output, capacity, INSTALL_FAILURE,
                                detail != NULL ? detail : "Cannot load packaged Time Warp helper");
             }
@@ -130,7 +120,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
         int bound = bindTimeWarpExports(helper);
         if (bound != 0) {
             dlclose(helper);
-            *u32_out = bound == -2 ? TW_RES_LOAD_FAILED : TW_RES_LOADED_SYMBOLS_MISSING;
+            *u32_out = bound == -2 ? MGT_TW_RESULT_LOAD_FAILED : MGT_TW_RESULT_LOADED_SYMBOLS_MISSING;
             return failure(output, capacity, INSTALL_FAILURE,
                            bound == -2 ? "Loaded Time Warp helper UUID does not match packaged image"
                                        : "Loaded Time Warp helper lacks required exports");
@@ -139,8 +129,8 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
     }
 
     uint32_t abi = tw_ctrl.abi();
-    if (abi != 2u) {
-        *u32_out = TW_RES_ABI_MISMATCH;
+    if (!mgt_time_warp_compatible_abi(abi)) {
+        *u32_out = MGT_TW_RESULT_ABI_MISMATCH;
         *f64_out = (double)abi;
         return failure(output, capacity, INSTALL_FAILURE, "Time Warp ABI mismatch");
     }
@@ -151,18 +141,18 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
     size_t path_length = strlen(image_path);
     int state = tw_ctrl.install_state(image_path, path_length);
     if (state == -4) {
-        *u32_out = TW_RES_INSTALL_ERR;
+        *u32_out = MGT_TW_RESULT_INSTALL_ERR;
         *f64_out = (double)state;
         return failure(output, capacity, INSTALL_FAILURE, "Time Warp image allowlist mismatch");
     }
     if (state == 2) {
-        *u32_out = TW_RES_INSTALL_ERR;
+        *u32_out = MGT_TW_RESULT_INSTALL_ERR;
         *f64_out = -7.0;
         atomic_store_explicit(&process_tainted, 1, memory_order_release);
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Partial Time Warp installation");
     }
     if (state != 0 && state != 1) {
-        *u32_out = TW_RES_STATE_UNKNOWN;
+        *u32_out = MGT_TW_RESULT_STATE_UNKNOWN;
         *f64_out = (double)state;
         atomic_store_explicit(&process_tainted, 1, memory_order_release);
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Time Warp install state is unusable");
@@ -176,14 +166,14 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
     int rc = state == 0 ? tw_ctrl.install(image_path, path_length, target_speed)
                         : tw_ctrl.set_speed(target_speed);
     if (rc != 0) {
-        *u32_out = state == 0 || rc == -7 ? TW_RES_INSTALL_ERR : TW_RES_SET_FAILED;
+        *u32_out = state == 0 || rc == -7 ? MGT_TW_RESULT_INSTALL_ERR : MGT_TW_RESULT_SET_FAILED;
         *f64_out = (double)rc;
         if (rc == -7) atomic_store_explicit(&process_tainted, 1, memory_order_release);
         return failure(output, capacity, rc == -7 ? INSTALL_RESTART_REQUIRED : INSTALL_FAILURE,
                        state == 0 ? "Time Warp install failed" : "Time Warp set_speed failed");
     }
     if (state == 0 && tw_ctrl.hook_mask() == 0u) {
-        *u32_out = TW_RES_NO_CLOCK_BINDINGS;
+        *u32_out = MGT_TW_RESULT_NO_CLOCK_BINDINGS;
         return failure(output, capacity, INSTALL_FAILURE, "Time Warp found no clock bindings");
     }
     *f64_out = tw_ctrl.get_speed();

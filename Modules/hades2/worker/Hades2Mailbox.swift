@@ -571,7 +571,7 @@ extension Hades2Mailbox {
             activeMailbox.poison()
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
         }
-        needsSpeedReset = abs(reply.number - 1.0) > 1e-6
+        needsSpeedReset = !mgt_time_warp_neutral_readback(reply.number)
         if let pending {
             let receipt: [String: Any] = ["actionOutcome": "completed", "gameSpeed": reply.number]
             do {
@@ -596,7 +596,7 @@ extension Hades2Mailbox {
         if allowSpeedReset && needsSpeedReset && !tainted && endpoint.isCurrent() {
             do {
                 let actual = try setSpeed(1)
-                guard abs(actual - 1) <= 1e-6 else {
+                guard mgt_time_warp_neutral_readback(actual) else {
                     throw WorkerFailure("effects_unconfirmed", "host.backend.error.effectsUnconfirmed")
                 }
             } catch {

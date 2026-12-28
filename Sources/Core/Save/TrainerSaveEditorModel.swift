@@ -27,6 +27,38 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let recoveryUnresolved: Bool?
         let retainsDrafts: Bool?
         let review: TrainerSaveEditorReview
+
+        func confirmsOpen(_ requested: TrainerSaveEditorFile, snapshot: String?, carriedTarget: TrainerSaveEditorFile?) -> Bool {
+            guard !workspaceId.isEmpty, !baselineGeneration.isEmpty,
+                  review.baselineGeneration.utf8.elementsEqual(baselineGeneration.utf8),
+                  source.rootId.utf8.elementsEqual(requested.rootId.utf8),
+                  source.relativePath.utf8.elementsEqual(requested.relativePath.utf8),
+                  source.kind == (snapshot == nil ? "currentFile" : "managedBackup"),
+                  source.snapshotId.map({ Data($0.utf8) }) == snapshot.map({ Data($0.utf8) }),
+                  TrainerSaveRecoveryPlan.isDigest(sourceSHA256) else { return false }
+            // A codec can drop an incompatible carried target or choose the
+            // same source by default. It must never bind an unrelated slot.
+            guard let target else { return true }
+            return [carriedTarget, requested].compactMap { $0 }.contains {
+                target.rootId.utf8.elementsEqual($0.rootId.utf8)
+                    && target.relativePath.utf8.elementsEqual($0.relativePath.utf8)
+            }
+        }
+
+        func confirmsTarget(_ requested: TrainerSaveEditorFile, workspace: String, baseline: String,
+                            original: TrainerSaveEditorSource, digest: String) -> Bool {
+            guard let target else { return false }
+            return workspaceId.utf8.elementsEqual(workspace.utf8)
+                && baselineGeneration.utf8.elementsEqual(baseline.utf8)
+                && review.baselineGeneration.utf8.elementsEqual(baseline.utf8)
+                && target.rootId.utf8.elementsEqual(requested.rootId.utf8)
+                && target.relativePath.utf8.elementsEqual(requested.relativePath.utf8)
+                && source.rootId.utf8.elementsEqual(original.rootId.utf8)
+                && source.relativePath.utf8.elementsEqual(original.relativePath.utf8)
+                && source.kind.utf8.elementsEqual(original.kind.utf8)
+                && source.snapshotId.map { Data($0.utf8) } == original.snapshotId.map { Data($0.utf8) }
+                && sourceSHA256.utf8.elementsEqual(digest.utf8)
+        }
     }
 
     private struct QueryPayload: Decodable {
@@ -247,6 +279,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         canMutateDocument
     }
 
+    private var confirmedTarget: TrainerSaveEditorFile? {
+        targets.first { $0.id.utf8.elementsEqual(selectedTargetID.utf8) }
+    }
+
     package var canApply: Bool {
         canEditRows
             && repairState.available
@@ -257,7 +293,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             && editingRow == nil
             && failedDrafts.isEmpty
             && (retainsDrafts || textDrafts.isEmpty)
-            && !selectedTargetID.isEmpty
+            && confirmedTarget != nil
             && review.count > 0
             && review.baselineGeneration == baselineGeneration
             && review.validationError == nil
@@ -350,20 +386,17 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     package func openSelection() {
         guard !busy, !applying,
-              let file = sources.first(where: { $0.id == selectedSourceID }) else { return }
+              let file = sources.first(where: { $0.id.utf8.elementsEqual(selectedSourceID.utf8) }) else { return }
         var params: [String: Any] = [
             "contract": TrainerSaveEditorContract.version,
             "source": file.identity,
             "language": language.rawValue,
         ]
-        if let snapshotID { params["snapshotId"] = snapshotID }
-        if snapshotID == nil,
-           let target = targets.first(where: { $0.id == (selectedTargetID.isEmpty ? file.id : selectedTargetID) }) {
-            params["target"] = target.identity
-        } else if snapshotID != nil,
-                  let target = targets.first(where: { $0.id == selectedTargetID }) {
-            params["target"] = target.identity
-        }
+        let snapshot = snapshotID
+        if let snapshot { params["snapshotId"] = snapshot }
+        let targetID = snapshot == nil && selectedTargetID.isEmpty ? file.id : selectedTargetID
+        let carriedTarget = targets.first { $0.id.utf8.elementsEqual(targetID.utf8) }
+        if let carriedTarget { params["target"] = carriedTarget.identity }
         let previousWorkspace = client.workspaceID
         let previousGeneration = client.documentBackendGeneration
         searchTask?.cancel()
@@ -382,7 +415,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         ) { [weak self] result in
             guard let self else { return }
             guard let summary: SummaryPayload = TrainerStructuredSaveEditorClient.decode(SummaryPayload.self, from: result),
-                  summary.review.baselineGeneration == summary.baselineGeneration else {
+                  summary.confirmsOpen(file, snapshot: snapshot, carriedTarget: carriedTarget) else {
                 if let abandoned = result["workspaceId"] as? String, abandoned != self.workspaceID {
                     self.client.releaseWorkspace(abandoned)
                 }
@@ -436,26 +469,31 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func selectTarget(_ id: String, baseline: String?) {
-        guard canSelectTarget, client.owns(baseline: baseline),
-              let target = targets.first(where: { $0.id == id }) else {
+        guard let baseline, let workspaceID, let source, canSelectTarget, client.owns(baseline: baseline),
+              let target = targets.first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else {
             return
         }
+        let digest = sourceSHA256
         perform(
             "target",
             params: ["target": target.identity, "language": language.rawValue],
             scope: "target",
             sendBaseline: true,
-            explicitBaseline: baseline
+            explicitBaseline: baseline,
+            onUnconfirmed: { [weak self] in self?.selectedTargetID = "" }
         ) { [weak self] result in
             guard let self else { return }
             guard let summary: SummaryPayload = TrainerStructuredSaveEditorClient.decode(SummaryPayload.self, from: result),
-                  summary.baselineGeneration == baseline else {
+                  summary.confirmsTarget(target, workspace: workspaceID, baseline: baseline,
+                                         original: source, digest: digest) else {
+                // The Worker may already have retargeted. Neither file is writable until explicitly confirmed.
+                self.selectedTargetID = ""
                 self.failures["target"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
             let retiredQuery = self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
             self.failures.removeValue(forKey: "apply")
-            self.selectedTargetID = summary.target?.id ?? ""
+            self.selectedTargetID = target.id
             self.domains = summary.domains
             self.client.updateRecovery(
                 unresolved: summary.recoveryUnresolved ?? false,
@@ -927,11 +965,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func apply(baseline: String?) {
-        guard canApply, baseline == baselineGeneration, let workspaceID else { return }
+        guard canApply, baseline == baselineGeneration, let workspaceID, let target = confirmedTarget else { return }
         let drafts = textDrafts
         let manager = saveManager
         let writeID = UUID()
-        let targetID = selectedTargetID
+        let targetID = target.id
+        var params: [String: Any] = ["language": language.rawValue, "expectedTarget": target.identity]
+        if retainsDrafts { params["draftEntryIds"] = drafts.values.map(\.entryID).sorted() }
         applying = true
         readyGeneration = nil
         receipt = nil
@@ -941,7 +981,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         pendingPage = nil
         perform(
             "apply",
-            params: retainsDrafts ? ["language": language.rawValue, "draftEntryIds": drafts.values.map(\.entryID).sorted()] : ["language": language.rawValue],
+            params: params,
             scope: "apply",
             sendBaseline: true,
             explicitBaseline: baseline,
@@ -1097,6 +1137,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         invalidatesReview: Bool = false,
         onWriteOutcome: ((TrainerStructuredSaveEditorClient.WriteOutcome) -> Void)? = nil,
         onFailureReply: ((BackendFailure) -> Bool)? = nil,
+        onUnconfirmed: @escaping () -> Void = {},
         onFailed: @escaping () -> Void = {},
         onFinished: @escaping () -> Void = {},
         receive: @escaping ([String: Any]) -> Void
@@ -1128,6 +1169,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 if reply.success, let result = reply.result {
                     receive(result)
                 } else if let failure = reply.failure {
+                    if failure.outcomeUnknown && !failure.earlierAction { onUnconfirmed() }
                     if onFailureReply?(failure) == true {
                         return
                     }
@@ -1143,6 +1185,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 } else if isApplyCommand, reply.success {
                     self.applyUnconfirmed()
                 } else {
+                    onUnconfirmed()
                     self.failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                     onFailed()
                 }
@@ -1150,6 +1193,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             onTransportFailure: { [weak self] transport in
                 guard let self else { return }
                 self.failures[scope] = transport.token
+                if transport.outcomeUnknown { onUnconfirmed() }
                 if isApplyCommand, transport.outcomeUnknown {
                     self.applyUnconfirmed()
                 } else {

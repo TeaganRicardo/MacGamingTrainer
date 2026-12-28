@@ -46,6 +46,8 @@ if __name__ == "__main__":
             modules=[core],
             test_sources=[
                 ROOT / "Sources/Backend/State/BackendFiles.swift",
+                ROOT / "Sources/Backend/State/PrivateSettingsSnapshot.swift",
+                ROOT / "Sources/Backend/State/AtomicFilePublication.swift",
                 ROOT / "Sources/Backend/State/LinuxSHA256.swift",
                 ROOT / "Sources/Backend/State/OpaqueProfile.swift",
                 ROOT / "Sources/Backend/State/ProfileStore.swift",

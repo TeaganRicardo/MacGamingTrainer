@@ -46,6 +46,19 @@ func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
         first["limit"] as? Int == 2 && first["total"] as? Int == 3 && second["offset"] as? Int == 2 &&
         (second["rows"] as! [SaveObject]).map { $0["id"] as! String } == ["second"], "canonical owners merged or split a page")
     let editor = CoreSaveEditor(service: service, codec: PairedSaveCodec())
+    // A versioned caller must not accidentally open the codec's default
+    // by supplying an explicit null source. Direct unversioned probes remain supported.
+    do {
+        _ = try editor.dispatch("save_editor_open", params: ["contract": TrainerSaveEditorContract.version, "source": NSNull()])
+        try SaveTransactionJourney.require(false, "ambiguous versioned source opened a default")
+    } catch let refusal as SaveFailure {
+        try SaveTransactionJourney.require(refusal.code == "invalid_request", "wrong ambiguous source refusal")
+    }
+    let versioned = try editor.dispatch("save_editor_open", params: ["contract": TrainerSaveEditorContract.version])
+    let handle = ["workspaceId": versioned["workspaceId"]!]
+    let inventory = try editor.dispatch("save_editor_inventory", params: handle)
+    try SaveTransactionJourney.require(inventory["sources"] != nil, "inventory acquired a workspace write precondition")
+    _ = try editor.dispatch("save_editor_close", params: handle)
     let doc = try editor.dispatch("save_editor_open", params: [:])
     let identity = doc.filter { ["workspaceId", "baselineGeneration"].contains($0.key) }
     let file = try service.resolve().first!

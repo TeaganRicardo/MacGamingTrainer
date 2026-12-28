@@ -102,7 +102,7 @@ for line in sys.stdin:
             hold("open")
         opened.add(workspace)
         result = {
-            "workspaceId": workspace, "baselineGeneration": generation, "sourceSHA256": "fixture-hash",
+            "workspaceId": workspace, "baselineGeneration": generation, "sourceSHA256": "a" * 64,
             "source": {**source, "kind": "currentFile"}, "target": params.get("target", source),
             "domains": localized_assist if assist_window else [initial_domain], "review": review(),
         }

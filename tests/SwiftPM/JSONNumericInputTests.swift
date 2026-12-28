@@ -104,6 +104,82 @@ final class JSONNumericInputTests: XCTestCase {
                           WorkbenchState(connected: false, controls: ["field": minusValue]))
     }
 
+    func testTypedWorkbenchWireFieldsPreserveMissingNullAndSignedZero() throws {
+        let state = WorkbenchState(connected: false, controls: [
+            "empty": .init(), "explicit": .init(value: .null),
+            "zero": .init(binding: ["ids": .array([.real(-0.0), .integer(0)])])
+        ])
+        let fields = try state.wireFields()
+        guard case .object(let controls)? = fields["controls"],
+              case .object(let empty)? = controls["empty"], case .object(let explicit)? = controls["explicit"],
+              case .object(let row)? = controls["zero"], case .object(let binding)? = row["binding"],
+              case .array(let ids)? = binding["ids"], ids.count == 2, case .real(let zero) = ids[0] else {
+            return XCTFail("typed wire shape or signed-zero identity was lost")
+        }
+        XCTAssertNil(empty["value"])
+        XCTAssertEqual(explicit["value"], .null)
+        XCTAssertEqual(zero.bitPattern, (-0.0 as Double).bitPattern)
+        XCTAssertEqual(ids[1], .integer(0))
+    }
+
+    func testOwnerRetainedSelectionRequiresCurrentExactOwnerAndChoice() throws {
+        typealias State = WorkbenchState
+        let action = State.Control(binding: ["native": .integer(1)])
+        let owner: BackendFields = ["generation": .string("G1"), "room": .string("R1"), "witness": .real(0)]
+        let choices = [State.Choice(id: "first"), State.Choice(id: "second")]
+        func report(_ scope: BackendFields? = owner, options: [State.Choice] = choices,
+                    connected: Bool = true, frozen: Bool = false) -> State {
+            State(connected: connected, controls: [
+                "subject": .init(choices: options, inputEnabled: !frozen, selectionOwner: scope),
+                "operation": action
+            ])
+        }
+        let previous = report()
+        var next = report()
+        next.controls["operation"]?.binding = ["native": .integer(2)]
+        XCTAssertTrue(next.retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(nil).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report([:]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(owner.merging(["room": .string("R2")]) { _, new in new })
+            .retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(owner.merging(["witness": .real(-0.0)]) { _, new in new })
+            .retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(options: [.init(id: "first")]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(options: [.init(id: "second", enabled: false)]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(options: [.init(id: "second", latched: true)]).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(connected: false).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(report(frozen: true).retainsSelection("second", inputID: "subject", from: previous))
+        XCTAssertFalse(next.retainsSelection("second", inputID: "subject", from: report(nil)))
+        XCTAssertFalse(next.retainsSelection("second", inputID: "subject", from: report(options: [.init(id: "first")])))
+        // Only a confirmed operation may replace a retired exact choice.
+        var replacement = report(options: [.init(id: "first"), .init(id: "successor")])
+        replacement.controls["subject"]?.selected = .string("first")
+        replacement.controls["subject"]?.selectionReplacement = .init(previous: "second", successor: "successor")
+        XCTAssertEqual(replacement.replacementSelection(of: "second", inputID: "subject", from: previous), "successor")
+        XCTAssertNil(replacement.replacementSelection(of: "first", inputID: "subject", from: previous))
+        XCTAssertNil(replacement.replacementSelection(of: "second", inputID: "subject", from: report(nil)))
+        var wrongOwner = replacement
+        wrongOwner.controls["subject"]?.selectionOwner?["room"] = .string("R2")
+        XCTAssertNil(wrongOwner.replacementSelection(of: "second", inputID: "subject", from: previous))
+        var oldStillExists = replacement
+        oldStillExists.controls["subject"]?.choices?.append(.init(id: "second"))
+        XCTAssertNil(oldStillExists.replacementSelection(of: "second", inputID: "subject", from: previous))
+        var disabled = replacement
+        disabled.controls["subject"]?.choices = [.init(id: "first"), .init(id: "successor", enabled: false)]
+        XCTAssertNil(disabled.replacementSelection(of: "second", inputID: "subject", from: previous))
+        var ordinary = replacement
+        ordinary.controls["subject"]?.selectionReplacement = nil
+        ordinary.controls["subject"]?.selected = .string("first")
+        XCTAssertNil(ordinary.replacementSelection(of: "second", inputID: "subject", from: previous))
+        XCTAssertTrue(ordinary.retainsSelection("successor", inputID: "subject", from: replacement))
+        XCTAssertNil(replacement.replacementSelection(of: "successor", inputID: "subject", from: ordinary))
+        // Foundation may re-spell numeric zero; the Host separately adopts
+        // exact raw wire kinds on receipt. A stable text/integer owner round-trips.
+        let wireState = report(["generation": .string("G1"), "room": .integer(2)])
+        let wire = try JSONEncoder().encode(wireState)
+        XCTAssertEqual(try JSONDecoder().decode(State.self, from: wire), wireState)
+    }
+
     func testExplicitMetricPreEntryWire() throws {
         let grant = MetricPreEntry(token: UUID(), phase: .awaitingOwner)
         let control = WorkbenchState.Control(preEntry: grant)

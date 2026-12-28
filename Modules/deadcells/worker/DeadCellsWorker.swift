@@ -46,40 +46,6 @@ final class DeadCellsWorker: WorkerAdapter {
                                 normalize: DeadCellsPreferences.normalizeProfile)
     }
 
-    private struct OfflineProfileReceipt: WorkerResponse {
-        struct Body: Codable {
-            let profiles: [BackendProfileEntry]?
-            let profileBytes: String?
-            let shortcuts: BackendFields?
-            let desired: BackendFields?
-            let profileRecoveryPath: String?
-        }
-
-        let reply: WorkerReply
-
-        func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-            let payload = reply.payload
-            if let bytes = payload["profileBytes"] as? String {
-                let body = Body(profiles: nil, profileBytes: bytes, shortcuts: nil, desired: nil, profileRecoveryPath: nil)
-                return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
-            }
-            guard let rows = payload["profiles"] as? [[String: Any]] else { throw BackendStorageError.malformed }
-            let profiles = try rows.map { row -> BackendProfileEntry in
-                guard let id = row["id"] as? String, let name = row["name"] as? String,
-                      let updatedAt = row["updatedAt"] as? String else { throw BackendStorageError.malformed }
-                return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
-                    newerSchemaVersion: row["newerSchemaVersion"] as? String,
-                    newerPayloadVersion: row["newerPayloadVersion"] as? String,
-                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
-            }
-            let body = Body(profiles: profiles, profileBytes: nil,
-                            shortcuts: try (payload["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
-                            desired: try (payload["desired"] as? [String: Any])?.mapValues(BackendValue.init),
-                            profileRecoveryPath: payload["profileRecoveryPath"] as? String)
-            return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
-        }
-    }
-
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
         if request.command.hasPrefix("core.save.") {
             return try saves.service.managementReply(request.command, fields: request.params)
@@ -97,7 +63,7 @@ final class DeadCellsWorker: WorkerAdapter {
                 if action == .loadProfile {
                     return packSession.loadedProfile(reply, prefs: preferences).wireResponse
                 }
-                return OfflineProfileReceipt(reply: reply)
+                return OfflineProfileMetadataResponse(reply: reply, requiresInventoryOrExport: true)
             case .diagnostics:
                 return MixedWorkerManagementResponse(reply: try profileCommand(action, params), layout: .diagnostics)
             default: break

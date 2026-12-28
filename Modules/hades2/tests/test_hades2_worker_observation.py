@@ -98,6 +98,10 @@ def fixtures():
     yield case("expired deadline cannot acknowledge a partial reply",
                dict(pages=pages, limit=limit, expired=True), state=unicode, error="Timed out receiving resident status")
     for name, index, change, events, error in (
+        ("oversized aggregate rejected before first ACK", 0, {"totalBytes": 8 * 1_048_576 + 1}, (),
+         "Invalid resident status length"),
+        ("per-page limit enforced before append", 0, {"__trainerStatusPage": "a" * (limit + 1)}, (),
+         "Resident status exceeds its declared length"),
         ("boolean first offset", 0, {"offset": False}, (), "Unexpected resident snapshot page"),
         ("small reply not eligible for paging", 0, {"totalBytes": limit}, (), "Invalid resident status length"),
         ("later page changed declared length", 1, {"totalBytes": total + 1}, first_ack, "Unexpected resident snapshot page"),
@@ -129,6 +133,7 @@ def main():
                                     "testDeclaredNumericAndResourceOwnership", "testDeclaredAcquisitionEvidence",
                                     "testDeclaredWorldAndTraitOwners", "testDeclaredExitTargetsKeepRoomMenusAndWarnings", "testDeclaredShortcutReceipt"],
                            inputs={"CORPUS": corpus, "LABEL_CORPUS": label_corpus}, test_sources=[
+                               ROOT / "Sources/Backend/State/WorkerObservation.swift",
                                ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
                                worker / "Hades2PublishedState.swift", fixture, *label_sources,
                                ROOT / "Sources/Core/Runtime/WorkbenchState.swift",

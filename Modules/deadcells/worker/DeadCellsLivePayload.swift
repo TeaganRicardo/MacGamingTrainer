@@ -5,12 +5,29 @@ import Foundation
 /// equipment decoration and the wardrobe selection cache. The presenter keeps
 /// only the last wardrobe owner, so unchanged runs do not repeat selections.
 struct DeadCellsLivePresenter {
-    private struct WardrobeOwner: Equatable {
-        let pid: Int32
-        let runID: Int
-        let profileGeneration: Int
-        let witness: DeadCellsLiveObservation.WardrobeWitness
-        let ownedDLC: Set<String>
+    /// One catalogue scope on both sides of the partial observation. Names
+    /// are opaque bytes. Omitted ownership is never the same as an empty DLC set.
+    struct WardrobeOwner: Equatable {
+        let pid: Int32, runID: Int32
+        let profileGeneration: Int, generation: Int
+        let outfitID: Data, headID: Data
+        let ownedDLC: Set<Data>
+
+        init?(_ live: [String: Any]) {
+            guard live["phase"] as? String == "ready",
+                  let pid = BackendFiles.integer(live["pid"]).flatMap(Int32.init(exactly:)), pid > 0,
+                  let run = BackendFiles.integer(live["runId"]).flatMap(Int32.init(exactly:)),
+                  let profile = BackendFiles.integer((live["permanentRunes"] as? [String: Any])?["profileGeneration"]),
+                  (0...Int(Int32.max)).contains(profile),
+                  let witness = live["wardrobeWitness"] as? [String: Any],
+                  let generation = BackendFiles.integer(witness["generation"]), (1...Int(Int32.max)).contains(generation),
+                  let outfit = witness["outfitID"] as? String, DeadCellsLiveObservation.isIdentifier(outfit),
+                  let head = witness["headID"] as? String, DeadCellsLiveObservation.isIdentifier(head),
+                  let dlc = live["ownedDlc"] as? [String], dlc.allSatisfy(DeadCellsLiveObservation.isIdentifier)
+            else { return nil }
+            self.pid = pid; runID = run; profileGeneration = profile; self.generation = generation
+            outfitID = Data(outfit.utf8); headID = Data(head.utf8); ownedDLC = Set(dlc.map { Data($0.utf8) })
+        }
     }
 
     private var wardrobeOwner: WardrobeOwner?
@@ -119,10 +136,8 @@ struct DeadCellsLivePresenter {
         }.map { Self.choiceJSON($0.choice) }
 
         if let witness = observation.wardrobeWitness {
-            let owner = WardrobeOwner(pid: pid, runID: observation.runID,
-                                      profileGeneration: observation.permanentRunes.profileGeneration,
-                                      witness: witness, ownedDLC: ownedDLC)
-            if owner != wardrobeOwner {
+            let owner = WardrobeOwner(live)
+            if owner == nil || owner != wardrobeOwner {
                 let active = DeadCellsLiveCatalog.WardrobeWitness(
                     generation: witness.generation, outfitID: witness.outfitID, headID: witness.headID)
                 if let selection = catalog.wardrobeChoices(witness: active, ownedDLC: ownedDLC, head: false) {

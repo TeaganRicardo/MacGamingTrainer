@@ -30,6 +30,5 @@
   {"name": "pack_reset_desired", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "pack_restore", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
   {"name": "pack_set_desired", "timeoutSeconds": 6.0, "requiresTrustedTarget": true, "supportsOfflineIntent": true, "requiresTargetOwnership": true},
-  {"name": "pack_select_equipment", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": true},
   {"name": "pack_action", "timeoutSeconds": 15.0, "requiresTrustedTarget": true, "supportsOfflineIntent": false, "requiresTargetOwnership": true}
 ]

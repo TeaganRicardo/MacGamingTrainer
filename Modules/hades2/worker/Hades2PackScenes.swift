@@ -210,8 +210,15 @@ enum Hades2PackScenes {
             for index in doorChoices.indices { doorChoices[index].selected = doorChoices[index].id == selected }
             choices += doorChoices
         } }
-        let firstDoor = (doors.first(where: { state["workbenchExit"] == .string($0.id) }) ?? doors.first)?.id, firstTarget = choices.first { $0.group == firstDoor && $0.selected == true }
-        var c: [String:Control] = ["worldExitDoor": .init(choices:doors,selected:firstDoor.map(BackendValue.string)), "worldExitTarget": .init(choices:choices,selected:firstTarget.map{.string($0.id)}), "applyWorldExit":action(evidence,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable")]
+        // Door tokens come from the actual run, hero, source room and door
+        // instance. Applied/cancelled plans remain separate from picker identity.
+        let firstDoor = doors.first?.id, firstTarget = choices.first { $0.group == firstDoor && $0.selected == true }
+        let doorOwner: BackendFields? = generation.flatMap { generation in
+            guard !generation.isEmpty, !doors.isEmpty else { return nil }
+            return ["generation": .string(generation),
+                    "doors": .array(doors.map(\.id).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.map(BackendValue.string))]
+        }
+        var c: [String:Control] = ["worldExitDoor": .init(choices:doors,selected:firstDoor.map(BackendValue.string),selectionOwner:doorOwner), "worldExitTarget": .init(choices:choices,selected:firstTarget.map{.string($0.id)}), "applyWorldExit":action(evidence,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable")]
         let occurrence = fields(world["occurrence"]), pending = available ? text(occurrence["target"]) : nil, lease = pending == nil ? nil : text(occurrence["leaseToken"])
         var options:[Choice] = [], plans:BackendFields = [:]
         if available { for row in rows(state["occurrenceTargets"]) { guard let id = text(row["id"]), let source = text(row["sourceId"]) else { continue }; options.append(.init(id:id,title:.init("hades2.occurrence.target."+source),section:row["kind"] == .string("shop") ? .init("hades2.occurrence.shop") : row["kind"] == .string("character") ? .init("hades2.occurrence.characters") : nil)) ; if lease == nil { plans[id] = native("apply_world_occurrence",params:["target":.string(id)],generation:generation) } } }
@@ -267,6 +274,7 @@ enum Hades2PackScenes {
         let generation = text(state["catalogGeneration"])
         let source = ready ? rows(state["currentRunTraits"]) : []
         var controls: [String:Control] = [:], subjects: [Choice] = []
+        var traitOwner: BackendFields?, mixedOwners = false
         var levels: [String:Variant] = [:], rarities: [String:Variant] = [:], uses: [String:Variant] = [:]
         var evidence: [String:BackendFields] = [:], presentations: [String:[String:Presentation]] = [:]
 
@@ -281,6 +289,14 @@ enum Hades2PackScenes {
                   let count = row["sameNameCount"]?.number.flatMap(Int64.init(exactly:)),
                   case .string(let rarity) = row["rarity"] else { continue }
             let id = "\(g.utf8.count):" + g + "\(r.utf8.count):" + r + instance
+            if enabled, let generation, !generation.isEmpty, !g.isEmpty, !r.isEmpty {
+                // Match the native receipt's observed generation and actual run.
+                // The selected instance must independently remain in its choices.
+                var owner: BackendFields = ["generation": .string(generation), "traitGeneration": .string(g), "run": .string(r)]
+                if let hero = text(fields(fields(state["metricOwnerScope"])["hero"])["token"]) { owner["hero"] = .string(hero) }
+                if let prior = traitOwner, !WorkbenchState.Control.sameBinding(prior, owner) { mixedOwners = true }
+                else { traitOwner = owner }
+            } else { mixedOwners = true }
             let labels = names { language in
                 text(row[language == "en" ? "englishName":"displayName"]) ??
                 text(row[language == "en" ? "displayName":"englishName"]) ??
@@ -349,7 +365,8 @@ enum Hades2PackScenes {
             }
             presentations["remove_trait",default:[:]][id] = removal
         }
-        controls["currentRunTrait"] = .init(choices:subjects,selected:(subjects.first(where: { state["workbenchTrait"] == .string($0.id) }) ?? subjects.first).map{.string($0.id)})
+        controls["currentRunTrait"] = .init(choices:subjects,selected:subjects.first.map{.string($0.id)},
+                                           selectionOwner:mixedOwners ? nil : traitOwner)
         controls["traitLevel"] = .init(variants:levels)
         controls["traitRarity"] = .init(variants:rarities)
         controls["traitUses"] = .init(variants:uses)

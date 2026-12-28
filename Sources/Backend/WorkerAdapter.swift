@@ -265,27 +265,44 @@ struct MixedWorkerManagementResponse: WorkerResponse {
 /// management. Their mixed live/detached load replies remain module-owned.
 struct OfflineProfileMetadataResponse: WorkerResponse {
     private struct Body: Codable {
-        let profiles: [BackendProfileEntry]?
-        let saved: Bool?
-        let deleted: Bool?
-        let name: String?
-        let profileBytes: String?
+        var profiles: [BackendProfileEntry]?
+        var saved: Bool?
+        var deleted: Bool?
+        var name: String?
+        var profileBytes: String?
+        var shortcuts: BackendFields?
+        var desired: BackendFields?
+        var profileRecoveryPath: String?
     }
 
     let reply: WorkerReply
+    // Some commands promise an inventory (or a byte export); the general
+    // metadata response also permits a standalone saved/deleted summary.
+    var requiresInventoryOrExport = false
 
     func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
         let payload = reply.payload
-        let rows = try (payload["profiles"] as? [[String: Any]])?.map { row -> BackendProfileEntry in
-            guard let id = row["id"] as? String, let name = row["name"] as? String,
-                  let updatedAt = row["updatedAt"] as? String else { throw CocoaError(.fileReadCorruptFile) }
-            return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
-                newerSchemaVersion: row["newerSchemaVersion"] as? String,
-                newerPayloadVersion: row["newerPayloadVersion"] as? String,
-                shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+        let body: Body
+        if requiresInventoryOrExport, let bytes = payload["profileBytes"] as? String {
+            // Export is opaque. It is not an inventory or a request to decode the profile.
+            body = Body(profileBytes: bytes)
+        } else {
+            let rows = payload["profiles"] as? [[String: Any]]
+            guard !requiresInventoryOrExport || rows != nil else { throw BackendStorageError.malformed }
+            let profiles = try rows?.map { row -> BackendProfileEntry in
+                guard let id = row["id"] as? String, let name = row["name"] as? String,
+                      let updatedAt = row["updatedAt"] as? String else { throw BackendStorageError.malformed }
+                return BackendProfileEntry(id: id, name: name, updatedAt: updatedAt,
+                    newerSchemaVersion: row["newerSchemaVersion"] as? String,
+                    newerPayloadVersion: row["newerPayloadVersion"] as? String,
+                    shortcuts: try (row["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init))
+            }
+            body = Body(profiles: profiles, saved: payload["saved"] as? Bool, deleted: payload["deleted"] as? Bool,
+                        name: payload["name"] as? String, profileBytes: payload["profileBytes"] as? String,
+                        shortcuts: try (payload["shortcuts"] as? [String: Any])?.mapValues(BackendValue.init),
+                        desired: try (payload["desired"] as? [String: Any])?.mapValues(BackendValue.init),
+                        profileRecoveryPath: payload["profileRecoveryPath"] as? String)
         }
-        let body = Body(profiles: rows, saved: payload["saved"] as? Bool, deleted: payload["deleted"] as? Bool,
-                        name: payload["name"] as? String, profileBytes: payload["profileBytes"] as? String)
         return try TypedWorkerReply(body: body, target: BackendTargetScope(evidence: reply.target)).encode(id: id, identity: identity)
     }
 }

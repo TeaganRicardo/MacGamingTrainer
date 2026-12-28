@@ -26,6 +26,28 @@ struct HadesTraitEdit {
         return matches(rows)
     }
 
+    /// Extract the presentation successor from an already confirmed update
+    /// receipt. The retired members and all previous groups cannot be
+    /// mistaken for the replacement, even when several choices share a name.
+    static func confirmedReplacement(of selected: String, previous: HadesColdConnect.Observation,
+                                     current: HadesColdConnect.Observation) -> HadesPackTraitCatalog.Replacement? {
+        let key = Data(selected.utf8)
+        guard previous.ready, current.ready, previous.pid == current.pid,
+              previous.heroID.utf8.elementsEqual(current.heroID.utf8),
+              let before = index(previous.fields["traits"]), let after = index(current.fields["traits"]),
+              let name = before[key]?["name"] as? String, after[key] == nil,
+              let oldMembers = membership(before), let retired = oldMembers[key],
+              let newMembers = membership(after),
+              newMembers.values.allSatisfy({ $0.isDisjoint(with: retired) }) else { return nil }
+        let replacements = after.filter { id, row in
+            before[id] == nil && (row["name"] as? String)?.utf8.elementsEqual(name.utf8) == true
+        }
+        guard replacements.count == 1, let (id, row) = replacements.first,
+              let members = newMembers[id], oldMembers.values.allSatisfy({ $0.isDisjoint(with: members) }),
+              let successor = row["instanceId"] as? String else { return nil }
+        return .init(previous: selected, successor: successor)
+    }
+
     init(_ action: SelectedWorkerCommand, params: Row, previous: HadesColdConnect.Observation, catalog: HadesCatalog) throws {
         let invalid = WorkerFailure("invalid_value", "hades.error.invalidValue")
         let unsupported = WorkerFailure("runtime_not_ready", "hades.error.unsupportedTrait")

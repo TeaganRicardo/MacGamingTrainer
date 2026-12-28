@@ -10,11 +10,9 @@
 
 #include "fishhook.h"
 #include "TimeWarpMath.h"
+#include "TimeWarpReadback.h"
 
 #define MGT_EXPORT __attribute__((visibility("default")))
-#define MGT_TIME_WARP_ABI 2u
-#define MGT_MIN_SPEED 0.0
-#define MGT_MAX_SPEED 10.0
 #define MGT_IMAGE_FILTER_CAPACITY 1024u
 
 enum {
@@ -72,7 +70,7 @@ static void unlock_install(void) {
 }
 
 static bool valid_speed(double speed) {
-    return isfinite(speed) && speed >= MGT_MIN_SPEED && speed <= MGT_MAX_SPEED;
+    return mgt_time_warp_valid_coefficient(speed);
 }
 
 static double offset_ticks_at(uint64_t real_now) {

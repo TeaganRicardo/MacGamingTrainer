@@ -24,7 +24,7 @@ def build(output):
         *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
         ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerSave.swift",
-        *(state / f"{name}.swift" for name in ("BackendFiles", "BackendTargetProbe", "RuntimeRecovery",
+        *(state / f"{name}.swift" for name in ("BackendFiles", "AtomicFilePublication", "BackendTargetProbe", "RuntimeRecovery",
                                                "SteamBundleInstall", "WorkerLifecycle")),
         *sorted((backend / "Save").glob("*.swift")),
         *sorted((MODULE / "worker/Save").rglob("*.swift")),

@@ -5,9 +5,17 @@ import Foundation
 struct Hades2ResidentObservation {
     typealias Object = [String: Any]
     private static let domains = ["resources", "elements", "currentRunTraits"]
-    private(set) var generation: String?
-    private(set) var revision: Int?
-    private var collections: Object = [:]
+    private struct Baseline {
+        var revision: Int?
+        let collections: Object
+    }
+    private var baseline = OwnerBoundObservation<Data, Baseline>()
+    var generation: String? { baseline.scope.map { String(decoding: $0, as: UTF8.self) } }
+    var revision: Int? { baseline.value?.revision }
+
+    // The native slot holds 256 KiB. Budget at most 32 such payloads in
+    // aggregate (8 MiB); do not reserve a caller-declared unbounded length.
+    private static let maximumSnapshotBytes = 8 * 1_048_576
 
     struct Failure: Error, CustomStringConvertible {
         let description: String
@@ -21,8 +29,10 @@ struct Hades2ResidentObservation {
         return Int(exactly: n)
     }
 
-    mutating func discardRevision() { revision = nil }
-    mutating func invalidate() { self = Self() }
+    mutating func discardRevision() {
+        if let scope = baseline.scope { baseline.update(for: scope) { $0.revision = nil } }
+    }
+    mutating func invalidate() { baseline.bind(nil) }
 
     /// Localize only fresh domains. A rejected revision must not advance the acknowledged baseline.
     mutating func consume(
@@ -44,28 +54,29 @@ struct Hades2ResidentObservation {
               keys.allSatisfy({ Self.domains.contains($0) && payload[$0] == nil }) else {
             throw Failure("Invalid retained resident collection")
         }
-        let changed = !matches(incoming)
-        guard keys.allSatisfy({ !changed && collections[$0] != nil }) else {
+        let scope = Data(incoming.utf8)
+        let prior = baseline.value(for: scope)
+        let changed = baseline.scope != scope
+        guard keys.allSatisfy({ prior?.collections[$0] != nil }) else {
             throw Failure("Resident collection baseline is unavailable")
         }
-        if !changed, let revision, next <= revision {
+        if let previous = prior?.revision, next <= previous {
             throw Failure("Resident observation revision did not advance")
         }
         if changed { revalidateText() }
         var localized = try localize(payload)
-        for key in keys { localized[key] = collections[key] }
+        for key in keys { localized[key] = prior?.collections[key] }
         // JSONSerialization uses immutable containers. Swift arrays and dictionaries copy on write.
-        let reset = changed && generation != nil
-        collections = [:]
-        for key in Self.domains { collections[key] = localized[key] }
-        generation = incoming
-        revision = next
+        let reset = changed && baseline.scope != nil
+        let collections = localized.filter { Self.domains.contains($0.key) }
+        baseline.bind(scope)
+        baseline.publish(Baseline(revision: next, collections: collections), for: scope)
         return (localized, reset)
     }
 
     // Generations are opaque identities, not canonically equivalent display strings.
     func matches(_ incoming: String) -> Bool {
-        generation?.utf8.elementsEqual(incoming.utf8) == true
+        baseline.scope == Data(incoming.utf8)
     }
 
     func acceptsCatalog(_ payload: Object, requested: String) -> Bool {
@@ -79,24 +90,23 @@ struct Hades2ResidentObservation {
         first: Object, resultLimit: Int, deadline: ContinuousClock.Instant,
         acknowledge: () throws -> Void, readNext: (_ offset: Int) throws -> Object
     ) throws -> Data {
-        guard let total = integer(first["totalBytes"]), total > resultLimit else {
-            throw Failure("Invalid resident status length")
+        func page(_ row: Object) -> BoundedSnapshotPages.Page {
+            .init(offset: integer(row["offset"]) ?? -1, totalBytes: integer(row["totalBytes"]) ?? -1,
+                  bytes: (row["__trainerStatusPage"] as? String).map { Data($0.utf8) } ?? Data())
         }
-        var page = first
-        var output = Data()
-        while true {
-            guard integer(page["offset"]) == output.count, integer(page["totalBytes"]) == total else {
-                throw Failure("Unexpected resident snapshot page")
+        do {
+            return try BoundedSnapshotPages.read(first: page(first), singlePageLimit: resultLimit,
+                maximumBytes: maximumSnapshotBytes, deadline: deadline, release: acknowledge) { offset in
+                    page(try readNext(offset))
+                }
+        } catch let failure as BoundedSnapshotPages.Failure {
+            switch failure {
+            case .length: throw Failure("Invalid resident status length")
+            case .sequence: throw Failure("Unexpected resident snapshot page")
+            case .empty: throw Failure("Missing resident status fragment")
+            case .exceedsLength: throw Failure("Resident status exceeds its declared length")
+            case .expired: throw Failure("Timed out receiving resident status")
             }
-            guard let fragment = page["__trainerStatusPage"] as? String, !fragment.isEmpty else {
-                throw Failure("Missing resident status fragment")
-            }
-            output.append(contentsOf: fragment.utf8)
-            guard output.count <= total else { throw Failure("Resident status exceeds its declared length") }
-            if output.count == total { return output }
-            guard ContinuousClock.now < deadline else { throw Failure("Timed out receiving resident status") }
-            try acknowledge()
-            page = try readNext(output.count)
         }
     }
 }

@@ -14,7 +14,8 @@ enum DeadCellsPackNavigation {
             ("common", ["invincibility", "infiniteHealth", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer", "gameSpeed"]),
             ("runActions", ["infiniteFlasks", "unlimitedJumps", "revealHidden", "oneHitKills", "noKnockback", "freeMovement", "ignoreDoorConditions", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop", "teleportToExit", "restockShop", "equipmentDropChance", "extraFoodDropChance", "extraGemDropChance", "blueprintDropChance"]),
             ("mutations", ["removeMutation", "resetMutations", "acquireMutation"]),
-            ("equipment", ["equippedSlot", "gearLevel", "quality", "makeLegendary", "setModifier", "reforge", "acquireEquipment", "wearOutfit", "wearHead"]),
+            ("equipment", ["equipmentEditor", "equippedSlot", "gearLevelInput", "gearQualityInput", "modifierChoice",
+                           "gearLevel", "quality", "makeLegendary", "setModifier", "reforge", "acquireEquipment", "wearOutfit", "wearHead"]),
             ("progression", ["bossStemCells", "forgeLevel", "forgeInvestedPlusPlus", "forgeInvestedS", "recyclingLevel", "goldReservesLevel", "unlockBlueprint", "unlockRune", "unlockOutfit", "collectorProgress"]),
         ]
         let management = ["refreshStatus", "saveEditor", "saveManagement", "disableAll", "profiles", "shortcuts",
@@ -42,11 +43,14 @@ enum DeadCellsPackNavigation {
                 for (id, result) in zip(ids, actual) {
                     let metric = rules.first { $0.id == id }
                     let row = model.workbench.rows.first { $0.id == id }
-                    let title = metric?.title ?? row!.title, icon = metric?.icon ?? row!.icon
+                    let editor = model.workbench.editors.first { $0.id == id || $0.inputs.contains { $0.id == id } }
+                    let input = editor?.inputs.first { $0.id == id }
+                    let title = metric?.title ?? row?.title ?? input?.title ?? editor!.title
+                    let icon = metric?.icon ?? row?.icon ?? editor!.icon
                     let reason = metric.map(model.unavailableReason) ?? row.map(model.unavailableReason) ?? nil
                     precondition(result.title == localization.string(title) && result.icon == .declared(icon)
                                  && result.detail == localization.string(sectionTitle) && result.canNavigate
-                                 && result.isAvailable == (reason == nil) && result.isAvailable == offline.contains(id)
+                                 && result.isAvailable == (reason == nil) && result.isAvailable == (editor != nil || offline.contains(id))
                                  && result.unavailableReason == reason.map { localization.string($0) })
                     let query = localization.string(title, language: alternate) + " " + localization.string(sectionTitle, language: language)
                     precondition(search.search(query, localization).contains { $0.id == result.id })
