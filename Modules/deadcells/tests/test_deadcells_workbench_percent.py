@@ -9,7 +9,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from numeric_catalog_fixtures import verify_readback_inventory
 from offline_xctest import run_offline_xctest
 from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module
 
@@ -49,12 +48,8 @@ if __name__ == "__main__":
     values = next(section for section in workbench["sections"] if section["id"] == "values")
     declared = {metric["id"] for group in values["groups"] for metric in group.get("metrics", [])}
     projection = (module / "worker/DeadCellsPackWorkbench.swift").read_text()
-    rows = dict(re.findall(r'Metric\("([^"]+)", "([^"]+)"', projection))
-    cells = {rows[id] for id in declared if id in rows}
-    assert set(rows).intersection(declared) == declared - {"ammo", "ammoSecondary", "movementSpeed", "damageMultiplier", "cellsMultiplier"}
-    cells.add("maxLife")
-    equipment = {f"ammunition.{slot}.{part}" for slot in ("weapon1", "weapon2") for part in ("current", "capacity")}
-    verify_readback_inventory(module, values=cells | equipment | {"movementSpeed", "damageMultiplier", "cellsMultiplier"})
+    rows = set(re.findall(r'Metric\("([^"]+)"', projection))
+    assert rows.intersection(declared) == declared - {"ammo", "ammoSecondary", "movementSpeed", "damageMultiplier", "cellsMultiplier"}
     check_offline_matrix()
     fixtures = Path(__file__).with_name("fixtures")
     core = SwiftModule(

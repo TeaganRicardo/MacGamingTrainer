@@ -1,15 +1,10 @@
 # Manual native checks
 
-These opt-in recovery probes preserve independent fixture boundaries retired from routine CI in #1802. They use only disposable peers and test data. They do not add discovered test entrypoints or require a game.
+These checks do not run in CI. Run one when you change the code it covers. They use only disposable peers and test data and need no game. All need a Swift toolchain.
 
-```sh
-python3 tests/dev/check_bootstrap_pipe.py
-python3 Modules/hades/tests/dev/check_owned_handoff.py
-```
-
-- `check_bootstrap_pipe.py`: real child pipes, exact recovery records, cancellation and no replay (Linux/macOS).
-- `check_owned_handoff.py`: Hades I Connect across a cooperating owned peer, including the Rosetta peer on Apple Silicon macOS; verifies journal continuity and child cleanup across a changed lifetime (Linux/macOS).
-
-Other manual packaging and CI-report checks are documented in their respective development runbooks.
-
-See [the #2121 fixture disposition](../../docs/reference/core/retired-fixture-disposition-2121.md) for preserved historical cases and coverage gaps.
+| Command | Run it after changing |
+| --- | --- |
+| `python3 tests/dev/check_bootstrap_pipe.py` | The bootstrap child pipes and their recovery records: cancellation, no replay (Linux and macOS). |
+| `python3 Modules/hades/tests/dev/check_owned_handoff.py` | How Hades I hands Connect over between owned peers: recovery journal and child cleanup. On Apple Silicon it includes the Rosetta peer (Linux and macOS). |
+| `python3 tests/dev/test_native_binding_generator.py` | `Tools/BindingGenerator`. Compares its output with the Python reference. |
+| `python3 tests/dev/test_native_fixture_layout.py` | The Swift fixture layout or its build cache. Compares it with the Python reference. |
