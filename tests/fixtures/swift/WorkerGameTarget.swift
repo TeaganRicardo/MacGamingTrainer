@@ -129,6 +129,49 @@ private func checkExecutableProof(_ directory: URL) throws {
 }
 #endif
 
+/// An in-memory peer records ACK calls; only the disposable journal touches disk.
+private func checkOnlineSession(_ directory: URL) throws {
+    let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent("journal.json"),
+        codec: JournalFormat.availableReceipts(version: 3, previous: .ownedMailboxReceipts(version: 2, migratesReceipts: 1)))
+    let target = BackendTarget(lifetime: .init(pid: 8, identity: "sample"), executable: TrainerTargetExecutable("/sample"))
+    let session = RuntimeTargetSession<Bool, Int>(journal: journal, desired: false)
+    let owner = try session.bind(target)
+    try session.observe(7, for: owner, verifiedReady: true)
+    let known = try session.beginOnline(owner, method: "set", requestID: "one")
+    var releases = 0
+    try session.settleOnline(known, for: owner, receipt: .confirmed(["accepted": false])) {
+        let row = try journal.read()?.requests.first
+        check(row?.requestID == "one" && row?.outcome == .confirmed &&
+              row?.receipt?["accepted"] as? Bool == false, "release follows the exact durable business outcome")
+        releases += 1
+    }
+    check(try journal.read() == nil && session.ready && releases == 1, "confirmed row retires only after one ACK")
+    do {
+        try session.settleOnline(known, for: owner, receipt: .confirmed([:])) { releases += 1 }
+        fatalError("duplicate settlement")
+    } catch RecoveryFailure.lifetime {}
+    let notStarted = try session.beginOnline(owner, method: "set", requestID: "refused")
+    try session.withdrawOnline(notStarted, for: owner)
+    check(try journal.read() == nil && session.ready && releases == 1, "not started withdraws without ACK")
+    let terminal = try session.beginOnline(owner, method: "set", requestID: "terminal")
+    try session.settleOnline(terminal, for: owner, receipt: .unconfirmed(["ackSequence": 4])) {
+        check(try journal.read()?.requests.first?.outcome == .unconfirmed, "terminal evidence persisted before ACK")
+        releases += 1
+    }
+    check(!session.ready && session.observed == nil && releases == 2, "unconfirmed invalidates the observation")
+    check(journal.earlierMailboxOutcome(for: owner.lifetime, requestID: "terminal")?.completedUnconfirmed == true,
+          "repeat is identified only by the earlier terminal action")
+    try session.observe(8, for: owner, verifiedReady: true)
+    let pending = try session.beginOnline(owner, method: "set", requestID: "pending")
+    _ = try session.bind(target) // Same lifetime, different bound session.
+    do {
+        try session.settleOnline(pending, for: owner, receipt: .confirmed([:])) { releases += 1 }
+        fatalError("retired owner")
+    } catch RecoveryFailure.lifetime {}
+    check(journal.earlierMailboxOutcome(for: owner.lifetime)?.requestID == "pending" && releases == 2,
+          "stale completion cannot write, ACK or replay on a replacement binding")
+}
+
 /// A game folder without an application bundle, in any Steam library.
 private func checkInstalledFile(_ home: URL) throws {
     let files = FileManager.default
@@ -267,6 +310,7 @@ enum WorkerGameTargetTest {
         try checkExecutableProof(home.appendingPathComponent("proof"))
         #endif
         try checkInstalledFile(home)
+        try checkOnlineSession(home)
         let uniqueHome = home.appendingPathComponent("unique")
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
         try checkUniqueInstall(uniqueHome)

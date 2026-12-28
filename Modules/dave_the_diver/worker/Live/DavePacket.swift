@@ -174,8 +174,16 @@ extension DaveLive {
             guard let reply = try? JSONDecoder().decode([UInt32].self, from: bytes),
                   let packet = retainedPacket(reply, method: method),
                   let snapshot = try? Snapshot(reply, request: packet) else { return nil }
-            return ["method": method, "requestId": requestID, "ackSequence": sequence,
-                    "accepted": snapshot.accepted, "generation": Int(snapshot.generation)]
+            return snapshot.receipt(method: method, requestID: requestID, sequence: sequence)
+        }
+
+        /// Only a decoded reply with this packet's verified echo reaches here.
+        /// A fully verified rejection is a known outcome, never a claimed success.
+        func receipt(method: String, requestID: String?, sequence: UInt64) -> [String: Any] {
+            var receipt: [String: Any] = ["method": method, "ackSequence": sequence,
+                                          "accepted": accepted, "generation": Int(generation)]
+            receipt["requestId"] = requestID
+            return receipt
         }
 
         init(_ reply: [UInt32], request: Packet) throws {

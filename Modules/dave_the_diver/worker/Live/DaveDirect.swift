@@ -351,10 +351,14 @@ final class DaveDirect {
     // did. Persist an unconfirmed mutation before releasing its ticket; a
     // terminal read failure needs no mutation record.
     func exchange<Result>(_ frame: [UInt8],
-                          unconfirmed: ((UInt64) throws -> Void)? = nil,
+                          settle: ((Result?, UInt64, () throws -> Void) throws -> Void)? = nil,
                           decode: ([UInt32]) throws -> Result) throws -> Result {
         #if canImport(Darwin)
         guard let mailbox else { throw NotStarted(targetLost: true) }
+        func release(_ result: Result?, _ sequence: UInt64, _ ticket: MailboxTicket) throws {
+            if let settle { try settle(result, sequence) { try mailbox.acknowledge(ticket) } }
+            else { try mailbox.acknowledge(ticket) } // Observation only.
+        }
         let reply: MailboxCommandReply
         do {
             reply = try mailbox.execute(
@@ -365,9 +369,8 @@ final class DaveDirect {
                 packet: { _ in Data(frame) }
             )
         } catch let failure as MailboxUnconfirmed {
-            try unconfirmed?(failure.sequence)
-            try mailbox.acknowledge(failure.ticket)
-            throw unconfirmed == nil ? DaveLive.observationUnavailable : DaveLive.unknown.asCompletedUnconfirmed
+            try release(nil, failure.sequence, failure.ticket)
+            throw settle == nil ? DaveLive.observationUnavailable : DaveLive.unknown.asCompletedUnconfirmed
         } catch MailboxFailure.notStarted(let targetLost) {
             throw NotStarted(targetLost: targetLost)
         } catch MailboxFailure.notSent, MailboxFailure.rejected {
@@ -391,11 +394,10 @@ final class DaveDirect {
         let result: Result
         do { result = try decode(JSONDecoder().decode([UInt32].self, from: Data(reply.text.utf8))) }
         catch {
-            try unconfirmed?(reply.sequence)
-            try mailbox.acknowledge(reply.ticket)
-            throw unconfirmed == nil ? DaveLive.observationUnavailable : DaveLive.unknown.asCompletedUnconfirmed
+            try release(nil, reply.sequence, reply.ticket)
+            throw settle == nil ? DaveLive.observationUnavailable : DaveLive.unknown.asCompletedUnconfirmed
         }
-        try mailbox.acknowledge(reply.ticket)
+        try release(result, reply.sequence, reply.ticket)
         return result
         #else
         throw DaveLive.unavailable
