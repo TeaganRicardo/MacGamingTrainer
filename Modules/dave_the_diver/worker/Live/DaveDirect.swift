@@ -307,7 +307,7 @@ final class DaveDirect {
               endpoint.isCurrent(), currentTarget(target)?.same(target.lifetime) == true else {
             throw DaveLive.unavailable
         }
-        mailbox = try CommandMailbox(endpoint)
+        mailbox = try CommandMailbox(endpoint, wakeConsumer: true)
         // Discovery is not a binding. Record the target only after its actual
         // lease was installed; Connect closes the old session after discovery.
         activeTarget = target
