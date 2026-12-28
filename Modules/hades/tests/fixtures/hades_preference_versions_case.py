@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from hades_connected_vectors import ALIASES, defaults, resident_features
+from hades_connected_vectors import ALIASES, METRIC_GATES, defaults, resident_features
 from portable_worker_fixture import launch_worker_fixture
 
 ADDED = {
@@ -15,6 +15,7 @@ ADDED = {
     8: {"dodgeBonus", "dashIntervalMultiplier"},
     9: {"criticalBonus", "enemyProjectileSpeedMultiplier", "enemyHealthMultiplier"},
     10: {"attackHitboxMultiplier", "specialHitboxMultiplier", "castDurationMultiplier"},
+    11: set(METRIC_GATES),
 }
 LEGACY = {"infiniteHealth": True, "infiniteMoney": True, "forceEnableRerolls": True}
 BINDINGS = {
@@ -37,11 +38,16 @@ def profile(name, version, features):
 
 def run(binary):
     expected, cases = {}, {}
-    for version in range(1, 11):
+    for version in range(1, 12):
         changes = LEGACY if version < 3 else {7: {"autoFishing": True}, 8: {"dodgeBonus": 7.5},
-                                               9: {"criticalBonus": 5}}.get(version, {})
+                                               9: {"criticalBonus": 5}, 10: {"damageMultiplier": 1.5, "dashBonus": 3},
+                                               11: {"damageMultiplier": 1.5, "dashBonusLocked": True}}.get(version, {})
         cases[str(version)] = {"schemaVersion": version, "features": historic(version, **changes)}
         expected[str(version)] = {"features": defaults(**changes)}
+        if version < 11:
+            for name in changes:
+                if name + "Locked" in METRIC_GATES:
+                    expected[str(version)]["features"][name + "Locked"] = True
     first_generation = {
         "invincibility": False, "moneyNoDecrease": False, "rerollsNoDecrease": False, "fullGodGauge": False,
         "damageMultiplier": 1, "moveSpeedMultiplier": 1, "attackSpeedMultiplier": 1, "dashBonus": 0,
@@ -52,14 +58,14 @@ def run(binary):
     cases["extra-v1"] = {"schemaVersion": 1, "features": first_generation | {"unexpectedSetting": False}}
     cases["bad-v1"] = {"schemaVersion": 1, "features": defaults()}
     cases["bad-v6"] = {"schemaVersion": 6, "features": historic(5)}
-    cases["ambiguous"] = {"schemaVersion": 10, "features": defaults() | {"fullHealth": False}}
-    cases["future"] = {"schemaVersion": 11, "features": {"futureToggle": True}}
+    cases["ambiguous"] = {"schemaVersion": 11, "features": defaults() | {"fullHealth": False}}
+    cases["future"] = {"schemaVersion": 12, "features": {"futureToggle": True}}
     for key in ("bad-v1", "extra-v1", "bad-v6", "ambiguous"):
         expected[key] = {"error": "preferences_failed"}
     expected["future"] = {"error": "preferences_unsupported_schema"}
     profiles = {
         "Legacy": profile("Legacy", 2, historic(2, **LEGACY)),
-        "Future": profile("Future", 11, {"future": True}),
+        "Future": profile("Future", 12, {"future": True}),
     }
     visible = resident_features(money=True) | {"fullHealth": True, "forceRerolls": True}
     with tempfile.TemporaryDirectory(prefix="hades-preference-versions-") as tmp:

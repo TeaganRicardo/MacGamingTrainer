@@ -488,6 +488,30 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(previous?["Gems"]?["locked"])
     }
 
+    func testMetricLockReceiptsAndReleasePreserveTheConfiguredValue() throws {
+        for id in HadesPreferences.metricFeatures {
+            let gate = id + "Locked", lock = id + "Lock"
+            let target: Double = id == "dashBonus" ? 3 : 1.5
+            let saved = try HadesPreferences.edit(HadesPreferences.defaults, action: .setFeature,
+                                                   params: ["feature": id, "value": target])
+            var receipt = HadesPreferences.detached(saved)
+            func control() -> [String: Any]? { HadesPackReadings.controls(receipt)[lock] }
+            XCTAssertEqual(control()?["value"] as? Bool, true, id)
+            XCTAssertEqual(control()?["active"] as? Bool, false, id)
+            receipt["connected"] = true
+            receipt["heroReady"] = true
+            XCTAssertEqual(control()?["active"] as? Bool, false, id)
+            receipt["activeFeatures"] = [gate: true]
+            XCTAssertEqual(control()?["active"] as? Bool, true, id)
+            receipt["dormantFeatures"] = [gate: true]
+            XCTAssertEqual(control()?["active"] as? Bool, false, id)
+            let released = try HadesPreferences.edit(saved, action: .setFeature, params: ["feature": gate, "value": false])
+            XCTAssertEqual((released[id] as? NSNumber)?.doubleValue, target)
+            XCTAssertEqual(released[gate] as? Bool, false)
+            XCTAssertThrowsError(try HadesPreferences.edit(released, action: .setFeature, params: ["feature": gate, "value": 1]))
+        }
+    }
+
     func testOfflineCatalogAndLegacyPreferenceFactors() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("mgt-hades-workbench-percent-\(UUID().uuidString)", isDirectory: true)
@@ -541,13 +565,22 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(actualToggles, expectedToggles)
         XCTAssertEqual(counts, ["dashBonus", "health", "maxHealth", "money", "rerolls", "godGauge"])
         XCTAssertEqual(Set(fields.keys), combat.union(gains).union(bonus))
-        XCTAssertEqual(Set(metrics.compactMap { $0.lock?.id }), ["healthLock", "moneyLock", "rerollsLock"])
+        let locked = combat.union(bonus).union(["dashBonus"])
+        XCTAssertEqual(Set(metrics.compactMap { $0.lock?.id }),
+                       Set(locked.map { $0 + "Lock" }).union(["healthLock", "moneyLock", "rerollsLock"]))
+        for metric in metrics where locked.contains(metric.id) {
+            let lock = try XCTUnwrap(metric.lock)
+            XCTAssertEqual(lock.id, metric.id + "Lock")
+            XCTAssertEqual(lock.action.live.params["feature"], .string(metric.id + "Locked"))
+            XCTAssertEqual(lock.action.live.valueParam, "value")
+            XCTAssertEqual(metric.resetTitle != nil, combat.contains(metric.id))
+        }
         XCTAssertEqual(metrics.first(where: { $0.id == "godGauge" })?.feature, "fullGodGauge")
         let speedRow = try XCTUnwrap(workbench.speed)
         let speedField = speedRow.speedField
         actions[speedRow.id] = speedRow.action
         let hostSettings = Set(actions.filter { $0.value.live.command == "set_feature" }.keys)
-        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).union(["gameSpeed"])
+        let workerSettings = HadesPreferences.featureKeys.subtracting(HadesPreferences.toggles).subtracting(HadesPreferences.metricGates).union(["gameSpeed"])
         XCTAssertEqual(hostSettings, workerSettings)
         XCTAssertEqual(hostSettings.subtracting(["dashBonus"]).subtracting(workerSettings), [])
         XCTAssertNotEqual(hostSettings.subtracting(["dashBonus"]), workerSettings)
