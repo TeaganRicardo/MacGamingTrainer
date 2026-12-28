@@ -12,8 +12,13 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private let game: UUID
     private let steamLaunch: WorkerSteamLaunch
     private let helper: URL
+    private let appID: String
     private let journal: RuntimeRecoveryJournal
     private let lifecycle = DeadCellsMailboxLifecycle()
+    private var metricAuthority = MetricPreEntryAuthority<DeadCellsMailboxLifecycle.Lease, Int32>()
+    // Only a previously verified stopped installation can extend its provisional
+    // grant across the first discovery, before the native lease is installed.
+    private var pendingInstallation: URL?
     private var session: DeadCellsLiveSession?
     /// A bootstrap that the game refused without a mailbox. Reading again
     /// must not stop the same process again; a new process may try. A game
@@ -36,6 +41,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         game = uuid
         steamLaunch = WorkerSteamLaunch(manifest: fields, probe: probe)
         helper = manifest.deletingLastPathComponent().appendingPathComponent(DeadCellsDirect.helper)
+        appID = fields["steamAppId"] as? String ?? ""
         journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("direct-request.json"),
                                          codec: DeadCellsRecoveryJournal.format)
     }
@@ -160,12 +166,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         let game = self.game
         do {
             return try probe.locate { candidate in
-                var uuid = UUID().uuid
-                let read = withUnsafeMutableBytes(of: &uuid) {
-                    mgtRdvReadFileUuid(candidate.executable.url.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_EXECUTE),
-                                       $0.bindMemory(to: UInt8.self).baseAddress)
-                }
-                guard read != 0, UUID(uuid: uuid) == game else { throw Unsupported() }
+                guard Self.supportsExecutable(candidate.executable.url, game: game) else { throw Unsupported() }
             }
         } catch is Unsupported {
             throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild")
@@ -176,12 +177,80 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
     }
 
+    private static func supportsExecutable(_ url: URL, game: UUID) -> Bool {
+        var uuid = UUID().uuid
+        let read = withUnsafeMutableBytes(of: &uuid) {
+            mgtRdvReadFileUuid(url.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_EXECUTE),
+                               $0.bindMemory(to: UInt8.self).baseAddress)
+        }
+        return read != 0 && UUID(uuid: uuid) == game
+    }
+
+    private func verifiedInstallation() -> URL? {
+        guard !appID.isEmpty,
+              let candidate = SteamBundleInstall.uniqueExecutable("deadcells", home: BackendDataLayout.home,
+                                                                   appID: appID, directory: "Dead Cells"),
+              Self.supportsExecutable(candidate, game: game),
+              (try? DeadCellsDirect.verifiedOverlay(
+                  executablePath: candidate.path,
+                  patchURL: WorkerConfiguration.manifestURL.deletingLastPathComponent()
+                      .appendingPathComponent(DeadCellsDirect.patchResource))) != nil else { return nil }
+        return TrainerTargetExecutable(candidate.path).url
+    }
+
+    func metricPreEntry(_ opportunity: DeadCellsMetricOpportunity) -> MetricPreEntry? {
+        switch opportunity {
+        case .unavailable:
+            pendingInstallation = nil
+            metricAuthority.retire()
+            return nil
+        case .stopped:
+            // A stopped page alone is not evidence. Use the exact compatible,
+            // unique installation only when no running target exists, or pin
+            // the same selected installation's first actual process before a
+            // verified lease arrives. This read neither attaches nor launches.
+            do {
+                guard let installed = verifiedInstallation() else {
+                    pendingInstallation = nil
+                    metricAuthority.retire()
+                    return nil
+                }
+                let running = try locate()
+                guard running == nil || (pendingInstallation == installed && running?.executable.url == installed) else {
+                    pendingInstallation = nil
+                    metricAuthority.retire()
+                    return nil
+                }
+                let grant = metricAuthority.observe(acquisition: installed.path, lifetime: running?.lifetime,
+                                                     lease: nil, owner: nil)
+                pendingInstallation = grant == nil ? nil : installed
+                return grant
+            } catch {
+                pendingInstallation = nil
+                metricAuthority.retire()
+                return nil
+            }
+        case .waiting, .ready:
+            pendingInstallation = nil
+            guard let session, session.isCurrent, session.usable, let lease = session.metricLease else {
+                metricAuthority.retire()
+                return nil
+            }
+            let owner: Int32?
+            if case .ready(let token) = opportunity { owner = token } else { owner = nil }
+            return metricAuthority.observe(acquisition: session.target.executable.url.path,
+                                           lifetime: session.target.lifetime, lease: lease, owner: owner)
+        }
+    }
+
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
         lifecycle.setEmitter(emit)
         return lifecycle
     }
 
     func close() {
+        pendingInstallation = nil
+        metricAuthority.retire()
         session?.close()
         session = nil
     }
@@ -225,6 +294,7 @@ final class DeadCellsLiveSession {
 
     var isCurrent: Bool { endpoint.isCurrent() }
     var usable: Bool { lease != nil && lease?.tainted == false && session.binding != nil }
+    var metricLease: DeadCellsMailboxLifecycle.Lease? { usable && isCurrent ? lifecycleLease : nil }
 
     init(_ target: BackendTarget, game: UUID, helper: URL, journal: RuntimeRecoveryJournal,
          lifecycle: DeadCellsMailboxLifecycle,
@@ -309,7 +379,7 @@ final class DeadCellsLiveSession {
             if let owner = session.binding, let previous = session.observed {
                 try? session.observe(previous, for: owner, verifiedReady: false)
             }
-            return .waiting(pid: target.lifetime.pid)
+            return .waiting(pid: target.lifetime.pid, verifiedNoRun: refused.refusal == .notInRun)
         } catch let refused as Refused {
             if let owner = session.binding, let previous = session.observed {
                 try session.observe(previous, for: owner, verifiedReady: false)
@@ -327,15 +397,20 @@ final class DeadCellsLiveSession {
     /// consumer reads it back; a mismatch there is an unknown outcome.
     func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
         let deadline = ContinuousClock.now.advanced(by: .seconds(Self.exchangeSeconds))
-        guard let run = session.observed?.runID, session.ready else {
+        guard let previous = session.observed, session.ready else {
             throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
         }
+        let run = previous.runID
+        let scoped = DeadCellsLiveFields.metricOwnerFields.contains(write.field)
+        guard !scoped || previous.metricOwner != nil else { throw Self.disconnected }
         do {
             return try exchange("live_set", affectsPreferences: DeadCellsPreferences.tracks(field: write.field), deadline: deadline, packet: {
-                DeadCellsLivePacket.encode(sequence: $0, operation: write.operation, value: write.argument, run: run)
+                DeadCellsLivePacket.encode(sequence: $0, operation: write.operation, value: write.argument, run: run,
+                                           target: scoped ? previous.metricOwner! : 0)
             }, verdict: { receipt in
-                // Another run lowers the request to a read.
-                guard receipt.runID == run else { return .stale }
+                // Another run or explicit scope refusal lowers the request to a read.
+                guard receipt.runID == run, receipt.outcome != "stale_metric_owner" else { return .stale }
+                guard !scoped || receipt.metricOwner == previous.metricOwner else { return .contradicted }
                 return write.confirmed(by: receipt) ? .accepted : .contradicted
             })
         } catch let refused as Refused {

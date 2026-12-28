@@ -70,7 +70,7 @@ from overlay_fields import (  # noqa: E402
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
-    PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK, FACTOR_LOCKS, FACTOR_LOCK_SHIFT,
+    PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK, FACTOR_LOCKS, FACTOR_LOCK_SHIFT, METRIC_OWNER_FIELDS, RUN_LOCKS, SET_METRIC_LOCK,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, DROP_CHANCE_BITS, LOOT_CHANCES, DROP_CHANCES, CELL_DROP_BONUS_SHIFT, CELL_DROP_MULTIPLIER_MAX,
 )
 
@@ -1116,13 +1116,6 @@ class LiveUpdate:
         self.emit("UnsafeCast", dst=heal, src=skill)
         return heal
 
-    def observe_healings(self, heal):
-        count = self.constant(0)
-        disabled = self.emit("JNull", reg=heal, offset=0)
-        self.emit("Mov", dst=count, src=self.call(13794, heal))  # Heal.get_healings
-        self.jump_to(disabled, len(self.instructions))
-        return count
-
     def use_scroll(self, operation, argument, length, game, hero, hud, outcome):
         other = self.emit("JNotEq", a=operation, b=self.constant(ADD_SCROLL), offset=0)
         self.emit("Mov", dst=outcome, src=self.literal("scroll_unavailable"))
@@ -1332,6 +1325,68 @@ class LiveUpdate:
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         self.jump_to(skip, len(self.instructions))
 
+    def guard_metric_owner(self, operation, target, packet, length, owner, heal):
+        # Read a scoped token from the existing request word (plain edits) or
+        # the four-byte suffix (run-lock commands). A stale request is a read,
+        # not an invitation to acquire the new object's current value.
+        scoped, stale, lock_owner = self.constant(0), self.constant(0), self.constant(0)
+        for name in METRIC_OWNER_FIELDS:
+            other = self.emit("JNotEq", a=operation, b=self.constant(EDITABLE[name][0]), offset=0)
+            self.emit("Mov", dst=scoped, src=self.constant(1))
+            missing = [self.emit("JNotEq", a=target, b=owner, offset=0)]
+            if name == "healings":
+                missing.append(self.emit("JNull", reg=heal, offset=0))
+            valid = self.emit("JAlways", offset=0)
+            for jump in missing:
+                self.jump_to(jump, len(self.instructions))
+            self.emit("Mov", dst=operation, src=self.constant(0))
+            self.emit("Mov", dst=stale, src=self.constant(1))
+            for jump in (other, valid):
+                self.jump_to(jump, len(self.instructions))
+        another = self.emit("JNotEq", a=operation, b=self.constant(SET_METRIC_LOCK), offset=0)
+        for name in RUN_LOCKS:
+            other = self.emit("JNotEq", a=target, b=self.constant(EDITABLE[name][0]), offset=0)
+            self.emit("Mov", dst=scoped, src=self.constant(1))
+            bad_length = self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size + 4), offset=0)
+            self.emit("Mov", dst=lock_owner, src=self.call(313, packet, self.constant(REQUEST_HEADER.size)))
+            valid = self.emit("JEq", a=lock_owner, b=owner, offset=0)
+            self.jump_to(bad_length, len(self.instructions))
+            self.emit("Mov", dst=operation, src=self.constant(0))
+            self.emit("Mov", dst=stale, src=self.constant(1))
+            for jump in (other, valid):
+                self.jump_to(jump, len(self.instructions))
+        self.jump_to(another, len(self.instructions))
+        return scoped, stale, lock_owner
+
+    def confirm_metric_owner(self, scoped, game, hero, data, inventory, profile, run, req_seq):
+        # A stock setter may call game code. Recheck rather than reporting
+        # stale references as the receipt of a successful scoped mutation.
+        other = self.emit("JEq", a=scoped, b=self.constant(0), offset=0)
+        changed = [
+            self.emit("JNotEq", a=game, b=self.get(self.read_global(429, "pr.$Game"), "ME"), offset=0),
+            self.emit("JNotEq", a=hero, b=self.get(game, "hero"), offset=0),
+            self.emit("JNotEq", a=data, b=self.get(game, "data"), offset=0),
+            self.emit("JNotEq", a=inventory, b=self.get(hero, "inventory"), offset=0),
+            self.emit("JNotEq", a=run, b=self.get(data, "curRunId"), offset=0),
+        ]
+        user = self.get(game, "user")
+        changed.append(self.emit("JNull", reg=user, offset=0))
+        changed.append(self.emit("JNotEq", a=profile, b=self.get(user, "itemMeta"), offset=0))
+        unchanged = self.emit("JAlways", offset=0)
+        for jump in changed:
+            self.jump_to(jump, len(self.instructions))
+        self.metric_locks.retire_owner()
+        empty = self.register("String")
+        self.emit("Null", dst=empty)
+        # The existing bridge classifies a null completed READY receipt as
+        # completed-unreadable: never confirm or replay the changed owner.
+        self.emit("SetGlobal", **{"global": self.resp_text, "src": empty})
+        self.emit("SetGlobal", **{"global": self.resp_status, "src": self.constant(DC_RESP_READY)})
+        self.emit("SetGlobal", **{"global": self.resp_seq, "src": req_seq})
+        self.skip("JAlways")
+        for jump in (other, unchanged):
+            self.jump_to(jump, len(self.instructions))
+
     def _emit_globals_intake(self):
         """Emit Boot.update request intake strictly through appended bridge globals."""
         frames = self.read_global(self.frame_count, 3)
@@ -1402,6 +1457,8 @@ class LiveUpdate:
         for status_code, jumps in ((DC_RESP_WAITING, waiting_jumps), (DC_RESP_MALFORMED, malformed_jumps)):
             for jump in jumps:
                 self.jump_to(jump, len(self.instructions))
+            if status_code == DC_RESP_WAITING:
+                self.metric_locks.retire_owner()
             self.emit("SetGlobal", **{"global": self.started_seq, "src": req_seq})
             self.emit("Null", dst=empty_text)
             self.emit("SetGlobal", **{"global": self.resp_text, "src": empty_text})
@@ -1438,6 +1495,9 @@ class LiveUpdate:
         self.jump_to(same_run, len(self.instructions))
 
         heal = self.enabled_heal_skill(hero)
+        metric_owner = self.metric_locks.observe_owner(hero, data, inventory, profile, run, token_sequence)
+        scoped_metric, stale_metric, lock_owner = self.guard_metric_owner(
+            operation, expected_target, packet, length, metric_owner, heal)
         hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
         for name, (ordinal, _) in EDITABLE.items():
             next_action = self.emit("JNotEq", a=operation, b=self.constant(ordinal), offset=0)
@@ -1451,6 +1511,7 @@ class LiveUpdate:
         payload_end = [
             self.emit("JSGte", a=self.constant(REQUEST_HEADER.size), b=length, offset=0),
             self.emit("JEq", a=operation, b=self.constant(APPLY_PREFERENCES), offset=0),
+            self.emit("JEq", a=operation, b=self.constant(SET_METRIC_LOCK), offset=0),
             self.emit("JEq", a=operation, b=self.constant(RESET_MUTATIONS), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_LEVEL), offset=0),
             self.emit("JEq", a=operation, b=self.constant(SET_GEAR_QUALITY), offset=0),
@@ -1466,7 +1527,12 @@ class LiveUpdate:
         self.disable_effects(operation, hero, data)
         outcome, detail = self.literal("blocked"), self.literal("-")
         self.apply_preferences(operation, argument, expected_target, packet, length, hero, data, outcome)
-        self.metric_locks.command(operation, expected_target, argument, length, run, hero, inventory, outcome)
+        self.metric_locks.command(operation, expected_target, argument, length, run, hero, inventory, outcome,
+                                  lock_owner, metric_owner)
+        self.confirm_metric_owner(scoped_metric, game, hero, data, inventory, profile, run, req_seq)
+        fresh = self.emit("JEq", a=stale_metric, b=self.constant(0), offset=0)
+        self.emit("Mov", dst=outcome, src=self.literal("stale_metric_owner"))
+        self.jump_to(fresh, len(self.instructions))
         self.set_malaise_immunity(operation, argument, outcome)
         self.use_scroll(operation, argument, length, game, hero, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
@@ -1524,7 +1590,10 @@ class LiveUpdate:
             elif field.name == "activeBossCells":
                 observed = self.as_string(self.call(223, user))  # User.br_numActivated, including mode overrides.
             elif field.name == "healings":
-                observed = self.as_string(self.observe_healings(heal))
+                observed = self.literal("-")
+                absent = self.emit("JNull", reg=heal, offset=0)
+                self.emit("Mov", dst=observed, src=self.as_string(self.call(13794, heal)))
+                self.jump_to(absent, len(self.instructions))
             elif field.name in self.feature_flags:
                 observed = self.as_string(self.read_global(self.feature_flags[field.name], 7))
             elif field.name in self.multiplier_slots:
@@ -1560,6 +1629,7 @@ class LiveUpdate:
             collector,
             wardrobe,
             self.metric_locks.receipt(),
+            self.call(20, self.literal("O,"), self.as_string(metric_owner)),
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)

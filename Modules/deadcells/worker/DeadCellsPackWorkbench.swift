@@ -61,6 +61,7 @@ struct DeadCellsPackWorkbench {
     let selectedSlot: String?
     let descriptions: [String: [String: String]]
     let statusKey: String?
+    var preEntry: Fields? = nil
 
     var ready: Bool { live?["phase"] as? String == "ready" }
     var pid: Int? { live?["pid"] as? Int }
@@ -97,6 +98,27 @@ struct DeadCellsPackWorkbench {
     private var item: Fields? { gear.first { $0["slot"] as? String == selectedSlot } }
     private var unavailable: String { ready ? "deadcells.status.notAvailableInRun" : statusKey ?? "deadcells.status.connectionUnavailable" }
     private var runOwner: Fields? { guard ready, let pid, let run else { return nil }; return ["pid": pid, "runId": run] }
+    private var metricOwner: Fields? {
+        guard var owner = runOwner, let token = live?["metricOwner"] as? Int, token > 0 else { return nil }
+        owner["metricOwner"] = token
+        return owner
+    }
+
+    /// A provisional grant never contains a value or a native binding. A ready
+    /// control must independently have its actual value and exact owner.
+    private func metricControl(value: Any?) -> Fields {
+        if ready {
+            let owner = metricOwner
+            var result = control(value: value, binding: value != nil ? owner : nil,
+                                 issue: value == nil || owner == nil ? unavailable : nil)
+            if value != nil, owner != nil, preEntry?["phase"] as? String == "eligibleOwner" {
+                result["preEntry"] = preEntry
+            }
+            return result
+        }
+        if let preEntry, preEntry["phase"] as? String == "awaitingOwner" { return ["preEntry": preEntry] }
+        return control(issue: unavailable)
+    }
     private var sceneOwner: Fields? {
         guard var owner = runOwner, let scene else { return nil }; owner["sceneId"] = scene; return owner
     }
@@ -144,15 +166,20 @@ struct DeadCellsPackWorkbench {
             if ["malaise", "levelTime"].contains(metric.id), let value = reading as? Double {
                 reading = (value * 100).rounded() / 100
             }
-            controls[metric.id] = control(value: reading, binding: metric.editable ? runOwner : nil,
-                                           issue: reading == nil ? unavailable : nil)
+            if DeadCellsLiveFields.metricOwnerFields.contains(metric.field) {
+                controls[metric.id] = metricControl(value: reading)
+            } else {
+                controls[metric.id] = control(value: reading, binding: metric.editable && reading != nil ? runOwner : nil,
+                                              issue: reading == nil ? unavailable : nil)
+            }
         }
         for (id, field) in Self.lockFields {
             let factor = DeadCellsMetricLocks.factors.contains(field)
             let target = ready ? metricLocks?[field] : nil
             let armed = factor ? desired[field + "Locked"] as? Bool : target.map { $0 > 0 }
             let available = ready ? target != nil && observed[field] != nil : factor
-            var lock = control(value: armed, binding: ready ? runOwner : nil, issue: available ? nil : unavailable)
+            var lock = factor ? control(value: armed, binding: ready ? runOwner : nil, issue: available ? nil : unavailable)
+                : metricControl(value: available ? armed : nil)
             let actual = DeadCellsMetricLocks.wire(field, observed[field])
             let wanted = factor ? DeadCellsMetricLocks.wire(field, desired[field]) : actual
             lock["active"] = ready && armed == true && (target ?? 0) > 0
@@ -192,7 +219,8 @@ struct DeadCellsPackWorkbench {
             controls[setting.id] = result
         }
         for (id, field) in [("refillFlasks", "healings"), ("liftCurse", "curseCounter"), ("clearMalaise", "heroInfection")] {
-            controls[id] = owned(runOwner, issue: observed[field] == nil ? unavailable : nil)
+            controls[id] = owned(id == "liftCurse" ? metricOwner : runOwner,
+                                 issue: observed[field] == nil ? unavailable : nil)
         }
         controls["addScroll"] = owned(runOwner)
         for id in ["revealMap", "activateTeleporters", "refreshShop", "restockShop"] { controls[id] = owned(sceneOwner) }

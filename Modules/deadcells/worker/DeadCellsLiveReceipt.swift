@@ -158,6 +158,7 @@ struct DeadCellsLiveReceipt: Equatable {
     let runID: Int32
     let values: [String: DeadCellsLiveValue]
     let profileGeneration: Int32
+    let metricOwner: Int32?
     let outcome: String
     let levelID: String?
     let sceneID: Int32
@@ -187,11 +188,15 @@ struct DeadCellsLiveReceipt: Equatable {
     /// Nil for anything but a valid receipt for this command sequence.
     init?(_ text: String, sequence: UInt64) {
         let tokens = text.split(separator: Self.separator, omittingEmptySubsequences: false).map(String.init)
-        guard tokens.count == Self.tokenCount || (tokens.count == Self.tokenCount + 1
-                && DeadCellsMetricLocks.decode(tokens[Self.tokenCount]) != nil),
-              tokens[0] == String(sequence), let run = Int32(tokens[1]) else {
-            return nil
+        guard (Self.tokenCount...Self.tokenCount + 2).contains(tokens.count),
+              tokens[0] == String(sequence), let run = Int32(tokens[1]) else { return nil }
+        if tokens.count > Self.tokenCount {
+            guard DeadCellsMetricLocks.decode(tokens[Self.tokenCount]) != nil else { return nil }
         }
+        if tokens.count == Self.tokenCount + 2 {
+            guard let owner = DeadCellsLiveFields.metricOwner(tokens[Self.tokenCount + 1]) else { return nil }
+            metricOwner = owner
+        } else { metricOwner = nil }
         guard tokens.allSatisfy(Self.validToken) else { return nil }
         let fields = Array(tokens[2..<(2 + Self.fieldCount)])
         let trailing = Array(tokens[(2 + Self.fieldCount)...])
@@ -235,7 +240,7 @@ struct DeadCellsLiveReceipt: Equatable {
 /// What one Direct read showed: no connected game, a game outside a run, or a run.
 enum DeadCellsLiveRead {
     case stopped
-    case waiting(pid: Int32)
+    case waiting(pid: Int32, verifiedNoRun: Bool = false)
     case ready(pid: Int32, receipt: DeadCellsLiveReceipt)
 }
 
@@ -313,6 +318,10 @@ struct DeadCellsUnresolvedEffect {
     let affectsPreferences: Bool
 }
 
+enum DeadCellsMetricOpportunity {
+    case stopped, waiting, ready(Int32), unavailable
+}
+
 /// A live run reached over the Direct route (#1724).
 protocol DeadCellsLiveRoute: AnyObject {
     /// Launch Dead Cells via Steam when no instance is running. Never connects.
@@ -332,6 +341,7 @@ protocol DeadCellsLiveRoute: AnyObject {
     func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect]
     /// Observe lifecycle hints scoped to this route's installed game lease.
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)?
+    func metricPreEntry(_ opportunity: DeadCellsMetricOpportunity) -> MetricPreEntry?
     func close()
 }
 
@@ -339,6 +349,7 @@ extension DeadCellsLiveRoute {
     func launch() throws {
         throw WorkerFailure("unsupported_platform", "deadcells.live.unsupportedPlatform")
     }
+    func metricPreEntry(_ opportunity: DeadCellsMetricOpportunity) -> MetricPreEntry? { nil }
     func recoverOutcome(requestID: String) throws -> Bool { false }
     func unresolvedEffects() throws -> [DeadCellsUnresolvedEffect] { [] }
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? { nil }

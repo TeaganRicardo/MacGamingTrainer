@@ -20,9 +20,10 @@ final class DeadCellsPreferenceTests: XCTestCase {
         }
     }
 
-    private func report(live: [String: Any]?, desired: [String: Any]) throws -> WorkbenchState {
+    private func report(live: [String: Any]?, desired: [String: Any],
+                        preEntry: [String: Any]? = nil) throws -> WorkbenchState {
         let projection = DeadCellsPackWorkbench(live: live, desired: desired, waiting: false,
-                                                selectedSlot: nil, descriptions: [:], statusKey: nil)
+                                                selectedSlot: nil, descriptions: [:], statusKey: nil, preEntry: preEntry)
         return try JSONDecoder().decode(WorkbenchState.self, from: JSONSerialization.data(withJSONObject: projection.report))
     }
 
@@ -63,6 +64,35 @@ final class DeadCellsPreferenceTests: XCTestCase {
         for (id, _, _) in fields {
             XCTAssertNotEqual(observed.controls[id]?.binding, next.controls[id]?.binding)
         }
+        // The actual Worker report must neither fake a reading/binding before
+        // the first owner nor lend a provisional grant to selected equipment.
+        let grant = UUID()
+        let waiting = try report(live: nil, desired: DeadCellsPreferences.defaults,
+                                 preEntry: ["token": grant.uuidString, "phase": "awaitingOwner"])
+        let values = ["health", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse",
+                      "scrollFragments", "levelTime", "extraJumps"]
+        let locks = ["brutalityLock", "tacticsLock", "survivalLock", "curseLock", "scrollFragmentsLock"]
+        for id in values + locks {
+            XCTAssertEqual(waiting.controls[id]?.preEntry?.token, grant, id)
+            XCTAssertNil(waiting.controls[id]?.binding, id)
+            XCTAssertNil(waiting.controls[id]?.value, id)
+            XCTAssertNil(waiting.controls[id]?.issue, id)
+        }
+        for id in ["ammo", "ammoSecondary", "malaise", "bossStemCells", "damageMultiplierLock"] {
+            XCTAssertNil(waiting.controls[id]?.preEntry, id)
+        }
+        let native: [String: Any] = ["phase": "ready", "pid": 1234, "runId": 12, "metricOwner": 71,
+                                     "rows": [["id": "curseCounter", "value": 0]],
+                                     "metricLocks": ["curseCounter": 0]]
+        let ready = try report(live: native, desired: DeadCellsPreferences.defaults,
+                               preEntry: ["token": grant.uuidString, "phase": "eligibleOwner"])
+        XCTAssertEqual(ready.controls["curse"]?.preEntry?.token, grant)
+        XCTAssertEqual(ready.controls["curseLock"]?.preEntry?.token, grant)
+        XCTAssertEqual(ready.controls["curse"]?.binding?["metricOwner"]?.number, 71)
+        XCTAssertEqual(ready.controls["curse"]?.value?.number, 0)
+        XCTAssertNil(ready.controls["flasks"]?.preEntry) // no actual Heal skill
+        XCTAssertNil(ready.controls["flasks"]?.binding)
+        XCTAssertNotNil(ready.controls["flasks"]?.issue)
         print("deadcells_workbench_multiplier_receipt_lanes_ok")
     }
 

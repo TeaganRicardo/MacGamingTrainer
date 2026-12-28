@@ -2,7 +2,7 @@
 
 from overlay_fields import (
     DECIMAL_SCALE, EDITABLE, FACTOR_LOCK_SHIFT, FACTOR_LOCKS,
-    REQUEST_HEADER, RUN_LOCKS, SCROLL_ITEMS, SET_METRIC_LOCK,
+    METRIC_OWNER_FIELDS, REQUEST_HEADER, RUN_LOCKS, SCROLL_ITEMS, SET_METRIC_LOCK,
 )
 
 
@@ -12,6 +12,13 @@ class MetricLocks:
         self.targets = {name: update.new_global(3, f"metricLock.{name}") for name in (*RUN_LOCKS, *FACTOR_LOCKS)}
         self.owner = update.new_global(update.types["tool.Inventory"], "metricLockInventory")
         self.run = update.new_global(3, "metricLockRun")
+        # Read and compare actual owner references at request time, using the
+        # existing bridge sequence for an opaque, lease-scoped generation.
+        owner_types = ("en.Hero", "tool.GameData", "tool.Inventory", "tool.ItemMetaManager", 3)
+        self.owner_witness = [update.new_global(update.types[k] if isinstance(k, str) else k,
+                                                   "metricOwner." + name)
+                              for k, name in zip(owner_types, ("hero", "data", "inventory", "profile", "run"), strict=True)]
+        self.owner_generation = update.new_global(3, "metricOwner.generation")
 
     def store(self, slot, value):
         self.u.emit("SetGlobal", **{"global": slot, "src": value})
@@ -19,6 +26,37 @@ class MetricLocks:
     def finish(self, *jumps):
         for jump in jumps:
             self.u.jump_to(jump, len(self.u.instructions))
+
+    def observe_owner(self, hero, data, inventory, profile, run, sequence):
+        u = self.u
+        actual = (hero, data, inventory, profile, run)
+        generation = u.read_global(self.owner_generation, 3)
+        types = ("en.Hero", "tool.GameData", "tool.Inventory", "tool.ItemMetaManager", 3)
+        changed = [u.emit("JNotEq", a=generation, b=u.constant(0), offset=0)]
+        # An initial zero generation is never an admitted owner.
+        initial = u.emit("JAlways", offset=0)
+        self.finish(*changed)
+        changed = [initial]
+        for slot, kind, value in zip(self.owner_witness, types, actual, strict=True):
+            changed.append(u.emit("JNotEq", a=u.read_global(slot, kind), b=value, offset=0))
+        same = u.emit("JAlways", offset=0)
+        self.finish(*changed)
+        for slot, value in zip(self.owner_witness, actual, strict=True):
+            self.store(slot, value)
+        self.store(self.owner_generation, sequence)
+        u.emit("Mov", dst=generation, src=sequence)
+        self.finish(same)
+        return generation
+
+    def retire_owner(self):
+        u = self.u
+        for slot, kind in zip(self.owner_witness[:4], ("en.Hero", "tool.GameData", "tool.Inventory", "tool.ItemMetaManager"), strict=True):
+            empty = u.register(kind)
+            u.emit("Null", dst=empty)
+            self.store(slot, empty)
+        zero = u.constant(0)
+        self.store(self.owner_witness[4], zero)
+        self.store(self.owner_generation, zero)
 
     @staticmethod
     def stock(name):
@@ -110,13 +148,19 @@ class MetricLocks:
         self.store_target(name, value)
         self.finish(neutral)
 
-    def command(self, operation, target, argument, length, run, hero, inventory, outcome):
+    def command(self, operation, target, argument, length, run, hero, inventory, outcome, owner_word, owner_generation):
         u = self.u
-        end = [u.emit("JNotEq", a=operation, b=u.constant(SET_METRIC_LOCK), offset=0),
-               u.emit("JNotEq", a=length, b=u.constant(REQUEST_HEADER.size), offset=0)]
+        end = [u.emit("JNotEq", a=operation, b=u.constant(SET_METRIC_LOCK), offset=0)]
         for name, slot in self.targets.items():
             ordinal, field = EDITABLE[name]
             other = u.emit("JNotEq", a=target, b=u.constant(ordinal), offset=0)
+            if name in RUN_LOCKS:
+                # Every production run lock is scoped to the actual owner in its
+                # preceding receipt, not just the game's current integer run.
+                end.append(u.emit("JNotEq", a=length, b=u.constant(REQUEST_HEADER.size + 4), offset=0))
+                end.append(u.emit("JNotEq", a=owner_word, b=owner_generation, offset=0))
+            else:
+                end.append(u.emit("JNotEq", a=length, b=u.constant(REQUEST_HEADER.size), offset=0))
             value = u.register(3)
             u.emit("Sub", dst=value, a=argument, b=u.constant(1))
             release = u.emit("JEq", a=argument, b=u.constant(0), offset=0)
