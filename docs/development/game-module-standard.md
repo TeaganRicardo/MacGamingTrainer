@@ -347,11 +347,13 @@ Work from the approved rows. Playing the real game is not a required step. Readi
 
 Take addresses, replies and saves from the game's files or a capture. A value you typed into both the code and the test repeats your mistake. The stand-in waits where the game waits and lacks what it lacks.
 
+These cover the shared risks. Each different kind of effect also needs one test that shows it working and one that a plausible wrong version fails, such as a game speed that leaves the menus or enemies behind.
+
 ### 13.5 Merge
 
 Only working controls ship. A function that you can't finish, such as an `open` row, stays on the list and off the page. Leaving out an approved one is the owner's decision.
 
-This prints every control and action, nested ones and locks included, that the list doesn't name. A row can name several in its first column:
+This prints every gameplay control and action, nested ones and locks included, that the list doesn't name. Management entries such as signature preparation are not part of the list. A row can name several in its first column:
 
 ```sh
 m=Modules/<id>
@@ -361,7 +363,8 @@ while read -r c; do grep -q "^|[^|]*\`$c\`" $m/evidence/functions.md || echo "$c
 
 Another session reviews the exact head and posts its findings. The PR names:
 
-- the commit and the signed pack that ran through its [mounted page test](#11-tests--checks), and what that showed working and being refused
+- the commit, supported game build and Core version, and the SHA-256 of the signed pack that ran through its [mounted page test](#11-tests--checks). Two builds with the same name can differ
+- for each kind of effect, what was shown working and which wrong version was caught
 - what only the running game would show, such as a start from Steam or how an effect looks. This doesn't block the merge
 - for a fix, whether each other command and pack with the same mechanism has the fault
 
