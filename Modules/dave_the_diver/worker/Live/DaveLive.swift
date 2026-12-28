@@ -264,8 +264,7 @@ final class DaveLive {
         }
         guard direct.state != .restart else {
             close()
-            if direct.retainedReceiptPending,
-               let id = try journal.recoveryRequestID(for: target.lifetime) {
+            if let id = try journal.recoveryRequestID(for: target.lifetime) {
                 throw Self.unknown.aboutEarlierAction(requestID: id)
             }
             throw Self.restartRequired
