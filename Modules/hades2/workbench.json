@@ -2332,6 +2332,7 @@
       "id": "management",
       "title": "host.section.management",
       "icon": "settings",
+      "separated": true,
       "groups": [
         {
           "kind": "management"
