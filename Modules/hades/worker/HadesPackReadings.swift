@@ -317,7 +317,12 @@ enum HadesPackReadings {
                 let confirmed = ready && enabled && HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[id]) == true && !dormant
                 result[lock] = ["value": enabled, "active": confirmed, "dormant": connected && enabled && dormant]
             } else if HadesPreferences.toggles.contains(id) {
-                result[id] = ["value": value, "active": ownerReady(id, in: receipt) && active[id] == true]
+                var control: Fields = ["value": value]
+                if !connected { control["active"] = false }
+                else if ownerReady(id, in: receipt) {
+                    control["active"] = HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[id])
+                }
+                result[id] = control
             } else if HadesPreferences.metricFeatures.contains(id) {
                 var readback: Fields = ["kind": connected ? "configured" : "setting"]
                 if ready, let applied = receipt["metricApplied"] as? Fields,

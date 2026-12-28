@@ -412,7 +412,8 @@ extension FixtureContracts {
 
     func testDeclaredShortcutReceipt() throws {
         var state = try packFields("""
-        {"connected":true,"status":"ready","desiredFeatures":{"invincibility":true},"activeFeatures":{"invincibility":false},
+        {"connected":true,"status":"ready","capabilities":{"setFeature":true},
+         "desiredFeatures":{"invincibility":true},"activeFeatures":{"invincibility":false},
          "gameSpeed":1.125,"runtimeDiagnostics":{"gameSpeedAppliedValue":1.0},
          "lastAction":{"requestId":"old","outcome":"completed"}}
         """)
@@ -445,6 +446,33 @@ extension FixtureContracts {
         XCTAssertNil(Hades2PackWorkbench.shortcutFeedback(off,state:state))
         state["desiredFeatures"] = .object(["invincibility":.bool(false)])
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(off,state:state),"disabled")
+        // set_desired may save OFF successfully after the resident refused it.
+        // Run the Worker projection and Core classifier on that exact reply.
+        var liveOff = state
+        liveOff["connected"] = .bool(true)
+        liveOff["preferenceApplyError"] = .string("refused")
+        func offFeedback(_ source: BackendFields) throws -> WorkbenchState.ShortcutFeedback {
+            let fields = try Hades2PackWorkbench.fields(source, request: off)
+            let report = Hades2PackWorkbench.object(fields["workbench"]).mapValues { $0.foundation }
+            return WorkbenchState.ShortcutFeedback.confirm(report, controlID: "invincibility", expectedToggle: false)
+        }
+        XCTAssertEqual(try offFeedback(liveOff), .unconfirmed) // prior native ON
+        liveOff["activeFeatures"] = .object(["invincibility": .bool(false)])
+        XCTAssertEqual(try offFeedback(liveOff), .unconfirmed) // refusal with matching old OFF
+        liveOff["preferenceApplyError"] = nil
+        XCTAssertEqual(try offFeedback(liveOff), .disabled)
+        liveOff["activeFeatures"] = .object([:])
+        XCTAssertEqual(try offFeedback(liveOff), .unconfirmed) // no observation is not OFF
+        liveOff["activeFeatures"] = .object(["invincibility": .bool(false)])
+        liveOff["capabilities"] = .object([:])
+        XCTAssertEqual(try offFeedback(liveOff), .deferred) // stored, but no setFeature dispatch
+        liveOff["capabilities"] = .object(["setFeature": .bool(true)])
+        liveOff["runtimeOutcomeUnknown"] = .bool(true)
+        XCTAssertEqual(try offFeedback(liveOff), .unconfirmed)
+        liveOff["runtimeOutcomeUnknown"] = nil
+        liveOff["hasCurrentRuntimeObservations"] = .bool(false)
+        XCTAssertEqual(try offFeedback(liveOff), .deferred)
+        XCTAssertEqual(try offFeedback(state), .disabled) // detached intent
         var previous: BackendValue?
         var receipt: BackendFields = ["requestId":.string("modal"),"command":.string("open_sell_traits"),"outcome":.string("accepted")]
         XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.receipt.accepted")

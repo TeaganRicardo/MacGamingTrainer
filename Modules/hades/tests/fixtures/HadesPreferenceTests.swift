@@ -498,7 +498,12 @@ final class HadesPreferenceTests: XCTestCase {
         receipt["activeFeatures"] = ["resourceMultiplierEnabled": true]
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "enabled")
         XCTAssertEqual(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["active"] as? Bool, true)
+        receipt["activeFeatures"] = ["resourceMultiplierEnabled": 0]
+        XCTAssertNil(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["active"])
         receipt["activeFeatures"] = ["resourceMultiplierEnabled": false]
+        receipt["resourcesReady"] = false
+        XCTAssertNil(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["active"])
+        receipt["resourcesReady"] = true
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "unconfirmed")
         receipt["dormantFeatures"] = ["resourceMultiplierEnabled": true]
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")

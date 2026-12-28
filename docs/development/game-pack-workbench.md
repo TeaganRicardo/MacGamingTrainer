@@ -298,7 +298,7 @@ An edit sends the item's `params`, the constants, both bindings and the value, s
 
 ### Shortcut outcomes
 
-A shortcut plays a sound for its outcome, and a connected game is no proof of an effect. The Worker says it in `shortcutFeedback`: `completed`, `enabled`, `disabled`, `deferred` or `unconfirmed`. Without it Core confirms only a toggle whose reported `value` and `active` both match the request, so an action and Disable All have to report `completed` themselves. While disconnected the outcome is `deferred`.
+A live toggle gets positive shortcut feedback only when its `value` and observed `active` both match the request in the same accepted receipt. A Worker can select the sound with `shortcutFeedback` (`completed`, `enabled`, `disabled`, `deferred` or `unconfirmed`); a positive tag alone proves no effect. Without a tag, a confirmed live toggle plays `completed`. A detached toggle is deferred unless the Worker explicitly acknowledges a saved OFF choice as `disabled`. One-shot actions and Disable All supply their own outcome evidence.
 
 A held speed key takes its next step only when the report confirms the requested speed, through `value` with a `coefficient` readback or through `configured`.
 
